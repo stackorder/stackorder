@@ -1,0 +1,103 @@
+package runs
+
+import (
+	"context"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+type applyView struct {
+	runs []store.Run
+	rows []store.RunStack
+}
+
+func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int64, pr int, sha string) (applyView, error) {
+	var v applyView
+	f := store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModeApply, Limit: 500}
+	for {
+		page, next, err := db.ListRuns(ctx, f)
+		if err != nil {
+			return applyView{}, storeErr(err, "apply runs of pull request %d", pr)
+		}
+		for _, r := range page {
+			if r.Status != v1.RunSuperseded {
+				v.runs = append(v.runs, r)
+			}
+		}
+		if next == "" {
+			break
+		}
+		f.Cursor = next
+	}
+	keys := plan.keys()
+	meta := map[string]store.RunStack{}
+	for _, key := range keys {
+		meta[key] = plan.stored[key]
+	}
+	covered := map[string]store.RunStack{}
+	for i, r := range v.runs {
+		if i > 0 && len(covered) == len(keys) {
+			break
+		}
+		rows, err := db.GetRunStacks(ctx, r.ID)
+		if err != nil {
+			return applyView{}, storeErr(err, "stacks of run %s", r.ID)
+		}
+		for _, rs := range rows {
+			if i == 0 && len(plan.runs) == 0 {
+				keys = append(keys, rs.Key)
+				meta[rs.Key] = rs
+			}
+			if _, ok := meta[rs.Key]; !ok {
+				continue
+			}
+			if _, ok := covered[rs.Key]; !ok && covers(r, rs) {
+				covered[rs.Key] = rs
+			}
+		}
+	}
+	for _, key := range keys {
+		rs, ok := covered[key]
+		if !ok {
+			rs = notYetApplied(meta[key])
+		}
+		v.rows = append(v.rows, rs)
+	}
+	return v, nil
+}
+
+func covers(r store.Run, rs store.RunStack) bool {
+	return rs.Status != v1.StackSkipped && (rs.Status.Terminal() || !r.Status.Terminal())
+}
+
+func notYetApplied(src store.RunStack) store.RunStack {
+	row := store.RunStack{
+		StackID: src.StackID, Key: src.Key, Path: src.Path, Workspace: src.Workspace, Wave: src.Wave,
+		Mode: v1.ModeApply, Status: v1.StackSkipped, Reasons: src.Reasons, Environment: src.Environment,
+		Adds: src.Adds, Changes: src.Changes, Destroys: src.Destroys, Replaces: src.Replaces,
+		HasChanges: src.HasChanges, Summary: src.Summary, PlanOutput: src.PlanOutput, Via: src.Via,
+	}
+	if noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
+		row.Status = v1.StackNoop
+	}
+	return row
+}
+
+func (v applyView) v1Rows() []v1.RunStack {
+	out := make([]v1.RunStack, len(v.rows))
+	for i, rs := range v.rows {
+		out[i] = rs.ToV1()
+	}
+	return out
+}
+
+func (v applyView) unapplied() []string {
+	var out []string
+	for _, rs := range v.rows {
+		if rs.Status != v1.StackApplied && rs.Status != v1.StackNoop {
+			out = append(out, rs.Key)
+		}
+	}
+	return out
+}
