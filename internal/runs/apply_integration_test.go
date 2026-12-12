@@ -1021,6 +1021,37 @@ func TestApplyCheckKeepsStacksPlannedBeforeAPageOfPlanRuns(t *testing.T) {
 		"stacks planned only before the newest page of plan runs stay affected")
 }
 
+func TestApplyCheckReopensWhenARePlanFindsChangesInANoopStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	first := e.applyThrough(7, "stackorder apply")
+	require.Equal(t, v1.StackNoop, stackStatuses(first)[eks])
+	require.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder plan "+eks)
+	ds := e.dispatchesFrom(from)
+	require.Len(t, ds, 1)
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment), ds[0].Inputs["run_id"], eks, planResult(eks, headSHA, 2))
+	require.NoError(t, err)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the re-plan re-renders the apply check of the head commit")
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+eks, check.Output.Title, "a no-op is stale once the stack's newest plan has changes")
+
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackApplied, apps: v1.StackSkipped}, stackStatuses(rest))
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

@@ -30,8 +30,9 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 		meta[key] = plan.stored[key]
 	}
 	covered := map[string]store.RunStack{}
+	seen := map[string]bool{}
 	for i, r := range v.runs {
-		if i > 0 && len(covered) == len(keys) {
+		if i > 0 && len(seen) == len(keys) {
 			break
 		}
 		rows, err := db.GetRunStacks(ctx, r.ID)
@@ -47,10 +48,15 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 			if !ok {
 				continue
 			}
-			if _, ok := covered[rs.Key]; !ok && covers(r, rs) {
-				rs.Wave = src.Wave
-				covered[rs.Key] = rs
+			if seen[rs.Key] || !covers(r, rs) {
+				continue
 			}
+			seen[rs.Key] = true
+			if rs.Status == v1.StackNoop && len(plan.runs) > 0 && !plannedNoop(src) {
+				continue
+			}
+			rs.Wave = src.Wave
+			covered[rs.Key] = rs
 		}
 	}
 	for _, key := range keys {

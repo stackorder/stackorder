@@ -124,16 +124,17 @@ func rollupName(mode v1.RunMode) string {
 }
 
 func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Run, detail v1.Run, opts report.Options) error {
-	if run.Mode == v1.ModeApply && run.PRNumber > 0 && run.Trigger == v1.TriggerComment {
-		return s.renderApplyRollup(ctx, w, run, detail, opts)
-	}
-	if run.Mode != v1.ModePlan || run.PRNumber == 0 {
+	commentApply := run.Mode == v1.ModeApply && run.PRNumber > 0 && run.Trigger == v1.TriggerComment
+	if !commentApply && (run.Mode != v1.ModePlan || run.PRNumber == 0) {
 		w.write(ctx, &run, rollupName(run.Mode), report.RollupCheck(detail, opts))
 		return nil
 	}
 	view, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
 	if err != nil {
 		return err
+	}
+	if commentApply {
+		return s.renderApplyRollup(ctx, w, view, run, opts)
 	}
 	owner := run
 	if len(view.runs) > 0 {
@@ -143,25 +144,23 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 	w.write(ctx, &owner, report.CheckPlan, rollup)
 	if view.nothingAffected() && repoConfig(w.repo).Apply.Mode != v1.ApplyOnMerge {
 		w.write(ctx, &owner, report.CheckApply, rollup)
+		return nil
 	}
-	return nil
+	return s.renderApplyRollup(ctx, w, view, run, opts)
 }
 
-func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, run store.Run, detail v1.Run, opts report.Options) error {
-	plan, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
+func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan planView, at store.Run, opts report.Options) error {
+	view, err := applyViewAt(ctx, w.tx, plan, at.RepoID, at.PRNumber, at.SHA)
 	if err != nil {
 		return err
 	}
-	view, err := applyViewAt(ctx, w.tx, plan, run.RepoID, run.PRNumber, run.SHA)
-	if err != nil {
-		return err
+	if len(view.runs) == 0 || view.runs[0].Trigger != v1.TriggerComment {
+		return nil
 	}
-	owner := run
-	if len(view.runs) > 0 && view.runs[0].ID != run.ID {
-		owner = view.runs[0]
-		if detail, err = w.tx.RunDetail(ctx, owner.ID); err != nil {
-			return storeErr(err, "run %s", owner.ID)
-		}
+	owner := view.runs[0]
+	detail, err := w.tx.RunDetail(ctx, owner.ID)
+	if err != nil {
+		return storeErr(err, "run %s", owner.ID)
 	}
 	detail.Stacks = view.v1Rows()
 	detail.Waves, detail.CurrentWave = view.waves()
