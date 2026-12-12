@@ -992,6 +992,22 @@ func TestApplyCheckWaitsForAStackWithoutASuccessfulPlan(t *testing.T) {
 	}
 }
 
+func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.applyThrough(7, "stackorder apply")
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusUnprocessableEntity, 1)
+	e.comment(7, applier, "stackorder apply "+vpc)
+	failed := e.applyRun(7)
+	require.Equal(t, v1.RunFailed, failed.Status)
+	assert.Contains(t, e.lastComment(7), "then comment `stackorder apply "+vpc+"` again.", "a bare apply would find every stack applied")
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "is already applied, so there is nothing to apply. Name a stack to apply it again.")
+	again := e.applyThrough(7, "stackorder apply "+vpc)
+	assert.Equal(t, v1.StackApplied, stackStatuses(again)[vpc])
+}
+
 func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
