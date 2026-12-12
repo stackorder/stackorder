@@ -73,6 +73,10 @@ func covers(r store.Run, rs store.RunStack) bool {
 	return rs.Status != v1.StackSkipped && (rs.Status.Terminal() || !r.Status.Terminal())
 }
 
+func plannedNoop(rs store.RunStack) bool {
+	return rs.Status == v1.StackPlanned && noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges)
+}
+
 func notYetApplied(src store.RunStack) store.RunStack {
 	row := store.RunStack{
 		StackID: src.StackID, Key: src.Key, Path: src.Path, Workspace: src.Workspace, Wave: src.Wave,
@@ -80,7 +84,7 @@ func notYetApplied(src store.RunStack) store.RunStack {
 		Adds: src.Adds, Changes: src.Changes, Destroys: src.Destroys, Replaces: src.Replaces,
 		HasChanges: src.HasChanges, Summary: src.Summary, PlanOutput: src.PlanOutput, Via: src.Via,
 	}
-	if noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
+	if plannedNoop(src) {
 		row.Status = v1.StackNoop
 	}
 	return row
