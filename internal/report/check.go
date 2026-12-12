@@ -273,9 +273,11 @@ func (t tally) broken() int { return t.n(v1.StackFailed, v1.StackBlocked, v1.Sta
 // RollupCheck renders the roll-up check run, "stackorder/plan" or
 // "stackorder/apply", for a whole run. It fails when any stack failed, was
 // blocked or vanished, or when an apply is unconfirmed; it is neutral when
-// a plan is unconfirmed, succeeds when every stack is planned (plan phase)
-// or applied, noop or skipped (apply phase), and is in progress otherwise.
-// During an apply a planned stack is still waiting for its wave.
+// a plan is unconfirmed, needs action when an apply left stacks skipped,
+// succeeds when every stack is planned (plan phase) or applied or noop
+// (apply phase), and is in progress otherwise. During an apply a planned
+// stack is still waiting for its wave, and a skipped stack is one no apply
+// has covered yet.
 func RollupCheck(run v1.Run, o Options) CheckOutput {
 	p := phaseOf(run)
 	t := tallyOf(run.Stacks, p)
@@ -306,8 +308,44 @@ func rollupState(run v1.Run, t tally, p phase) CheckOutput {
 		return completed("Unconfirmed: "+plural(t.total, "stack")+" checked without the server", ConclusionNeutral)
 	case t.total == 0 && !run.Status.Terminal() && run.Status != v1.RunPlanned:
 		return CheckOutput{Title: "Waiting for the affected stacks", Status: StatusQueued}
+	case p == phaseApply && t.n(v1.StackSkipped) > 0:
+		return completed(notAppliedTitle(run.Stacks), ConclusionActionRequired)
 	}
 	return completed(successTitle(run, p), ConclusionSuccess)
+}
+
+func notApplied(stacks []v1.RunStack) []string {
+	var out []string
+	for _, rs := range sortedStacks(stacks) {
+		if rs.Status == v1.StackSkipped {
+			out = append(out, rs.Key)
+		}
+	}
+	return out
+}
+
+func notAppliedTitle(stacks []v1.RunStack) string {
+	done, _ := appliedStacks(stacks)
+	rest := notApplied(stacks)
+	title := fmt.Sprintf("Applied %d of %s; %d not applied", len(done), plural(len(stacks), "stack"), len(rest))
+	if keys := strings.Join(rest, ", "); len(keys) <= 120 {
+		title += ": " + keys
+	}
+	return title
+}
+
+func notAppliedNote(stacks []v1.RunStack) string {
+	rest := notApplied(stacks)
+	if len(rest) == 0 {
+		return ""
+	}
+	bare := command.Command{Verb: command.Apply}.String()
+	how := "Comment " + code(bare) + " to apply them"
+	if len(rest) <= maxListItems {
+		how = "Comment " + code(command.Command{Verb: command.Apply, Stacks: rest}.String()) + ", or " + code(bare) + " for every stack not applied yet"
+	}
+	return "**Not applied yet:** " + codeList(rest, maxListItems) + ". " + how +
+		"; this check passes once every affected stack of the commit is applied, across as many applies as needed."
 }
 
 func brokenTitle(run v1.Run, t tally) string {
@@ -328,6 +366,9 @@ func brokenTitle(run v1.Run, t tally) string {
 
 func inProgress(run v1.Run, t tally, p phase) CheckOutput {
 	done := t.total - t.running()
+	if p == phaseApply {
+		done -= t.n(v1.StackSkipped)
+	}
 	status := StatusInProgress
 	if t.idle() == t.total && (run.Status == v1.RunPending || run.Status == "") {
 		status = StatusQueued
@@ -346,12 +387,9 @@ func successTitle(run v1.Run, p phase) string {
 	n := plural(len(run.Stacks), "stack")
 	switch p {
 	case phaseApply:
-		done, skipped := appliedStacks(run.Stacks)
+		done, _ := appliedStacks(run.Stacks)
 		sum, _ = sumSummaries(done)
 		n = plural(len(done), "stack")
-		if skipped > 0 {
-			n += fmt.Sprintf(" (%d skipped)", skipped)
-		}
 		if sum.Empty() {
 			return "Applied " + n + ", no changes"
 		}
@@ -383,6 +421,11 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 	}
 	if t.broken() > 0 {
 		b.WriteString(failedNote(p) + "\n\n")
+	}
+	if p == phaseApply && run.Status != v1.RunSuperseded {
+		if note := notAppliedNote(run.Stacks); note != "" {
+			b.WriteString(note + "\n\n")
+		}
 	}
 	if run.Status == v1.RunUnconfirmed || t.n(v1.StackUnconfirmed) > 0 {
 		b.WriteString(UnconfirmedNote("") + "\n\n")
