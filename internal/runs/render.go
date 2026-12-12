@@ -124,6 +124,9 @@ func rollupName(mode v1.RunMode) string {
 }
 
 func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Run, detail v1.Run, opts report.Options) error {
+	if run.Mode == v1.ModeApply && run.PRNumber > 0 && run.Trigger == v1.TriggerComment {
+		return s.renderApplyRollup(ctx, w, run, detail, opts)
+	}
 	if run.Mode != v1.ModePlan || run.PRNumber == 0 {
 		w.write(ctx, &run, rollupName(run.Mode), report.RollupCheck(detail, opts))
 		return nil
@@ -141,6 +144,27 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 	if view.nothingAffected() && repoConfig(w.repo).Apply.Mode != v1.ApplyOnMerge {
 		w.write(ctx, &owner, report.CheckApply, rollup)
 	}
+	return nil
+}
+
+func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, run store.Run, detail v1.Run, opts report.Options) error {
+	plan, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
+	if err != nil {
+		return err
+	}
+	view, err := applyViewAt(ctx, w.tx, plan, run.RepoID, run.PRNumber, run.SHA)
+	if err != nil {
+		return err
+	}
+	owner := run
+	if len(view.runs) > 0 && view.runs[0].ID != run.ID {
+		owner = view.runs[0]
+		if detail, err = w.tx.RunDetail(ctx, owner.ID); err != nil {
+			return storeErr(err, "run %s", owner.ID)
+		}
+	}
+	detail.Stacks = view.v1Rows()
+	w.write(ctx, &owner, report.CheckApply, report.RollupCheck(detail, opts))
 	return nil
 }
 

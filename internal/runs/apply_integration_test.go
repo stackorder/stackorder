@@ -858,6 +858,80 @@ func TestApplyCommentOfASubset(t *testing.T) {
 	assert.Regexp(t, "\\| `"+staging+"` \\|.*\\| applied \\|", body)
 }
 
+func (e *env) applyThrough(pr int, body string) v1.Run {
+	e.t.Helper()
+	from := len(e.gh.Dispatches())
+	e.comment(pr, applier, body)
+	apply := e.applyRun(pr)
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+	done := e.run(apply.ID)
+	require.Equal(e.t, v1.RunApplied, done.Status)
+	return done
+}
+
+func TestApplyCheckWaitsForEveryAffectedStackAcrossSubsets(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+
+	first := e.applyThrough(7, "stackorder apply "+vpc)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackSkipped, eks: v1.StackSkipped, apps: v1.StackSkipped}, stackStatuses(first))
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
+	assert.Equal(t, "Applied 1 of 4 stacks; 3 not applied: "+staging+", "+eks+", "+apps, check.Output.Title)
+	assert.Contains(t, check.Output.Summary, "Comment `stackorder apply "+staging+" "+eks+" "+apps+"`")
+	assert.Contains(t, e.runComment(7, first.ID).Body, "Applied 1 stack in 1 wave, skipped 3 not in the requested subset",
+		"the run comment keeps the result of its own subset")
+
+	second := e.applyThrough(7, "stackorder apply "+staging+" "+eks)
+	assert.Equal(t, v1.StackSkipped, stackStatuses(second)[vpc], "the second subset skips the stack the first applied")
+	check = e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+apps, check.Output.Title, "a stack applied by an earlier subset counts as applied")
+
+	e.applyThrough(7, "stackorder apply "+apps)
+	check = e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion)
+	assert.Equal(t, headSHA, check.HeadSHA)
+	assert.Equal(t, "Applied 4 stacks: 4 added, 0 changed, 0 destroyed", check.Output.Title)
+}
+
+func TestApplyCheckIgnoresAStackWithNothingToApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "a propagated stack with an empty plan would be a no-op, so it needs no apply")
+	assert.Equal(t, "Applied 4 stacks: 3 added, 0 changed, 0 destroyed", check.Output.Title)
+}
+
+func TestApplyCheckCountsAFailedStackUntilItIsAppliedAgain(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply "+vpc+" "+staging)
+	ds := e.gh.Dispatches()
+	for _, d := range ds {
+		e.reportAll(d, map[string]bool{staging: false})
+	}
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionFailure, check.Conclusion)
+	assert.Equal(t, "1 failed", check.Output.Title)
+
+	e.applyThrough(7, "stackorder apply "+staging+" "+eks+" "+apps)
+	check = e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "a later apply of the failed stack replaces its failure")
+}
+
 func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
