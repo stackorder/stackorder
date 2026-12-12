@@ -53,19 +53,23 @@ export function stateObjectKey(backend: Backend, workspace?: string): string | u
   return `${prefix}/${workspace}/${backend.key}`;
 }
 
-const AWS_HOST_SUFFIXES = ['.amazonaws.com', '.amazonaws.com.cn', '.api.aws'];
+// Keep the recognized hostnames in sync with internal/config/endpoint.go.
+const AWS_S3_HOST = /^(?:[a-z0-9-]+\.)*s3(?:-accesspoint)?(?:-fips)?(?:\.dualstack)?[.-]([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.(?:vpce\.)?(?:amazonaws\.com(?:\.cn)?|api\.aws)$/;
 
-/** Whether an S3 endpoint is absent or one of AWS S3 itself, as the server compares them. */
+/** Only link AWS S3 endpoints served by the commercial console. */
 export function isAwsS3Endpoint(endpoint: string | undefined): boolean {
   const trimmed = endpoint?.trim();
   if (!trimmed) return true;
-  let host: string;
   try {
-    host = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`).hostname.toLowerCase().replace(/\.$/, '');
+    const url = new URL(trimmed.includes('://') ? trimmed : `https://${trimmed}`);
+    if (!['https:', 'http:'].includes(url.protocol) || url.port || url.pathname !== '/') return false;
+    const host = url.hostname.replace(/\.$/, '');
+    if (host === 's3.amazonaws.com') return true;
+    const region = AWS_S3_HOST.exec(host)?.[1];
+    return !!region && !region.startsWith('cn-') && !region.startsWith('us-gov-');
   } catch {
     return false;
   }
-  return AWS_HOST_SUFFIXES.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix));
 }
 
 /**
