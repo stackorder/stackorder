@@ -1109,9 +1109,54 @@ func TestBareApplyRefusesWhenAnotherApplyChangesTheStacksLeft(t *testing.T) {
 	e.comment(7, applier, "stackorder apply")
 	require.True(t, fired.Load())
 	require.False(t, failed.Load(), "the interleaved subset apply finishes")
-	assert.Contains(t, e.lastComment(7), "another apply of this pull request changed which stacks are not applied yet while this apply was starting")
+	assert.Contains(t, e.lastComment(7), "another plan or apply of this pull request changed which stacks are not applied yet while this apply was starting")
 	assert.Equal(t, inner.ID, e.applyRun(7).ID, "the bare apply starts no run")
 	assert.Len(t, e.dispatchesFrom(from), 1, "only the subset apply dispatched")
+}
+
+func TestBareApplyRefusesWhenARePlanChangesThePlansWhileItStarts(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	first := e.applyThrough(7, "stackorder apply "+vpc)
+	var (
+		fired    atomic.Bool
+		recorded atomic.Int32
+		errs     = make(chan error, 8)
+	)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+		fired.Store(true)
+		from := len(e.gh.Dispatches())
+		e.comment(7, applier, "stackorder plan "+eks)
+		for _, d := range e.dispatchesFrom(from) {
+			var es []v1.MatrixEntry
+			if err := json.Unmarshal([]byte(d.Inputs["stacks"]), &es); err != nil {
+				errs <- err
+				continue
+			}
+			for _, en := range es {
+				if _, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], en.Key, planResult(en.Key, headSHA, 2)); err != nil {
+					errs <- err
+				}
+				recorded.Add(1)
+			}
+		}
+	})
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	close(errs)
+	require.True(t, fired.Load())
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	require.Positive(t, recorded.Load(), "the interleaved re-plan finishes")
+	assert.Contains(t, e.lastComment(7), "another plan or apply of this pull request changed which stacks are not applied yet while this apply was starting")
+	assert.Equal(t, first.ID, e.applyRun(7).ID, "the bare apply starts no run on the plans it read before the re-plan")
+	for _, d := range e.dispatchesFrom(from) {
+		assert.NotEqual(t, string(v1.ModeApply), d.Inputs["mode"], "only the re-plan dispatched")
+	}
+
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackApplied, eks: v1.StackApplied, apps: v1.StackApplied}, stackStatuses(rest))
 }
 
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {

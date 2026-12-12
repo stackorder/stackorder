@@ -544,6 +544,25 @@ func (v planView) nothingAffected() bool {
 	return len(v.runs) > 0 && len(v.rows) == 0 && v.status() == v1.RunPlanned
 }
 
+func (v planView) same(o planView) bool {
+	if len(v.runs) != len(o.runs) || len(v.stored) != len(o.stored) {
+		return false
+	}
+	for i, r := range v.runs {
+		if r.ID != o.runs[i].ID || r.Status != o.runs[i].Status {
+			return false
+		}
+	}
+	for key, rs := range v.stored {
+		was, ok := o.stored[key]
+		if !ok || rs.RunID != was.RunID || rs.Status != was.Status || rs.HasChanges != was.HasChanges ||
+			rs.PlanArtifact != was.PlanArtifact || rs.PlanRunID != was.PlanRunID {
+			return false
+		}
+	}
+	return true
+}
+
 func (v planView) keys() []string {
 	out := make([]string, 0, len(v.rows))
 	for _, rs := range v.rows {
