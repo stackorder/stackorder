@@ -8,12 +8,13 @@ import (
 )
 
 type applyView struct {
-	runs []store.Run
-	rows []store.RunStack
+	runs    []store.Run
+	rows    []store.RunStack
+	covered map[string]bool
 }
 
 func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int64, pr int, sha string) (applyView, error) {
-	var v applyView
+	v := applyView{covered: map[string]bool{}}
 	f := store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModeApply, Limit: 500}
 	for {
 		page, next, err := db.ListRuns(ctx, f)
@@ -59,6 +60,7 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 	}
 	for _, key := range keys {
 		rs, ok := covered[key]
+		v.covered[key] = ok
 		if !ok {
 			rs = notYetApplied(meta[key])
 		}
@@ -95,7 +97,7 @@ func (v applyView) v1Rows() []v1.RunStack {
 func (v applyView) unapplied() []string {
 	var out []string
 	for _, rs := range v.rows {
-		if rs.Status != v1.StackApplied && rs.Status != v1.StackNoop {
+		if !v.covered[rs.Key] || rs.Status != v1.StackApplied && rs.Status != v1.StackNoop {
 			out = append(out, rs.Key)
 		}
 	}

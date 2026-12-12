@@ -47,13 +47,15 @@ type gateInput struct {
 	reviewSHA string
 	pull      *gh.PullRequest
 	stacks    []store.RunStack
+	unapplied bool
 }
 
 type gateResult struct {
-	failures []report.GateFailure
-	pull     *gh.PullRequest
-	view     planView
-	keys     []string
+	failures   []report.GateFailure
+	pull       *gh.PullRequest
+	view       planView
+	keys       []string
+	allApplied bool
 }
 
 // EvaluateApplyGate checks the apply gate for stackKeys of the pull
@@ -107,6 +109,14 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		res.keys = in.keys
 		if len(res.keys) == 0 {
 			res.keys = view.keys()
+			if in.unapplied {
+				applied, err := applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, pull.HeadSHA)
+				if err != nil {
+					return res, err
+				}
+				res.keys = applied.unapplied()
+				res.allApplied = len(view.rows) > 0 && len(res.keys) == 0
+			}
 		}
 	}
 	defaults, err := s.defaultStackConfigs(ctx, in.repo, res.keys)
