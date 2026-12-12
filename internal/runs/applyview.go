@@ -83,8 +83,14 @@ func outdated(plan planView, src store.RunStack, r store.Run, rs store.RunStack)
 	case v1.StackNoop:
 		return !plannedNoop(src)
 	case v1.StackApplied:
+		if plannedEmpty(src) {
+			return false
+		}
+		if rs.PlanRunID != src.PlanRunID {
+			return true
+		}
 		i := slices.IndexFunc(plan.runs, func(p store.Run) bool { return p.ID == src.RunID })
-		return i >= 0 && plan.runs[i].CreatedAt.After(r.CreatedAt) && !plannedEmpty(src)
+		return i >= 0 && plan.runs[i].CreatedAt.After(r.CreatedAt)
 	}
 	return false
 }
