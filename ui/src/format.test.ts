@@ -83,6 +83,10 @@ describe('s3ConsoleUrl and stateUri', () => {
     [{ type: 'gcs', bucket: 'b', key: 'k' }],
     [{ type: 's3', key: 'k' }],
     [{ type: 's3', bucket: 'b', key: 'k', region: 'auto', endpoint: 'https://0123abcd.r2.cloudflarestorage.com' }],
+    [{ type: 's3', bucket: 'b', endpoint: 'https://minio-123.us-east-1.elb.amazonaws.com' }],
+    [{ type: 's3', bucket: 'b', endpoint: 'https://s3.us-east-1.amazonaws.com:9000' }],
+    [{ type: 's3', bucket: 'b', endpoint: 'https://s3.cn-north-1.amazonaws.com.cn' }],
+    [{ type: 's3', bucket: 'b', endpoint: 'https://s3.us-gov-west-1.amazonaws.com' }],
     [{ type: 's3', bucket: 'b', key: 'k', endpoint: 'http://minio.internal:9000' }],
   ])(
     'has no console link for %j',
