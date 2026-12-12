@@ -83,7 +83,7 @@ The `plan` action then uploads the binary plan file as a workflow artifact, name
 A `stackorder apply [stack…]` comment starts an apply in `before_merge` mode; a merge starts it in `on_merge` mode. The server checks, in order:
 
 1. The commenter may apply every affected stack: active membership of `apply.allowed_teams` (nested teams count, cached 60 s), or push permission when the list is empty.
-2. The PR is open, not merged and mergeable (a `dirty` merge state refuses; `blocked` does not, since `stackorder/apply` is itself a required check), has `apply.require_approvals` approvals on the head commit from users with push permission, and satisfies `four_eyes` and `require_codeowner_review` when set.
+2. The PR is open, not a draft, not merged and mergeable (a draft refuses until it is marked ready for review; a `dirty` merge state refuses; `blocked` does not, since `stackorder/apply` is itself a required check), has `apply.require_approvals` approvals on the head commit from users with push permission, and satisfies `four_eyes` and `require_codeowner_review` when set.
 3. Every affected stack has a `planned` result for the current head SHA, with a plan artifact when `apply.from_plan` is true.
 4. Every named check on those stacks passes. `warn` passes; `fail` refuses.
 5. No affected stack is locked by another PR, and no other apply of this PR is in flight.

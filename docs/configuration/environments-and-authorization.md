@@ -131,7 +131,7 @@ The server answers each request this way:
 | --- | --- |
 | A workflow run the server did not dispatch, a re-run of a dispatch that already completed, a run that already finished, or a different environment than the dispatch's | Rejected |
 | A plan or drift dispatch | Approved: read-only, nothing is applied |
-| An apply | Approved when layer 1 passes for the requester and, for an apply requested by a comment, layer 2 passes on the run's commit; otherwise rejected with the refusal as the comment |
+| An apply | Approved when layer 1 passes for the requester and, for an apply requested by a comment, layer 2 passes on the run's commit; otherwise rejected with the refusal as the comment. Layer 2 rereads the pull request, so one closed or converted back to draft since the apply was requested is rejected |
 
 To enable it:
 

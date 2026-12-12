@@ -58,7 +58,7 @@ The gate checks every layer and reports all failures in one comment:
 | Refusal | Fix |
 | --- | --- |
 | The commenter is not in a required team, or lacks push permission | Ask a member of every affected stack's `allowed_teams`, or apply a subset you are allowed to: `stackorder apply stacks/staging/vpc`. |
-| Not enough approvals, or the PR is not mergeable | Get the approvals `apply.require_approvals` asks for, on the head commit, from users with push permission; resolve conflicts. |
+| Not enough approvals, or the PR is a draft or not mergeable | Get the approvals `apply.require_approvals` asks for, on the head commit, from users with push permission; mark a draft ready for review; resolve conflicts. |
 | No code-owner approval on the head SHA | With `require_codeowner_review`, an approval from the owning team must be on the current head commit. Re-request review after a push. |
 | The requester is the PR author | With `four_eyes`, someone else must comment `stackorder apply`. |
 | A stack has no plan for the head SHA | Wait for the plans of the latest push, or fix the stack whose plan failed. |
