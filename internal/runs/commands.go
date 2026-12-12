@@ -492,14 +492,14 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			running = active
 			return errApplyRunning
 		}
+		plan, err := planViewAt(ctx, tx, req.repo.ID, req.pr, req.view.runs[0].SHA)
+		if err != nil {
+			return err
+		}
+		if !plan.same(req.view) {
+			return errPlansMoved
+		}
 		if req.unapplied {
-			plan, err := planViewAt(ctx, tx, req.repo.ID, req.pr, req.sha)
-			if err != nil {
-				return err
-			}
-			if !plan.same(req.view) {
-				return errApplyMoved
-			}
 			left, err := applyViewAt(ctx, tx, plan, req.repo.ID, req.pr, req.sha)
 			if err != nil {
 				return err
@@ -531,9 +531,13 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
 			Reason: fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)}}, nil
 	}
+	if errors.Is(err, errPlansMoved) {
+		return store.Run{}, []report.GateFailure{{Layer: report.LayerPlans,
+			Reason: "a plan of this pull request changed the plans of " + shortSHA(req.view.runs[0].SHA) + " while this apply was starting, so it would apply an outdated plan; request the apply again"}}, nil
+	}
 	if errors.Is(err, errApplyMoved) {
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
-			Reason: "another plan or apply of this pull request changed which stacks are not applied yet while this apply was starting; comment `stackorder apply` again"}}, nil
+			Reason: "another apply of this pull request changed which stacks are not applied yet while this apply was starting; comment `stackorder apply` again"}}, nil
 	}
 	if errors.Is(err, errLockConflict) {
 		failures := make([]report.GateFailure, 0, len(conflicts))
@@ -561,7 +565,8 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 
 var (
 	errApplyRunning = errors.New("runs: an apply of the pull request is running")
-	errApplyMoved   = errors.New("runs: the plans or the stacks not applied yet changed")
+	errPlansMoved   = errors.New("runs: the plans of the pull request changed")
+	errApplyMoved   = errors.New("runs: the stacks not applied yet changed")
 )
 
 func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now time.Time) (store.Run, bool, error) {
