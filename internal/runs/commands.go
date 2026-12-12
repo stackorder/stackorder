@@ -396,7 +396,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 	}
 	run, failures, err := s.startApply(ctx, applyRequest{
 		repo: repo, pr: pr, sha: res.pull.HeadSHA, baseSHA: res.pull.BaseSHA, view: res.view,
-		keys: res.keys, trigger: v1.TriggerComment, requester: login,
+		keys: res.keys, unapplied: len(cmd.Stacks) == 0, trigger: v1.TriggerComment, requester: login,
 	})
 	if err != nil {
 		return commandOutcome{}, err
@@ -427,6 +427,7 @@ type applyRequest struct {
 	baseSHA   string
 	view      planView
 	keys      []string
+	unapplied bool
 	trigger   v1.Trigger
 	requester string
 }
@@ -491,6 +492,15 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			running = active
 			return errApplyRunning
 		}
+		if req.unapplied {
+			left, err := applyViewAt(ctx, tx, req.view, req.repo.ID, req.pr, req.sha)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(left.unapplied(), req.keys) {
+				return errApplyMoved
+			}
+		}
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
 			Trigger: req.trigger, Mode: v1.ModeApply, Status: v1.RunPending, RequestedBy: req.requester,
@@ -513,6 +523,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	if errors.Is(err, errApplyRunning) {
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
 			Reason: fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)}}, nil
+	}
+	if errors.Is(err, errApplyMoved) {
+		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
+			Reason: "another apply of this pull request changed which stacks are not applied yet while this apply was starting; comment `stackorder apply` again"}}, nil
 	}
 	if errors.Is(err, errLockConflict) {
 		failures := make([]report.GateFailure, 0, len(conflicts))
@@ -538,7 +552,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	return run, nil, nil
 }
 
-var errApplyRunning = errors.New("runs: an apply of the pull request is running")
+var (
+	errApplyRunning = errors.New("runs: an apply of the pull request is running")
+	errApplyMoved   = errors.New("runs: the stacks not applied yet changed")
+)
 
 func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now time.Time) (store.Run, bool, error) {
 	if pr <= 0 {

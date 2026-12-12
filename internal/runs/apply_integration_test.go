@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1050,6 +1051,34 @@ func TestApplyCheckReopensWhenARePlanFindsChangesInANoopStack(t *testing.T) {
 	rest := e.applyThrough(7, "stackorder apply")
 	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackApplied, apps: v1.StackSkipped}, stackStatuses(rest))
 	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
+func TestBareApplyRefusesWhenAnotherApplyChangesTheStacksLeft(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.applyThrough(7, "stackorder apply "+vpc)
+	var (
+		fired  atomic.Bool
+		inner  v1.Run
+		failed atomic.Bool
+	)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+		fired.Store(true)
+		from := len(e.gh.Dispatches())
+		e.comment(7, applier, "stackorder apply "+staging)
+		inner = e.applyRun(7)
+		for _, d := range e.dispatchesFrom(from) {
+			e.reportAll(d, nil)
+		}
+		failed.Store(e.run(inner.ID).Status != v1.RunApplied)
+	})
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	require.True(t, fired.Load())
+	require.False(t, failed.Load(), "the interleaved subset apply finishes")
+	assert.Contains(t, e.lastComment(7), "another apply of this pull request changed which stacks are not applied yet while this apply was starting")
+	assert.Equal(t, inner.ID, e.applyRun(7).ID, "the bare apply starts no run")
+	assert.Len(t, e.dispatchesFrom(from), 1, "only the subset apply dispatched")
 }
 
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
