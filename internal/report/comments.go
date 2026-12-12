@@ -13,8 +13,8 @@ import (
 const (
 	// LayerAuthorization checks allowed_teams membership or push permission.
 	LayerAuthorization = 1
-	// LayerApprovals checks review count, mergeability, four eyes and code
-	// owner review.
+	// LayerApprovals checks that the pull request is open, not a draft and
+	// mergeable, then review count, four eyes and code owner review.
 	LayerApprovals = 2
 	// LayerPlans checks for a planned row on the current head SHA.
 	LayerPlans = 3
