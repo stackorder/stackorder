@@ -272,12 +272,20 @@ func latestPlanRun(ctx context.Context, db *store.Store, repoID int64, pr int) (
 }
 
 func pullApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]store.Run, error) {
-	f := store.RunFilter{RepoID: repoID, PRNumber: pr, Mode: v1.ModeApply, Limit: 500}
+	out, err := allRuns(ctx, db, store.RunFilter{RepoID: repoID, PRNumber: pr, Mode: v1.ModeApply})
+	if err != nil {
+		return nil, storeErr(err, "apply runs of pull request %d", pr)
+	}
+	return out, nil
+}
+
+func allRuns(ctx context.Context, db *store.Store, f store.RunFilter) ([]store.Run, error) {
+	f.Limit = 500
 	var out []store.Run
 	for {
 		page, next, err := db.ListRuns(ctx, f)
 		if err != nil {
-			return nil, storeErr(err, "apply runs of pull request %d", pr)
+			return nil, err
 		}
 		out = append(out, page...)
 		if next == "" {
@@ -467,7 +475,7 @@ type planView struct {
 }
 
 func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (planView, error) {
-	runs, _, err := db.ListRuns(ctx, store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModePlan, Limit: 50})
+	runs, err := allRuns(ctx, db, store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModePlan})
 	if err != nil {
 		return planView{}, storeErr(err, "plan runs of pull request %d", pr)
 	}

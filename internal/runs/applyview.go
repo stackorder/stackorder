@@ -15,21 +15,14 @@ type applyView struct {
 
 func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int64, pr int, sha string) (applyView, error) {
 	v := applyView{covered: map[string]bool{}}
-	f := store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModeApply, Limit: 500}
-	for {
-		page, next, err := db.ListRuns(ctx, f)
-		if err != nil {
-			return applyView{}, storeErr(err, "apply runs of pull request %d", pr)
+	runs, err := allRuns(ctx, db, store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModeApply})
+	if err != nil {
+		return applyView{}, storeErr(err, "apply runs of pull request %d", pr)
+	}
+	for _, r := range runs {
+		if r.Status != v1.RunSuperseded {
+			v.runs = append(v.runs, r)
 		}
-		for _, r := range page {
-			if r.Status != v1.RunSuperseded {
-				v.runs = append(v.runs, r)
-			}
-		}
-		if next == "" {
-			break
-		}
-		f.Cursor = next
 	}
 	keys := plan.keys()
 	meta := map[string]store.RunStack{}

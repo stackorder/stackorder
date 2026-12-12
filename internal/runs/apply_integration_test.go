@@ -992,6 +992,35 @@ func TestApplyCheckWaitsForAStackWithoutASuccessfulPlan(t *testing.T) {
 	}
 }
 
+func TestApplyCheckKeepsStacksPlannedBeforeAPageOfPlanRuns(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planID := e.planned(7, headSHA)
+	plan := e.storedRun(planID)
+	require.NotNil(t, plan.GraphID)
+	rows, err := e.st.GetRunStacks(e.ctx, plan.ID)
+	require.NoError(t, err)
+	var row store.RunStack
+	for _, rs := range rows {
+		if rs.Key == vpc {
+			row = rs
+		}
+	}
+	require.Equal(t, vpc, row.Key)
+	for range 51 {
+		r, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7,
+			Trigger: v1.TriggerComment, Mode: v1.ModePlan, Status: v1.RunPlanned, RequestedBy: applier})
+		require.NoError(t, err)
+		require.NoError(t, e.st.UpsertRunStacks(e.ctx, r.ID, []store.RunStack{row}))
+		require.NoError(t, e.st.SetRunGraph(e.ctx, r.ID, *plan.GraphID, 1, nil))
+	}
+
+	e.applyThrough(7, "stackorder apply "+vpc)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
+	assert.Equal(t, "Applied 1 of 4 stacks; 3 not applied: "+staging+", "+eks+", "+apps, check.Output.Title,
+		"stacks planned only before the newest page of plan runs stay affected")
+}
+
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
