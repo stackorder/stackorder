@@ -479,6 +479,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		run       store.Run
 		conflicts []store.Lock
 		running   store.Run
+		failed    []report.GateFailure
 	)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("apply:%d:%d", req.repo.ID, req.pr)); err != nil {
@@ -498,6 +499,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		}
 		if !plan.same(req.view) {
 			return errPlansMoved
+		}
+		if failed = gateChecks(plan, req.keys); len(failed) > 0 {
+			return errChecksFailed
 		}
 		if req.unapplied {
 			left, err := applyViewAt(ctx, tx, plan, req.repo.ID, req.pr, req.sha)
@@ -535,6 +539,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerPlans,
 			Reason: "a plan of this pull request changed the plans of " + shortSHA(req.view.runs[0].SHA) + " while this apply was starting, so it would apply an outdated plan; request the apply again"}}, nil
 	}
+	if errors.Is(err, errChecksFailed) {
+		return store.Run{}, failed, nil
+	}
 	if errors.Is(err, errApplyMoved) {
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
 			Reason: "another apply of this pull request changed which stacks are not applied yet while this apply was starting; comment `stackorder apply` again"}}, nil
@@ -567,6 +574,7 @@ var (
 	errApplyRunning = errors.New("runs: an apply of the pull request is running")
 	errPlansMoved   = errors.New("runs: the plans of the pull request changed")
 	errApplyMoved   = errors.New("runs: the stacks not applied yet changed")
+	errChecksFailed = errors.New("runs: a policy check of the plans failed")
 )
 
 func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now time.Time) (store.Run, bool, error) {

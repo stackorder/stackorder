@@ -1177,6 +1177,34 @@ func TestApplyRefusesWhenARePlanChangesThePlansWhileItStarts(t *testing.T) {
 	}
 }
 
+func TestApplyRefusesWhenAPolicyCheckFailsWhileItStarts(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	from := len(e.gh.Dispatches())
+	e.replan(7, vpc, 1)
+	ds := e.dispatchesFrom(from)
+	require.Len(t, ds, 1)
+	var (
+		fired atomic.Bool
+		errs  = make(chan error, 1)
+	)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+		fired.Store(true)
+		_, err := e.svc.RecordCheck(e.ctx, e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment), ds[0].Inputs["run_id"], vpc, "policy",
+			v1.CheckVerdict{Status: v1.CheckFail, Summary: "public bucket"})
+		errs <- err
+	})
+	from = len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	require.True(t, fired.Load())
+	require.NoError(t, <-errs)
+	assert.Contains(t, e.lastComment(7), "check `policy` failed: public bucket", "the verdict recorded after the gate read the plans still refuses the apply")
+	assert.Empty(t, e.dispatchesFrom(from), "the apply starts no run")
+	runs, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply, Limit: 1})
+	require.NoError(t, err)
+	assert.Empty(t, runs)
+}
+
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
