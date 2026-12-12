@@ -270,7 +270,7 @@ func TestCommentCommands(t *testing.T) {
 	assert.Equal(t, ds[0].RunID, es[0].PlanRunID, "the re-plan's artifact is applied")
 	e.reportAll(ds[1], nil)
 	assert.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
-	assert.Contains(t, e.check(report.CheckApply).Output.Title, "(3 skipped)")
+	assert.True(t, strings.HasPrefix(e.check(report.CheckApply).Output.Title, "Applied 1 of 4 stacks; 3 not applied: "))
 
 	other, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: baseSHA, PRNumber: 8, Trigger: v1.TriggerComment, Mode: v1.ModeApply})
 	require.NoError(t, err)

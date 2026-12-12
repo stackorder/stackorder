@@ -209,11 +209,23 @@ func TestRollupConclusion(t *testing.T) {
 		{name: "applied no changes", run: applyRun(v1.RunApplied, st(v1.StackNoop)), wantStatus: StatusCompleted, wantConcl: ConclusionSuccess, wantTitle: "Applied 1 stack, no changes"},
 		{name: "unconfirmed apply fails closed", run: applyRun(v1.RunApplying, st(v1.StackApplied), st(v1.StackUnconfirmed)), wantStatus: StatusCompleted, wantConcl: ConclusionFailure, wantTitle: "Unconfirmed: the server could not confirm the apply of 1 stack"},
 		{name: "unconfirmed apply run fails closed", run: applyRun(v1.RunUnconfirmed, st(v1.StackApplied)), wantStatus: StatusCompleted, wantConcl: ConclusionFailure, wantTitle: "Unconfirmed: the server could not confirm the apply of 1 stack"},
-		{name: "applied subset counts only applied stacks", run: applyRun(v1.RunApplied,
+		{name: "applied subset needs the stacks it skipped", run: applyRun(v1.RunApplied,
 			stack("stacks/a", "", 0, 0, withStatus(v1.StackApplied), withSummary(1, 0, 0, 0)),
 			stack("stacks/b", "", 0, 0, withStatus(v1.StackSkipped), withSummary(4, 0, 0, 0)),
 			stack("stacks/c", "", 1, 0, withStatus(v1.StackSkipped), withSummary(0, 2, 0, 0))),
-			wantStatus: StatusCompleted, wantConcl: ConclusionSuccess, wantTitle: "Applied 1 stack (2 skipped): 1 added, 0 changed, 0 destroyed"},
+			wantStatus: StatusCompleted, wantConcl: ConclusionActionRequired, wantTitle: "Applied 1 of 3 stacks; 2 not applied: stacks/b, stacks/c"},
+		{name: "noop stacks count as applied", run: applyRun(v1.RunApplied, st(v1.StackApplied), st(v1.StackNoop), st(v1.StackSkipped)),
+			wantStatus: StatusCompleted, wantConcl: ConclusionActionRequired, wantTitle: "Applied 2 of 3 stacks; 1 not applied: stacks/skipped"},
+		{name: "not-applied keys too long for the title", run: applyRun(v1.RunApplied,
+			stack("stacks/a", "", 0, 0, withStatus(v1.StackApplied)),
+			stack("stacks/"+strings.Repeat("b", 120), "", 0, 0, withStatus(v1.StackSkipped))),
+			wantStatus: StatusCompleted, wantConcl: ConclusionActionRequired, wantTitle: "Applied 1 of 2 stacks; 1 not applied"},
+		{name: "a failed stack outranks stacks not applied", run: applyRun(v1.RunFailed, st(v1.StackFailed), st(v1.StackSkipped)),
+			wantStatus: StatusCompleted, wantConcl: ConclusionFailure, wantTitle: "1 failed"},
+		{name: "an unconfirmed apply outranks stacks not applied", run: applyRun(v1.RunApplied, st(v1.StackUnconfirmed), st(v1.StackSkipped)),
+			wantStatus: StatusCompleted, wantConcl: ConclusionFailure, wantTitle: "Unconfirmed: the server could not confirm the apply of 1 stack"},
+		{name: "an apply running beside stacks not applied is in progress", run: applyRun(v1.RunApplying, st(v1.StackApplying), st(v1.StackApplied), st(v1.StackSkipped)),
+			wantStatus: StatusInProgress, wantTitle: "Applying wave 0 of 3: 1 of 3 stacks done"},
 		{name: "drift clean", run: drift(v1.RunPlanned, st(v1.StackPlanned)), wantStatus: StatusCompleted, wantConcl: ConclusionSuccess, wantTitle: "No drift in 1 stack"},
 		{name: "drift found", run: drift(v1.RunPlanned, stack("stacks/a", "", 0, 0, withSummary(0, 2, 0, 0))), wantStatus: StatusCompleted, wantConcl: ConclusionSuccess, wantTitle: "Drift in 1 stack: 0 to add, 2 to change, 0 to destroy"},
 		{name: "drift running", run: drift(v1.RunPlanning, st(v1.StackPlanning)), wantStatus: StatusInProgress, wantTitle: "Checking drift: 0 of 1 stacks done"},
@@ -238,6 +250,27 @@ func TestRollupConclusion(t *testing.T) {
 			assert.Equal(t, tt.wantTitle, got.Title)
 		})
 	}
+}
+
+func TestRollupNamesTheStacksNotApplied(t *testing.T) {
+	run := applyRun(v1.RunApplied,
+		stack("stacks/prod/vpc", "", 0, 0, withStatus(v1.StackApplied), withSummary(1, 0, 0, 0)),
+		stack("stacks/prod/eks", "", 1, 0, withStatus(v1.StackSkipped), withSummary(2, 0, 0, 0)),
+		stack("stacks/prod/apps", "", 2, 0, withStatus(v1.StackSkipped), withSummary(0, 1, 0, 0)))
+	got := RollupCheck(run, Options{})
+	assert.Contains(t, got.Summary, "**Not applied yet:** `stacks/prod/eks`, `stacks/prod/apps`. "+
+		"Comment `stackorder apply stacks/prod/eks stacks/prod/apps`, or `stackorder apply` for every stack not applied yet")
+
+	many := applyRun(v1.RunApplied, stack("stacks/a", "", 0, 0, withStatus(v1.StackApplied)))
+	for i := range maxListItems + 1 {
+		many.Stacks = append(many.Stacks, stack(fmt.Sprintf("stacks/n%02d", i), "", 0, 0, withStatus(v1.StackSkipped)))
+	}
+	got = RollupCheck(many, Options{})
+	assert.Contains(t, got.Summary, "and 1 more. Comment `stackorder apply` to apply them;")
+	assert.Equal(t, "Applied 1 of 22 stacks; 21 not applied", got.Title)
+
+	done := applyRun(v1.RunApplied, stack("stacks/prod/vpc", "", 0, 0, withStatus(v1.StackApplied)))
+	assert.NotContains(t, RollupCheck(done, Options{}).Summary, "Not applied yet")
 }
 
 func TestSpellCycle(t *testing.T) {
