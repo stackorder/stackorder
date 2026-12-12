@@ -958,6 +958,38 @@ func TestApplyCheckCountsAFailedStackUntilItIsAppliedAgain(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "a later apply of the failed stack replaces its failure")
 }
 
+func TestApplyCheckWaitsForAStackWithoutASuccessfulPlan(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		eks  *v1.StackResult
+	}{
+		{name: "still planning"},
+		{name: "plan failed", eks: &v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultFailure, ExitCode: 1, ErrorText: "Error: boom", DurationMS: 1500}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.openPull(7, headSHA)
+			job, runID, resp := e.startPlan(7, headSHA)
+			for _, a := range resp.Affected {
+				res := planResult(a.Key, headSHA, 1)
+				if a.Key == eks {
+					if tt.eks == nil {
+						continue
+					}
+					res = *tt.eks
+				}
+				_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+				require.NoError(t, err)
+			}
+			e.applyThrough(7, "stackorder apply "+vpc+" "+staging)
+			check := e.check(report.CheckApply)
+			assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
+			assert.True(t, strings.HasPrefix(check.Output.Title, "Applied 2 of 4 stacks; 2 not applied: "), check.Output.Title)
+			assert.Contains(t, check.Output.Title, eks, "a propagated stack counts as a no-op only once its plan succeeded empty")
+		})
+	}
+}
+
 func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
