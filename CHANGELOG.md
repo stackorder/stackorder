@@ -15,6 +15,10 @@ All notable changes to this repository are documented here. The format follows [
 - The web UI no longer links a state object kept in an S3-compatible service to the AWS S3 console, which cannot show it; it shows the `s3://` location as text.
 - `server.EnvArtifactEndpoint` now names `STACKORDER_ARTIFACT_ENDPOINT`; `server.EnvS3Endpoint` names `AWS_ENDPOINT_URL_S3`, and `Config.StateEndpoint`, not `Config.ArtifactEndpoint`, holds the endpoint the state reader uses.
 
+### Fixed
+
+- The [apply gate](docs/guide/how-it-works.md#apply-gate) now refuses a `stackorder apply` comment on a draft pull request at layer 2, with "the pull request is a draft; mark it ready for review before applying" reported alongside any other failure. GitHub reports a draft as open with the merge state `draft`, which no layer-2 check matched, so an apply from a draft went ahead once its approvals were met. A pull request counts as a draft when its `draft` field is true or its `mergeable_state` is `draft`. With the App as a [deployment protection rule](docs/configuration/environments-and-authorization.md#layer-4), a comment-requested apply whose pull request is converted back to draft before its job starts is rejected for the same reason. Plans, `stackorder plan` comments, drift runs and `on_merge` applies are unchanged. There is no setting to allow drafts: mark the pull request ready for review, then comment `stackorder apply`.
+
 ## [0.6.0] - 2026-11-15
 
 **Upgrading from v0.5.0.** Server start applies seven new migrations automatically, under the migration lock, and leaves the schema at version 16; take a database snapshot first, as for any release with migrations. None needs a superuser. Once any of them is applied, a v0.5.0 server refuses to start against the database, so a drained v0.5.0 replica cannot be restarted, and going back means reverting the schema with this release's `stackorder-server migrate --down --to 9 --yes` or restoring the snapshot (see [Rolling back](docs/operations/upgrades-and-backups.md#rollback)).
