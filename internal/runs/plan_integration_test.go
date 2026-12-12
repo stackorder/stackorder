@@ -808,6 +808,45 @@ func TestApplyCheckOfAnEmptyPlanReopensAfterTheHeadMovesAwayAndBack(t *testing.T
 	assert.True(t, strings.HasPrefix(atHead[0].Output.Title, "Applied 0 of 4 stacks; 4 not applied: "), atHead[0].Output.Title)
 }
 
+func TestApplyCheckOfAnEmptyPlanAfterAnApplyReopensWhenAPlanFindsStacks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.applyThrough(7, "stackorder apply")
+	require.Equal(t, gh.ConclusionSuccess, e.latestCheckAt(report.CheckApply, headSHA).Conclusion)
+
+	for _, head := range []string{newHeadSHA, headSHA} {
+		e.openPull(7, head)
+		require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("synchronize", repoName, gh.PullRequest{
+			Number: 7, State: gh.IssueOpen, HeadSHA: head, BaseSHA: baseSHA, User: gh.User{Login: author}, Mergeable: ptr(true),
+		})))
+	}
+	_, _, resp := e.startPlan(7, headSHA, "README.md")
+	require.Empty(t, resp.Affected)
+	require.Equal(t, gh.ConclusionSuccess, e.latestCheckAt(report.CheckApply, headSHA).Conclusion)
+
+	e.replan(7, vpc, 2)
+	check := e.latestCheckAt(report.CheckApply, headSHA)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the newest apply check of the commit is the empty plan's, so the plan that finds stacks re-renders it, not the older one of the apply")
+	assert.Equal(t, "Applied 0 of 1 stack; 1 not applied: "+vpc, check.Output.Title)
+
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, v1.StackApplied, stackStatuses(rest)[vpc])
+	assert.Equal(t, gh.ConclusionSuccess, e.latestCheckAt(report.CheckApply, headSHA).Conclusion)
+}
+
+func (e *env) latestCheckAt(name, sha string) ghfake.CheckRun {
+	e.t.Helper()
+	var found *ghfake.CheckRun
+	for _, c := range e.checksNamed(name) {
+		if c.HeadSHA == sha {
+			c := c
+			found = &c
+		}
+	}
+	require.NotNil(e.t, found, "check run %q on %s", name, sha)
+	return *found
+}
+
 func TestMergeMarksVanishedStacksRemoved(t *testing.T) {
 	const gone = "stacks/prod/legacy"
 	e := newEnv(t, baseConfig())

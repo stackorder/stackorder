@@ -174,13 +174,18 @@ func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan pl
 }
 
 func applyCheckOwner(plan planView, view applyView) (store.Run, bool) {
-	if len(view.runs) > 0 {
+	if len(view.runs) > 0 && !newerApplyCheck(plan.applyCheck, view.runs[0]) {
 		return view.runs[0], view.runs[0].Trigger == v1.TriggerComment
 	}
 	if len(view.rows) == 0 || plan.applyCheck == nil {
 		return store.Run{}, false
 	}
 	return *plan.applyCheck, true
+}
+
+func newerApplyCheck(plan *store.Run, apply store.Run) bool {
+	id, ok := apply.CheckRuns[report.CheckApply]
+	return ok && plan != nil && plan.CheckRuns[report.CheckApply] > id
 }
 
 func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.Repo, pr int, opts report.Options) error {
@@ -502,7 +507,7 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 	v := planView{stored: map[string]store.RunStack{}}
 	var ids []uuid.UUID
 	for _, r := range all {
-		if _, ok := r.CheckRuns[report.CheckApply]; ok && v.applyCheck == nil {
+		if id, ok := r.CheckRuns[report.CheckApply]; ok && (v.applyCheck == nil || id > v.applyCheck.CheckRuns[report.CheckApply]) {
 			v.applyCheck = &r
 		}
 		if r.Status != v1.RunSuperseded {
