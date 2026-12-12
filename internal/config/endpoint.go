@@ -3,16 +3,25 @@ package config
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
-// AWSS3 is what S3Service returns for an endpoint of AWS S3 itself.
-const AWSS3 = "aws"
+// Match S3 hostnames, not unrelated AWS services such as load balancers.
+// Capture the region to distinguish partitions with separate bucket namespaces.
+var awsS3Host = regexp.MustCompile(`^(?:[a-z0-9-]+\.)*s3(?:-accesspoint)?(?:-fips)?(?:\.dualstack)?[.-]([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.(?:vpce\.)?(?:amazonaws\.com(?:\.cn)?|api\.aws)$`)
 
-// awsHostSuffixes are the domains of AWS S3 endpoints: regional, FIPS,
-// dual-stack, access point and VPC endpoint hosts, in the commercial,
-// GovCloud and China partitions.
-var awsHostSuffixes = []string{".amazonaws.com", ".amazonaws.com.cn", ".api.aws"}
+// AWSService identifies the S3 partition selected by an SDK region.
+func AWSService(region string) string {
+	switch {
+	case strings.HasPrefix(region, "cn-"):
+		return "aws-cn"
+	case strings.HasPrefix(region, "us-gov-"):
+		return "aws-us-gov"
+	default:
+		return "aws"
+	}
+}
 
 // S3Endpoint returns the canonical spelling of the S3 endpoint URL that an
 // S3 backend configures in endpoints.s3 or the deprecated endpoint, such as
@@ -46,27 +55,20 @@ func S3Endpoint(endpoint string) string {
 	return scheme + "://" + host + strings.TrimRight(u.EscapedPath(), "/")
 }
 
-// S3Service names the S3 service an endpoint reaches, so that two spellings
-// of one service compare equal: "" for an empty endpoint, which leaves the
-// choice to the environment, AWSS3 for any endpoint of AWS S3, and the
-// endpoint's S3Endpoint spelling for any other, S3-compatible, service.
+// S3Service returns an AWS partition for recognized S3 endpoints, the
+// canonical URL for other services, or "" for an unspecified endpoint.
 func S3Service(endpoint string) string {
 	endpoint = S3Endpoint(endpoint)
-	if endpoint == "" {
-		return ""
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Port() != "" || u.Path != "" {
+		return endpoint
 	}
-	if u, err := url.Parse(endpoint); err == nil && isAWSHost(u.Hostname()) {
-		return AWSS3
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	if host == "s3.amazonaws.com" {
+		return "aws"
+	}
+	if match := awsS3Host.FindStringSubmatch(host); match != nil {
+		return AWSService(match[1])
 	}
 	return endpoint
-}
-
-func isAWSHost(host string) bool {
-	host = strings.TrimSuffix(host, ".")
-	for _, suffix := range awsHostSuffixes {
-		if host == suffix[1:] || strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	return false
 }

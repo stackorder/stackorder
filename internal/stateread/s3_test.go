@@ -182,9 +182,12 @@ func TestReadAtAWSRefusesOtherEndpoints(t *testing.T) {
 		stateread.WithRegion("us-east-1"), stateread.WithStaticCredentials("AKIDEXAMPLE", "secret"))
 	require.NoError(t, err)
 	for endpoint, ok := range map[string]bool{
-		"":                                     true,
-		"https://s3.eu-west-1.amazonaws.com":   true,
-		"s3.dualstack.us-east-1.amazonaws.com": true,
+		"https://minio-123.us-east-1.elb.amazonaws.com": false,
+		"https://s3.cn-north-1.amazonaws.com.cn":        false,
+		"https://s3.us-gov-west-1.amazonaws.com":        false,
+		"":                                              true,
+		"https://s3.eu-west-1.amazonaws.com":            true,
+		"s3.dualstack.us-east-1.amazonaws.com":          true,
 		"https://bucket.vpce-1a2b3c4d-5e6f.s3.us-east-1.vpce.amazonaws.com": true,
 		"https://0123abcd.r2.cloudflarestorage.com":                         false,
 		"http://minio.internal:9000":                                        false,
@@ -194,6 +197,10 @@ func TestReadAtAWSRefusesOtherEndpoints(t *testing.T) {
 		assert.Equal(t, ok, r.Allows(producer, loc), "endpoint %q", endpoint)
 		assert.Equal(t, ok, r.AtEndpoint(loc), "endpoint %q", endpoint)
 	}
+	loc := acme
+	loc.Region = "cn-north-1"
+	loc.Endpoint = "https://s3.cn-north-1.amazonaws.com.cn"
+	assert.True(t, r.Allows(producer, loc))
 }
 
 var sentinels = []error{
