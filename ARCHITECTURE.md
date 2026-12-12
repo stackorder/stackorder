@@ -885,7 +885,8 @@ protection can pass.
    and may apply every affected stack: `allowed_teams` membership (`active`,
    nested teams count, cached 60 s) or push permission when the list is
    empty.
-2. The PR is open and not merged, `mergeable` is not false and
+2. The PR is open and not merged, not a draft (`draft` is false and
+   `mergeable_state` is not `draft`), `mergeable` is not false and
    `mergeable_state` is not `dirty` (`blocked` is not a refusal, because
    `stackorder/apply` is itself a required check); approvals on the head SHA
    from users with push permission (a later `CHANGES_REQUESTED` or a
