@@ -264,6 +264,35 @@ func TestSupersedeRuns(t *testing.T) {
 	assert.Zero(t, n, "runs without a pull request are never superseded")
 }
 
+func TestGetStacksOfRuns(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a", "stacks/b")
+	first := f.run(store.CreateRunParams{})
+	second := f.run(store.CreateRunParams{})
+	empty := f.run(store.CreateRunParams{})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, first.ID, []store.RunStack{
+		{StackID: ids["stacks/b"], Wave: 0},
+		{StackID: ids["stacks/a"], Wave: 1},
+	}))
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, second.ID, []store.RunStack{{StackID: ids["stacks/a"]}}))
+	text := "# plan"
+	_, err := f.s.UpdateRunStack(f.ctx, second.ID, ids["stacks/a"], store.RunStackPatch{PlanText: &text})
+	require.NoError(t, err)
+
+	got, err := f.s.GetStacksOfRuns(f.ctx, []uuid.UUID{first.ID, second.ID, empty.ID})
+	require.NoError(t, err)
+	require.Len(t, got[first.ID], 2)
+	assert.Equal(t, []string{"stacks/b", "stacks/a"}, []string{got[first.ID][0].Key, got[first.ID][1].Key}, "ordered by wave then key")
+	assert.Equal(t, first.ID, got[first.ID][0].RunID)
+	require.Len(t, got[second.ID], 1)
+	assert.Empty(t, got[second.ID][0].PlanText, "rows omit plan text")
+	assert.Empty(t, got[empty.ID])
+
+	none, err := f.s.GetStacksOfRuns(f.ctx, nil)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
+
 func TestRunStacks(t *testing.T) {
 	f := newFixture(t)
 	ids := f.stacks("stacks/a", "stacks/b", "stacks/c")

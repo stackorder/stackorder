@@ -744,6 +744,25 @@ func (s *Store) GetRunStacks(ctx context.Context, runID uuid.UUID) ([]RunStack, 
 	return out, wrap("get run stacks", err)
 }
 
+// GetStacksOfRuns returns the stack rows of several runs in one query, by
+// run and each ordered by wave and key, without plan text.
+func (s *Store) GetStacksOfRuns(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]RunStack, error) {
+	out := map[uuid.UUID][]RunStack{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := queryAll[RunStack](ctx, s.db, `
+		SELECT `+runStackColsNoText+` FROM run_stacks rs JOIN stacks s ON s.id = rs.stack_id
+		WHERE rs.run_id = ANY($1::uuid[]) ORDER BY rs.run_id, rs.wave, s.key`, ids)
+	if err != nil {
+		return nil, wrap("get stacks of runs", err)
+	}
+	for _, rs := range rows {
+		out[rs.RunID] = append(out[rs.RunID], rs)
+	}
+	return out, nil
+}
+
 // GetRunStacksWithText returns every stack row of a run ordered by wave
 // and key, plan text included, for rendering the sticky comment.
 func (s *Store) GetRunStacksWithText(ctx context.Context, runID uuid.UUID) ([]RunStack, error) {

@@ -490,36 +490,54 @@ type planView struct {
 }
 
 func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (planView, error) {
-	runs, err := allRuns(ctx, db, store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModePlan})
+	all, err := allRuns(ctx, db, store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModePlan})
 	if err != nil {
 		return planView{}, storeErr(err, "plan runs of pull request %d", pr)
 	}
 	v := planView{stored: map[string]store.RunStack{}}
-	seen := map[string]bool{}
-	for _, r := range runs {
-		if r.Status == v1.RunSuperseded {
+	var ids []uuid.UUID
+	for _, r := range all {
+		if r.Status != v1.RunSuperseded {
+			v.runs = append(v.runs, r)
+			ids = append(ids, r.ID)
+		}
+	}
+	byRun, err := db.GetStacksOfRuns(ctx, ids)
+	if err != nil {
+		return planView{}, storeErr(err, "stacks of the plan runs of pull request %d", pr)
+	}
+	picked := map[string]uuid.UUID{}
+	contributes := map[uuid.UUID]bool{}
+	for i, r := range v.runs {
+		if i == 0 {
+			v.newestEmpty = len(byRun[r.ID]) == 0
+		}
+		for _, rs := range byRun[r.ID] {
+			if _, ok := picked[rs.Key]; !ok && !neverPlanned(r, rs.Status) {
+				picked[rs.Key] = r.ID
+				contributes[r.ID] = true
+			}
+		}
+	}
+	for _, r := range v.runs {
+		if !contributes[r.ID] {
 			continue
 		}
-		v.runs = append(v.runs, r)
 		detail, err := db.RunDetail(ctx, r.ID)
 		if err != nil {
 			return planView{}, storeErr(err, "run %s", r.ID)
-		}
-		if len(v.runs) == 1 {
-			v.newestEmpty = len(detail.Stacks) == 0
 		}
 		rows, err := db.GetRunStacksWithText(ctx, r.ID)
 		if err != nil {
 			return planView{}, storeErr(err, "stacks of run %s", r.ID)
 		}
 		for _, rs := range rows {
-			if _, ok := v.stored[rs.Key]; !ok && !neverPlanned(r, rs.Status) {
+			if picked[rs.Key] == r.ID {
 				v.stored[rs.Key] = rs
 			}
 		}
 		for _, rs := range detail.Stacks {
-			if !seen[rs.Key] && !neverPlanned(r, rs.Status) {
-				seen[rs.Key] = true
+			if picked[rs.Key] == r.ID {
 				rs.PlanText = v.stored[rs.Key].PlanText
 				v.rows = append(v.rows, rs)
 			}
