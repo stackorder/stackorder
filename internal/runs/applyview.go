@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"slices"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/store"
@@ -52,7 +53,7 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 				continue
 			}
 			seen[rs.Key] = true
-			if rs.Status == v1.StackNoop && len(plan.runs) > 0 && !plannedNoop(src) {
+			if outdated(plan, src, r, rs) {
 				continue
 			}
 			rs.Wave = src.Wave
@@ -74,8 +75,26 @@ func covers(r store.Run, rs store.RunStack) bool {
 	return rs.Status != v1.StackSkipped && (rs.Status.Terminal() || !r.Status.Terminal())
 }
 
+func outdated(plan planView, src store.RunStack, r store.Run, rs store.RunStack) bool {
+	if len(plan.runs) == 0 {
+		return false
+	}
+	switch rs.Status {
+	case v1.StackNoop:
+		return !plannedNoop(src)
+	case v1.StackApplied:
+		i := slices.IndexFunc(plan.runs, func(p store.Run) bool { return p.ID == src.RunID })
+		return i >= 0 && plan.runs[i].CreatedAt.After(r.CreatedAt) && !plannedEmpty(src)
+	}
+	return false
+}
+
 func plannedNoop(rs store.RunStack) bool {
 	return rs.Status == v1.StackPlanned && noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges)
+}
+
+func plannedEmpty(rs store.RunStack) bool {
+	return rs.Status == v1.StackPlanned && !rs.HasChanges && (rs.Summary == nil || rs.Summary.Empty())
 }
 
 func notYetApplied(src store.RunStack) store.RunStack {

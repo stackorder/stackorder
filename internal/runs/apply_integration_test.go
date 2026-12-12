@@ -1053,6 +1053,39 @@ func TestApplyCheckReopensWhenARePlanFindsChangesInANoopStack(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
 }
 
+func (e *env) replan(pr int, key string, adds int) {
+	e.t.Helper()
+	from := len(e.gh.Dispatches())
+	e.comment(pr, applier, "stackorder plan "+key)
+	ds := e.dispatchesFrom(from)
+	require.NotEmpty(e.t, ds)
+	for _, d := range ds {
+		for _, en := range entries(e.t, d) {
+			_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], en.Key, planResult(en.Key, headSHA, adds))
+			require.NoError(e.t, err)
+		}
+	}
+}
+
+func TestApplyCheckReopensWhenARePlanFindsChangesInAnAppliedStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.applyThrough(7, "stackorder apply")
+	require.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+
+	e.replan(7, apps, 0)
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion, "an empty re-plan confirms the apply")
+
+	e.replan(7, apps, 2)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the re-plan re-renders the apply check of the head commit")
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+apps, check.Output.Title, "an apply is stale once a newer plan of the stack has changes")
+
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackSkipped, apps: v1.StackApplied}, stackStatuses(rest))
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
 func TestBareApplyRefusesWhenAnotherApplyChangesTheStacksLeft(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
