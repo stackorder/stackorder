@@ -154,18 +154,34 @@ func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan pl
 	if err != nil {
 		return err
 	}
-	if len(view.runs) == 0 || view.runs[0].Trigger != v1.TriggerComment {
+	owner, ok := applyCheckOwner(plan, view)
+	if !ok {
 		return nil
 	}
-	owner := view.runs[0]
 	detail, err := w.tx.RunDetail(ctx, owner.ID)
 	if err != nil {
 		return storeErr(err, "run %s", owner.ID)
 	}
+	detail.Mode = v1.ModeApply
 	detail.Stacks = view.v1Rows()
 	detail.Waves, detail.CurrentWave = view.waves()
 	w.write(ctx, &owner, report.CheckApply, report.RollupCheck(detail, opts))
 	return nil
+}
+
+func applyCheckOwner(plan planView, view applyView) (store.Run, bool) {
+	if len(view.runs) > 0 {
+		return view.runs[0], view.runs[0].Trigger == v1.TriggerComment
+	}
+	if len(view.rows) == 0 {
+		return store.Run{}, false
+	}
+	for _, r := range plan.runs {
+		if _, ok := r.CheckRuns[report.CheckApply]; ok {
+			return r, true
+		}
+	}
+	return store.Run{}, false
 }
 
 func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.Repo, pr int, opts report.Options) error {

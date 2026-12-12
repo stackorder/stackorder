@@ -745,6 +745,36 @@ func TestNothingAffected(t *testing.T) {
 	assert.Empty(t, applies)
 }
 
+func TestApplyCheckOfAnEmptyPlanReopensWhenARePlanFindsStacks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	_, _, resp := e.startPlan(7, headSHA, "README.md")
+	require.Empty(t, resp.Affected)
+	require.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder plan "+vpc)
+	ds := e.dispatchesFrom(from)
+	require.Len(t, ds, 1)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the success of the empty plan no longer holds once a plan of the commit has stacks")
+	assert.Equal(t, headSHA, check.HeadSHA)
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment), ds[0].Inputs["run_id"], vpc, planResult(vpc, headSHA, 2))
+	require.NoError(t, err)
+	check = e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
+	assert.Equal(t, "Applied 0 of 1 stack; 1 not applied: "+vpc, check.Output.Title)
+	assert.Len(t, e.checksNamed(report.CheckApply), 1, "the empty plan's check is replaced, not joined by a second one")
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	for _, d := range e.dispatchesFrom(from + 1) {
+		e.reportAll(d, nil)
+	}
+	require.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
 func TestMergeMarksVanishedStacksRemoved(t *testing.T) {
 	const gone = "stacks/prod/legacy"
 	e := newEnv(t, baseConfig())
