@@ -135,7 +135,7 @@ Each affected stack carries its reasons, in this order: `changed`, `watch_path`,
 
 A wave is a set of stacks that can apply at the same time. Wave 0 holds the stacks with no affected predecessors; wave n holds the stacks whose longest path from a root has length n. The server dispatches one wave at a time and starts wave n+1 only when every stack of wave n has finished and none failed.
 
-A comment that names a subset, such as `stackorder apply stacks/prod/vpc`, still honours dependency waves within the subset. Stacks outside the subset are `skipped`.
+A comment that names a subset, such as `stackorder apply stacks/prod/vpc`, still honours dependency waves within the subset. Stacks outside the subset are `skipped` in that run. The `stackorder/apply` check passes only once every affected stack of the head commit is applied, across as many subset applies as needed, and a bare `stackorder apply` applies the stacks still left (see [Run states](/guide/how-it-works#run-states)).
 
 ## Locks {#locks}
 

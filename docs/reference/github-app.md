@@ -93,7 +93,7 @@ Commands are pull request comments. The first line whose first two words are `st
 | Command | Effect |
 | --- | --- |
 | `stackorder plan [key…]` | Re-plans the affected stacks of the head commit, or only the named ones, in a new run dispatched to `stackorder-run.yml` with `mode: plan`. |
-| `stackorder apply [key…]` | Applies the planned stacks of the head commit through the [apply gate](/guide/how-it-works#apply-gate), or only the named subset; dependency waves are still honoured within the subset. Refused in `on_merge` repositories. |
+| `stackorder apply [key…]` | Applies the planned stacks of the head commit through the [apply gate](/guide/how-it-works#apply-gate), or only the named subset; dependency waves are still honoured within the subset. Without keys it applies the stacks no apply of the head commit has applied yet, every planned stack the first time, and is refused once none is left. Refused in `on_merge` repositories. |
 | `stackorder unlock [key…]` | Releases the orchestration locks this pull request holds, all of them or the named ones. |
 | `stackorder help` | Replies with the list of commands. |
 
@@ -114,7 +114,7 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 | `stackorder/plan: <key>` | The plan for one stack |
 | `stackorder/plan` | Roll-up of every stack's plan for the head commit |
 | `stackorder/apply: <key>` | The apply for one stack |
-| `stackorder/apply` | Roll-up of the apply; green when the last wave is green, and green for a `before_merge` pull request that affects nothing |
+| `stackorder/apply` | Roll-up of the apply. In `before_merge` mode it covers every apply of the head commit and is green only when every affected stack is `applied` or `noop`, possibly across several subset applies; while stacks remain it is `action_required` and names them ([Run states](/guide/how-it-works#run-states)). Green for a `before_merge` pull request that affects nothing. In `on_merge` mode, green when the last wave of the apply is green |
 | `stackorder/<check-name>: <key>` | A named policy or cost check reported with `stackorder check`: `pass` succeeds, `warn` is neutral, `fail` fails |
 
 Require `stackorder/plan` in branch protection, and `stackorder/apply` too in `before_merge` mode. In `on_merge` mode the apply runs after the merge, so a required `stackorder/apply` check would block every merge. Stackorder reports; GitHub enforces the merge.
