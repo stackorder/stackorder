@@ -19,6 +19,7 @@ import (
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/runs"
 	"github.com/stackorder/stackorder/internal/store"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
 )
 
 func TestPlanFlow(t *testing.T) {
@@ -773,6 +774,38 @@ func TestApplyCheckOfAnEmptyPlanReopensWhenARePlanFindsStacks(t *testing.T) {
 	}
 	require.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
 	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
+func TestApplyCheckOfAnEmptyPlanReopensAfterTheHeadMovesAwayAndBack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	_, empty, resp := e.startPlan(7, headSHA, "README.md")
+	require.Empty(t, resp.Affected)
+	require.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+
+	for _, head := range []string{newHeadSHA, headSHA} {
+		e.openPull(7, head)
+		require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("synchronize", repoName, gh.PullRequest{
+			Number: 7, State: gh.IssueOpen, HeadSHA: head, BaseSHA: baseSHA, User: gh.User{Login: author}, Mergeable: ptr(true),
+		})))
+	}
+	require.Equal(t, v1.RunSuperseded, e.run(empty).Status)
+
+	job, runID, resp := e.startPlan(7, headSHA)
+	require.NotEmpty(t, resp.Affected)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	var atHead []ghfake.CheckRun
+	for _, c := range e.checksNamed(report.CheckApply) {
+		if c.HeadSHA == headSHA {
+			atHead = append(atHead, c)
+		}
+	}
+	require.Len(t, atHead, 1, "the superseded empty plan's check is reused, not joined by a second one")
+	assert.Equal(t, gh.ConclusionActionRequired, atHead[0].Conclusion, "the success of a superseded empty plan no longer holds once the head returns and a plan finds stacks")
+	assert.True(t, strings.HasPrefix(atHead[0].Output.Title, "Applied 0 of 4 stacks; 4 not applied: "), atHead[0].Output.Title)
 }
 
 func TestMergeMarksVanishedStacksRemoved(t *testing.T) {

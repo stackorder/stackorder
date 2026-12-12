@@ -162,6 +162,9 @@ func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan pl
 	if err != nil {
 		return storeErr(err, "run %s", owner.ID)
 	}
+	if owner.Status == v1.RunSuperseded && len(plan.runs) > 0 {
+		detail.Status = plan.runs[0].Status
+	}
 	detail.Mode = v1.ModeApply
 	detail.Stacks = view.v1Rows()
 	detail.Waves, detail.CurrentWave = view.waves()
@@ -173,15 +176,10 @@ func applyCheckOwner(plan planView, view applyView) (store.Run, bool) {
 	if len(view.runs) > 0 {
 		return view.runs[0], view.runs[0].Trigger == v1.TriggerComment
 	}
-	if len(view.rows) == 0 {
+	if len(view.rows) == 0 || plan.applyCheck == nil {
 		return store.Run{}, false
 	}
-	for _, r := range plan.runs {
-		if _, ok := r.CheckRuns[report.CheckApply]; ok {
-			return r, true
-		}
-	}
-	return store.Run{}, false
+	return *plan.applyCheck, true
 }
 
 func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.Repo, pr int, opts report.Options) error {
@@ -487,6 +485,7 @@ type planView struct {
 	rows        []v1.RunStack
 	stored      map[string]store.RunStack
 	newestEmpty bool
+	applyCheck  *store.Run
 }
 
 func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (planView, error) {
@@ -497,6 +496,9 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 	v := planView{stored: map[string]store.RunStack{}}
 	var ids []uuid.UUID
 	for _, r := range all {
+		if _, ok := r.CheckRuns[report.CheckApply]; ok && v.applyCheck == nil {
+			v.applyCheck = &r
+		}
 		if r.Status != v1.RunSuperseded {
 			v.runs = append(v.runs, r)
 			ids = append(ids, r.ID)
