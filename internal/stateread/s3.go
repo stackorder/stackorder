@@ -38,8 +38,7 @@ var validRegion = regexp.MustCompile(`^[a-z0-9-]{1,32}$`).MatchString
 type Reader struct {
 	client *s3.Client
 	region string
-	// service is the config.S3Service of the endpoint the client sends
-	// S3 requests to, config.AWSS3 for AWS S3 itself.
+	// service is empty when the SDK selects the endpoint by region.
 	service string
 	grants  []Grant
 	slots   chan struct{}
@@ -177,7 +176,7 @@ func New(ctx context.Context, grants []Grant, opts ...Option) (*Reader, error) {
 	return &Reader{
 		client:  client,
 		region:  cfg.Region,
-		service: cmp.Or(stackconfig.S3Service(aws.ToString(client.Options().BaseEndpoint)), stackconfig.AWSS3),
+		service: stackconfig.S3Service(aws.ToString(client.Options().BaseEndpoint)),
 		grants:  slices.Clone(grants),
 		slots:   make(chan struct{}, MaxConcurrent),
 		wait:    o.wait,
@@ -198,7 +197,7 @@ func (r *Reader) Allows(repo string, loc Location) bool {
 // Reader sends its requests to.
 func (r *Reader) AtEndpoint(loc Location) bool {
 	service := stackconfig.S3Service(loc.Endpoint)
-	return service == "" || service == r.service
+	return service == "" || service == cmp.Or(r.service, stackconfig.AWSService(cmp.Or(loc.Region, r.region)))
 }
 
 // Read returns the outputs of the state object at loc for a stack of repo,
