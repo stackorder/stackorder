@@ -997,7 +997,7 @@ func protectionApproval(run store.Run, env string, stacks []store.RunStack, laye
 	fmt.Fprintf(&b, "Stackorder approved the %s deployment of %s for run %s, requested by %s. Checked:", env, strings.Join(keys, ", "), run.ID, run.RequestedBy)
 	b.WriteString(" layer 1, the requester may apply every stack (apply.allowed_teams or write access)")
 	if layers&layerApprovals != 0 {
-		fmt.Fprintf(&b, "; layer 2, approvals, mergeability, four eyes and code owner review on %s", shortSHA(run.SHA))
+		fmt.Fprintf(&b, "; layer 2, draft state, approvals, mergeability, four eyes and code owner review on %s", shortSHA(run.SHA))
 	}
 	b.WriteString(".")
 	return b.String()

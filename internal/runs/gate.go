@@ -354,13 +354,8 @@ func (s *Service) inAnyTeam(ctx context.Context, c *gh.Client, owner string, tea
 
 func (s *Service) gateApprovals(ctx context.Context, in gateInput, cfg *v1.RepoConfig, pull *gh.PullRequest, keys []string) ([]report.GateFailure, error) {
 	var out []report.GateFailure
-	switch {
-	case pull.Merged || pull.MergedAt != nil:
-		out = append(out, report.GateFailure{Layer: report.LayerApprovals, Reason: "the pull request is already merged"})
-	case pull.State != gh.IssueOpen:
-		out = append(out, report.GateFailure{Layer: report.LayerApprovals, Reason: "the pull request is closed; reopen it before applying"})
-	case pull.Mergeable != nil && !*pull.Mergeable || pull.MergeableState == "dirty":
-		out = append(out, report.GateFailure{Layer: report.LayerApprovals, Reason: "the pull request is not mergeable; resolve the conflicts with the base branch first"})
+	for _, reason := range pullStateRefusals(pull) {
+		out = append(out, report.GateFailure{Layer: report.LayerApprovals, Reason: reason})
 	}
 	sha := firstNonEmpty(in.reviewSHA, pull.HeadSHA)
 	reviews, err := in.client.ListReviews(ctx, in.repo.FullName, pull.Number)
@@ -387,6 +382,23 @@ func (s *Service) gateApprovals(ctx context.Context, in gateInput, cfg *v1.RepoC
 		out = append(out, f...)
 	}
 	return out, nil
+}
+
+func pullStateRefusals(pull *gh.PullRequest) []string {
+	switch {
+	case pull.Merged || pull.MergedAt != nil:
+		return []string{"the pull request is already merged"}
+	case pull.State != gh.IssueOpen:
+		return []string{"the pull request is closed; reopen it before applying"}
+	}
+	var out []string
+	if pull.Draft || pull.MergeableState == "draft" {
+		out = append(out, "the pull request is a draft; mark it ready for review before applying")
+	}
+	if pull.Mergeable != nil && !*pull.Mergeable || pull.MergeableState == "dirty" {
+		out = append(out, "the pull request is not mergeable; resolve the conflicts with the base branch first")
+	}
+	return out
 }
 
 func (s *Service) withPushPermission(ctx context.Context, c *gh.Client, repo store.Repo, logins []string) ([]string, error) {

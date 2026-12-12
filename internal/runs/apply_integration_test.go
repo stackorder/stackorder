@@ -110,6 +110,14 @@ func TestApplyGateLayers(t *testing.T) {
 			want: []string{"**Layer 2, approvals**", "not mergeable"},
 		},
 		{
+			name: "layer 2 refuses a draft pull request",
+			setup: func(e *env) {
+				e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueOpen, Draft: true, HeadSHA: headSHA, BaseSHA: baseSHA,
+					User: gh.User{Login: author}, Mergeable: ptr(true), MergeableState: "draft"})
+			},
+			want: []string{"**Layer 2, approvals**", "the pull request is a draft; mark it ready for review before applying"},
+		},
+		{
 			name: "layer 2 refuses a closed pull request",
 			setup: func(e *env) {
 				e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA,
@@ -1365,6 +1373,25 @@ func TestDeploymentProtectionRuleVetsOnlyTheStacksOfASubset(t *testing.T) {
 	require.Len(t, decisions, 1)
 	assert.Equal(t, gh.DeploymentApproved, decisions[0].State, decisions[0].Comment)
 	assert.Contains(t, decisions[0].Comment, "production deployment of "+vpc+" for run", "skipped stacks are not named as deployed")
+}
+
+func TestDeploymentProtectionRuleRefusesAPullRequestConvertedToDraft(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	ds := e.gh.Dispatches()
+	require.NotEmpty(t, ds)
+	e.gh.SetJobs(repoName, ds[0].RunID, nil)
+	env := entries(t, ds[0])[0].Environment
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueOpen, Draft: true, HeadSHA: headSHA, HeadRef: "feature", BaseSHA: baseSHA,
+		User: gh.User{Login: author}, Mergeable: ptr(true), MergeableState: "draft"})
+
+	require.NoError(t, e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, ds[0].RunID, env, mainSHA)))
+	decisions := e.gh.ProtectionRuleDecisions()
+	require.Len(t, decisions, 1)
+	assert.Equal(t, gh.DeploymentRejected, decisions[0].State)
+	assert.Contains(t, decisions[0].Comment, "**Layer 2, approvals**")
+	assert.Contains(t, decisions[0].Comment, "the pull request is a draft; mark it ready for review before applying")
 }
 
 func TestDeploymentProtectionRuleRefusesFinishedWork(t *testing.T) {
