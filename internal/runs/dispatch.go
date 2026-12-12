@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/store"
@@ -349,12 +350,37 @@ func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.R
 			}
 			body := "**Stackorder could not start the " + string(run.Mode) + ".** GitHub refused to dispatch `.github/workflows/" +
 				s.cfg.WorkflowFile + "` on `" + repo.DefaultBranch + "`: " + reason + "\n\n" +
-				"Check that the workflow exists on the default branch and declares the inputs `run_id`, `mode`, `wave`, `sha` and `stacks`, then comment `stackorder " + string(run.Mode) + "` again.\n"
+				"Check that the workflow exists on the default branch and declares the inputs `run_id`, `mode`, `wave`, `sha` and `stacks`, then comment `" + s.retryCommand(ctx, run) + "` again.\n"
 			s.comment(ctx, repo, run.PRNumber, body)
 		}
 	}
 	s.renderQuiet(ctx, run.ID, renderOpts{allStacks: true})
 	return nil
+}
+
+func (s *Service) retryCommand(ctx context.Context, run store.Run) string {
+	retry := command.Command{Verb: command.Verb(run.Mode)}
+	if run.Mode != v1.ModeApply {
+		return retry.String()
+	}
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		s.log.WarnContext(ctx, "read stacks to retry", "run_id", run.ID, "error", err)
+		return retry.String()
+	}
+	var keys []string
+	subset := false
+	for _, rs := range rows {
+		if rs.Status == v1.StackSkipped {
+			subset = true
+			continue
+		}
+		keys = append(keys, rs.Key)
+	}
+	if subset && len(keys) > 0 {
+		retry.Stacks = keys
+	}
+	return retry.String()
 }
 
 func (s *Service) comment(ctx context.Context, repo store.Repo, pr int, body string) {
