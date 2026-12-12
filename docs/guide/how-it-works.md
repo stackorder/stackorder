@@ -159,7 +159,7 @@ sequenceDiagram
   end
 ```
 
-The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. A green last wave turns the `stackorder/apply` check green, so the PR can merge.
+The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. Once every affected stack is applied, in one apply or across several subset applies, the `stackorder/apply` check turns green, so the PR can merge.
 
 The sticky comment holds the plans of the head commit. An apply does not rewrite it, apart from its list of applies, which links each apply's own comment. Each apply of a pull request gets one comment, posted under its command, or after the merge in `on_merge` mode, and edited as the waves run: it shows the current wave, the pending environment approvals and a row per stack. When the apply succeeds or fails, the App replies with the result.
 
@@ -200,6 +200,8 @@ Each stack in a run has its own status:
 | `skipped` | The requester named a subset that excludes the stack. |
 
 A run is `planned` when every stack is `planned`, `noop` or `skipped`, and `applied` when every stack is `applied`, `noop` or `skipped`. It is `failed` when any stack is `failed` or `blocked` and no stack is still running.
+
+In `before_merge` mode the `stackorder/apply` check of a pull request rolls up every apply of the head commit, not one run. Each stack planned at that commit takes its status from the newest apply at the commit that did not skip it, so the stacks of several subset applies add up. The check passes only when every one of them is `applied` or `noop`; a propagated stack whose plan succeeded with no changes counts as `noop` without an apply. While a stack is still not applied, and nothing failed, the check completes as `action_required`, which branch protection does not accept, with a title such as `Applied 1 of 3 stacks; 2 not applied: stacks/prod/eks, stacks/prod/apps` and the command that applies the rest. A bare `stackorder apply` after a subset apply applies only the stacks not applied yet. The apply comment and the run page still show each run's own result, with the stacks outside its subset as `skipped`.
 
 ## Failure handling {#failure-handling}
 

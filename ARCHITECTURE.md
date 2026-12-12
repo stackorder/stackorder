@@ -853,6 +853,20 @@ Roll-up: a run is `planned` when every stack is `planned`, `noop` or
 `failed` when any stack is `failed`, `blocked` or `unknown` and no stack is
 still running.
 
+The `stackorder/apply` check of a comment-triggered (`before_merge`) apply
+is not the roll-up of one run: `applyViewAt` takes every stack of the head
+commit's plan view from the newest apply run at that SHA whose row for it is
+not `skipped` (and, in a finished run, is terminal), and renders that view on
+the newest apply run's check. A stack no apply covered is `skipped` in the
+view, or `noop` when its plan succeeded and makes it a no-op candidate.
+The view numbers every row by its plan wave. When no stack failed, is
+running or is unconfirmed, a `skipped` stack makes the check
+`action_required`, so a subset apply cannot satisfy branch protection while
+other affected stacks wait. A bare `stackorder apply` targets the plan-view
+stacks no apply run covered as `applied` or `noop`.
+The apply comment and run page keep the per-run view. `on_merge` applies
+keep the per-run roll-up.
+
 When a PR merges into the default branch, its latest graph becomes the
 repository's default-branch graph (`repos.default_graph_id`), which the
 graph endpoint and module consumer queries prefer over the newest PR graph.
