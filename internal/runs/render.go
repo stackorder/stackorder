@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 
@@ -292,8 +293,13 @@ func pullApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]
 	return out, nil
 }
 
+var runPageSize atomic.Int64
+
 func allRuns(ctx context.Context, db *store.Store, f store.RunFilter) ([]store.Run, error) {
 	f.Limit = 500
+	if n := runPageSize.Load(); n > 0 {
+		f.Limit = int(n)
+	}
 	var out []store.Run
 	for {
 		page, next, err := db.ListRuns(ctx, f)

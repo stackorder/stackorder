@@ -993,7 +993,8 @@ func TestApplyCheckWaitsForAStackWithoutASuccessfulPlan(t *testing.T) {
 	}
 }
 
-func TestApplyCheckKeepsStacksPlannedBeforeAPageOfPlanRuns(t *testing.T) {
+func TestApplyCheckReadsPlansAndAppliesBeyondOnePage(t *testing.T) {
+	runs.SetRunPageSize(t, 2)
 	e := newEnv(t, baseConfig())
 	planID := e.planned(7, headSHA)
 	plan := e.storedRun(planID)
@@ -1007,7 +1008,7 @@ func TestApplyCheckKeepsStacksPlannedBeforeAPageOfPlanRuns(t *testing.T) {
 		}
 	}
 	require.Equal(t, vpc, row.Key)
-	for range 51 {
+	for range 3 {
 		r, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7,
 			Trigger: v1.TriggerComment, Mode: v1.ModePlan, Status: v1.RunPlanned, RequestedBy: applier})
 		require.NoError(t, err)
@@ -1015,11 +1016,18 @@ func TestApplyCheckKeepsStacksPlannedBeforeAPageOfPlanRuns(t *testing.T) {
 		require.NoError(t, e.st.SetRunGraph(e.ctx, r.ID, *plan.GraphID, 1, nil))
 	}
 
-	e.applyThrough(7, "stackorder apply "+vpc)
+	e.applyThrough(7, "stackorder apply "+staging+" "+eks+" "+apps)
 	check := e.check(report.CheckApply)
 	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
-	assert.Equal(t, "Applied 1 of 4 stacks; 3 not applied: "+staging+", "+eks+", "+apps, check.Output.Title,
-		"stacks planned only before the newest page of plan runs stay affected")
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+vpc, check.Output.Title,
+		"stacks planned only on a later page of plan runs stay affected")
+
+	for range 2 {
+		e.applyThrough(7, "stackorder apply "+vpc)
+	}
+	check = e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "stacks applied only on a later page of apply runs stay applied")
+	assert.Equal(t, "Applied 4 stacks: 4 added, 0 changed, 0 destroyed", check.Output.Title)
 }
 
 func TestApplyCheckReopensWhenARePlanFindsChangesInANoopStack(t *testing.T) {
