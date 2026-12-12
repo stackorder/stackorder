@@ -890,11 +890,37 @@ func TestApplyCheckWaitsForEveryAffectedStackAcrossSubsets(t *testing.T) {
 	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
 	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+apps, check.Output.Title, "a stack applied by an earlier subset counts as applied")
 
-	e.applyThrough(7, "stackorder apply "+apps)
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackSkipped, apps: v1.StackApplied}, stackStatuses(rest),
+		"a bare apply after subsets applies only the stacks not applied yet")
 	check = e.check(report.CheckApply)
 	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion)
 	assert.Equal(t, headSHA, check.HeadSHA)
 	assert.Equal(t, "Applied 4 stacks: 4 added, 0 changed, 0 destroyed", check.Output.Title)
+
+	again := e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "Every stack planned at 3333333 is already applied, so there is nothing to apply.")
+	assert.Equal(t, []string{gh.ReactionEyes}, e.gh.Reactions(again.ID))
+	assert.Equal(t, rest.ID, e.applyRun(7).ID, "a bare apply with nothing left starts no run")
+}
+
+func TestBareApplyKeepsAStackWithNothingToApplyThatNoApplyCovered(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	e.applyThrough(7, "stackorder apply "+vpc)
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackApplied}, stackStatuses(rest),
+		"the bare apply still records and locks the no-op stack, as a full apply does")
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
 }
 
 func TestApplyCheckIgnoresAStackWithNothingToApply(t *testing.T) {

@@ -376,9 +376,14 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr, requester: login, keys: cmd.Stacks, layers: layersAll})
+	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr, requester: login, keys: cmd.Stacks, layers: layersAll, unapplied: true})
 	if err != nil {
 		return commandOutcome{}, err
+	}
+	if res.allApplied {
+		reason := "Every stack planned at " + shortSHA(res.pull.HeadSHA) + " is already applied, so there is nothing to apply. Name a stack to apply it again."
+		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
+		return commandOutcome{reason: reason}, nil
 	}
 	if nothingToApply(res) {
 		reason := "No stack is affected by this pull request, so there is nothing to apply."
