@@ -49,7 +49,7 @@ The server writes a stack's full plan text and plan JSON to the bucket and reads
 | `stackorder_queue_depth` | gauge | `queue` | Due rows no worker has claimed yet, for `events` and `jobs`; refreshed once a minute |
 | `stackorder_scheduler_leader` | gauge | | `1` while this instance holds the scheduler's advisory lock |
 
-A failed event or job is retried after 1 min, 5 min, 30 min and 2 h, and becomes a dead letter after 5 attempts. Job kinds are `dispatch_wave`, `drift_stack`, `schedule_drift`, `close_drift_issue`, `cross_repo_plan`, `reconcile`, `prune`, `stale_locks`, `sync_installations` and `overtaken_plans`.
+A failed event or job is retried after 1 min, 5 min, 30 min and 2 h, and becomes a dead letter after 5 attempts. Job kinds are `dispatch_wave`, `drift_stack`, `schedule_drift`, `close_drift_issue`, `cross_repo_plan`, `reconcile`, `prune`, `stale_locks`, `sync_installations`, `overtaken_plans` and `refresh_plan`.
 
 ### GitHub API {#github}
 

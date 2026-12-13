@@ -924,9 +924,17 @@ protection can pass.
    stack still uses on the default branch counts even when the pull request
    stopped using it; stacks reached only as dependents are left out. A
    comparison listing 300 files, GitHub's cut-off, refuses every applied
-   stack. The refusal names the
-   first five commits the comparison lists and, when there are more, links
-   `compare/{head}...{tip}`.
+   stack. The refusal names the first five commits the comparison lists
+   and, when there are more, links `compare/{head}...{tip}`. A comment
+   apply compares again once it holds its stack locks, before anything is
+   dispatched, so a pull request that merged and released those locks in
+   between is seen. An apply the reconciler recovers because it was
+   recorded but never dispatched, or whose recorded dispatches GitHub never
+   accepted, is compared once more before it is dispatched or resent, and
+   is abandoned with its locks released, and its unsent dispatches closed
+   as `abandoned`, when the default branch has moved past it. Once GitHub
+   has accepted one of its dispatches, the rest of the apply is sent
+   without this check.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight.
@@ -950,6 +958,16 @@ stack even when the two trees match. The refusal links
 The differing paths are resolved over the planned graph and the
 default-branch graph from before the merge, read before the merge records
 the planned graph as the default graph.
+Once the apply holds its stack locks,
+`compare/{merge}...{tip}` must list no commits that change an applied stack,
+as for a comment apply, so a merge event delivered after a later merge
+changed the same stacks does not dispatch the older merge commit; that
+comparison must also report the merge commit `behind_by: 0`, so a merge commit
+a force-push removed from the default branch, by a reset or a divergent
+replacement history, refuses every stack. A merged
+event without `merge_commit_sha` is completed from the pull request before
+the graph is recorded or the apply starts; when GitHub still reports none,
+layer 3 refuses every stack.
 Plan checks, the plan roll-up and the sticky comment apply the same layer 3
 rule when they render: an overtaken stack is "Stale" with `action_required`,
 and so is a roll-up that would otherwise succeed or be neutral.
@@ -966,13 +984,36 @@ of a merged pull request, which cannot be planned again, names the
 branch instead.
 
 A push to the default branch compares `before...after`, lists the open pull
-requests against the default branch and re-renders the plan of each whose
-completed head plans cover a stack the push changed. Rendering a completed
+requests against the default branch and queues a `refresh_plan` job for
+the completed head plan of each, so every plan is compared and rendered,
+and retried, on its own, and a repository with many open pull requests
+does not hold the push past the handler timeout. The job re-renders a
+plan whose stacks the push changed. For each other plan
+it compares the head with `after` and with `before`, and re-renders the
+plan when either comparison lists 300 files or changes a planned stack, so
+successive pushes cannot outgrow GitHub's cut-off unseen, a plan an earlier
+push left current is caught up, and a plan flagged at `before` is cleared
+once `after` no longer changes its stacks, as after a revert or a reset. A push that turns
+`apply.require_current_base` on or off, whose `before...after`
+comparison fails, or whose head configuration `repos.config_sha` already
+holds, as on a redelivery after the configuration was stored, re-renders
+the plan of every open pull request instead, so a retried push that turned
+the setting off still clears the plans it failed.
+A failure to list the open pull requests or to queue a job fails the
+delivery, so the worker retries it; the job key carries the delivery's
+receipt time, so the retry queues no plan twice. Without a job queue the
+plans are rendered in the push handler, and a failure to render one fails
+the delivery. Closed pull requests, and those against another base
+branch, are not listed, so reopening a pull request, or retargeting it to
+the default branch (an `edited` action with `changes.base`), re-renders
+its plan, whatever the setting, and a failure to render it fails the
+delivery as well.
+Rendering a completed
 plan of a pull request compares its head with the default branch tip and,
 when the tip changed a planned stack and the pull request is still open,
 fails the `stackorder/plan` roll-up as out of date and adds the notice to
-the sticky comment. Rendering an apply in `before_merge` mode rewrites the sticky comment too, so it looks up the
-pull request and, while it is open at the planned head, recomputes the
+the sticky comment. Rendering an apply in `before_merge` mode rewrites the
+sticky comment too, so it looks up the pull request and, while it is open at the planned head, recomputes the
 notice of that head's plan. Nothing is stored:
 every render recomputes it, so planning the same head again keeps the
 notice, and a new head that contains the commits clears it.
@@ -1399,8 +1440,9 @@ keeping the latest fire per window; dedupe keys are
 `dispatch_wave:<run>:<wave>`, `overtaken:<run>:<stack>`,
 `drift-removed:<stack>:<commit>:<removed at unix µs>`,
 `drift-removed:<stack>:drift:<drift row>`,
-`sync_installations:<fire unix>` and
-`sync_installations:start:<minute unix>`. `store.UpsertRepo` takes a
+`sync_installations:<fire unix>`,
+`sync_installations:start:<minute unix>` and
+`refresh_plan:<repo>:<pr>:<head>:<after>:<receipt unix ns>`. `store.UpsertRepo` takes a
 transaction-level advisory lock on the lowercased full name so two workers
 recording the same new repository do not race the unique index.
 `store.SetDefaultGraph` records `repos.default_graph_id` (the runs service
