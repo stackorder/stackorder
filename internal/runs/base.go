@@ -200,7 +200,7 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 	g, err := w.tx.GetGraphByID(ctx, id)
 	if err == nil {
 		var d baseChange
-		if d, err = s.behindBase(ctx, w.c, w.repo, g, run.SHA, view.keys()); err == nil && d.moved() {
+		if d, err = s.behindBase(ctx, w.c, w.repo, g, run.SHA, view.keys()); err == nil && d.moved() && s.planPullOpen(ctx, w, run) {
 			return &report.BaseMoved{Branch: w.repo.DefaultBranch, Tip: d.tip, Commits: d.commits, Stacks: d.stacks, Partial: !d.complete}
 		}
 	}
@@ -208,6 +208,15 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", run.ID, "error", err)
 	}
 	return nil
+}
+
+func (s *Service) planPullOpen(ctx context.Context, w *checkWriter, run store.Run) bool {
+	pull, err := w.c.GetPull(ctx, w.repo.FullName, run.PRNumber)
+	if err != nil {
+		s.log.WarnContext(ctx, "pull request of a plan", "run_id", run.ID, "error", err)
+		return true
+	}
+	return pullOpen(pull)
 }
 
 func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan store.Run, moved *report.BaseMoved) *report.BaseMoved {
