@@ -33,7 +33,9 @@ var automationEnv = []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DIS
 // only if it has not exited after InterruptTimeout. On Unix the command runs
 // in its own process group so that a terminal Ctrl-C reaches it only through
 // that forwarded interrupt; callers must cancel the context on SIGINT and
-// SIGTERM.
+// SIGTERM. A GitHub Actions runner kills a cancelled job about 10 seconds
+// after its first signal, so a caller there sets InterruptTimeout well below
+// that to keep time to report the result.
 type Runner struct {
 	// Bin is the terraform or tofu binary, as returned by Detect.
 	Bin string

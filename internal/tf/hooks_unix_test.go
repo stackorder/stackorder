@@ -4,9 +4,11 @@ package tf
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,7 +92,7 @@ func TestRunHook(t *testing.T) {
 			root := t.TempDir()
 			tt.setup(t, root)
 			var stdout, stderr bytes.Buffer
-			ran, err := RunHook(execContext(t), root, tt.hook, tt.env, &stdout, &stderr)
+			ran, err := RunHook(execContext(t), root, tt.hook, tt.env, &stdout, &stderr, 0)
 			assert.Equal(t, tt.wantRan, ran)
 			switch {
 			case tt.wantErr != nil:
@@ -115,7 +117,7 @@ func TestRunHook(t *testing.T) {
 func TestRunHookDirectory(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(HookPath(root, HookPrePlan), 0o755))
-	ran, err := RunHook(execContext(t), root, HookPrePlan, nil, nil, nil)
+	ran, err := RunHook(execContext(t), root, HookPrePlan, nil, nil, nil, 0)
 	assert.False(t, ran)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a regular file")
@@ -124,9 +126,32 @@ func TestRunHookDirectory(t *testing.T) {
 func TestRunHookNilWriters(t *testing.T) {
 	root := t.TempDir()
 	writeHook(t, root, HookPrePlan, "echo out\necho err >&2\n", 0o755)
-	ran, err := RunHook(execContext(t), root, HookPrePlan, nil, nil, nil)
+	ran, err := RunHook(execContext(t), root, HookPrePlan, nil, nil, nil, 0)
 	require.NoError(t, err)
 	assert.True(t, ran)
+}
+
+func TestRunHookKillsAnInterruptedHookAfterTheInterruptTimeout(t *testing.T) {
+	root := t.TempDir()
+	started := filepath.Join(t.TempDir(), "started")
+	writeHook(t, root, HookPrePlan, "trap '' INT\ntouch \"$HOOK_STARTED\"\nwhile :; do sleep 0.1; done\n", 0o755)
+	ctx, cancel := context.WithCancel(execContext(t))
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	begin := time.Now()
+	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"HOOK_STARTED": started}, nil, nil, 200*time.Millisecond)
+	assert.True(t, ran)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Less(t, time.Since(begin), 10*time.Second, "the hook ignoring its interrupt is killed after the interrupt timeout, not DefaultInterruptTimeout")
 }
 
 func TestTailBufferKeepsBoundedTail(t *testing.T) {

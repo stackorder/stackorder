@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 )
 
 // maxHookOutput bounds the hook output captured for an ExitError, keeping the
@@ -78,8 +79,10 @@ func HookPath(repoRoot, name string) string {
 // discards). It returns ran == false and no error when the script does not
 // exist. A script without the executable bit is refused with
 // ErrHookNotExecutable, except on Windows, which has no such bit. A non-zero
-// exit is returned as an *ExitError.
-func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, stdout, stderr io.Writer) (bool, error) {
+// exit is returned as an *ExitError. When ctx is cancelled the script receives
+// a single interrupt and is killed if it has not exited after
+// interruptTimeout; zero means DefaultInterruptTimeout.
+func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, stdout, stderr io.Writer, interruptTimeout time.Duration) (bool, error) {
 	if !hookName.MatchString(name) {
 		return false, fmt.Errorf("%w: %q", ErrInvalidHookName, name)
 	}
@@ -116,7 +119,10 @@ func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, 
 	captured := &tailBuffer{max: maxHookOutput}
 	cmd.Stdout = &lockedWriter{mu: &mu, w: io.MultiWriter(captured, orDiscard(stdout))}
 	cmd.Stderr = &lockedWriter{mu: &mu, w: io.MultiWriter(captured, orDiscard(stderr))}
-	configureInterrupt(cmd, DefaultInterruptTimeout)
+	if interruptTimeout <= 0 {
+		interruptTimeout = DefaultInterruptTimeout
+	}
+	configureInterrupt(cmd, interruptTimeout)
 	err = cmd.Run()
 	if ctx.Err() != nil {
 		return true, fmt.Errorf("tf: hook %s interrupted: %w", name, ctx.Err())
