@@ -14,7 +14,7 @@ All notable changes to this repository are documented here. The format follows [
 
 - The web UI no longer links a state object kept in an S3-compatible service to the AWS S3 console, which cannot show it; it shows the `s3://` location as text.
 - `server.EnvArtifactEndpoint` now names `STACKORDER_ARTIFACT_ENDPOINT`; `server.EnvS3Endpoint` names `AWS_ENDPOINT_URL_S3`, and `Config.StateEndpoint`, not `Config.ArtifactEndpoint`, holds the endpoint the state reader uses.
-- A bare `stackorder apply` comment on a pull request that subset applies already covered now applies only the stacks of the head commit that no apply has applied yet, instead of every planned stack again, and is refused with a comment once none is left. Name a stack to apply it again. When GitHub refuses to dispatch an apply of named stacks, the comment about it now gives the command with those names to retry. See the [GitHub App reference](docs/reference/github-app.md#commands).
+- A bare `stackorder apply` comment on a pull request that subset applies already covered now applies only the stacks of the head commit that no apply has applied yet, instead of every planned stack again, and is refused with a comment once none is left. Name a stack to apply it again. When GitHub refuses to dispatch an apply, the comment about it now gives the command that names its stacks to retry. See the [GitHub App reference](docs/reference/github-app.md#commands).
 
 ### Fixed
 

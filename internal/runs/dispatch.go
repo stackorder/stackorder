@@ -368,17 +368,10 @@ func (s *Service) retryCommand(ctx context.Context, run store.Run) string {
 		s.log.WarnContext(ctx, "read stacks to retry", "run_id", run.ID, "error", err)
 		return retry.String()
 	}
-	var keys []string
-	subset := false
 	for _, rs := range rows {
-		if rs.Status == v1.StackSkipped {
-			subset = true
-			continue
+		if rs.Status != v1.StackSkipped {
+			retry.Stacks = append(retry.Stacks, rs.Key)
 		}
-		keys = append(keys, rs.Key)
-	}
-	if subset && len(keys) > 0 {
-		retry.Stacks = keys
 	}
 	return retry.String()
 }

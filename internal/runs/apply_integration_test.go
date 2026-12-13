@@ -1046,20 +1046,30 @@ func TestApplyCheckReopensWhenANoopStackIsReplannedWithChanges(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
 }
 
-func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
-	e := newEnv(t, baseConfig())
-	e.planned(7, headSHA)
-	e.applyThrough(7, "stackorder apply")
-	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusUnprocessableEntity, 1)
-	e.comment(7, applier, "stackorder apply "+vpc)
-	failed := e.applyRun(7)
-	require.Equal(t, v1.RunFailed, failed.Status)
-	assert.Contains(t, e.lastComment(7), "then comment `stackorder apply "+vpc+"` again.", "a bare apply would find every stack applied")
+func TestUndispatchedReapplyNamesItsStacksToRetry(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		cmd  string
+	}{
+		{name: "subset", cmd: "stackorder apply " + vpc},
+		{name: "every affected stack", cmd: "stackorder apply " + vpc + " " + staging + " " + eks + " " + apps},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.planned(7, headSHA)
+			e.applyThrough(7, "stackorder apply")
+			e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusUnprocessableEntity, 1)
+			e.comment(7, applier, tt.cmd)
+			failed := e.applyRun(7)
+			require.Equal(t, v1.RunFailed, failed.Status)
+			assert.Contains(t, e.lastComment(7), "then comment `"+tt.cmd+"` again.", "a bare apply would find every stack applied")
 
-	e.comment(7, applier, "stackorder apply")
-	assert.Contains(t, e.lastComment(7), "is already applied, so there is nothing to apply. Name a stack to apply it again.")
-	again := e.applyThrough(7, "stackorder apply "+vpc)
-	assert.Equal(t, v1.StackApplied, stackStatuses(again)[vpc])
+			e.comment(7, applier, "stackorder apply")
+			assert.Contains(t, e.lastComment(7), "is already applied, so there is nothing to apply. Name a stack to apply it again.")
+			again := e.applyThrough(7, tt.cmd)
+			assert.Equal(t, v1.StackApplied, stackStatuses(again)[vpc])
+		})
+	}
 }
 
 func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
