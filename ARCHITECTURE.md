@@ -1563,8 +1563,9 @@ with `replan_refused`. `resultStatus` records a successful empty result of
 such a row as `noop`, a stack the pull request changes too, so it blocks
 nothing and is no apply that overtakes other pull requests' plans, and
 `applyViewAt` counts that `noop` as done only while the stack's newest plan
-has the row's `plan_artifact` and `plan_run_id`, so a plan made while the job
-planned the stack again is not counted. `startApply` reads the earlier
+has the row's `plan_artifact` and `plan_run_id` and its plan run was created
+before the apply run, so neither a plan made while the job planned the stack
+again nor a rerun of the plan workflow, which keeps both, is counted. `startApply` reads the earlier
 applies and marks the rows inside the transaction that holds the pull
 request's apply lock, after the check for a running apply. The sticky comment
 (`report.Options.Replanned`) lists, per stack, the row with `replan_refused`
