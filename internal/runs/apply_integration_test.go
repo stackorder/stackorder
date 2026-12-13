@@ -897,6 +897,8 @@ func TestApplyCheckWaitsForEveryAffectedStackAcrossSubsets(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion)
 	assert.Equal(t, headSHA, check.HeadSHA)
 	assert.Equal(t, "Applied 4 stacks: 4 added, 0 changed, 0 destroyed", check.Output.Title)
+	assert.Contains(t, check.Output.Summary, "4 stacks in 3 waves.", "the roll-up counts the waves of the plan, not of the last subset")
+	assert.Regexp(t, "\\| 2 \\| `"+apps+"`", check.Output.Text, "each stack keeps its wave in the plan")
 
 	again := e.comment(7, applier, "stackorder apply")
 	assert.Contains(t, e.lastComment(7), "Every stack planned at 3333333 is already applied, so there is nothing to apply.")

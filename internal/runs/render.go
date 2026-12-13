@@ -164,6 +164,7 @@ func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, run sto
 		}
 	}
 	detail.Stacks = view.v1Rows()
+	detail.Waves, detail.CurrentWave = view.waves()
 	w.write(ctx, &owner, report.CheckApply, report.RollupCheck(detail, opts))
 	return nil
 }

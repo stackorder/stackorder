@@ -50,10 +50,12 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 				keys = append(keys, rs.Key)
 				meta[rs.Key] = rs
 			}
-			if _, ok := meta[rs.Key]; !ok {
+			src, ok := meta[rs.Key]
+			if !ok {
 				continue
 			}
 			if _, ok := covered[rs.Key]; !ok && covers(r, rs) {
+				rs.Wave = src.Wave
 				covered[rs.Key] = rs
 			}
 		}
@@ -96,6 +98,17 @@ func (v applyView) v1Rows() []v1.RunStack {
 		out[i] = rs.ToV1()
 	}
 	return out
+}
+
+func (v applyView) waves() (count, current int) {
+	current = -1
+	for _, rs := range v.rows {
+		count = max(count, rs.Wave+1)
+		if !rs.Status.Terminal() && (current < 0 || rs.Wave < current) {
+			current = rs.Wave
+		}
+	}
+	return count, max(current, 0)
 }
 
 func (v applyView) unapplied() []string {
