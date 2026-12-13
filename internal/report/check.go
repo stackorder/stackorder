@@ -341,8 +341,8 @@ func notAppliedNote(stacks []v1.RunStack) string {
 	}
 	bare := command.Command{Verb: command.Apply}.String()
 	how := "Comment " + code(bare) + " to apply them"
-	if len(rest) <= maxListItems {
-		how = "Comment " + code(command.Command{Verb: command.Apply, Stacks: rest}.String()) + ", or " + code(bare) + " for every stack not applied yet"
+	if named := (command.Command{Verb: command.Apply, Stacks: rest}); len(rest) <= maxListItems && named.RoundTrips() {
+		how = "Comment " + code(named.String()) + ", or " + code(bare) + " for every stack not applied yet"
 	}
 	return "**Not applied yet:** " + codeList(rest, maxListItems) + ". " + how +
 		"; this check passes once every affected stack of the commit is applied, across as many applies as needed."

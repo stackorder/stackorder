@@ -1102,6 +1102,20 @@ func TestApplyUndispatchedInALaterWaveNamesOnlyItsUnappliedStacksToRetry(t *test
 	assert.Contains(t, e.lastComment(7), "then comment `stackorder apply "+eks+" "+apps+"` again.", "the stacks of wave 0 are already applied")
 }
 
+func TestUndispatchedApplyOfAKeyTheParserWouldSplitSuggestsABareRetry(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	g := testGraph(headSHA)
+	g.Stacks = append(g.Stacks, v1.Stack{Key: "stacks/prod/a,b", Path: "stacks/prod/a,b"})
+	g.Edges = append(g.Edges, v1.Edge{From: v1.StackRef("stacks/prod/a,b"), To: v1.ModuleRef("acme/infra//modules/vpc"), Type: v1.EdgeUsesModule, Meta: map[string]string{"ref": "", "source": "../../modules/vpc"}})
+	e.plannedGraph(7, g)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusUnprocessableEntity, 1)
+	e.comment(7, applier, "stackorder apply")
+	failed := e.applyRun(7)
+	require.Equal(t, v1.RunFailed, failed.Status)
+	require.Contains(t, stackStatuses(failed), "stacks/prod/a,b")
+	assert.Contains(t, e.lastComment(7), "then comment `stackorder apply` again.")
+}
+
 func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
