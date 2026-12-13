@@ -81,6 +81,25 @@ func TestDefaultBranchPushThatCouldNotFlagPlansFailsForARetry(t *testing.T) {
 	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
 }
 
+func TestDefaultBranchPushThatCouldNotCompareAPlanFailsForARetry(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	e.gh.SetContents(repoName, movedSHA, "stackorder.yaml", []byte(defaultConfig))
+	e.gh.SetComparison(repoName, mainSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{nat}})
+	e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{nat}})
+	push := e.gh.PushEvent(repoName, "refs/heads/main", movedSHA)
+
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls", func() { e.gh.FailNext(compareRoute, http.StatusForbidden, 1) })
+	require.Error(t, e.svc.HandlePush(e.ctx, push))
+	require.Equal(t, "Out of date: could not compare with main", e.planCheckOf(headSHA).Output.Title)
+
+	require.NoError(t, e.svc.HandlePush(e.ctx, push))
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+}
+
 func TestAPlanThatCouldNotBeComparedStaysOutOfDate(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
