@@ -1,0 +1,81 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+)
+
+const (
+	movedSHA      = "6666666666666666666666666666666666666666"
+	defaultConfig = "version: 1\nenvironments:\n  stacks/prod/: production\n  stacks/staging/: staging\n"
+)
+
+func (e *env) pushMovedDefault(config string, files ...gh.ComparisonFile) {
+	e.t.Helper()
+	e.gh.SetContents(repoName, movedSHA, "stackorder.yaml", []byte(config))
+	e.gh.SetComparison(repoName, mainSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: files})
+	e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: files})
+	require.NoError(e.t, e.svc.HandlePush(e.ctx, e.gh.PushEvent(repoName, "refs/heads/main", movedSHA)))
+}
+
+func (e *env) planCheckOf(sha string) gh.CheckRun {
+	e.t.Helper()
+	var found *gh.CheckRun
+	for _, c := range e.checksNamed(report.CheckPlan) {
+		if c.HeadSHA == sha {
+			found = &c.CheckRun
+		}
+	}
+	require.NotNil(e.t, found, "plan check of %s", sha)
+	return *found
+}
+
+func TestDefaultBranchPushMarksAPlanOfItsStacksOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+	assert.Contains(t, c.Output.Summary, "**Out of date with `main`.** The default branch has 1 commit, up to [`6666666`]")
+	assert.Contains(t, e.sticky(7), "that this plan's head commit does not contain, changing `stacks/prod/vpc`.")
+
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion, "planning the same head again keeps it out of date")
+
+	e.planned(7, newHeadSHA)
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(newHeadSHA).Conclusion, "a head that contains the commits is current")
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestDefaultBranchPushOnOtherPathsKeepsThePlanCurrent(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig,
+		gh.ComparisonFile{Filename: "stacks/dev/other/main.tf", Status: "modified", SHA: "o1"},
+		gh.ComparisonFile{Filename: "docs/index.md", Status: "modified", SHA: "d1"})
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestDefaultBranchPushWithoutRequireCurrentBaseKeepsThePlanCurrent(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig+"apply:\n  require_current_base: false\n",
+		gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
