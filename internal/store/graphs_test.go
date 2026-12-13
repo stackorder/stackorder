@@ -302,12 +302,13 @@ func TestSetDefaultGraphReconcilesRemoved(t *testing.T) {
 	full := graph("full", "a", "b", "c")
 	trimmed := graph("trimmed", "a", "b")
 
-	removed, err := f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
+	change, err := f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
 	require.NoError(t, err)
-	assert.Empty(t, removed, "the first default graph removes nothing")
+	assert.Empty(t, change.Removed, "the first default graph removes nothing")
+	assert.Empty(t, change.Restored, "the first default graph restores nothing")
 	assert.Equal(t, []string{"a", "b", "c"}, liveKeys(), "every stack is live under the full graph")
 
-	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
+	change, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b"}, liveKeys(), "a stack gone from the default graph is marked removed")
 
@@ -318,19 +319,22 @@ func TestSetDefaultGraphReconcilesRemoved(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, c.RemovedAt)
 	removedAt := *c.RemovedAt
-	assert.Equal(t, []uuid.UUID{c.ID}, removed, "the newly removed stack is returned")
+	assert.Equal(t, []uuid.UUID{c.ID}, change.Removed, "the newly removed stack is returned")
+	assert.Empty(t, change.Restored)
 
-	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
+	change, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
 	require.NoError(t, err, "setting the same default again is idempotent")
-	assert.Empty(t, removed, "a stack that was already removed is not returned again")
+	assert.Empty(t, change.Removed, "a stack that was already removed is not returned again")
+	assert.Empty(t, change.Restored, "a stack that stays removed is not restored")
 	c, err = f.s.GetStackByKey(f.ctx, f.repo.ID, "c")
 	require.NoError(t, err)
 	require.NotNil(t, c.RemovedAt)
 	assert.Equal(t, removedAt, *c.RemovedAt, "a stack that stays removed keeps its original removal time")
 
-	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
+	change, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
 	require.NoError(t, err)
-	assert.Empty(t, removed, "reviving a stack removes nothing")
+	assert.Empty(t, change.Removed, "reviving a stack removes nothing")
+	assert.Equal(t, []uuid.UUID{c.ID}, change.Restored, "a revived stack is returned as restored")
 	assert.Equal(t, []string{"a", "b", "c"}, liveKeys(), "a stack back in the default graph is revived")
 	c, err = f.s.GetStackByKey(f.ctx, f.repo.ID, "c")
 	require.NoError(t, err)
@@ -338,11 +342,11 @@ func TestSetDefaultGraphReconcilesRemoved(t *testing.T) {
 
 	b, err := f.s.GetStackByKey(f.ctx, f.repo.ID, "b")
 	require.NoError(t, err)
-	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, graph("only-a", "a"))
+	change, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, graph("only-a", "a"))
 	require.NoError(t, err)
 	want := []uuid.UUID{b.ID, c.ID}
 	slices.SortFunc(want, func(x, y uuid.UUID) int { return cmp.Compare(x.String(), y.String()) })
-	assert.Equal(t, want, removed, "every stack removed at once is returned, ordered by id")
+	assert.Equal(t, want, change.Removed, "every stack removed at once is returned, ordered by id")
 }
 
 func TestReconcileRemovedStacksMigrationRepairsStaleRows(t *testing.T) {

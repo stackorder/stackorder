@@ -176,6 +176,8 @@ func TestRemovedStackCloseSkipsAStackBackOnTheDefaultBranch(t *testing.T) {
 	e.pushWithoutLegacy()
 	jobs := e.closeDriftIssueJobs()
 	require.Len(t, jobs, 1)
+	_, drifted, _ := e.m.snapshot()
+	require.Zero(t, drifted)
 	back := testGraph(mergeSHA)
 	back.Stacks = append(back.Stacks, v1.Stack{Key: legacy, Path: legacy})
 	e.gh.SetRef(repoName, "heads/main", mergeSHA)
@@ -183,6 +185,8 @@ func TestRemovedStackCloseSkipsAStackBackOnTheDefaultBranch(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Recorded)
 	require.Nil(t, e.stack(legacy).RemovedAt)
+	_, drifted, _ = e.m.snapshot()
+	assert.Equal(t, 1, drifted, "the gauge counts a returning stack's retained drift again, as the overview does")
 
 	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
 	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "drift checks resume for a stack back on the default branch")

@@ -206,12 +206,12 @@ func (s *Service) syncDriftIssue(ctx context.Context, repo store.Repo, stack sto
 	return nil
 }
 
-func (s *Service) stacksRemoved(ctx context.Context, repo store.Repo, sha string, removed []uuid.UUID) {
-	if len(removed) == 0 {
+func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha string, change store.DefaultGraphChange) {
+	if len(change.Removed) == 0 && len(change.Restored) == 0 {
 		return
 	}
 	s.refreshDriftGauge(ctx)
-	for _, id := range removed {
+	for _, id := range change.Removed {
 		job := CloseDriftIssueJob{RepoID: repo.ID, StackID: id.String(), SHA: sha}
 		err := s.later(ctx, JobCloseDriftIssue, job, "drift-removed:"+id.String()+":"+sha,
 			func(ctx context.Context) error { return s.CloseRemovedDriftIssue(ctx, job) })
