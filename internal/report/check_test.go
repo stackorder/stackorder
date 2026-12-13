@@ -346,16 +346,16 @@ func TestChecksOfAPlanAnotherApplyOvertook(t *testing.T) {
 func TestStalePlanAdviceNamesOnlyPlainStacksInAShortCommand(t *testing.T) {
 	planned := func(keys ...string) (v1.Run, Options) {
 		o := testOpts
-		var stacks []v1.RunStack
+		stacks := make([]v1.RunStack, 0, len(keys))
 		for _, k := range keys {
 			stacks = append(stacks, stack(k, "production", 0, 0, withStatus(v1.StackPlanned), withSummary(1, 0, 0, 0)))
 			o.Overtaken = append(o.Overtaken, Overtaken{StackKey: k, RunID: "7d1f0b2e-3c4a-4e5f-8a9b-0c1d2e3f4a41", PRNumber: 41, AppliedAt: t0})
 		}
 		return baseRun(v1.RunPlanned, stacks...), o
 	}
-	var many []string
-	for i := range 30 {
-		many = append(many, fmt.Sprintf("stacks/production/eu-west-1/service-%02d", i))
+	many := make([]string, 30)
+	for i := range many {
+		many[i] = fmt.Sprintf("stacks/production/eu-west-1/service-%02d", i)
 	}
 	tests := []struct {
 		name string
