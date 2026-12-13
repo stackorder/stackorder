@@ -915,7 +915,10 @@ protection can pass.
    the newest `applied` apply row of the stack by a run of another pull
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
-   `created_at`). A row the apply would mark `noop` is exempt.
+   `created_at`). A row the apply would mark `noop` is exempt. `startApply`
+   checks this again in the transaction that creates the apply run, after
+   `store.TryLockStacks` takes the locks, so an apply that finished and
+   released its locks after the gate read the plans still refuses the stack.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight.
