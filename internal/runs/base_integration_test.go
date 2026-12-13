@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -165,4 +166,21 @@ func TestTurningRequireCurrentBaseOnFlagsAPlanTheDefaultBranchMovedPast(t *testi
 	c := e.planCheckOf(headSHA)
 	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
 	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+}
+
+func TestAPushThatTakesTheDefaultBranchPastGitHubsFileListMarksAPlanOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	docs := gh.ComparisonFile{Filename: "docs/index.md", Status: "modified", SHA: "d1"}
+	e.pushMovedDefault(defaultConfig, docs)
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+
+	many := make([]gh.ComparisonFile, gh.MaxComparisonFiles)
+	for i := range many {
+		many[i] = gh.ComparisonFile{Filename: fmt.Sprintf("docs/page-%d.md", i), Status: "modified", SHA: "d1"}
+	}
+	e.pushDefaultFrom(movedSHA, laterSHA, defaultConfig, []gh.ComparisonFile{docs}, many)
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main may have changed the planned stacks", c.Output.Title)
 }
