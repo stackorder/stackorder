@@ -222,3 +222,32 @@ func TestOnlyThePlanRunHoldingTheCurrentPlanIsRenderedAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestAnApplyThatFinishesAfterTheGateStillRefusesTheOvertakenPlan(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(42, newHeadSHA)
+	e.planned(41, headSHA)
+
+	dispatched := len(e.gh.Dispatches())
+	_, failures, err := e.svc.StartApplyAfter(e.ctx, e.repo, 42, newHeadSHA, applier, func() {
+		from := len(e.gh.Dispatches())
+		e.comment(41, applier, "stackorder apply")
+		e.drive(from)
+		require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+		e.merge(41, mergeSHA, headSHA)
+		require.Empty(t, e.locks(), "the other apply released its locks before this apply takes them")
+		dispatched = len(e.gh.Dispatches())
+	})
+	require.NoError(t, err)
+	first := e.applyRun(41)
+
+	require.NotEmpty(t, failures)
+	for _, f := range failures {
+		assert.Equal(t, report.LayerPlans, f.Layer)
+		assert.Contains(t, f.Reason, "applied by #41 (run "+first.ID+")")
+	}
+	assert.Contains(t, failures[0].Stacks, vpc)
+	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
+	assert.Empty(t, e.applyRuns(42), "the apply run is rolled back")
+	assert.Empty(t, e.locks(), "no lock is kept")
+}
