@@ -102,6 +102,13 @@ type Options struct {
 	// lacks and that change planned stacks; it fails the plan roll-up check
 	// and is shown in the sticky comment.
 	BaseMoved *BaseMoved
+	// Replanned lists the stacks of the newest apply that were planned again
+	// after earlier stacks changed outputs and not applied, with their new
+	// plans; the sticky comment shows them.
+	Replanned []v1.RunStack
+	// ReplannedOnMerge says the apply that planned them again ran on merge,
+	// so the pull request can no longer plan or apply them.
+	ReplannedOnMerge bool
 }
 
 // Overtaken is the apply that made the saved plan of a stack stale: a

@@ -117,6 +117,69 @@ func TestApplyRefusalOfANewPlanBlocksDependentsAndKeepsLocks(t *testing.T) {
 	assert.Equal(t, gh.ConclusionFailure, stack.Conclusion)
 	assert.Contains(t, stack.Output.Text, "aws_eks_node_group.main will be updated in-place", "the stack's check shows the new plan")
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckApply).Conclusion)
+	sticky := e.sticky(7)
+	assert.Contains(t, sticky, "<code>"+eks+"</code>: planned again after "+vpc+" applied, 0 to add, 1 to change, 0 to destroy</summary>")
+	assert.Contains(t, sticky, "aws_eks_node_group.main will be updated in-place", "the sticky comment shows the new plan")
+
+	e.planned(7, headSHA)
+	assert.NotContains(t, e.sticky(7), "Planned again", "a newer plan replaces the refused one")
+}
+
+func TestStickyCommentShowsOnlyRefusedNewPlans(t *testing.T) {
+	tests := []struct {
+		name string
+		res  v1.StackResult
+	}{
+		{name: "a new plan that matched and then failed to apply", res: v1.StackResult{
+			Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 1, HasChanges: true,
+			Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+			ErrorText: "Error: updating EKS Node Group",
+		}},
+		{name: "a post-apply hook exiting 3 after the matching new plan applied", res: v1.StackResult{
+			Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, HasChanges: true,
+			Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+			ErrorText: "applied " + eks + ", but tf: hook post-apply exited 3",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+
+			e.comment(7, applier, "stackorder apply")
+			for _, d := range e.gh.Dispatches() {
+				e.reportAll(d, nil)
+			}
+			e.report(e.dispatchesFrom(2)[0], eks, tt.res)
+
+			assert.NotContains(t, e.sticky(7), "planned again after", "the new plan was not refused")
+		})
+	}
+}
+
+func TestStickyCommentShowsANewPlanRefusedOnMerge(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+
+	e.merge(7, mergeSHA, headSHA)
+	apply := e.applyRun(7)
+	require.Equal(t, mergeSHA, apply.SHA)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	e.report(e.dispatchesFrom(2)[0], eks, v1.StackResult{
+		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, ReplanRefused: true, HasChanges: true,
+		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+		PlanText:  "  # aws_eks_node_group.main will be updated in-place",
+		ErrorText: "the plan of " + eks + " changed after " + vpc + " applied; refusing to apply",
+	})
+
+	sticky := e.sticky(7)
+	assert.Contains(t, sticky, "<code>"+eks+"</code>: planned again after "+vpc+" applied", "the apply on the merge commit belongs to the head commit's plan")
+	assert.Contains(t, sticky, "`stackorder apply --local --stack <stack>`")
+	assert.NotContains(t, sticky, "Comment `stackorder plan` to review the new plans")
 }
 
 func TestApplyKeepsSavedPlansWhenNoStackChangesOutputs(t *testing.T) {

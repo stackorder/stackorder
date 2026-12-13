@@ -151,3 +151,44 @@ func BenchmarkStickyComment(b *testing.B) {
 		})
 	}
 }
+
+func TestStickyShowsStacksPlannedAgain(t *testing.T) {
+	reviewed := stack("stacks/prod/eks", "default", 1, 0, withSummary(0, 0, 0, 0))
+	replanned := stack("stacks/prod/eks", "default", 1, 0, withSummary(0, 1, 0, 0), func(rs *v1.RunStack) {
+		rs.Status = v1.StackFailed
+		rs.ReplanAfter = []string{"stacks/prod/vpc"}
+		rs.PlanText = "  # aws_eks_node_group.main will be updated in-place"
+	})
+	out := StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{replanned}})
+	assert.Contains(t, out, "**Planned again**\n\nThese stacks were planned again after earlier stacks of the apply changed outputs.")
+	assert.Contains(t, out, "<details><summary><code>stacks/prod/eks</code>: planned again after stacks/prod/vpc applied, 0 to add, 1 to change, 0 to destroy</summary>")
+	assert.Contains(t, out, "aws_eks_node_group.main will be updated in-place")
+
+	assert.Contains(t, out, "Comment `stackorder plan` to review the new plans, then `stackorder apply`.")
+
+	merged := StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{replanned}, ReplannedOnMerge: true})
+	assert.NotContains(t, merged, "Comment `stackorder plan`", "a merged pull request can no longer plan or apply")
+	assert.Contains(t, merged, "apply every stack the apply did not finish, wave by wave, with a manual run from the default branch, `stackorder apply --local --stack <stack>`.",
+		"a refusal stops every later wave, not only the refused stack's dependents")
+
+	assert.NotContains(t, StickyComment(baseRun(v1.RunPlanned, reviewed), Options{}), "Planned again")
+
+	replanned.PlanOutput = string(v1.PlanOutputSummary)
+	replanned.Summary.Changed = []string{"aws_eks_node_group.main"}
+	out = StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{replanned}})
+	assert.NotContains(t, out, "will be updated in-place", "plan text is never shown for plan_output: summary")
+	assert.Contains(t, out, "- `aws_eks_node_group.main`")
+}
+
+func TestStickyShowsANewPlanTheSummaryDoesNotCount(t *testing.T) {
+	reviewed := stack("stacks/prod/eks", "default", 1, 0, withSummary(0, 0, 0, 0))
+	forget := stack("stacks/prod/eks", "default", 1, 0, withSummary(0, 0, 0, 0), func(rs *v1.RunStack) {
+		rs.Status = v1.StackFailed
+		rs.ReplanAfter = []string{"stacks/prod/vpc"}
+		rs.PlanOutput = string(v1.PlanOutputSummary)
+	})
+	out := StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{forget}})
+	assert.Contains(t, out, "<code>stacks/prod/eks</code>: planned again after stacks/prod/vpc applied, with changes the counts leave out, such as a forget, an action invocation or a deferred change</summary>")
+	assert.NotContains(t, out, "applied, no changes", "a refused new plan is never shown as empty")
+	assert.Contains(t, out, "only resource addresses are shown")
+}

@@ -220,6 +220,9 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 	for _, a := range applies {
 		opts.Applies = append(opts.Applies, report.ApplyRef{Run: a.ToV1(), CommentURL: commentURL(repo, pr, a.CommentID)})
 	}
+	if opts.Replanned, opts.ReplannedOnMerge, err = refusedReplans(ctx, w.tx, plan, applies); err != nil {
+		return err
+	}
 	body := report.StickyComment(view, opts)
 	if _, err := w.c.UpsertStickyComment(ctx, repo.FullName, pr, report.Marker, body); err != nil {
 		w.errs = append(w.errs, fmt.Errorf("runs: sticky comment on %s#%d: %w", repo.FullName, pr, err))
@@ -320,6 +323,24 @@ func pullApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]
 		}
 		f.Cursor = next
 	}
+}
+
+func refusedReplans(ctx context.Context, db *store.Store, plan store.Run, applies []store.Run) ([]v1.RunStack, bool, error) {
+	i := slices.IndexFunc(applies, func(a store.Run) bool { return a.Status != v1.RunSuperseded })
+	if i < 0 || !applies[i].CreatedAt.After(plan.CreatedAt) {
+		return nil, false, nil
+	}
+	rows, err := db.GetRunStacksWithText(ctx, applies[i].ID)
+	if err != nil {
+		return nil, false, storeErr(err, "stacks of run %s", applies[i].ID)
+	}
+	var out []v1.RunStack
+	for _, rs := range rows {
+		if len(rs.ReplanAfter) > 0 && rs.Status == v1.StackFailed && rs.ReplanRefused {
+			out = append(out, rs.ToV1())
+		}
+	}
+	return out, applies[i].Trigger == v1.TriggerPullRequest, nil
 }
 
 func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, []report.Overtaken, error) {

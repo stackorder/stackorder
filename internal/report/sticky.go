@@ -27,6 +27,8 @@ func StickyComment(run v1.Run, o Options) string {
 	warnings := warningsSection(run.Warnings)
 	footer := stickyFooter()
 	room := MaxComment - len(head) - len(applies) - len(approvals) - len(locks) - len(warnings) - len(footer)
+	replanned := replannedSection(o, room/3)
+	room -= len(replanned)
 
 	var blocks []block
 	if run.Status != v1.RunSuperseded {
@@ -42,7 +44,7 @@ func StickyComment(run v1.Run, o Options) string {
 	}
 	details := renderDetails(blocks, room-len(table))
 
-	out := head + applies + approvals + locks + table + details + warnings + footer
+	out := head + applies + replanned + approvals + locks + table + details + warnings + footer
 	if len(out) > MaxComment {
 		out, _ = TruncatePlan(out, MaxComment)
 	}
@@ -106,6 +108,44 @@ func appliesSection(o Options) string {
 		items = append(items, item)
 	}
 	return "**Applies**\n\nThe plans below stay as they were planned. Each apply links its own comment, or its run details when it has no comment.\n\n" + bulletList(items, maxListItems) + "\n"
+}
+
+func replannedSection(o Options, room int) string {
+	if len(o.Replanned) == 0 {
+		return ""
+	}
+	next := "Comment " + code("stackorder plan") + " to review the new plans, then " + code("stackorder apply") + "."
+	if o.ReplannedOnMerge {
+		next = "The pull request is merged, and the apply stopped before its later waves, so review each new plan and apply every stack the apply did not finish, wave by wave, with a manual run from the default branch, " +
+			code("stackorder apply --local --stack <stack>") + "."
+	}
+	intro := "**Planned again**\n\nThese stacks were planned again after earlier stacks of the apply changed outputs. " +
+		"Their new plans differ from the reviewed ones, so they were not applied. " + next + "\n\n"
+	blocks := make([]block, 0, len(o.Replanned))
+	for _, rs := range sortedStacks(o.Replanned) {
+		blocks = append(blocks, replannedDetail(rs))
+	}
+	return intro + renderDetails(blocks, room-len(intro))
+}
+
+func replannedDetail(rs v1.RunStack) block {
+	headline := "planned again after " + strings.Join(rs.ReplanAfter, ", ") + " applied"
+	switch {
+	case rs.Summary == nil:
+	case rs.Summary.Empty():
+		headline += ", with changes the counts leave out, such as a forget, an action invocation or a deferred change"
+	default:
+		headline += ", " + lowerFirst(SummaryLong(*rs.Summary))
+	}
+	open := "<details><summary><code>" + html.EscapeString(oneLine(rs.Key)) + "</code>: " + html.EscapeString(oneLine(headline)) + "</summary>\n\n"
+	const closing = "\n</details>\n\n"
+	switch {
+	case summaryMode(rs):
+		return block{open: open + summaryModeNote, body: addressLists(rs.Summary, false), close: closing}
+	case rs.PlanText != "":
+		return fencedBlock(open, rs.PlanText, "hcl", closing)
+	}
+	return block{open: open, body: addressLists(rs.Summary, false), close: closing}
 }
 
 func aggregateLine(run v1.Run, stacks []v1.RunStack, p phase) string {
