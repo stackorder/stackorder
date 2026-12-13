@@ -21,7 +21,7 @@ func TestParseMinimal(t *testing.T) {
 	if got := c.Stacks.Discover; len(got) != 1 || got[0] != "stacks/**" {
 		t.Fatalf("discover = %v", got)
 	}
-	if !c.Apply.FromPlanEnabled() || !c.Propagate.DependentsEnabled() {
+	if !c.Apply.FromPlanEnabled() || !c.Apply.RequireCurrentBaseEnabled() || !c.Propagate.DependentsEnabled() {
 		t.Fatal("boolean defaults should be true")
 	}
 	if c.Apply.MaxParallel != 6 || c.Propagate.CrossRepo != v1.CrossRepoOff {
@@ -50,6 +50,7 @@ apply:
   allowed_teams: [platform-eng]
   four_eyes: true
   from_plan: false
+  require_current_base: false
   max_parallel: 3
 propagate:
   dependents: false
@@ -66,7 +67,7 @@ plan_output: summary
 	if c.Tool != v1.ToolTofu || c.ToolVersion != "1.9.0" {
 		t.Fatalf("tool = %s %s", c.Tool, c.ToolVersion)
 	}
-	if c.Apply.Mode != v1.ApplyOnMerge || c.Apply.RequireApprovals != 2 || !c.Apply.FourEyes || c.Apply.FromPlanEnabled() || c.Apply.MaxParallel != 3 {
+	if c.Apply.Mode != v1.ApplyOnMerge || c.Apply.RequireApprovals != 2 || !c.Apply.FourEyes || c.Apply.FromPlanEnabled() || c.Apply.RequireCurrentBaseEnabled() || c.Apply.MaxParallel != 3 {
 		t.Fatalf("apply = %+v", c.Apply)
 	}
 	if c.Propagate.DependentsEnabled() || c.Propagate.CrossRepo != v1.CrossRepoPlan {

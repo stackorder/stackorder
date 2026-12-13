@@ -76,6 +76,10 @@ func ApplyDefaults(c *v1.RepoConfig) {
 		t := true
 		c.Apply.FromPlan = &t
 	}
+	if c.Apply.RequireCurrentBase == nil {
+		t := true
+		c.Apply.RequireCurrentBase = &t
+	}
 	if c.Propagate.Dependents == nil {
 		t := true
 		c.Propagate.Dependents = &t
