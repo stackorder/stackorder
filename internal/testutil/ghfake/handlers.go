@@ -144,6 +144,9 @@ func (s *Server) handle(pattern string, mode authMode, h handlerFunc) {
 			return
 		}
 		h(sw, r, c)
+		if fn := s.takeAfterHook(r); fn != nil {
+			fn()
+		}
 	})
 }
 

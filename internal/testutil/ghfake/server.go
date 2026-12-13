@@ -115,6 +115,7 @@ type Server struct {
 	failures       []failure
 	applyFailures  []failure
 	beforeNext     []hook
+	afterNext      []hook
 	onDispatch     func(Dispatch)
 	nextID         int64
 	nextRepoID     int64
@@ -882,12 +883,14 @@ func (s *Server) BeforeNext(route string, fn func()) {
 	s.beforeNext = append(s.beforeNext, hook{route: route, fn: fn})
 }
 
-func (s *Server) takeHook(r *http.Request) func() {
+func (s *Server) takeHook(r *http.Request) func() { return s.takeFrom(&s.beforeNext, r) }
+
+func (s *Server) takeFrom(hooks *[]hook, r *http.Request) func() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, h := range s.beforeNext {
+	for i, h := range *hooks {
 		if h.route == "" || h.route == r.Pattern || h.route == r.Method+" "+r.URL.Path {
-			s.beforeNext = slices.Delete(s.beforeNext, i, i+1)
+			*hooks = slices.Delete(*hooks, i, i+1)
 			return h.fn
 		}
 	}
@@ -903,6 +906,18 @@ func (s *Server) ApplyThenFailNext(route string, status, n int) {
 	defer s.mu.Unlock()
 	s.applyFailures = append(s.applyFailures, failure{route: route, status: status, left: n})
 }
+
+// AfterNext runs fn once, after the handler of the next request matching
+// route has written its response and before it returns, so a small response
+// reaches the client only after fn. route follows the same matching as
+// FailNext. fn may call the Server's setters.
+func (s *Server) AfterNext(route string, fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.afterNext = append(s.afterNext, hook{route: route, fn: fn})
+}
+
+func (s *Server) takeAfterHook(r *http.Request) func() { return s.takeFrom(&s.afterNext, r) }
 
 func (s *Server) takeApplyFailure(r *http.Request) (failure, bool) {
 	s.mu.Lock()
