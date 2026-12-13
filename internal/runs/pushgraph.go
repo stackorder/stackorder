@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/google/uuid"
-
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
@@ -65,13 +63,13 @@ func (s *Service) RecordDefaultGraph(ctx context.Context, p principal.Principal,
 		return nil, &principal.InvalidError{Field: "graph.repo", Reason: fmt.Sprintf("is %s, the token belongs to %s", g.Repo, repo.FullName)}
 	}
 	resp := &v1.RecordGraphResponse{SHA: g.SHA}
-	var removed []uuid.UUID
+	var change store.DefaultGraphChange
 	head, recorded, err := s.atDefaultHead(ctx, repo, g.SHA, func(tx *store.Store) error {
 		id, _, err := tx.SaveGraph(ctx, repo.ID, &g)
 		if err != nil {
 			return storeErr(err, "save graph of %s at %s", repo.FullName, shortSHA(g.SHA))
 		}
-		if removed, err = tx.SetDefaultGraph(ctx, repo.ID, id); err != nil {
+		if change, err = tx.SetDefaultGraph(ctx, repo.ID, id); err != nil {
 			return storeErr(err, "record default graph of %s", repo.FullName)
 		}
 		return nil
@@ -79,7 +77,7 @@ func (s *Service) RecordDefaultGraph(ctx context.Context, p principal.Principal,
 	if err != nil {
 		return nil, err
 	}
-	s.stacksRemoved(ctx, repo, g.SHA, removed)
+	s.defaultGraphChanged(ctx, repo, g.SHA, change)
 	resp.Head = head
 	switch {
 	case recorded:

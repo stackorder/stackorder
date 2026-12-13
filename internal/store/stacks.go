@@ -138,6 +138,15 @@ func (s *Store) MarkStacksRemoved(ctx context.Context, repoID int64, keepKeys []
 	return int(tag.RowsAffected()), nil
 }
 
+// DefaultGraphChange lists the stacks a change of the default-branch graph
+// moved, each ordered by id.
+type DefaultGraphChange struct {
+	// Removed are the stacks newly stamped removed.
+	Removed []uuid.UUID
+	// Restored are the removed stacks the new graph lists again.
+	Restored []uuid.UUID
+}
+
 // reconcileRemovedStacks moves stacks.removed_at to follow a change of the
 // repository's default-branch graph from oldGraphID to newGraphID. A stack
 // the old graph listed and the new one does not is stamped removed, and a
@@ -145,13 +154,21 @@ func (s *Store) MarkStacksRemoved(ctx context.Context, repoID int64, keepKeys []
 // the default branch leaves the stack lists and /v1/overview and a stack
 // that returns is listed again. A stack that was never in the default
 // graph, such as one an open pull request proposes, is left alone. It
-// returns the ids of the stacks it stamped removed; a stack already marked
-// keeps its original removal time and is not returned.
-func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGraphID *uuid.UUID, newGraphID uuid.UUID) ([]uuid.UUID, error) {
+// returns the stacks it stamped removed and those it restored; a stack
+// already marked keeps its original removal time and is not returned.
+func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGraphID *uuid.UUID, newGraphID uuid.UUID) (DefaultGraphChange, error) {
 	const op = "reconcile removed stacks"
-	var removed []uuid.UUID
+	var change DefaultGraphChange
+	ids := func(sql string, args ...any) ([]uuid.UUID, error) {
+		rows, err := s.db.Query(ctx, sql, args...)
+		if err != nil {
+			return nil, wrap(op, err)
+		}
+		out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		return out, wrap(op, err)
+	}
 	if oldGraphID != nil {
-		rows, err := s.db.Query(ctx, `
+		removed, err := ids(`
 			WITH removed AS (
 				UPDATE stacks SET removed_at = now()
 				WHERE repo_id = $1 AND removed_at IS NULL
@@ -162,22 +179,24 @@ func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGra
 			SELECT id FROM removed ORDER BY id`,
 			repoID, *oldGraphID, newGraphID)
 		if err != nil {
-			return nil, wrap(op, err)
+			return DefaultGraphChange{}, err
 		}
-		removed, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-		if err != nil {
-			return nil, wrap(op, err)
-		}
+		change.Removed = removed
 	}
-	_, err := s.db.Exec(ctx, `
-		UPDATE stacks SET removed_at = NULL
-		WHERE repo_id = $1 AND removed_at IS NOT NULL
-		  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)`,
+	restored, err := ids(`
+		WITH restored AS (
+			UPDATE stacks SET removed_at = NULL
+			WHERE repo_id = $1 AND removed_at IS NOT NULL
+			  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)
+			RETURNING id
+		)
+		SELECT id FROM restored ORDER BY id`,
 		repoID, newGraphID)
 	if err != nil {
-		return nil, wrap(op, err)
+		return DefaultGraphChange{}, err
 	}
-	return removed, nil
+	change.Restored = restored
+	return change, nil
 }
 
 // SetStackStateObject records the state object an apply or drift job of run

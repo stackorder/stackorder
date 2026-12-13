@@ -24,7 +24,7 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_pending_object_deletions` | gauge | | Plan objects waiting to be removed from the [artifact bucket](/reference/server-configuration#artifact-bucket) after the last prune; stays above zero when the server's role lacks `s3:DeleteObject` |
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |
 
-`stackorder_drifted_stacks`, `stackorder_locks_held` and `stackorder_pending_object_deletions` are read from the database by the instance that records a drift result, records a default-branch graph that removes a stack, takes or releases a lock, or last ran the prune job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
+`stackorder_drifted_stacks`, `stackorder_locks_held` and `stackorder_pending_object_deletions` are read from the database by the instance that records a drift result, records a default-branch graph that removes or restores a stack, takes or releases a lock, or last ran the prune job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
 
 ### Artifact store {#artifacts}
 

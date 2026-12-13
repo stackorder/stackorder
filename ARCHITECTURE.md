@@ -1341,9 +1341,10 @@ and the new one does not, and clearing `removed_at` on a stack the new one
 lists, so the stack lists and `/v1/overview`, which filter on
 `removed_at IS NULL`, follow the default branch; a stack never on the
 default branch, such as one an open pull request proposes, is left alone.
-It returns the ids of the stacks it newly stamped removed. Once the
-transaction commits, the runs service refreshes the drifted-stacks gauge
-and enqueues one `close_drift_issue` job per such stack; the job reads the
+It returns the ids of the stacks it newly stamped removed and of those it
+restored. Once the transaction commits, the runs service refreshes the
+drifted-stacks gauge if either list is non-empty, and enqueues one
+`close_drift_issue` job per newly removed stack; the job reads the
 newest drift row that names an issue (`store.LatestDriftIssue`) and, while
 the stack is still removed, that row found drift and GitHub reports the
 issue open, comments and closes it whatever `drift.open_issue` now says.
