@@ -52,7 +52,7 @@ Only one server instance schedules at a time; the scheduler is elected leader wi
   caption="A stack page in the web UI, with sample data. The Drift card shows the latest drift check and its issue."
 />
 
-The UI shows the latest row per stack. Drift history is kept 90 days by default, set by `STACKORDER_DRIFT_RETENTION`; the latest result of each stack is always kept.
+The UI shows the latest row per stack. Drift history is kept 90 days by default, set by `STACKORDER_DRIFT_RETENTION`; the latest result of each stack, and its latest result that names a drift issue, are always kept, so the issue can still be closed when the stack is removed.
 
 ## Drift from upstream changes {#cross-repo}
 
