@@ -231,6 +231,12 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		}
 	}
 	jsonFile := planJSONPath(oc.planFile)
+	replanning := len(upstream) > 0 && !fresh
+	if replanning {
+		if err := s.runHook(ctx, tf.HookPrePlan, "", ""); err != nil {
+			return err
+		}
+	}
 	r := s.runner()
 	if err := s.init(ctx, r); err != nil {
 		return err
@@ -241,7 +247,7 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		changes bool
 	)
 	switch {
-	case len(upstream) > 0 && !fresh:
+	case replanning:
 		if p, err = s.replanAfterUpstream(ctx, r, oc, jsonFile, saved, upstream); err != nil {
 			return err
 		}

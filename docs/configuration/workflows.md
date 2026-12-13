@@ -223,7 +223,7 @@ If any of these files exist, the CLI runs them around plan and apply, in CI and 
 
 | Hook | Runs | A non-zero exit |
 | --- | --- | --- |
-| `pre-plan.sh` | After the tool is detected, before `init` | Fails the plan |
+| `pre-plan.sh` | After the tool is detected, before `init`; also before `init` in an apply that [plans a stack again](/guide/how-it-works#waves) after earlier stacks changed outputs | Fails the plan, or the apply; nothing is applied |
 | `post-plan.sh` | After `plan` and `show -json` | Fails the plan |
 | `pre-apply.sh` | After `init` and the choice of plan file, before `apply` | Fails the apply; nothing is applied |
 | `post-apply.sh` | After a successful `apply` | Fails the stack: the apply's resources and state are still reported, but the stack is recorded as `failed`, its dependents in later waves are blocked, and the command exits 1 |

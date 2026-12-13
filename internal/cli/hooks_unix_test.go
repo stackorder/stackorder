@@ -387,3 +387,23 @@ func TestApplyAfterUpstreamOutputsHookExitingThreeIsNoRefusedReplan(t *testing.T
 	assert.Equal(t, ExitRefused, got.ExitCode, "the hook's exit code is reported as it is")
 	assert.False(t, got.ReplanRefused, "the new plan matched and was applied")
 }
+
+func TestApplyAfterUpstreamOutputsRunsThePrePlanHookBeforePlanningAgain(t *testing.T) {
+	h, fs := instanceApplyHarness(t, true)
+	h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), "plan_changes.json")
+	row := fs.run.Stacks[0]
+	row.ReplanAfter = []string{"stacks/vpc"}
+	fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+	generated := filepath.Join(h.root, "stacks", "app", "prod-extra.tfvars")
+	require.NoError(t, os.Remove(generated))
+	hook := writeFile(t, filepath.Join(h.root, ".stackorder", "hooks", "pre-plan.sh"),
+		"#!/bin/sh\nprintf '{}' > '"+generated+"'\n"+strings.TrimPrefix(orderHook, "#!/bin/sh\n"))
+	require.NoError(t, os.Chmod(hook, 0o755)) //nolint:gosec
+	t.Setenv("ORDER_LOG", h.tf.Log)
+
+	r := h.run("apply", "--stack", "stacks/app:prod")
+	require.Equal(t, 0, r.code, r.stderr)
+	assert.Equal(t, []string{"version", "pre-plan", "init", "show", "plan", "show", "apply", "show"}, h.tfCommands())
+	assert.Equal(t, prodVarFiles, varFileArgs(h.tfCall("plan").args), "the var file the hook writes is planned with")
+	assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
+}
