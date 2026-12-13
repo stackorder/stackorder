@@ -13,6 +13,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | `stackorder/apply` red, stacks `blocked` | [Apply failed in a wave](#apply-failed) |
 | Applies refused with `locked` after a PR was closed | [Locks after a closed PR](#locks-after-close) |
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
+| `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
 | `stackorder/resolve` failed | [Dependency cycle](#cycle) |
@@ -132,6 +133,18 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
    ```
 
 4. Re-plan the PR, push or comment `stackorder plan`, and apply again to converge.
+
+## Cancelled job left the state lock {#cancelled-job}
+
+**Symptom.** A plan or drift check fails with `Error acquiring the state lock` after a newer push cancelled a plan of the same stack, or a cancelled job's log has the warning `stackorder <mode> of <stack> was interrupted`.
+
+**Why.** When GitHub cancels a job, the runner gives it about 10 s before killing it. The CLI passes the interrupt on to Terraform or OpenTofu, which normally stops and releases the state lock in that time (see [Cancelling a job](/reference/cli#cancel)). A tool still refreshing or applying when the runner kills the job leaves the lock held: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB lock item. With `stackorder/actions` v1.3.1 or earlier the interrupt never reaches the CLI, so any cancelled job that held the lock leaves it.
+
+**Fix.**
+
+1. Make sure no other job is using the stack's state. A plan that is still running holds the lock legitimately.
+2. Release the stale lock as in step 2 of [Runner died mid-apply](#force-state), with `tofu force-unlock <LOCK_ID>` or `terraform force-unlock <LOCK_ID>` from the stack directory. The lock id is in the `Error acquiring the state lock` message.
+3. Push again or comment `stackorder plan` to re-plan. If the cancelled job was an apply, its stack is `error` or, if no result arrived, `unknown`; follow [Runner died mid-apply](#force-state) before applying again.
 
 ## Lost webhooks {#lost-webhooks}
 
