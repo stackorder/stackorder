@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -252,18 +253,15 @@ func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan
 	return s.planBaseMoved(ctx, w, plan)
 }
 
-func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, repoID int64, ev *gh.PushEvent) {
+func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, repoID int64, ev *gh.PushEvent) error {
 	repo, err := s.st.GetRepo(ctx, repoID)
 	if err != nil {
-		s.log.WarnContext(ctx, "flag open plans", "repo", ev.RepoFullName(), "error", err)
-		return
+		return storeErr(err, "repository %s", ev.RepoFullName())
 	}
 	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || ev.Created || ev.After == "" || strings.Trim(ev.Before, "0") == "" {
-		return
+		return nil
 	}
-	if err := s.flagPlansBehind(ctx, c, repo, ev.Before, ev.After); err != nil {
-		s.log.WarnContext(ctx, "flag open plans", "repo", repo.FullName, "error", err)
-	}
+	return s.flagPlansBehind(ctx, c, repo, ev.Before, ev.After)
 }
 
 func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, before, after string) error {
@@ -275,6 +273,7 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 	if err != nil {
 		return fmt.Errorf("runs: open pull requests of %s: %w", repo.FullName, err)
 	}
+	var errs []error
 	for _, pull := range pulls {
 		if pull.IsFork() {
 			continue
@@ -296,9 +295,11 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 				continue
 			}
 		}
-		s.renderQuiet(ctx, view.runs[0].ID, renderOpts{})
+		if err := s.render(ctx, view.runs[0].ID, renderOpts{}); err != nil {
+			errs = append(errs, fmt.Errorf("runs: plan of #%d: %w", pull.Number, err))
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func behindReason(repo store.Repo, d baseChange, head string) string {
