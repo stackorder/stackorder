@@ -24,6 +24,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -145,17 +146,28 @@ func Execute() error {
 // to stderr; with --format json, stdout carries only the JSON result. The
 // error, if any, has already been printed to stderr.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	a := &app{stdout: stdout, stderr: stderr, log: slog.New(slog.DiscardHandler)}
+	a := &app{stdout: stdout, stderr: &syncWriter{w: stderr}, log: slog.New(slog.DiscardHandler)}
 	cmd := a.rootCommand()
 	cmd.SetArgs(args)
 	cmd.SetOut(stdout)
-	cmd.SetErr(stderr)
+	cmd.SetErr(a.stderr)
 	cmd.SetIn(strings.NewReader(""))
 	err := cmd.ExecuteContext(ctx)
 	if err != nil {
 		a.printError(err)
 	}
 	return err
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.w.Write(p)
 }
 
 type app struct {

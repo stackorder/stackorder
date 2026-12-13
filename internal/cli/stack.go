@@ -229,7 +229,7 @@ type session struct {
 	masks    []*maskWriter
 	flushers []func() error
 	start    time.Time
-	unwatch  func() bool
+	unwatch  func()
 
 	tool        v1.Tool
 	bin         string
@@ -270,7 +270,16 @@ func (a *app) newSession(ctx context.Context, key, runID string, mode v1.RunMode
 		s.out, s.errOut = out, errOut
 		s.masks = []*maskWriter{out, errOut}
 		s.flushers = []func() error{out.Flush, errOut.Flush}
-		s.unwatch = context.AfterFunc(ctx, func() { a.annotate("warning", interruptWarning(mode, key)) })
+		warned := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(warned)
+			a.annotate("warning", interruptWarning(mode, key))
+		})
+		s.unwatch = func() {
+			if !stop() {
+				<-warned
+			}
+		}
 	}
 	return s, nil
 }
