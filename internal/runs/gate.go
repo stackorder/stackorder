@@ -46,6 +46,7 @@ type gateInput struct {
 	layers    gateLayers
 	reviewSHA string
 	mergeSHA  string
+	preMerge  *v1.Graph
 	pull      *gh.PullRequest
 	stacks    []store.RunStack
 	unapplied bool
