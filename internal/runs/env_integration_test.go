@@ -233,9 +233,17 @@ type memArtifacts struct {
 	failPut   error
 	deleteErr error
 	failKeys  map[string]error
+	beforePut func()
 }
 
 func (a *memArtifacts) Put(_ context.Context, key, _ string, body []byte) (string, error) {
+	a.mu.Lock()
+	before := a.beforePut
+	a.beforePut = nil
+	a.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.failPut != nil {

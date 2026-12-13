@@ -319,6 +319,37 @@ func TestARefreshThatCannotBeQueuedIsQueuedWhenTheResultIsPostedAgain(t *testing
 	assert.Equal(t, gh.ConclusionActionRequired, e.checkAt(report.CheckPlan, newHeadSHA).Conclusion)
 }
 
+func TestARequestThatLosesARaceWithTheSameApplyResultQueuesTheRefresh(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue(), withArtifacts())
+	e.planned(42, newHeadSHA)
+	e.planned(41, headSHA)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	ds := e.dispatchesFrom(from)
+	require.NotEmpty(t, ds)
+	d := ds[0]
+	en := entries(t, d)[0]
+	p := e.dispatchJob(d.RunID, en.Environment)
+	applyID := d.Inputs["run_id"]
+	_, err := e.svc.GetRunForPrincipal(e.ctx, p, applyID)
+	require.NoError(t, err)
+	e.queue.take()
+
+	res := applyResult(true)
+	res.PlanText = "# apply of " + en.Key
+	var winner error
+	e.artifacts.beforePut = func() {
+		e.queue.failNext(runs.JobOvertakenPlans, errors.New("queue unavailable"))
+		_, winner = e.svc.RecordResult(e.ctx, p, applyID, en.Key, res)
+	}
+	_, err = e.svc.RecordResult(e.ctx, p, applyID, en.Key, res)
+	require.Error(t, winner, "the request that records the apply first cannot queue the refresh")
+	require.NoError(t, err, "the request that lost the race sees its own result recorded")
+	assert.Equal(t, v1.StackApplied, stackStatuses(e.run(applyID))[en.Key])
+	assert.Len(t, e.refreshes(), 1, "the request that lost the race queues the refresh")
+}
+
 func TestOnlyThePlanRunHoldingTheCurrentPlanIsRenderedAgain(t *testing.T) {
 	e := newEnv(t, baseConfig(), withQueue())
 	first := e.planned(42, newHeadSHA)

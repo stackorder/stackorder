@@ -39,9 +39,10 @@ const stateObjectTimeout = 10 * time.Second
 // items are dropped and the list is marked truncated, and
 // a list that cannot be recorded never fails the result. A plan result's
 // list and a refused result's are ignored. An applied stack queues the
-// refresh of the plans it overtook, again when the result is repeated, and
-// a refresh that cannot be queued fails the result so that the runner
-// posts it again. Otherwise posting the same result twice changes nothing.
+// refresh of the plans it overtook, again when the result is repeated,
+// also by a request that loses a race with the same result, and a refresh
+// that cannot be queued fails the result so that the runner posts it
+// again. Otherwise posting the same result twice changes nothing.
 func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID, stackKey string, res v1.StackResult) (*v1.RunStack, error) {
 	run, repo, err := s.loadRun(ctx, runID)
 	if err != nil {
@@ -78,15 +79,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 		return nil, finishedPlanError(run)
 	}
 	if duplicateResult(row, target, res) {
-		s.recordResources(ctx, run, stack, res, true)
-		if err := s.advance(ctx, run.ID); err != nil {
-			return nil, err
-		}
-		s.renderQuiet(ctx, run.ID, renderOpts{stacks: []uuid.UUID{stack.ID}})
-		if err := s.flagOvertakenPlans(ctx, run, row); err != nil {
-			return nil, err
-		}
-		return s.runStackView(ctx, run.ID, stack.ID)
+		return s.repeatedResult(ctx, run, stack, row, res)
 	}
 	allowed := updatableStatuses(run.Mode)
 	if !slices.Contains(allowed, row.Status) {
@@ -98,8 +91,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	if errors.Is(err, store.ErrConflict) {
 		current, gerr := s.st.GetRunStack(ctx, run.ID, stack.ID)
 		if gerr == nil && duplicateResult(current, target, res) {
-			s.recordResources(ctx, run, stack, res, true)
-			return s.runStackView(ctx, run.ID, stack.ID)
+			return s.repeatedResult(ctx, run, stack, current, res)
 		}
 		return nil, principal.Wrap(principal.ErrConflict, "stack %s changed while its result was recorded", stackKey)
 	}
@@ -127,6 +119,18 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	}
 	s.renderQuiet(ctx, run.ID, renderOpts{stacks: changed})
 	if err := s.flagOvertakenPlans(ctx, run, updated); err != nil {
+		return nil, err
+	}
+	return s.runStackView(ctx, run.ID, stack.ID)
+}
+
+func (s *Service) repeatedResult(ctx context.Context, run store.Run, stack store.Stack, row store.RunStack, res v1.StackResult) (*v1.RunStack, error) {
+	s.recordResources(ctx, run, stack, res, true)
+	if err := s.advance(ctx, run.ID); err != nil {
+		return nil, err
+	}
+	s.renderQuiet(ctx, run.ID, renderOpts{stacks: []uuid.UUID{stack.ID}})
+	if err := s.flagOvertakenPlans(ctx, run, row); err != nil {
 		return nil, err
 	}
 	return s.runStackView(ctx, run.ID, stack.ID)
