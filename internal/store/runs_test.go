@@ -269,8 +269,9 @@ func TestRunStacks(t *testing.T) {
 	ids := f.stacks("stacks/a", "stacks/b", "stacks/c")
 	r := f.run(store.CreateRunParams{Mode: v1.ModeApply})
 
+	source := f.run(store.CreateRunParams{Mode: v1.ModePlan}).ID
 	rows := []store.RunStack{
-		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}},
+		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}, SourceRunID: &source},
 		{StackID: ids["stacks/a"], Wave: 0, Reasons: []v1.Reason{v1.ReasonChanged, v1.ReasonModule}, Environment: "production"},
 		{StackID: ids["stacks/c"], Wave: 0, Status: v1.StackSkipped, Mode: v1.ModePlan},
 	}
@@ -292,6 +293,9 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, []string{"stacks/a"}, got[2].ReplanAfter)
 	assert.Equal(t, []string{"stacks/a"}, got[2].ToV1().ReplanAfter)
 	assert.Nil(t, got[0].ToV1().ReplanAfter)
+	assert.Nil(t, got[0].SourceRunID)
+	require.NotNil(t, got[2].SourceRunID)
+	assert.Equal(t, source, *got[2].SourceRunID)
 
 	a := ids["stacks/a"]
 	planned := v1.StackPlanned

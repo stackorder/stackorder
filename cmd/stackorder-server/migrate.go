@@ -314,7 +314,7 @@ func migrationLoss(version uint) string {
 	case 16:
 		return "drops the API-key scopes (api_keys.read_only, installation_id, expires_at): every read-only, installation-scoped or expiring key is then honoured as a FULL, never-expiring administrator. Revoke every scoped or expiring key BEFORE reverting — list them with `stackorder-server api-key list` and revoke each with `stackorder-server api-key revoke <id>`"
 	case 17:
-		return "drops run_stacks.replan_after and run_stacks.replan_refused; stacks of an apply still in flight that were to be planned again after earlier stacks changed outputs apply their saved plans instead, and the sticky comment no longer shows the new plans an apply refused"
+		return "drops run_stacks.replan_after, run_stacks.replan_refused and run_stacks.source_run_id; stacks of an apply still in flight that were to be planned again after earlier stacks changed outputs apply their saved plans instead, and the sticky comment no longer shows the new plans an apply refused"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}
