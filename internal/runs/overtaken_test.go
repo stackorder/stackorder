@@ -46,3 +46,19 @@ func TestOvertakenFailuresOfAMergedPullRequestNameAManualRun(t *testing.T) {
 	assert.NotContains(t, failures[0].Reason, "comment `stackorder plan", "a merged pull request cannot be planned again")
 	assert.NotContains(t, failures[0].Reason, "stacks/prod/vpc", "no stack key is pasted into a shell command")
 }
+
+func TestOvertakenFailuresKeepEachStackApplyTime(t *testing.T) {
+	run := uuid.New()
+	at := time.Date(2026, 12, 10, 14, 1, 0, 0, time.UTC)
+	overtaken := map[string]store.StackApply{
+		"stacks/prod/vpc": {RunID: run, PRNumber: 41, FinishedAt: at},
+		"stacks/prod/eks": {RunID: run, PRNumber: 41, FinishedAt: at.Add(4 * time.Minute)},
+		"stacks/prod/dns": {RunID: run, PRNumber: 41, FinishedAt: at.Add(20 * time.Second)},
+	}
+	failures := overtakenFailures([]string{"stacks/prod/vpc", "stacks/prod/eks", "stacks/prod/dns"}, overtaken, false)
+	require.Len(t, failures, 2)
+	assert.Equal(t, []string{"stacks/prod/vpc", "stacks/prod/dns"}, failures[0].Stacks)
+	assert.Contains(t, failures[0].Reason, "at 2026-12-10 14:01 UTC")
+	assert.Equal(t, []string{"stacks/prod/eks"}, failures[1].Stacks)
+	assert.Contains(t, failures[1].Reason, "at 2026-12-10 14:05 UTC")
+}
