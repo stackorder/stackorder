@@ -180,3 +180,42 @@ func TestAPlanThatStartedBeforeAnotherApplyFinishedIsStale(t *testing.T) {
 	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`): applied by #41")
 	assert.NotContains(t, refusal, "`stacks/prod/apps`")
 }
+
+func TestOnlyThePlanRunHoldingTheCurrentPlanIsRenderedAgain(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	first := e.planned(42, newHeadSHA)
+	e.comment(42, applier, "stackorder plan "+vpc)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1)
+	replan := ds[0].Inputs["run_id"]
+	p := e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment)
+	_, err := e.svc.GetRunForPrincipal(e.ctx, p, replan)
+	require.NoError(t, err)
+	_, err = e.svc.RecordResult(e.ctx, p, replan, vpc, planResult(vpc, newHeadSHA, 1))
+	require.NoError(t, err)
+	e.planned(41, headSHA)
+
+	name := report.StackCheckName(report.CheckPlan, vpc)
+	updates := func(runID string) int {
+		for _, c := range e.gh.CheckRuns(repoName) {
+			if c.Name == name && c.HeadSHA == newHeadSHA && c.ExternalID == runID {
+				return len(c.History)
+			}
+		}
+		t.Fatalf("no %q check of run %s", name, runID)
+		return 0
+	}
+	before := updates(first)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+
+	assert.Equal(t, before, updates(first), "the plan run whose row a newer plan replaced is left alone")
+	for _, c := range e.gh.CheckRuns(repoName) {
+		if c.Name == name && c.ExternalID == replan {
+			assert.Equal(t, "Stale: applied by #41", c.Output.Title)
+		}
+	}
+}

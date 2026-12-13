@@ -184,9 +184,30 @@ func (s *Service) RefreshOvertakenPlans(ctx context.Context, job OvertakenPlansJ
 		if pull.State != gh.IssueOpen || pull.Merged || pull.HeadSHA != p.SHA {
 			continue
 		}
+		current, err := s.currentPlanRow(ctx, repo, p, stackID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !current {
+			continue
+		}
 		if err := s.render(ctx, p.RunID, renderOpts{stacks: []uuid.UUID{stackID}}); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) currentPlanRow(ctx context.Context, repo store.Repo, p store.PlanRef, stackID uuid.UUID) (bool, error) {
+	view, err := planViewAt(ctx, s.st, repo.ID, p.PRNumber, p.SHA)
+	if err != nil {
+		return false, err
+	}
+	for _, rs := range view.stored {
+		if rs.StackID == stackID {
+			return rs.RunID == p.RunID, nil
+		}
+	}
+	return false, nil
 }
