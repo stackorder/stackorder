@@ -1347,7 +1347,7 @@ drifted-stacks gauge if either list is non-empty, and enqueues one
 `close_drift_issue` job per newly removed stack; the job reads the
 newest drift row that names an issue (`store.LatestDriftIssue`) and, while
 the stack is still removed, that row found drift and GitHub reports the
-issue open, comments and closes it whatever `drift.open_issue` now says.
+issue open with the drift label and title, comments and closes it whatever `drift.open_issue` now says.
 A drift result for a stack already removed is recorded but never opens,
 updates or closes an issue.
 Saving a non-default graph (`store.SaveGraph`, from any plan run) never

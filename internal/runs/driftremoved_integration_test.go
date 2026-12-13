@@ -248,3 +248,22 @@ func TestRemovedStackCloseGivesUpOnAGitHubRefusal(t *testing.T) {
 	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload), "a refusal is logged, not retried")
 	assert.Equal(t, gh.IssueOpen, e.issue(num).State)
 }
+
+func TestRemovedStackCloseLeavesAnIssueNoLongerADriftIssue(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	c, err := e.app.Client(e.ctx, instID)
+	require.NoError(t, err)
+	_, err = c.UpdateIssue(e.ctx, repoName, num, gh.IssueParams{Title: "Retire the legacy DNS zone", Labels: []string{"cleanup"}})
+	require.NoError(t, err)
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "an issue a person repurposed is not closed")
+	assert.Empty(t, e.gh.Comments(repoName, num))
+}

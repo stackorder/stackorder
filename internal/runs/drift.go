@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -225,10 +226,11 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 // stack that commit job.SHA removed from the default branch, commenting
 // why. It acts only while the stack is still removed, the newest drift
 // observation that names an issue found drift, and that issue is still
-// open, so an issue a person closed, or one a clean drift check already
-// closed, is left alone. drift.open_issue is not consulted, because the
-// issue was opened by Stackorder. A GitHub refusal, such as a missing
-// Issues permission, is logged rather than retried.
+// open and still carries the drift label and title, so an issue a person
+// closed or repurposed, or one a clean drift check already closed, is left
+// alone. drift.open_issue is not consulted, because the issue was opened
+// by Stackorder. A GitHub refusal, such as a missing Issues permission, is
+// logged rather than retried.
 func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssueJob) error {
 	id, err := uuid.Parse(job.StackID)
 	if err != nil {
@@ -281,7 +283,7 @@ func (s *Service) closeDriftIssue(ctx context.Context, repo store.Repo, stack st
 	if err != nil {
 		return fmt.Errorf("runs: drift issue #%d of %s: %w", number, repo.FullName, err)
 	}
-	if is.State != gh.IssueOpen || is.PullRequest != nil {
+	if is.State != gh.IssueOpen || is.PullRequest != nil || !isDriftIssue(is, stack) {
 		return nil
 	}
 	body := report.DriftRemovedComment(repo.FullName, stack.Key, sha, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
@@ -292,4 +294,9 @@ func (s *Service) closeDriftIssue(ctx context.Context, repo store.Repo, stack st
 		return fmt.Errorf("runs: close drift issue #%d: %w", number, err)
 	}
 	return nil
+}
+
+func isDriftIssue(is *gh.Issue, stack store.Stack) bool {
+	labelled := slices.ContainsFunc(is.Labels, func(l string) bool { return strings.EqualFold(l, driftLabel) })
+	return labelled && is.Title == report.DriftIssueTitle(stack.Key)
 }
