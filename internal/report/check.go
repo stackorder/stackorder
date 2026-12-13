@@ -60,6 +60,9 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 		}
 		return CheckOutput{Title: "Applying", Status: StatusInProgress}
 	case v1.StackPlanned:
+		if x, ok := o.overtakenFor(rs); ok && p == phasePlan && run.Status != v1.RunSuperseded {
+			return completed(overtakenTitle(x), ConclusionActionRequired)
+		}
 		if p != phaseApply {
 			return completed(plannedTitle(rs.Summary, p), ConclusionSuccess)
 		}
@@ -166,6 +169,9 @@ func stackCheckSummary(run v1.Run, rs v1.RunStack, o Options, p phase) string {
 		if a, ok := o.approvalFor(rs.Environment); ok {
 			b.WriteString("Waiting for a reviewer to approve the " + code(a.Environment) + " environment: " + link("review the pending deployment", a.URL) + ".\n\n")
 		}
+	}
+	if x, ok := o.overtakenFor(rs); ok && p == phasePlan && run.Status != v1.RunSuperseded {
+		b.WriteString(overtakenNote(x, run.Repo, o) + "\n\n")
 	}
 	if l, ok := lockFor(rs, otherLocks(run, o)); ok {
 		b.WriteString("**Locked:** " + lockLine(l, run.Repo, o) + ". Plans still run, but apply is refused until the lock is released.\n\n")
@@ -277,11 +283,15 @@ func (t tally) broken() int { return t.n(v1.StackFailed, v1.StackBlocked, v1.Sta
 // succeeds when every stack is planned (plan phase) or applied or noop
 // (apply phase), and is in progress otherwise. During an apply a planned
 // stack is still waiting for its wave, and a skipped stack is one no apply
-// has covered yet.
+// has covered yet. A plan that would succeed needs action instead when
+// o.Overtaken names any of its planned stacks.
 func RollupCheck(run v1.Run, o Options) CheckOutput {
 	p := phaseOf(run)
 	t := tallyOf(run.Stacks, p)
 	out := rollupState(run, t, p)
+	if n := len(overtakenStacks(run, o)); n > 0 && out.Conclusion == ConclusionSuccess {
+		out = completed(overtakenRollupTitle(n), ConclusionActionRequired)
+	}
 	out.Summary = rollupSummary(run, t, p, o)
 	if len(run.Stacks) > 0 {
 		out.Text = stackTable(run, sortedStacks(run.Stacks), o, MaxCheckText-len(warningsSection(run.Warnings))-1) + "\n"
@@ -412,6 +422,7 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 	if run.Status == v1.RunSuperseded {
 		b.WriteString(supersededNote(run) + "\n\n")
 	}
+	b.WriteString(overtakenSection(run, o))
 	if t.total > 0 {
 		sum, n := sumSummaries(run.Stacks)
 		fmt.Fprintf(&b, "%s in %s.\n\n", plural(t.total, "stack"), plural(waveCount(run), "wave"))

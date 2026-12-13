@@ -215,6 +215,7 @@ func stickyCases() map[string]struct {
 		run  v1.Run
 		opts Options
 	}{
+		"sticky_overtaken":        {baseRun(v1.RunPlanned, plannedStacks()...), overtakenOpts()},
 		"sticky_resolve_failed":   {baseRun(v1.RunFailed), testOpts},
 		"sticky_no_changes":       {quietRun, branded},
 		"sticky_pending":          {baseRun(v1.RunPending), testOpts},
@@ -228,6 +229,15 @@ func stickyCases() map[string]struct {
 		"sticky_with_applies":     {baseRun(v1.RunPlanned, plannedStacks()...), withApplies},
 		"sticky_with_merge_apply": {baseRun(v1.RunPlanned, plannedStacks()...), withMergeApply},
 	}
+}
+
+func overtakenOpts() Options {
+	o := testOpts
+	o.Overtaken = []Overtaken{
+		{StackKey: "stacks/prod/vpc", RunID: "7d1f0b2e-3c4a-4e5f-8a9b-0c1d2e3f4a41", PRNumber: 41, AppliedAt: t0.Add(2 * time.Hour)},
+		{StackKey: "stacks/prod/eks", RunID: "7d1f0b2e-3c4a-4e5f-8a9b-0c1d2e3f4a00", AppliedAt: t0.Add(3 * time.Hour)},
+	}
+	return o
 }
 
 func fixtureWarnings() []string {

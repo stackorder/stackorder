@@ -57,6 +57,7 @@ func TestStackCheckGolden(t *testing.T) {
 		"check_stack_unknown":      {applyRun(v1.RunFailed, unknown), unknown, testOpts},
 		"check_stack_locked":       {baseRun(v1.RunPlanned, stacks...), stacks[0], lockOpts},
 		"check_stack_superseded":   {baseRun(v1.RunSuperseded, stacks[0], planning), planning, testOpts},
+		"check_stack_overtaken":    {baseRun(v1.RunPlanned, stacks...), stacks[0], overtakenOpts()},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -68,7 +69,7 @@ func TestStackCheckGolden(t *testing.T) {
 func TestRollupCheckGolden(t *testing.T) {
 	cases := stickyCases()
 	maps.Copy(cases, runCommentCases())
-	for _, key := range []string{"sticky_planning", "sticky_planned", "sticky_plan_failed", "run_failed", "run_applying", "run_applied", "sticky_unconfirmed", "sticky_superseded", "sticky_locks_warned", "sticky_no_stacks"} {
+	for _, key := range []string{"sticky_planning", "sticky_planned", "sticky_plan_failed", "run_failed", "run_applying", "run_applied", "sticky_unconfirmed", "sticky_superseded", "sticky_locks_warned", "sticky_no_stacks", "sticky_overtaken"} {
 		tc := cases[key]
 		_, name, _ := strings.Cut(key, "_")
 		t.Run(name, func(t *testing.T) {
@@ -278,6 +279,64 @@ func TestRollupNamesTheStacksNotApplied(t *testing.T) {
 
 	done := applyRun(v1.RunApplied, stack("stacks/prod/vpc", "", 0, 0, withStatus(v1.StackApplied)))
 	assert.NotContains(t, RollupCheck(done, Options{}).Summary, "Not applied yet")
+}
+
+func TestChecksOfAPlanAnotherApplyOvertook(t *testing.T) {
+	st := func(key string, s v1.StackStatus) v1.RunStack {
+		return stack(key, "production", 0, 0, withStatus(s), withSummary(1, 0, 0, 0))
+	}
+	byPR := Overtaken{StackKey: "stacks/a", RunID: "7d1f0b2e-3c4a-4e5f-8a9b-0c1d2e3f4a41", PRNumber: 41, AppliedAt: t0}
+	manual := Overtaken{StackKey: "stacks/a", RunID: "7d1f0b2e-3c4a-4e5f-8a9b-0c1d2e3f4a00", AppliedAt: t0}
+	opts := func(xs ...Overtaken) Options {
+		o := testOpts
+		o.Overtaken = xs
+		return o
+	}
+	tests := []struct {
+		name        string
+		run         v1.Run
+		opts        Options
+		wantStack   string
+		wantRollup  string
+		wantConcl   string
+		wantSummary string
+	}{
+		{name: "a stack another pull request applied", run: baseRun(v1.RunPlanned, st("stacks/a", v1.StackPlanned), st("stacks/b", v1.StackPlanned)), opts: opts(byPR),
+			wantStack: "Stale: applied by #41", wantRollup: "Stale: 1 stack applied since this plan", wantConcl: ConclusionActionRequired,
+			wantSummary: "`stacks/a` was applied by [#41](https://github.com/acme/infra/pull/41) at 2026-09-28 06:00 UTC ([run](https://stackorder.example.com/runs/7d1f0b2e-3c4a-4e5f-8a9b-0c1d2e3f4a41))"},
+		{name: "a stack a manual run applied", run: baseRun(v1.RunPlanned, st("stacks/a", v1.StackPlanned)), opts: opts(manual),
+			wantStack: "Stale: applied by a manual run", wantRollup: "Stale: 1 stack applied since this plan", wantConcl: ConclusionActionRequired,
+			wantSummary: "`stacks/a` was applied by a manual run at 2026-09-28 06:00 UTC"},
+		{name: "a failed plan keeps its failure", run: baseRun(v1.RunFailed, st("stacks/a", v1.StackPlanned), st("stacks/b", v1.StackFailed)), opts: opts(byPR),
+			wantStack: "Stale: applied by #41", wantRollup: "1 failed", wantConcl: ConclusionFailure, wantSummary: "**Stale plans.**"},
+		{name: "a failed stack is not stale", run: baseRun(v1.RunFailed, st("stacks/a", v1.StackFailed)), opts: opts(byPR),
+			wantStack: "Plan failed", wantRollup: "1 failed", wantConcl: ConclusionFailure},
+		{name: "a superseded plan is not stale", run: baseRun(v1.RunSuperseded, st("stacks/a", v1.StackPlanned)), opts: opts(byPR),
+			wantStack: "1 to add, 0 to change, 0 to destroy", wantRollup: "Superseded by a newer commit", wantConcl: ConclusionCancelled},
+		{name: "an apply run is not a plan", run: applyRun(v1.RunApplying, st("stacks/a", v1.StackPlanned)), opts: opts(byPR),
+			wantStack: "Queued", wantRollup: "Applying wave 0 of 3: 0 of 1 stacks done"},
+		{name: "nothing overtaken", run: baseRun(v1.RunPlanned, st("stacks/a", v1.StackPlanned)), opts: testOpts,
+			wantStack: "1 to add, 0 to change, 0 to destroy", wantRollup: "1 stack: 1 to add, 0 to change, 0 to destroy", wantConcl: ConclusionSuccess},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			check := StackCheck(tt.run, tt.run.Stacks[0], tt.opts)
+			assert.Equal(t, tt.wantStack, check.Title)
+			rollup := RollupCheck(tt.run, tt.opts)
+			assert.Equal(t, tt.wantRollup, rollup.Title)
+			assert.Equal(t, tt.wantConcl, rollup.Conclusion)
+			sticky := StickyComment(tt.run, tt.opts)
+			if tt.wantSummary == "" {
+				assert.NotContains(t, rollup.Summary, "Stale")
+				assert.NotContains(t, check.Summary, "Stale")
+				assert.NotContains(t, sticky, "Stale")
+				return
+			}
+			assert.Contains(t, rollup.Summary, tt.wantSummary)
+			assert.Contains(t, sticky, tt.wantSummary)
+			assert.Contains(t, sticky, "| stale |")
+		})
+	}
 }
 
 func TestSpellCycle(t *testing.T) {
