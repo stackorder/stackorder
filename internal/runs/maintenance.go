@@ -169,7 +169,7 @@ func (s *Service) staleApply(ctx context.Context, repo store.Repo, run store.Run
 	if len(changed) > 0 {
 		return "the plans of " + strings.Join(changed, ", ") + " changed since the apply was requested", nil
 	}
-	return "", nil
+	return s.recoveredBehind(ctx, c, repo, run, rows)
 }
 
 func (s *Service) abandonApply(ctx context.Context, repo store.Repo, run store.Run, reason string) error {

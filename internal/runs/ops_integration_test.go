@@ -567,6 +567,56 @@ func TestReconcileAbandonsAnApplyWhosePlansMovedOn(t *testing.T) {
 	})
 }
 
+func TestReconcileAbandonsAnApplyTheDefaultBranchMovedPast(t *testing.T) {
+	t.Run("comment", func(t *testing.T) {
+		e := newEnv(t, baseConfig())
+		planRun := e.planned(7, headSHA)
+		applyID := e.stalledApply(7, planRun)
+		e.gh.SetRef(repoName, "heads/main", movedSHA)
+		e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+			{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+		}})
+		e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+		require.NoError(t, e.svc.Reconcile(e.ctx))
+
+		assert.Equal(t, v1.RunFailed, e.run(applyID).Status)
+		assert.Empty(t, e.gh.Dispatches(), "an apply behind the default branch is never dispatched")
+		assert.Empty(t, e.locks())
+		assert.Contains(t, e.lastComment(7), "the apply gate now refuses `"+vpc+"` as `current base`: the default branch `main` (at 6666666) has 1 commit that the head commit 3333333 does not contain")
+	})
+	t.Run("on merge", func(t *testing.T) {
+		cfg := baseConfig()
+		cfg.Apply.Mode = v1.ApplyOnMerge
+		e := newEnv(t, cfg)
+		planRun := e.planned(7, headSHA)
+		applyID := e.stalledApply(7, planRun)
+		_, err := e.st.Pool().Exec(e.ctx, `UPDATE runs SET sha = $2, trigger = $3 WHERE id = $1`, uuid.MustParse(applyID), mergeSHA, v1.TriggerPullRequest)
+		require.NoError(t, err)
+		e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+		e.gh.SetRef(repoName, "heads/main", movedSHA)
+		e.gh.SetComparison(repoName, mergeSHA, movedSHA, gh.Comparison{Status: "behind", BehindBy: 1})
+		e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+		require.NoError(t, e.svc.Reconcile(e.ctx))
+
+		assert.Equal(t, v1.RunFailed, e.run(applyID).Status)
+		assert.Empty(t, e.gh.Dispatches(), "a merge commit a force-push removed is never dispatched")
+		assert.Contains(t, e.lastComment(7), "the merge commit 5555555 is no longer on the default branch `main` (at 6666666)")
+	})
+	t.Run("current", func(t *testing.T) {
+		e := newEnv(t, baseConfig())
+		planRun := e.planned(7, headSHA)
+		applyID := e.stalledApply(7, planRun)
+		e.gh.SetRef(repoName, "heads/main", movedSHA)
+		e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+			{Filename: "docs/index.md", Status: "modified", SHA: "d1"},
+		}})
+		e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+		require.NoError(t, e.svc.Reconcile(e.ctx))
+		assert.Equal(t, v1.RunApplying, e.run(applyID).Status)
+		assert.NotEmpty(t, e.gh.Dispatches(), "commits on other paths do not stop a recovered apply")
+	})
+}
+
 func TestAbandonedApplyKeepsTheLocksOfAnEarlierPartialApply(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	planRun := e.planned(7, headSHA)

@@ -247,6 +247,34 @@ func (s *Service) gateGraphs(ctx context.Context, in gateInput, id uuid.UUID) (s
 	return stackGraphs{g, in.preMerge}, nil
 }
 
+func (s *Service) recoveredBehind(ctx context.Context, c *gh.Client, repo store.Repo, run store.Run, rows []store.RunStack) (string, error) {
+	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || run.GraphID == nil {
+		return "", nil
+	}
+	var keys []string
+	for _, rs := range rows {
+		if rs.Status == v1.StackPlanned || rs.Status == v1.StackNoop {
+			keys = append(keys, rs.Key)
+		}
+	}
+	if len(keys) == 0 {
+		return "", nil
+	}
+	g, err := baseGraphs(ctx, s.st, repo.ID, *run.GraphID)
+	if err != nil {
+		return "", err
+	}
+	failures, err := s.behindFailures(ctx, c, repo, g, run.SHA, keys, run.Trigger == v1.TriggerPullRequest)
+	if err != nil || len(failures) == 0 {
+		return "", err
+	}
+	stacks := make([]string, len(failures[0].Stacks))
+	for i, k := range failures[0].Stacks {
+		stacks[i] = "`" + k + "`"
+	}
+	return fmt.Sprintf("the apply gate now refuses %s as `%s`: %s", strings.Join(stacks, ", "), currentBaseName, failures[0].Reason), nil
+}
+
 func pullOpen(pull *gh.PullRequest) bool {
 	return pull.State == gh.IssueOpen && !pull.Merged && pull.MergedAt == nil
 }
