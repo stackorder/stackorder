@@ -67,4 +67,18 @@ func TestDrift(t *testing.T) {
 
 	_, err = f.s.RecordDrift(f.ctx, store.Drift{StackID: uuid.New()})
 	require.ErrorIs(t, err, store.ErrNotFound)
+
+	later, err := f.s.RecordDrift(f.ctx, store.Drift{StackID: a, CheckedAt: now, Drifted: false})
+	require.NoError(t, err)
+	withIssue, err := f.s.LatestDriftIssue(f.ctx, a)
+	require.NoError(t, err)
+	assert.Equal(t, latestA.ID, withIssue.ID, "a newer observation without an issue is passed over")
+	assert.Equal(t, 12, withIssue.IssueNumber)
+	assert.True(t, withIssue.Drifted)
+	require.NoError(t, f.s.SetDriftIssue(f.ctx, later.ID, 12))
+	withIssue, err = f.s.LatestDriftIssue(f.ctx, a)
+	require.NoError(t, err)
+	assert.Equal(t, later.ID, withIssue.ID, "the newest observation naming an issue wins")
+	_, err = f.s.LatestDriftIssue(f.ctx, b)
+	require.ErrorIs(t, err, store.ErrNotFound, "no observation of the stack names an issue")
 }
