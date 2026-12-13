@@ -9,8 +9,9 @@ import (
 )
 
 // DriftIssueTitle returns the stable title of the drift issue for a stack,
-// which the server searches for to update an existing issue.
-func DriftIssueTitle(key string) string { return "Drift detected in " + key }
+// which the server searches for to update an existing issue, with key
+// folded onto one line.
+func DriftIssueTitle(key string) string { return "Drift detected in " + oneLine(key) }
 
 // DriftRemovedMarker is the hidden first line of the comment that closes
 // the drift issue of a stack removed from the default branch.
@@ -43,7 +44,7 @@ func DriftIssue(stack v1.StackDetail, drift v1.DriftStatus, o Options) (title, b
 	if key == "" {
 		key = v1.StackKey(stack.Path, config.InstanceOf(stack.Instance, stack.Workspace))
 	}
-	title = DriftIssueTitle(oneLine(key))
+	title = DriftIssueTitle(key)
 
 	var b strings.Builder
 	where := code(key)

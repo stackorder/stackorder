@@ -89,6 +89,7 @@ func TestDriftIssueState(t *testing.T) {
 func TestDriftIssueTitle(t *testing.T) {
 	assert.Equal(t, "Drift detected in stacks/prod/vpc", DriftIssueTitle("stacks/prod/vpc"))
 	assert.Equal(t, "Drift detected in stacks/dev/app:green", DriftIssueTitle("stacks/dev/app:green"))
+	assert.Equal(t, "Drift detected in stacks/a b", DriftIssueTitle("stacks/a\nb"))
 }
 
 func TestDriftIssueStaysWithinTheBodyLimit(t *testing.T) {
