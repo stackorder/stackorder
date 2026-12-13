@@ -229,6 +229,15 @@ func TestTheStickyOfAMergedPullRequestIsNotOutOfDate(t *testing.T) {
 	assert.NotContains(t, e.sticky(7), "Out of date")
 }
 
+func TestAPlanOfAnOlderHeadIsNotOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", func() { e.openPull(7, newHeadSHA) })
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
 func TestAPlanFinishedAfterItsPullRequestMergedIsNotOutOfDate(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.plannedGraphWith(7, testGraph(headSHA), func(planJob, string) {
