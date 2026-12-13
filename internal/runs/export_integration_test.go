@@ -6,6 +6,7 @@ import (
 	"context"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
 )
@@ -22,4 +23,15 @@ func (s *Service) StartApplyAfter(ctx context.Context, repo store.Repo, pr int, 
 	return s.startApply(ctx, applyRequest{
 		repo: repo, pr: pr, sha: sha, view: view, keys: view.keys(), trigger: v1.TriggerComment, requester: requester,
 	})
+}
+
+// HandleWorkflowJobAfter finds the stack of ev's job, as HandleWorkflowJob
+// does, runs between, and then records the job from the stack it read.
+func (s *Service) HandleWorkflowJobAfter(ctx context.Context, ev *gh.WorkflowJobEvent, between func()) error {
+	run, rs, ok, err := s.workflowJobStack(ctx, ev)
+	if err != nil || !ok {
+		return err
+	}
+	between()
+	return s.recordJob(ctx, run, rs, ev.WorkflowJob)
 }

@@ -349,6 +349,38 @@ func TestAJobEventOfAnOlderAttemptLeavesThePlanAlone(t *testing.T) {
 	}
 }
 
+func TestAJobStartRecordedWhileTheResultWinsARaceIsKept(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(41, headSHA)
+	e.openPull(42, newHeadSHA)
+	job, runID, resp := e.startPlan(42, newHeadSHA)
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+	afterApply := e.applyFinished(41).Add(time.Second)
+
+	e.clock.Advance(time.Hour)
+	for _, a := range resp.Affected {
+		ev := e.gh.WorkflowJobEvent("in_progress", repoName, gh.WorkflowJob{
+			RunID: wr, Name: "plan / plan (" + a.Key + ")", Status: gh.RunStatusInProgress, StartedAt: afterApply,
+		})
+		require.NoError(t, e.svc.HandleWorkflowJobAfter(e.ctx, ev, func() {
+			_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, newHeadSHA, 1))
+			require.NoError(t, err, "the result is recorded between the read and the update of the job event")
+		}))
+	}
+	for _, rs := range e.run(runID).Stacks {
+		assert.Equal(t, v1.StackPlanned, rs.Status, "%s: the job event does not undo the result", rs.Key)
+		require.NotNil(t, rs.StartedAt, "%s", rs.Key)
+		assert.True(t, afterApply.Equal(*rs.StartedAt), "%s: the job's start is kept though the result won the race", rs.Key)
+		assert.NotContains(t, e.checkAt(report.StackCheckName(report.CheckPlan, rs.Key), newHeadSHA).Output.Title, "Stale", "%s", rs.Key)
+	}
+}
+
 func TestAPlanWhoseResultArrivesBeforeItsJobEventIsDatedFromItsRun(t *testing.T) {
 	e := newEnv(t, baseConfig(), withQueue())
 	e.planned(41, headSHA)

@@ -546,25 +546,35 @@ func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
 // plan run. A plan stack that starts without the job's start is left
 // without one, so it counts from its run's creation. A job start earlier
 // than the stack's recorded one, or one reported after the stack's result,
-// becomes the stack's start. Jobs of an attempt older than the one the run
+// becomes the stack's start, also when a result changed the stack while
+// the event was handled. Jobs of an attempt older than the one the run
 // records, and jobs it cannot match to a stack, are ignored.
 func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent) error {
-	job := ev.WorkflowJob
-	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
+	run, rs, ok, err := s.workflowJobStack(ctx, ev)
 	if err != nil || !ok {
 		return err
 	}
+	return s.recordJob(ctx, run, rs, ev.WorkflowJob)
+}
+
+func (s *Service) workflowJobStack(ctx context.Context, ev *gh.WorkflowJobEvent) (store.Run, store.RunStack, bool, error) {
+	job := ev.WorkflowJob
+	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
+	if err != nil || !ok {
+		return store.Run{}, store.RunStack{}, false, err
+	}
 	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID)
 	if err != nil || !found {
-		return err
+		return store.Run{}, store.RunStack{}, false, err
 	}
 	if run.WorkflowRunID == job.RunID && job.RunAttempt > 0 && job.RunAttempt < run.WorkflowRunAttempt {
-		return nil
+		return store.Run{}, store.RunStack{}, false, nil
 	}
 	rs, ok := matchJobStack(job.Name, carried)
-	if !ok {
-		return nil
-	}
+	return run, rs, ok, nil
+}
+
+func (s *Service) recordJob(ctx context.Context, run store.Run, rs store.RunStack, job gh.WorkflowJob) error {
 	patch := store.RunStackPatch{}
 	if job.HTMLURL != "" && job.HTMLURL != rs.JobURL {
 		patch.JobURL = &job.HTMLURL
@@ -586,7 +596,11 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 	if patch.Status == nil && patch.JobURL == nil && patch.StartedAt == nil {
 		return nil
 	}
-	if _, err := s.st.UpdateRunStack(ctx, run.ID, rs.StackID, patch); err != nil && !errors.Is(err, store.ErrConflict) {
+	_, err := s.st.UpdateRunStack(ctx, run.ID, rs.StackID, patch)
+	if errors.Is(err, store.ErrConflict) && patch.StartedAt != nil {
+		_, err = s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{StartedAt: patch.StartedAt})
+	}
+	if err != nil && !errors.Is(err, store.ErrConflict) {
 		return storeErr(err, "record job of %s", rs.Key)
 	}
 	return s.render(ctx, run.ID, renderOpts{stacks: []uuid.UUID{rs.StackID}})
