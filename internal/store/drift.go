@@ -88,15 +88,20 @@ func (s *Store) LatestDriftForRepo(ctx context.Context, repoID int64) ([]Drift, 
 }
 
 // PruneDrift deletes drift observations checked more than olderThan ago,
-// always keeping the newest observation of each stack, and returns how many
-// were deleted.
+// always keeping the newest observation of each stack and the newest one
+// that names an issue, so LatestDriftIssue still finds an issue opened
+// before drift.open_issue was turned off, and returns how many were
+// deleted.
 func (s *Store) PruneDrift(ctx context.Context, olderThan time.Duration) (int64, error) {
 	tag, err := s.db.Exec(ctx, `
 		DELETE FROM drift d
 		WHERE d.checked_at < now() - $1::bigint * interval '1 microsecond'
 		  AND EXISTS (
 		      SELECT 1 FROM drift n
-		      WHERE n.stack_id = d.stack_id AND (n.checked_at, n.id) > (d.checked_at, d.id))`,
+		      WHERE n.stack_id = d.stack_id AND (n.checked_at, n.id) > (d.checked_at, d.id))
+		  AND (d.issue_number = 0 OR EXISTS (
+		      SELECT 1 FROM drift n
+		      WHERE n.stack_id = d.stack_id AND n.issue_number > 0 AND (n.checked_at, n.id) > (d.checked_at, d.id)))`,
 		micros(olderThan))
 	if err != nil {
 		return 0, wrap("prune drift", err)

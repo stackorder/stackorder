@@ -14,7 +14,7 @@ type Retention struct {
 	// Events is how long webhook events and completed jobs are kept.
 	Events time.Duration
 	// Drift is how long drift history is kept; the newest observation of
-	// every stack is always kept.
+	// every stack, and its newest one that names an issue, is always kept.
 	Drift time.Duration
 }
 
