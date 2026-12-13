@@ -184,9 +184,9 @@ When the refusal came after the merge, in `on_merge` mode, the pull request can 
 
 **Symptom.** An apply job in a later wave failed with exit 3 and "the plan of stacks/prod/eks changed after stacks/prod/vpc applied in run … and changed outputs". The stack's `stackorder/apply` check shows a new plan; its dependents are `blocked`.
 
-**Why.** A stack earlier in the run changed outputs this stack reads, so its apply job [planned it again](/guide/how-it-works#waves) after that stack applied. The new plan differs from the one reviewed, or the reviewed plan file was not available to compare it with, so nothing was applied to the stack.
+**Why.** A stack earlier in the run, or applied by an earlier apply of the commit, changed outputs this stack reads, so its apply job [planned it again](/guide/how-it-works#waves) after that stack applied. The new plan differs from the one reviewed, or the reviewed plan file was not available to compare it with, so nothing was applied to the stack.
 
-**Fix.** Comment `stackorder plan`, review the new plans, and comment `stackorder apply`; the stacks already applied are not applied again. In `on_merge` mode, the refusal also stopped every later wave of the apply, including stacks that do not depend on the refused one: after reviewing the new plan, apply every stack the apply left `planned` or `blocked`, wave by wave as the apply comment lists them, with a [manual run](/reference/cli#apply) from the default branch, `stackorder apply --local --stack <stack>`.
+**Fix.** Comment `stackorder plan`, review the new plans, and comment `stackorder apply`; the stacks already applied are not applied again. Applying again without a new plan refuses the stack again. In `on_merge` mode, the refusal also stopped every later wave of the apply, including stacks that do not depend on the refused one: after reviewing the new plan, apply every stack the apply left `planned` or `blocked`, wave by wave as the apply comment lists them, with a [manual run](/reference/cli#apply) from the default branch, `stackorder apply --local --stack <stack>`.
 
 ## Expired plan artifacts {#artifact-expired}
 

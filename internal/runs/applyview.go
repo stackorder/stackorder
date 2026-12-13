@@ -134,3 +134,13 @@ func (v applyView) unapplied() []string {
 	}
 	return out
 }
+
+func (v applyView) applied() []string {
+	var out []string
+	for _, rs := range v.rows {
+		if rs.Status == v1.StackApplied {
+			out = append(out, rs.Key)
+		}
+	}
+	return out
+}
