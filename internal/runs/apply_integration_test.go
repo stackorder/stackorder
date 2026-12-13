@@ -1014,30 +1014,29 @@ func TestApplyCheckFollowsAPlanThatFinishesAfterTheApply(t *testing.T) {
 
 func TestApplyCheckReopensWhenANoopStackIsReplannedWithChanges(t *testing.T) {
 	e := newEnv(t, baseConfig())
-	e.openPull(7, headSHA)
-	job, runID, resp := e.startPlan(7, headSHA)
-	for _, a := range resp.Affected {
-		adds := 1
-		if a.Key == eks {
-			adds = 0
-		}
-		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+	replan := func(adds int) {
+		t.Helper()
+		from := len(e.gh.Dispatches())
+		e.comment(7, applier, "stackorder plan "+eks)
+		ds := e.gh.Dispatches()
+		require.Len(t, ds, from+1)
+		d := ds[from]
+		require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
+		_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], eks, planResult(eks, headSHA, adds))
 		require.NoError(t, err)
 	}
-	applied := e.applyThrough(7, "stackorder apply")
-	require.Equal(t, v1.StackNoop, stackStatuses(applied)[eks])
+	e.planned(7, headSHA)
+	first := e.applyThrough(7, "stackorder apply")
+	require.Equal(t, v1.StackApplied, stackStatuses(first)[eks])
+
+	replan(0)
+	noop := e.applyThrough(7, "stackorder apply "+eks)
+	require.Equal(t, v1.StackNoop, stackStatuses(noop)[eks])
 	require.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
 
-	from := len(e.gh.Dispatches())
-	e.comment(7, applier, "stackorder plan "+eks)
-	ds := e.gh.Dispatches()
-	require.Len(t, ds, from+1)
-	replan := ds[from]
-	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: replan.RunID})))
-	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(replan.RunID, v1.DefaultEnvironment), replan.Inputs["run_id"], eks, planResult(eks, headSHA, 2))
-	require.NoError(t, err)
+	replan(2)
 	check := e.check(report.CheckApply)
-	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the earlier no-op no longer matches the plan")
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the newest no-op no longer matches the plan, and the earlier apply does not stand in for it")
 	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+eks, check.Output.Title)
 
 	rest := e.applyThrough(7, "stackorder apply")
