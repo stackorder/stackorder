@@ -457,6 +457,9 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 func baseMoved(o Options) bool { return o.BaseMoved != nil && len(o.BaseMoved.Stacks) > 0 }
 
 func baseMovedTitle(m *BaseMoved) string {
+	if m.Unknown {
+		return "Out of date: could not compare with " + m.Branch
+	}
 	if m.Partial {
 		return "Out of date: " + m.Branch + " may have changed the planned stacks"
 	}
@@ -468,6 +471,9 @@ func baseMovedSection(run v1.Run, o Options) string {
 		return ""
 	}
 	m := o.BaseMoved
+	if m.Unknown {
+		return fmt.Sprintf("**Not compared with %s.** Stackorder could not compare this plan's head commit with the default branch, so the default branch may have changed the planned stacks. Comment `stackorder plan` to compare them again.\n\n", code(m.Branch))
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Out of date with %s.** The default branch has %s, up to %s, that this plan's head commit does not contain",
 		code(m.Branch), plural(m.Commits, "commit"), link(code(shortSHA(m.Tip)), o.commitURL(run.Repo, m.Tip)))

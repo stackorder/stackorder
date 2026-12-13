@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/gh"
@@ -197,17 +199,25 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 	if !ok {
 		return nil
 	}
-	g, err := w.tx.GetGraphByID(ctx, id)
-	if err == nil {
-		var d baseChange
-		if d, err = s.behindBase(ctx, w.c, w.repo, g, run.SHA, view.keys()); err == nil && d.moved() && s.planPullOpen(ctx, w, run) {
-			return &report.BaseMoved{Branch: w.repo.DefaultBranch, Tip: d.tip, Commits: d.commits, Stacks: d.stacks, Partial: !d.complete}
-		}
-	}
-	if err != nil {
+	d, err := s.planBehindBase(ctx, w, run, id, view.keys())
+	switch {
+	case err != nil:
 		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", run.ID, "error", err)
+		if s.planPullOpen(ctx, w, run) {
+			return &report.BaseMoved{Branch: w.repo.DefaultBranch, Stacks: view.keys(), Unknown: true}
+		}
+	case d.moved() && s.planPullOpen(ctx, w, run):
+		return &report.BaseMoved{Branch: w.repo.DefaultBranch, Tip: d.tip, Commits: d.commits, Stacks: d.stacks, Partial: !d.complete}
 	}
 	return nil
+}
+
+func (s *Service) planBehindBase(ctx context.Context, w *checkWriter, run store.Run, id uuid.UUID, keys []string) (baseChange, error) {
+	g, err := w.tx.GetGraphByID(ctx, id)
+	if err != nil {
+		return baseChange{}, storeErr(err, "graph %s", id)
+	}
+	return s.behindBase(ctx, w.c, w.repo, g, run.SHA, keys)
 }
 
 func (v planView) baseChecked() bool {
