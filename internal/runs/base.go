@@ -346,6 +346,18 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 	return nil
 }
 
+func (s *Service) reevaluatePlan(ctx context.Context, repo store.Repo, pr *gh.PullRequest) error {
+	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || pr.BaseRef != repo.DefaultBranch {
+		return nil
+	}
+	view, ok, err := completedPlan(ctx, s.st, repo, pr.Number, pr.HeadSHA)
+	if err != nil || !ok {
+		return err
+	}
+	s.renderQuiet(ctx, view.runs[0].ID, renderOpts{})
+	return nil
+}
+
 func completedPlan(ctx context.Context, db *store.Store, repo store.Repo, pr int, head string) (planView, bool, error) {
 	view, err := planViewAt(ctx, db, repo.ID, pr, head)
 	if err != nil {
