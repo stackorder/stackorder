@@ -431,6 +431,30 @@ type applyRequest struct {
 	requester string
 }
 
+func markReplans(ctx context.Context, db *store.Store, req applyRequest, g *v1.Graph, rows []store.RunStack) error {
+	prior, err := applyViewAt(ctx, db, req.view, req.repo.ID, req.pr, req.sha)
+	if err != nil {
+		return err
+	}
+	applied := prior.withStatus(v1.StackApplied)
+	summaries := make(map[string]*v1.PlanSummary, len(req.keys)+len(applied))
+	for _, key := range slices.Concat(req.keys, applied) {
+		summaries[key] = req.view.stored[key].Summary
+	}
+	replan := replanAfter(g, req.keys, slices.Concat(applied, prior.withStatus(v1.StackNoop)), summaries)
+	for i, key := range req.view.keys() {
+		if !slices.Contains(req.keys, key) {
+			continue
+		}
+		src := req.view.stored[key]
+		rows[i].ReplanAfter = replan[key]
+		if len(rows[i].ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
+			rows[i].Status = v1.StackNoop
+		}
+	}
+	return nil
+}
+
 func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, []report.GateFailure, error) {
 	graphID, ok := req.view.graphID()
 	if !ok {
@@ -446,16 +470,6 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, nil, err
 	}
 	waves := subsetWaves(g, req.view.keys(), req.keys)
-	prior, err := applyViewAt(ctx, s.st, req.view, req.repo.ID, req.pr, req.sha)
-	if err != nil {
-		return store.Run{}, nil, err
-	}
-	applied := prior.withStatus(v1.StackApplied)
-	summaries := make(map[string]*v1.PlanSummary, len(req.keys)+len(applied))
-	for _, key := range slices.Concat(req.keys, applied) {
-		summaries[key] = req.view.stored[key].Summary
-	}
-	replan := replanAfter(g, req.keys, slices.Concat(applied, prior.withStatus(v1.StackNoop)), summaries)
 	var (
 		rows   []store.RunStack
 		locked []uuid.UUID
@@ -477,10 +491,6 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			row.Wave = waves[key]
 			last = max(last, row.Wave)
 			row.Status = v1.StackPlanned
-			row.ReplanAfter = replan[key]
-			if len(row.ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
-				row.Status = v1.StackNoop
-			}
 			locked = append(locked, src.StackID)
 		}
 		rows = append(rows, row)
@@ -501,6 +511,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		if found {
 			running = active
 			return errApplyRunning
+		}
+		if err := markReplans(ctx, tx, req, g, rows); err != nil {
+			return err
 		}
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
