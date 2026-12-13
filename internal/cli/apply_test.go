@@ -303,7 +303,7 @@ func TestApplyReplansAfterUpstreamOutputs(t *testing.T) {
 			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied"},
 		{name: "different changes", saved: true, newPlan: "plan_other.json",
 			wantCmds:  []string{"version", "init", "show", "plan", "show", "show"},
-			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied in run run-1 and changed outputs; review the new plan and apply again"},
+			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied and changed outputs; review the new plan and apply again"},
 		{name: "different changes with from_plan disabled", saved: true, fromPlan: "false", newPlan: "plan_other.json",
 			wantCmds:  []string{"version", "init", "show", "plan", "show", "show"},
 			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied"},
@@ -339,7 +339,7 @@ func TestApplyReplansAfterUpstreamOutputs(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "saved plan", string(data), "the reviewed plan file is kept")
 			}
-			assert.Contains(t, r.stderr, "::warning::stacks/net, stacks/vpc planned changes to outputs and applied earlier in run run-1, so stacks/app is planned again")
+			assert.Contains(t, r.stderr, "::warning::stacks/net, stacks/vpc planned changes to outputs and applied, so stacks/app is planned again")
 			got := fs.lastResult().Result
 			newPlan, err := os.ReadFile(h.tf.NewPlanJSON)
 			require.NoError(t, err)

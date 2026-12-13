@@ -323,7 +323,7 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 		return nil, err
 	}
 	after := strings.Join(upstream, ", ")
-	s.a.warn(fmt.Sprintf("%s planned changes to outputs and applied earlier in run %s, so %s is planned again; the new plan is applied only if it is empty or makes the same changes as the reviewed plan", after, s.runID, s.key))
+	s.a.warn(fmt.Sprintf("%s planned changes to outputs and applied, so %s is planned again; the new plan is applied only if it is empty or makes the same changes as the reviewed plan", after, s.key))
 	newFile := strings.TrimSuffix(oc.planFile, filepath.Ext(oc.planFile)) + ".replanned.tfplan"
 	if _, err := r.Plan(ctx, tf.PlanOptions{Out: newFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {
 		return nil, err
@@ -342,9 +342,9 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 		s.a.warn(fmt.Sprintf("reading the text of the new plan of %s: %v", s.key, err))
 	}
 	if reviewed == nil {
-		return nil, refused("the plan of %s was made before %s applied in run %s and changed outputs, and the reviewed plan file is not available to compare the new plan with; review the new plan and apply again; refusing to apply", s.key, after, s.runID)
+		return nil, refused("the plan of %s was made before %s applied and changed outputs, and the reviewed plan file is not available to compare the new plan with; review the new plan and apply again; refusing to apply", s.key, after)
 	}
-	return nil, refused("the plan of %s changed after %s applied in run %s and changed outputs; review the new plan and apply again; refusing to apply", s.key, after, s.runID)
+	return nil, refused("the plan of %s changed after %s applied and changed outputs; review the new plan and apply again; refusing to apply", s.key, after)
 }
 
 func addressDiff(want, got []string) string {

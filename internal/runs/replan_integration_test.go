@@ -105,7 +105,7 @@ func TestApplyRefusalOfANewPlanBlocksDependentsAndKeepsLocks(t *testing.T) {
 		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, ReplanRefused: true, HasChanges: true,
 		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
 		PlanText:  "  # aws_eks_node_group.main will be updated in-place",
-		ErrorText: "the plan of " + eks + " changed after " + vpc + " applied in run " + apply.ID + " and changed outputs; review the new plan and apply again; refusing to apply",
+		ErrorText: "the plan of " + eks + " changed after " + vpc + " applied and changed outputs; review the new plan and apply again; refusing to apply",
 	})
 
 	assert.Len(t, e.gh.Dispatches(), 3, "the dependents of the refused stack are not dispatched")
