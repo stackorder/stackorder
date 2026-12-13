@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -124,6 +125,23 @@ func TestDefaultBranchPushOnOtherPathsKeepsThePlanCurrent(t *testing.T) {
 		gh.ComparisonFile{Filename: "docs/index.md", Status: "modified", SHA: "d1"})
 	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
 	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestDefaultBranchPushesThatAddUpPastTheComparisonLimitMarkThePlanOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	many := make([]gh.ComparisonFile, gh.MaxComparisonFiles)
+	for i := range many {
+		many[i] = gh.ComparisonFile{Filename: fmt.Sprintf("docs/page%d.md", i), Status: "added", SHA: "p"}
+	}
+	e.gh.SetContents(repoName, movedSHA, "stackorder.yaml", []byte(defaultConfig))
+	e.gh.SetComparison(repoName, mainSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: many[:1]})
+	e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 30, Files: many})
+	require.NoError(t, e.svc.HandlePush(e.ctx, e.gh.PushEvent(repoName, "refs/heads/main", movedSHA)))
+
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion, "the gate refuses every stack once the comparison stops at GitHub's limit")
+	assert.Equal(t, "Out of date: main may have changed the planned stacks", c.Output.Title)
 }
 
 func TestDefaultBranchPushWithoutRequireCurrentBaseKeepsThePlanCurrent(t *testing.T) {
