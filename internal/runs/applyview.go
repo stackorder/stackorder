@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"time"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/store"
@@ -58,7 +59,7 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 				continue
 			}
 			decided[rs.Key] = true
-			if rs.Status != v1.StackNoop || len(plan.runs) == 0 || plannedNoop(src) {
+			if rs.Status != v1.StackNoop || len(plan.runs) == 0 || plannedNoop(src) || replannedNoop(plan, rs) {
 				rs.Wave = src.Wave
 				covered[rs.Key] = rs
 			}
@@ -80,6 +81,20 @@ func covers(r store.Run, rs store.RunStack) bool {
 
 func plannedNoop(rs store.RunStack) bool {
 	return rs.Status == v1.StackPlanned && noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges)
+}
+
+func replannedNoop(plan planView, rs store.RunStack) bool {
+	return len(rs.ReplanAfter) > 0 && rs.FinishedAt != nil && plan.plannedAt(rs.Key).Before(*rs.FinishedAt)
+}
+
+func (v planView) plannedAt(key string) time.Time {
+	id := v.stored[key].RunID
+	for _, r := range v.runs {
+		if r.ID == id {
+			return r.CreatedAt
+		}
+	}
+	return time.Time{}
 }
 
 func notYetApplied(src store.RunStack) store.RunStack {

@@ -243,6 +243,46 @@ func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges bool
 	return true
 }
 
+func replanAfter(g *v1.Graph, selected []string, summaries map[string]*v1.PlanSummary) map[string][]string {
+	out := map[string][]string{}
+	if g == nil {
+		return out
+	}
+	member := map[string]bool{}
+	for _, k := range selected {
+		member[k] = true
+	}
+	preds := map[string][]string{}
+	for _, e := range g.Edges {
+		if (e.Type == v1.EdgeDependsOn || e.Type == v1.EdgeReadsState) && e.From.Kind == v1.NodeStack && e.To.Kind == v1.NodeStack &&
+			member[e.From.Key] && member[e.To.Key] {
+			preds[e.From.Key] = append(preds[e.From.Key], e.To.Key)
+		}
+	}
+	for _, x := range selected {
+		seen := map[string]bool{x: true}
+		var found []string
+		stack := slices.Clone(preds[x])
+		for len(stack) > 0 {
+			n := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[n] {
+				continue
+			}
+			seen[n] = true
+			if s := summaries[n]; s != nil && s.OutputChanges > 0 {
+				found = append(found, n)
+			}
+			stack = append(stack, preds[n]...)
+		}
+		if len(found) > 0 {
+			slices.Sort(found)
+			out[x] = found
+		}
+	}
+	return out
+}
+
 func blockedByFailure(g *v1.Graph, rows []store.RunStack, failed store.RunStack) []store.RunStack {
 	if g == nil {
 		return nil

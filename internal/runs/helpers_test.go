@@ -429,6 +429,29 @@ func TestSubsetWaves(t *testing.T) {
 		"an unaffected stack between them does not order them")
 }
 
+func TestReplanAfter(t *testing.T) {
+	g := chainGraph()
+	outputs := &v1.PlanSummary{Changes: 1, OutputChanges: 2}
+	resources := &v1.PlanSummary{Changes: 1}
+	all := []string{"vpc", "eks", "apps", "dns", "cdn", "other"}
+	inRun := func(selected []string, summaries map[string]*v1.PlanSummary) map[string][]string {
+		return replanAfter(g, selected, summaries)
+	}
+
+	assert.Empty(t, inRun(all, map[string]*v1.PlanSummary{"vpc": resources, "dns": resources}),
+		"stacks after predecessors that change no outputs keep their saved plans")
+	assert.Equal(t, map[string][]string{"eks": {"vpc"}, "apps": {"vpc"}},
+		inRun(all, map[string]*v1.PlanSummary{"vpc": outputs, "eks": resources}),
+		"every stack after a stack that changes outputs is planned again, through depends_on and reads_state")
+	assert.Equal(t, map[string][]string{"eks": {"vpc"}, "apps": {"eks", "vpc"}, "cdn": {"dns"}},
+		inRun(all, map[string]*v1.PlanSummary{"vpc": outputs, "eks": outputs, "dns": outputs}))
+	assert.Empty(t, inRun([]string{"vpc", "apps"}, map[string]*v1.PlanSummary{"vpc": outputs}),
+		"a stack the run does not apply passes no new outputs on")
+	assert.Empty(t, inRun([]string{"eks", "apps"}, map[string]*v1.PlanSummary{"vpc": outputs}),
+		"a predecessor outside the run is not applied by it")
+	assert.Empty(t, replanAfter(nil, all, map[string]*v1.PlanSummary{"vpc": outputs}))
+}
+
 func TestAugmentExternal(t *testing.T) {
 	g := &v1.Graph{Repo: "acme/network", SHA: "s", Stacks: []v1.Stack{{Key: "stacks/tgw", Path: "stacks/tgw"}}}
 	deps := []store.ExternalDependent{
@@ -507,12 +530,23 @@ func TestMatrixEntries(t *testing.T) {
 }
 
 func TestResultStatusAndDuplicates(t *testing.T) {
-	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModePlan, v1.StackResult{Status: v1.ResultSuccess}))
-	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModeDrift, v1.StackResult{Status: v1.ResultSuccess, HasChanges: true}))
-	assert.Equal(t, v1.StackApplied, resultStatus(v1.ModeApply, v1.StackResult{Status: v1.ResultSuccess}))
-	assert.Equal(t, v1.StackFailed, resultStatus(v1.ModeApply, v1.StackResult{Status: v1.ResultError}))
-	assert.Equal(t, v1.StackFailed, resultStatus(v1.ModePlan, v1.StackResult{Status: v1.ResultFailure}))
-	assert.Equal(t, v1.StackUnconfirmed, resultStatus(v1.ModePlan, v1.StackResult{Status: v1.ResultSuccess, Unconfirmed: true}))
+	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModePlan, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess}))
+	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModeDrift, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess, HasChanges: true}))
+	assert.Equal(t, v1.StackApplied, resultStatus(v1.ModeApply, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess}))
+	assert.Equal(t, v1.StackFailed, resultStatus(v1.ModeApply, store.RunStack{}, v1.StackResult{Status: v1.ResultError}))
+	assert.Equal(t, v1.StackFailed, resultStatus(v1.ModePlan, store.RunStack{}, v1.StackResult{Status: v1.ResultFailure}))
+	assert.Equal(t, v1.StackUnconfirmed, resultStatus(v1.ModePlan, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess, Unconfirmed: true}))
+
+	dependent := []v1.Reason{v1.ReasonDependent}
+	replanned := store.RunStack{Reasons: dependent, ReplanAfter: []string{"vpc"}}
+	empty := v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}}
+	assert.Equal(t, v1.StackNoop, resultStatus(v1.ModeApply, replanned, empty), "a dependent planned again with no changes is noop")
+	assert.Equal(t, v1.StackApplied, resultStatus(v1.ModeApply, replanned, v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Adds: 1}, HasChanges: true}))
+	assert.Equal(t, v1.StackApplied, resultStatus(v1.ModeApply, replanned, v1.StackResult{Status: v1.ResultSuccess}), "a result without a summary is applied")
+	assert.Equal(t, v1.StackApplied, resultStatus(v1.ModeApply, store.RunStack{Reasons: dependent}, empty), "a stack not planned again is applied")
+	assert.Equal(t, v1.StackNoop, resultStatus(v1.ModeApply, store.RunStack{Reasons: []v1.Reason{v1.ReasonChanged}, ReplanAfter: []string{"vpc"}}, empty),
+		"a stack the pull request changes whose new plan is empty applied nothing either")
+	assert.Equal(t, v1.StackFailed, resultStatus(v1.ModeApply, replanned, v1.StackResult{Status: v1.ResultFailure, Summary: &v1.PlanSummary{}}))
 
 	zero := 0
 	row := store.RunStack{Status: v1.StackPlanned, ExitCode: &zero, PlanArtifact: "a", Summary: &v1.PlanSummary{Adds: 1}, HasChanges: true, Mode: v1.ModePlan}

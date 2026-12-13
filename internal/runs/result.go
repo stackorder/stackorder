@@ -68,7 +68,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	default:
 		return nil, &principal.InvalidError{Field: "status", Reason: fmt.Sprintf("%q is not success, failure or error", res.Status)}
 	}
-	target := resultStatus(run.Mode, res)
+	target := resultStatus(run.Mode, row, res)
 	if pullRequestJob(p) && planFinished(run.Status) {
 		if duplicateResult(row, target, res) {
 			return s.runStackView(ctx, run.ID, stack.ID)
@@ -105,7 +105,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	s.recordResources(ctx, run, stack, res, false)
 	s.m.StackFinished(run.Mode, updated.Status, stackDuration(updated, res))
 	changed := []uuid.UUID{stack.ID}
-	if run.Mode == v1.ModeApply && updated.Status != v1.StackApplied {
+	if run.Mode == v1.ModeApply && updated.Status != v1.StackApplied && updated.Status != v1.StackNoop {
 		blocked, err := s.blockDependents(ctx, run, updated)
 		if err != nil {
 			return nil, err
@@ -182,12 +182,14 @@ func (s *Service) recordStateObject(ctx context.Context, run store.Run, repo sto
 	}
 }
 
-func resultStatus(mode v1.RunMode, res v1.StackResult) v1.StackStatus {
+func resultStatus(mode v1.RunMode, row store.RunStack, res v1.StackResult) v1.StackStatus {
 	switch {
 	case res.Unconfirmed:
 		return v1.StackUnconfirmed
 	case res.Status != v1.ResultSuccess:
 		return v1.StackFailed
+	case mode == v1.ModeApply && len(row.ReplanAfter) > 0 && res.Summary != nil && res.Summary.Empty() && !res.HasChanges:
+		return v1.StackNoop
 	case mode == v1.ModeApply:
 		return v1.StackApplied
 	}
