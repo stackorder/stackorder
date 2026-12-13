@@ -431,6 +431,83 @@ type applyRequest struct {
 	requester string
 }
 
+func priorApplies(ctx context.Context, db *store.Store, req applyRequest) (map[string]priorApply, map[string]time.Time, error) {
+	plannedAt := make(map[string]time.Time, len(req.view.stored))
+	for key := range req.view.stored {
+		plannedAt[key] = req.view.plannedAt(key)
+	}
+	prior := map[string]priorApply{}
+	f := store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModeApply, Limit: 500}
+	for {
+		page, next, err := db.ListRuns(ctx, f)
+		if err != nil {
+			return nil, nil, storeErr(err, "apply runs of pull request %d", req.pr)
+		}
+		for _, r := range page {
+			rows, err := db.GetRunStacks(ctx, r.ID)
+			if err != nil {
+				return nil, nil, storeErr(err, "stacks of run %s", r.ID)
+			}
+			for _, rs := range rows {
+				if rs.FinishedAt == nil || !mayHaveApplied(rs) {
+					continue
+				}
+				p := prior[rs.Key]
+				p.applied = latest(p.applied, *rs.FinishedAt)
+				planned := req.view.stored[rs.Key].Summary
+				if rs.Status != v1.StackNoop && ((rs.Summary != nil && rs.Summary.OutputChanges > 0) || (planned != nil && planned.OutputChanges > 0)) {
+					p.outputs = latest(p.outputs, *rs.FinishedAt)
+				}
+				prior[rs.Key] = p
+			}
+		}
+		if next == "" {
+			return prior, plannedAt, nil
+		}
+		f.Cursor = next
+	}
+}
+
+func markReplans(ctx context.Context, db *store.Store, req applyRequest, g *v1.Graph, rows []store.RunStack) error {
+	prior, plannedAt, err := priorApplies(ctx, db, req)
+	if err != nil {
+		return err
+	}
+	summaries := make(map[string]*v1.PlanSummary, len(req.keys))
+	for _, key := range req.keys {
+		summaries[key] = req.view.stored[key].Summary
+	}
+	replan := replanAfter(g, req.keys, summaries, prior, plannedAt)
+	for i, key := range req.view.keys() {
+		if !slices.Contains(req.keys, key) {
+			continue
+		}
+		src := req.view.stored[key]
+		rows[i].ReplanAfter, rows[i].Status = replan[key], v1.StackPlanned
+		if len(rows[i].ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
+			rows[i].Status = v1.StackNoop
+		}
+	}
+	return nil
+}
+
+func mayHaveApplied(rs store.RunStack) bool {
+	switch rs.Status {
+	case v1.StackApplied, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown:
+		return true
+	case v1.StackFailed:
+		return !rs.ReplanRefused
+	}
+	return false
+}
+
+func latest(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
+}
+
 func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, []report.GateFailure, error) {
 	graphID, ok := req.view.graphID()
 	if !ok {
@@ -446,11 +523,6 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, nil, err
 	}
 	waves := subsetWaves(g, req.view.keys(), req.keys)
-	summaries := make(map[string]*v1.PlanSummary, len(req.keys))
-	for _, key := range req.keys {
-		summaries[key] = req.view.stored[key].Summary
-	}
-	replan := replanAfter(g, req.keys, summaries)
 	var (
 		rows   []store.RunStack
 		locked []uuid.UUID
@@ -472,10 +544,6 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			row.Wave = waves[key]
 			last = max(last, row.Wave)
 			row.Status = v1.StackPlanned
-			row.ReplanAfter = replan[key]
-			if len(row.ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
-				row.Status = v1.StackNoop
-			}
 			locked = append(locked, src.StackID)
 		}
 		rows = append(rows, row)
@@ -496,6 +564,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		if found {
 			running = active
 			return errApplyRunning
+		}
+		if err := markReplans(ctx, tx, req, g, rows); err != nil {
+			return err
 		}
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,

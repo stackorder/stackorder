@@ -223,3 +223,133 @@ func TestApplyRecordsADependentWhosePlanBecomesEmptyAsNoop(t *testing.T) {
 	assert.Equal(t, apply.ID, e.applyRun(7).ID, "no stack is left to apply")
 	assert.Contains(t, e.lastComment(7), "is already applied")
 }
+
+func TestApplyAgainAfterARefusalPlansTheDependentsAgain(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	first := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	e.report(e.dispatchesFrom(2)[0], eks, v1.StackResult{
+		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, HasChanges: true,
+		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+		ErrorText: "the plan of " + eks + " changed after " + vpc + " applied; refusing to apply",
+	})
+	require.Equal(t, v1.RunFailed, e.run(first.ID).Status)
+
+	e.comment(7, applier, "stackorder apply")
+	second := e.applyRun(7)
+	require.NotEqual(t, first.ID, second.ID)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackPlanned, apps: v1.StackPlanned},
+		stackStatuses(second), "the stacks the first apply did not finish are applied")
+	assert.Equal(t, map[string][]string{eks: {vpc}, apps: {vpc}}, replanned(second),
+		"they are still planned again, since their plans were made before "+vpc+" applied")
+}
+
+func TestApplyAgainPlansAgainThroughANoopDependent(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	first := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	e.report(e.dispatchesFrom(2)[0], eks, v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 1000})
+	e.report(e.dispatchesFrom(3)[0], apps, v1.StackResult{
+		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, HasChanges: true,
+		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"kubernetes_deployment.app"}},
+		ErrorText: "the plan of " + apps + " changed after " + vpc + " applied; refusing to apply",
+	})
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackFailed}, stackStatuses(e.run(first.ID)))
+
+	e.comment(7, applier, "stackorder apply")
+	second := e.applyRun(7)
+	require.NotEqual(t, first.ID, second.ID)
+	assert.Equal(t, v1.StackPlanned, stackStatuses(second)[apps])
+	assert.Equal(t, map[string][]string{apps: {vpc}}, replanned(second),
+		"the outputs "+vpc+" changed reach "+apps+" through "+eks+", which applied nothing")
+}
+
+func TestApplyAfterANewPlanKeepsTheSavedPlans(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+
+	e.applyThrough(7, "stackorder apply "+vpc+" "+staging)
+	e.planned(7, headSHA)
+	done := e.applyThrough(7, "stackorder apply")
+	assert.Empty(t, replanned(done), "plans made after "+vpc+" applied read its new outputs")
+}
+
+func TestApplyPlansAgainAfterOutputsAnApplyHiddenByALaterFailureChanged(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+
+	e.applyThrough(7, "stackorder apply "+vpc+" "+staging)
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply "+vpc)
+	again := e.applyRun(7)
+	for _, d := range e.dispatchesFrom(from) {
+		e.reportAll(d, map[string]bool{vpc: false})
+	}
+	require.Equal(t, v1.StackFailed, stackStatuses(e.run(again.ID))[vpc])
+
+	e.comment(7, applier, "stackorder apply "+eks)
+	third := e.applyRun(7)
+	require.NotEqual(t, again.ID, third.ID)
+	assert.Equal(t, map[string][]string{eks: {vpc}}, replanned(third),
+		"the outputs the first apply of "+vpc+" changed still reach "+eks+" after a later apply of "+vpc+" failed")
+}
+
+func TestApplyPlansAgainAfterAnApplyWhosePostApplyHookFailed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply "+vpc+" "+staging)
+	first := e.applyRun(7)
+	for _, d := range e.dispatchesFrom(from) {
+		for _, key := range entryKeys(entries(t, d)) {
+			res := applyResult(true)
+			if key == vpc {
+				res.Status, res.ExitCode, res.ErrorText = v1.ResultError, 1, "post-apply hook: exit status 1"
+			}
+			e.report(d, key, res)
+		}
+	}
+	require.Equal(t, v1.StackFailed, stackStatuses(e.run(first.ID))[vpc])
+
+	e.comment(7, applier, "stackorder apply "+eks)
+	second := e.applyRun(7)
+	require.NotEqual(t, first.ID, second.ID)
+	assert.Equal(t, map[string][]string{eks: {vpc}}, replanned(second),
+		"Terraform applied "+vpc+" before its post-apply hook failed, so its outputs may have changed")
+}
+
+func TestApplyPlansAgainAfterAPredecessorFailedWithExitThree(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply "+vpc+" "+staging)
+	first := e.applyRun(7)
+	for _, d := range e.dispatchesFrom(from) {
+		for _, key := range entryKeys(entries(t, d)) {
+			res := applyResult(true)
+			if key == vpc {
+				res.Status, res.ExitCode, res.ErrorText = v1.ResultFailure, v1.ExitRefused, "post-apply hook: exit status 3"
+			}
+			e.report(d, key, res)
+		}
+	}
+	require.Equal(t, v1.StackFailed, stackStatuses(e.run(first.ID))[vpc])
+
+	e.comment(7, applier, "stackorder apply "+eks)
+	second := e.applyRun(7)
+	require.NotEqual(t, first.ID, second.ID)
+	assert.Equal(t, map[string][]string{eks: {vpc}}, replanned(second),
+		"exit code 3 alone does not show that Terraform applied nothing, since a hook can exit 3 after the apply")
+}

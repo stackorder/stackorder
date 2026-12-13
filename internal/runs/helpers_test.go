@@ -435,7 +435,7 @@ func TestReplanAfter(t *testing.T) {
 	resources := &v1.PlanSummary{Changes: 1}
 	all := []string{"vpc", "eks", "apps", "dns", "cdn", "other"}
 	inRun := func(selected []string, summaries map[string]*v1.PlanSummary) map[string][]string {
-		return replanAfter(g, selected, summaries)
+		return replanAfter(g, selected, summaries, nil, nil)
 	}
 
 	assert.Empty(t, inRun(all, map[string]*v1.PlanSummary{"vpc": resources, "dns": resources}),
@@ -449,7 +449,49 @@ func TestReplanAfter(t *testing.T) {
 		"a stack the run does not apply passes no new outputs on")
 	assert.Empty(t, inRun([]string{"eks", "apps"}, map[string]*v1.PlanSummary{"vpc": outputs}),
 		"a predecessor outside the run is not applied by it")
-	assert.Empty(t, replanAfter(nil, all, map[string]*v1.PlanSummary{"vpc": outputs}))
+	assert.Empty(t, replanAfter(nil, all, map[string]*v1.PlanSummary{"vpc": outputs}, nil, nil))
+
+	planned := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	later := planned.Add(time.Hour)
+	at := map[string]time.Time{"eks": planned, "apps": planned}
+	retry := []string{"eks", "apps"}
+	assert.Equal(t, map[string][]string{"eks": {"vpc"}, "apps": {"vpc"}},
+		replanAfter(g, retry, map[string]*v1.PlanSummary{}, map[string]priorApply{"vpc": {applied: later, outputs: later}}, at),
+		"a stack applied in an earlier run after the plans were made still has them planned again")
+	assert.Equal(t, map[string][]string{"apps": {"vpc"}},
+		replanAfter(g, []string{"apps"}, map[string]*v1.PlanSummary{},
+			map[string]priorApply{"vpc": {applied: later, outputs: later}, "eks": {applied: later}}, at),
+		"outputs reach a stack through a predecessor applied since its plan")
+	assert.Empty(t, replanAfter(g, retry, map[string]*v1.PlanSummary{}, map[string]priorApply{"vpc": {applied: later}}, at),
+		"an earlier apply that changes no outputs keeps the saved plans")
+	assert.Empty(t, replanAfter(g, retry, map[string]*v1.PlanSummary{}, map[string]priorApply{"vpc": {applied: later, outputs: planned.Add(-time.Minute)}}, at),
+		"outputs changed before the plans were made are read by them")
+	assert.Empty(t, replanAfter(g, retry, map[string]*v1.PlanSummary{},
+		map[string]priorApply{"vpc": {applied: later, outputs: later}}, map[string]time.Time{"eks": later.Add(time.Minute), "apps": later.Add(time.Minute)}),
+		"plans made after the earlier apply read its outputs")
+}
+
+func TestMayHaveApplied(t *testing.T) {
+	three := v1.ExitRefused
+	tests := []struct {
+		name string
+		rs   store.RunStack
+		want bool
+	}{
+		{"applied", store.RunStack{Status: v1.StackApplied}, true},
+		{"noop", store.RunStack{Status: v1.StackNoop}, true},
+		{"unconfirmed", store.RunStack{Status: v1.StackUnconfirmed}, true},
+		{"failed", store.RunStack{Status: v1.StackFailed}, true},
+		{"failed with exit 3 from a hook after the apply", store.RunStack{Status: v1.StackFailed, ExitCode: &three}, true},
+		{"refused new plan", store.RunStack{Status: v1.StackFailed, ExitCode: &three, ReplanRefused: true}, false},
+		{"blocked", store.RunStack{Status: v1.StackBlocked}, false},
+		{"skipped", store.RunStack{Status: v1.StackSkipped}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, mayHaveApplied(tt.rs))
+		})
+	}
 }
 
 func TestAugmentExternal(t *testing.T) {

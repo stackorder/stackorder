@@ -448,6 +448,10 @@ func (s PlanSummary) Total() int {
 // Empty reports whether the plan is a no-op.
 func (s PlanSummary) Empty() bool { return s.Total() == 0 && s.OutputChanges == 0 }
 
+// ExitRefused is the exit code a stack job reports when the CLI refuses to
+// run it, such as a plan made again that differs from the reviewed one.
+const ExitRefused = 3
+
 // StackResult is the body of POST /v1/runs/{id}/stacks/{key}/result.
 type StackResult struct {
 	Mode        RunMode      `json:"mode"`

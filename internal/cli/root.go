@@ -28,6 +28,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/client"
 )
 
@@ -41,7 +42,7 @@ const (
 	ExitChanges = 2
 	// ExitRefused is the exit code of a command refused by the server, or of
 	// an apply the CLI refuses because it cannot confirm it.
-	ExitRefused = 3
+	ExitRefused = v1.ExitRefused
 )
 
 const (

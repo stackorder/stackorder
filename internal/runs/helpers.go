@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -243,7 +244,12 @@ func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges bool
 	return true
 }
 
-func replanAfter(g *v1.Graph, selected []string, summaries map[string]*v1.PlanSummary) map[string][]string {
+type priorApply struct {
+	applied time.Time
+	outputs time.Time
+}
+
+func replanAfter(g *v1.Graph, selected []string, summaries map[string]*v1.PlanSummary, prior map[string]priorApply, plannedAt map[string]time.Time) map[string][]string {
 	out := map[string][]string{}
 	if g == nil {
 		return out
@@ -254,23 +260,26 @@ func replanAfter(g *v1.Graph, selected []string, summaries map[string]*v1.PlanSu
 	}
 	preds := map[string][]string{}
 	for _, e := range g.Edges {
-		if (e.Type == v1.EdgeDependsOn || e.Type == v1.EdgeReadsState) && e.From.Kind == v1.NodeStack && e.To.Kind == v1.NodeStack &&
-			member[e.From.Key] && member[e.To.Key] {
+		if (e.Type == v1.EdgeDependsOn || e.Type == v1.EdgeReadsState) && e.From.Kind == v1.NodeStack && e.To.Kind == v1.NodeStack {
 			preds[e.From.Key] = append(preds[e.From.Key], e.To.Key)
 		}
 	}
 	for _, x := range selected {
+		appliedSince := func(n string) bool {
+			return plannedAt[x].Before(prior[n].applied)
+		}
 		seen := map[string]bool{x: true}
 		var found []string
 		stack := slices.Clone(preds[x])
 		for len(stack) > 0 {
 			n := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if seen[n] {
+			if seen[n] || (!member[n] && !appliedSince(n)) {
 				continue
 			}
 			seen[n] = true
-			if s := summaries[n]; s != nil && s.OutputChanges > 0 {
+			s := summaries[n]
+			if (member[n] && s != nil && s.OutputChanges > 0) || plannedAt[x].Before(prior[n].outputs) {
 				found = append(found, n)
 			}
 			stack = append(stack, preds[n]...)
