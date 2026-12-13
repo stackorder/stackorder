@@ -211,11 +211,15 @@ func stickyCases() map[string]struct {
 		{Run: mergeApply, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9002"},
 	}
 
+	baseMoved := testOpts
+	baseMoved.BaseMoved = &BaseMoved{Branch: "main", Tip: "1111111111111111111111111111111111111111", Commits: 2, Stacks: []string{"stacks/prod/vpc"}}
+
 	return map[string]struct {
 		run  v1.Run
 		opts Options
 	}{
 		"sticky_overtaken":        {baseRun(v1.RunPlanned, plannedStacks()...), overtakenOpts()},
+		"sticky_base_moved":       {baseRun(v1.RunPlanned, plannedStacks()...), baseMoved},
 		"sticky_resolve_failed":   {baseRun(v1.RunFailed), testOpts},
 		"sticky_no_changes":       {quietRun, branded},
 		"sticky_pending":          {baseRun(v1.RunPending), testOpts},

@@ -69,7 +69,7 @@ func TestStackCheckGolden(t *testing.T) {
 func TestRollupCheckGolden(t *testing.T) {
 	cases := stickyCases()
 	maps.Copy(cases, runCommentCases())
-	for _, key := range []string{"sticky_planning", "sticky_planned", "sticky_plan_failed", "run_failed", "run_applying", "run_applied", "sticky_unconfirmed", "sticky_superseded", "sticky_locks_warned", "sticky_no_stacks", "sticky_overtaken"} {
+	for _, key := range []string{"sticky_planning", "sticky_planned", "sticky_plan_failed", "run_failed", "run_applying", "run_applied", "sticky_unconfirmed", "sticky_superseded", "sticky_locks_warned", "sticky_no_stacks", "sticky_overtaken", "sticky_base_moved"} {
 		tc := cases[key]
 		_, name, _ := strings.Cut(key, "_")
 		t.Run(name, func(t *testing.T) {
@@ -377,6 +377,46 @@ func TestStalePlanAdviceNamesOnlyStacksTheParserReadsBack(t *testing.T) {
 				assert.Contains(t, check.Summary, "comment `stackorder plan`, which plans every stack again, after")
 			}
 			assert.NotContains(t, sticky, "stackorder plan stacks/my", "a key with a space is never put in a command")
+		})
+	}
+}
+
+func TestRollupCheckOfAPlanTheDefaultBranchMovedPast(t *testing.T) {
+	st := func(s v1.StackStatus) v1.RunStack {
+		return stack("stacks/"+string(s), "", 0, 0, withStatus(s), withSummary(0, 0, 0, 0))
+	}
+	moved := Options{BaseMoved: &BaseMoved{Branch: "main", Tip: "1111111", Commits: 1, Stacks: []string{"stacks/planned"}}}
+	partial := Options{BaseMoved: &BaseMoved{Branch: "main", Tip: "1111111", Commits: 40, Stacks: []string{"stacks/planned"}, Partial: true}}
+	tests := []struct {
+		name      string
+		run       v1.Run
+		opts      Options
+		wantConcl string
+		wantTitle string
+		wantText  string
+	}{
+		{name: "a planned run fails", run: baseRun(v1.RunPlanned, st(v1.StackPlanned)), opts: moved, wantConcl: ConclusionFailure,
+			wantTitle: "Out of date: main changed 1 planned stack", wantText: "**Out of date with `main`.** The default branch has 1 commit, up to [`1111111`](https://github.com/acme/infra/commit/1111111), that this plan's head commit does not contain, changing `stacks/planned`. Applying this plan would undo them"},
+		{name: "a partial comparison fails", run: baseRun(v1.RunPlanned, st(v1.StackPlanned)), opts: partial, wantConcl: ConclusionFailure,
+			wantTitle: "Out of date: main may have changed the planned stacks", wantText: "changing more files than GitHub lists, so every planned stack may be affected"},
+		{name: "a failed plan keeps its title", run: baseRun(v1.RunPlanned, st(v1.StackFailed)), opts: moved, wantConcl: ConclusionFailure,
+			wantTitle: "1 failed", wantText: "**Out of date with `main`.**"},
+		{name: "no stacks changed", run: baseRun(v1.RunPlanned, st(v1.StackPlanned)), opts: Options{BaseMoved: &BaseMoved{Branch: "main", Commits: 3}}, wantConcl: ConclusionSuccess,
+			wantTitle: "No changes in 1 stack"},
+		{name: "an apply is not a plan", run: applyRun(v1.RunApplied, st(v1.StackApplied)), opts: moved, wantConcl: ConclusionSuccess,
+			wantTitle: "Applied 1 stack, no changes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := RollupCheck(tt.run, tt.opts)
+			assert.Equal(t, StatusCompleted, got.Status)
+			assert.Equal(t, tt.wantConcl, got.Conclusion)
+			assert.Equal(t, tt.wantTitle, got.Title)
+			if tt.wantText == "" {
+				assert.NotContains(t, got.Summary, "Out of date")
+				return
+			}
+			assert.Contains(t, got.Summary, tt.wantText)
 		})
 	}
 }

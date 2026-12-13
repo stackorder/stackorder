@@ -290,7 +290,10 @@ func RollupCheck(run v1.Run, o Options) CheckOutput {
 	p := phaseOf(run)
 	t := tallyOf(run.Stacks, p)
 	out := rollupState(run, t, p)
-	if n := len(overtakenStacks(run, o)); n > 0 && (out.Conclusion == ConclusionSuccess || out.Conclusion == ConclusionNeutral) {
+	switch n := len(overtakenStacks(run, o)); {
+	case out.Conclusion == ConclusionSuccess && p == phasePlan && baseMoved(o):
+		out = completed(baseMovedTitle(o.BaseMoved), ConclusionFailure)
+	case n > 0 && (out.Conclusion == ConclusionSuccess || out.Conclusion == ConclusionNeutral):
 		out = completed(overtakenRollupTitle(n), ConclusionActionRequired)
 	}
 	out.Summary = rollupSummary(run, t, p, o)
@@ -424,6 +427,9 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 		b.WriteString(supersededNote(run) + "\n\n")
 	}
 	b.WriteString(overtakenSection(run, o))
+	if p == phasePlan {
+		b.WriteString(baseMovedSection(run, o))
+	}
 	if t.total > 0 {
 		sum, n := sumSummaries(run.Stacks)
 		fmt.Fprintf(&b, "%s in %s.\n\n", plural(t.total, "stack"), plural(waveCount(run), "wave"))
@@ -444,6 +450,32 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 	}
 	b.WriteString(approvalsSection(o))
 	b.WriteString(locksSection(run, o))
+	return b.String()
+}
+
+func baseMoved(o Options) bool { return o.BaseMoved != nil && len(o.BaseMoved.Stacks) > 0 }
+
+func baseMovedTitle(m *BaseMoved) string {
+	if m.Partial {
+		return "Out of date: " + m.Branch + " may have changed the planned stacks"
+	}
+	return "Out of date: " + m.Branch + " changed " + plural(len(m.Stacks), "planned stack")
+}
+
+func baseMovedSection(run v1.Run, o Options) string {
+	if !baseMoved(o) {
+		return ""
+	}
+	m := o.BaseMoved
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Out of date with %s.** The default branch has %s, up to %s, that this plan's head commit does not contain",
+		code(m.Branch), plural(m.Commits, "commit"), link(code(shortSHA(m.Tip)), o.commitURL(run.Repo, m.Tip)))
+	if m.Partial {
+		b.WriteString(", changing more files than GitHub lists, so every planned stack may be affected.")
+	} else {
+		b.WriteString(", changing " + codeList(m.Stacks, maxListItems) + ".")
+	}
+	b.WriteString(" Applying this plan would undo them, so the apply gate refuses these stacks until the branch is updated and planned again.\n\n")
 	return b.String()
 }
 

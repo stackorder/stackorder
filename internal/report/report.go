@@ -98,6 +98,10 @@ type Options struct {
 	// or a manual run applied after the plan started. Their plan checks and
 	// the plan roll-up ask for a new plan, and the sticky comment lists them.
 	Overtaken []Overtaken
+	// BaseMoved reports default branch commits that a plan's head commit
+	// lacks and that change planned stacks; it fails the plan roll-up check
+	// and is shown in the sticky comment.
+	BaseMoved *BaseMoved
 }
 
 // Overtaken is the apply that made the saved plan of a stack stale: a
@@ -112,6 +116,23 @@ type Overtaken struct {
 	PRNumber int
 	// AppliedAt is when the apply of the stack finished.
 	AppliedAt time.Time
+}
+
+// BaseMoved describes default branch commits that a plan's head commit
+// lacks and that change planned stacks, so applying the plan would undo
+// them.
+type BaseMoved struct {
+	// Branch is the default branch.
+	Branch string
+	// Tip is the default branch commit the head commit was compared with.
+	Tip string
+	// Commits counts the default branch commits the head commit lacks.
+	Commits int
+	// Stacks lists the planned stacks those commits change.
+	Stacks []string
+	// Partial is true when the commits change more files than GitHub lists,
+	// so that Stacks is every planned stack.
+	Partial bool
 }
 
 // ApplyRef is an apply run of a pull request and the comment that tracks it.
