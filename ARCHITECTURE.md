@@ -964,8 +964,11 @@ requests against the default branch and re-renders the plan of each whose
 completed head plans cover a stack the push changed. A plan whose stacks the
 push did not change is compared as `compare/{head}...{after}` too and
 re-rendered when that comparison reaches 300 files, since the gate then
-refuses every stack. A failure in any of these steps fails the push event,
-so the worker retries it. Rendering a completed
+refuses every stack. A push that turns `apply.require_current_base` off,
+or that changes `stackorder.yaml` while it is off, re-renders every open
+pull request's completed plan instead, so an out-of-date check clears. A
+failure in any of these steps fails the push event, so the worker retries
+it. Rendering a completed
 plan of a pull request compares its head with the default branch tip and,
 when the tip changed a planned stack and the pull request is still open,
 fails the `stackorder/plan` roll-up as out of date and adds the notice to
