@@ -102,7 +102,8 @@ func TestRecordDefaultGraphReconcilesRemovedStacks(t *testing.T) {
 	onMain.Stacks = append(onMain.Stacks, v1.Stack{Key: gone, Path: gone, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: gone + ".tfstate"}})
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	before, err := e.st.ListStacks(e.ctx, repoID, false)
 	require.NoError(t, err)

@@ -67,7 +67,8 @@ func populateForDowngrade(f *fixture) {
 	}
 	graphID, ids := f.saveGraph(f.repo.ID, g)
 	stackA, stackB := ids["a"], ids["b"]
-	require.NoError(t, s.SetDefaultGraph(ctx, f.repo.ID, graphID))
+	_, err := s.SetDefaultGraph(ctx, f.repo.ID, graphID)
+	require.NoError(t, err)
 
 	apply := f.run(store.CreateRunParams{Mode: v1.ModeApply, SHA: "sha-apply", PRNumber: 7})
 	plan := f.run(store.CreateRunParams{Mode: v1.ModePlan, SHA: "sha-plan", PRNumber: 7})
@@ -78,7 +79,7 @@ func populateForDowngrade(f *fixture) {
 		{StackID: stackB, Wave: 1, Status: v1.StackApplied},
 	}))
 
-	_, _, err := s.CreateDispatchChunk(ctx, apply.ID, 0, "prod", v1.ModeApply, 0)
+	_, _, err = s.CreateDispatchChunk(ctx, apply.ID, 0, "prod", v1.ModeApply, 0)
 	require.NoError(t, err)
 	_, _, err = s.CreateDispatchChunk(ctx, apply.ID, 0, "prod", v1.ModeApply, 1)
 	require.NoError(t, err, "a second chunk shares the pre-0005 base key; its down must delete it before re-adding the unique constraint")

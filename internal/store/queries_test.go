@@ -110,7 +110,8 @@ func TestExternalDependents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got, "the latest graph of acme/infra no longer depends on acme/network, and other/infra is another installation")
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, oldID))
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, oldID)
+	require.NoError(t, err)
 	got, err = f.s.ExternalDependents(f.ctx, network.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []store.ExternalDependent{{

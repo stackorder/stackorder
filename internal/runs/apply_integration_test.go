@@ -52,7 +52,8 @@ func TestApplyGateLayers(t *testing.T) {
 				}
 				id, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 				require.NoError(e.t, err)
-				require.NoError(e.t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+				_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+				require.NoError(e.t, err)
 			},
 			want: []string{"**Layer 1, authorization** (`stacks/prod/vpc`)", "`acme/platform-prod`"},
 		},
@@ -889,7 +890,8 @@ func TestMergeIntoAnotherBranchIsNotADefaultBranchMerge(t *testing.T) {
 			g := testGraph(mainSHA)
 			defaultID, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 			require.NoError(t, err)
-			require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, defaultID))
+			_, err = e.st.SetDefaultGraph(e.ctx, repoID, defaultID)
+			require.NoError(t, err)
 			e.planned(7, headSHA)
 			merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
 				Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA,
@@ -1360,7 +1362,8 @@ func TestDeploymentProtectionRuleVetsOnlyTheStacksOfASubset(t *testing.T) {
 	}
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 	e.planned(7, headSHA)
 	e.comment(7, applier, "stackorder apply "+vpc)
 	ds := e.gh.Dispatches()

@@ -221,7 +221,8 @@ func TestPlanOutputSummaryComesFromTheDefaultBranch(t *testing.T) {
 	}
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	e.openPull(7, headSHA)
 	job, runID, resp := e.startPlan(7, headSHA)
@@ -273,7 +274,8 @@ func TestPlanOutputFailsClosedWhenTheDefaultBranchDoesNotRender(t *testing.T) {
 	}
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	e.openPull(7, headSHA)
 	_, _, resp := e.startPlan(7, headSHA)
@@ -312,7 +314,8 @@ func TestPullRequestCannotNarrowItsAffectedSet(t *testing.T) {
 	onMain := testGraph(mainSHA)
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	e.gh.SetContents(repoName, headSHA, "stacks/prod/vpc/main.tf", []byte("terraform {}\n"))
 	narrowed := testGraph(headSHA)
@@ -393,7 +396,8 @@ func TestDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T) {
 	onMain.Stacks = append(onMain.Stacks, v1.Stack{Key: dns, Path: dns, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: dns + ".tfstate"}})
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	e.openPull(7, headSHA)
 	job := e.planJob(7)
@@ -748,7 +752,8 @@ func TestMergeMarksVanishedStacksRemoved(t *testing.T) {
 	onMain.Stacks = append(onMain.Stacks, v1.Stack{Key: gone, Path: gone, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: gone + ".tfstate"}})
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	has := func(stacks []store.Stack, key string) bool {
 		return slices.ContainsFunc(stacks, func(s store.Stack) bool { return s.Key == key })

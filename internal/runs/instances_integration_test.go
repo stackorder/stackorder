@@ -67,7 +67,8 @@ func TestDefaultBranchPolicyFollowsTheDirectory(t *testing.T) {
 	}
 	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, id))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
 
 	a, b := v1.StackKey(vpc, "a"), v1.StackKey(vpc, "b")
 	pr := instancesGraph(headSHA, "a", "b")

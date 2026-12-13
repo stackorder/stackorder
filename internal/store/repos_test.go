@@ -211,7 +211,8 @@ func TestSetDefaultGraphConcurrentTransitions(t *testing.T) {
 	old := graph("old", "a")
 	mid := graph("mid", "a", "b")
 	end := graph("end", "a")
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, old))
+	_, err := f.s.SetDefaultGraph(f.ctx, f.repo.ID, old)
+	require.NoError(t, err)
 
 	hold, err := f.s.Pool().Begin(f.ctx)
 	require.NoError(t, err)
@@ -220,9 +221,9 @@ func TestSetDefaultGraphConcurrentTransitions(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	wg.Go(func() { errs[0] = f.s.SetDefaultGraph(f.ctx, f.repo.ID, mid) })
+	wg.Go(func() { _, errs[0] = f.s.SetDefaultGraph(f.ctx, f.repo.ID, mid) })
 	blocked(1)
-	wg.Go(func() { errs[1] = f.s.SetDefaultGraph(f.ctx, f.repo.ID, end) })
+	wg.Go(func() { _, errs[1] = f.s.SetDefaultGraph(f.ctx, f.repo.ID, end) })
 	blocked(2)
 
 	require.NoError(t, hold.Rollback(f.ctx))

@@ -114,7 +114,8 @@ func newWorld(t *testing.T) *world {
 	w.prGraph, ids, err = w.st.SaveGraph(ctx, w.infra.ID, graph(prHeadSHA, "v1.4.1", v1.Stack{Key: "stacks/prod/new", Path: "stacks/prod/new"}))
 	require.NoError(t, err)
 	w.stacks["stacks/prod/new"] = ids["stacks/prod/new"]
-	require.NoError(t, w.st.SetDefaultGraph(ctx, w.infra.ID, w.mergedGraph))
+	_, err = w.st.SetDefaultGraph(ctx, w.infra.ID, w.mergedGraph)
+	require.NoError(t, err)
 
 	globexMod := v1.Module{Key: "globex/mods//net@v1.0.0", Kind: v1.ModuleGit, Ref: "v1.0.0", Source: "git::https://github.com/globex/mods.git//net?ref=v1.0.0"}
 	_, ids, err = w.st.SaveGraph(ctx, w.globex.ID, &v1.Graph{
