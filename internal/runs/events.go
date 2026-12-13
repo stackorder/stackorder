@@ -156,13 +156,20 @@ func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *g
 		return nil
 	}
 	mergeCommit := firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA)
+	var removed []uuid.UUID
 	_, _, err = s.atDefaultHead(ctx, repo, mergeCommit, func(tx *store.Store) error {
-		if _, err := tx.SetDefaultGraph(ctx, repo.ID, *graphID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		var err error
+		removed, err = tx.SetDefaultGraph(ctx, repo.ID, *graphID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return storeErr(err, "record default graph of %s", repo.FullName)
 		}
 		return nil
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	s.stacksRemoved(ctx, repo, mergeCommit, removed)
+	return nil
 }
 
 func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent) error {
