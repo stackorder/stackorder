@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,4 +116,14 @@ func TestAPlanFinishedAfterItsPullRequestMergedIsNotOutOfDate(t *testing.T) {
 	})
 	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
 	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestAPlanTheServerCouldNotCompareWithTheDefaultBranchFails(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.gh.FailNext("GET /repos/{owner}/{repo}/compare/{basehead}", http.StatusBadGateway, 100)
+	e.planned(7, headSHA)
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Not compared with main", c.Output.Title)
+	assert.Contains(t, e.sticky(7), "**Not compared with `main`.** Stackorder could not compare this plan's head commit with the default branch")
 }

@@ -261,6 +261,9 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 	}
 	if err != nil {
 		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", run.ID, "error", err)
+		if s.planPullOpen(ctx, w, run) {
+			return &report.BaseMoved{Branch: w.repo.DefaultBranch, Stacks: view.keys(), Unverified: true}
+		}
 	}
 	return nil
 }

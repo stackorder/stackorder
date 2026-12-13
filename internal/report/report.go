@@ -133,6 +133,10 @@ type BaseMoved struct {
 	// Partial is true when the commits change more files than GitHub lists,
 	// so that Stacks is every planned stack.
 	Partial bool
+	// Unverified is true when the head commit could not be compared with
+	// the default branch, so that Stacks is every planned stack and Tip and
+	// Commits are unknown.
+	Unverified bool
 }
 
 // ApplyRef is an apply run of a pull request and the comment that tracks it.

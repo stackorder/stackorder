@@ -399,6 +399,8 @@ func TestRollupCheckOfAPlanTheDefaultBranchMovedPast(t *testing.T) {
 			wantTitle: "Out of date: main changed 1 planned stack", wantText: "**Out of date with `main`.** The default branch has 1 commit, up to [`1111111`](https://github.com/acme/infra/commit/1111111), that this plan's head commit does not contain, changing `stacks/planned`. Applying this plan would undo them"},
 		{name: "a partial comparison fails", run: baseRun(v1.RunPlanned, st(v1.StackPlanned)), opts: partial, wantConcl: ConclusionFailure,
 			wantTitle: "Out of date: main may have changed the planned stacks", wantText: "changing more files than GitHub lists, so every planned stack may be affected"},
+		{name: "a failed comparison fails", run: baseRun(v1.RunPlanned, st(v1.StackPlanned)), opts: Options{BaseMoved: &BaseMoved{Branch: "main", Stacks: []string{"stacks/planned"}, Unverified: true}}, wantConcl: ConclusionFailure,
+			wantTitle: "Not compared with main", wantText: "**Not compared with `main`.** Stackorder could not compare this plan's head commit with the default branch"},
 		{name: "a failed plan keeps its title", run: baseRun(v1.RunPlanned, st(v1.StackFailed)), opts: moved, wantConcl: ConclusionFailure,
 			wantTitle: "1 failed", wantText: "**Out of date with `main`.**"},
 		{name: "an out-of-date plan another apply also overtook fails", run: baseRun(v1.RunPlanned, st(v1.StackPlanned)),
