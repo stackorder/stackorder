@@ -915,10 +915,14 @@ protection can pass.
    the newest `applied` apply row of the stack by a run of another pull
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
-   `created_at`). A plan row's `started_at` is the earliest of the job
-   start in the `workflow_job` event (else when the event was handled) and
-   the result's arrival less its `duration_ms`, so a late event never
-   dates a plan after the state it read. A row the apply would mark `noop` is exempt. `startApply`
+   `created_at`). A plan row's `started_at` is the earliest job start the
+   `workflow_job` events report (else when the starting event was
+   handled), moved back to the result's arrival less its `duration_ms`
+   when that is earlier. A result that arrives before any job event leaves
+   it unset, since `duration_ms` leaves out the result's delivery, so the
+   row counts from its run's creation until an event, even one after the
+   result, reports the job's start. A late event never dates a plan after
+   the state it read. A row the apply would mark `noop` is exempt. `startApply`
    checks this again in the transaction that creates the apply run, after
    `store.TryLockStacks` takes the locks, so an apply that finished and
    released its locks after the gate read the plans still refuses the stack.
@@ -941,13 +945,15 @@ first to overtake, it queues an `overtaken_plans` job, which renders each of
 those plan runs again when its pull request is still open at that head and
 the run still holds the pull request's current plan of the stack. A
 repeated result queues it again (the dedupe key makes that a no-op once
-queued), and a failure to queue fails the result, so the runner's retry
-queues it. The re-plan command of a refusal, a plan check or the sticky
-comment (`report.ReplanCommand`) names no stack key the command parser
-would not read back as one key; it falls back to a bare `stackorder plan`.
-A refusal of a merged pull request, which cannot be planned again, names
-the `stackorder apply --local --stack <stack>` manual run from the default
-branch instead.
+queued), including a request that loses the update race to the same
+result, and a failure to queue fails the result, so the runner's retry
+queues it. A refusal after an `on_merge` merge dispatched nothing, so
+instead of a re-plan, which a merged pull request cannot have, it leads
+with every stack the apply would not mark `noop`, by wave, and the
+`stackorder apply --local --stack <stack>` manual run to apply each from
+the default branch. Commands in a refusal never carry a stack key that is
+long or holds characters outside letters, digits and `._/:-`; the re-plan
+falls back to a bare `stackorder plan`.
 Comment commands are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
