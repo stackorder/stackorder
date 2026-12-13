@@ -84,7 +84,8 @@ func plannedNoop(rs store.RunStack) bool {
 }
 
 func replannedNoop(plan planView, rs store.RunStack) bool {
-	return len(rs.ReplanAfter) > 0 && rs.FinishedAt != nil && plan.plannedAt(rs.Key).Before(*rs.FinishedAt)
+	src, ok := plan.stored[rs.Key]
+	return len(rs.ReplanAfter) > 0 && ok && src.PlanArtifact == rs.PlanArtifact && src.PlanRunID == rs.PlanRunID
 }
 
 func (v planView) plannedAt(key string) time.Time {
