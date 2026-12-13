@@ -757,6 +757,56 @@ func TestTransientDispatchFailureRecordsEveryGroupOfTheWave(t *testing.T) {
 	assert.Equal(t, v1.StackApplied, statuses[staging])
 }
 
+func TestReconcileAbandonsAnUnsentApplyTheDefaultBranchMovedPast(t *testing.T) {
+	moveDefault := func(e *env) {
+		e.gh.SetRef(repoName, "heads/main", movedSHA)
+		e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+			{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+		}})
+	}
+	t.Run("nothing sent", func(t *testing.T) {
+		e := newEnv(t, baseConfig())
+		e.planned(7, headSHA)
+		e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 2)
+		e.comment(7, applier, "stackorder apply")
+		apply := e.applyRun(7)
+		require.Equal(t, v1.RunApplying, apply.Status)
+		moveDefault(e)
+
+		e.clock.Advance(2 * time.Minute)
+		require.NoError(t, e.svc.Reconcile(e.ctx))
+		assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+		assert.Empty(t, e.gh.Dispatches(), "an apply behind the default branch is never resent")
+		assert.Empty(t, e.locks())
+		assert.Contains(t, e.lastComment(7), "the apply gate now refuses `"+vpc+"` as `current base`: the default branch `main` (at 6666666) has 1 commit that the head commit 3333333 does not contain")
+		dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+		require.NoError(t, err)
+		for _, d := range dispatches {
+			assert.NotNil(t, d.CompletedAt, "an abandoned dispatch is closed")
+			assert.Equal(t, "abandoned", d.Conclusion)
+		}
+
+		e.clock.Advance(time.Hour)
+		require.NoError(t, e.svc.Reconcile(e.ctx))
+		assert.Empty(t, e.gh.Dispatches())
+		assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	})
+	t.Run("part sent", func(t *testing.T) {
+		e := newEnv(t, baseConfig())
+		e.planned(7, headSHA)
+		e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+		e.comment(7, applier, "stackorder apply")
+		apply := e.applyRun(7)
+		require.Len(t, e.gh.Dispatches(), 1)
+		moveDefault(e)
+
+		e.clock.Advance(2 * time.Minute)
+		require.NoError(t, e.svc.Reconcile(e.ctx))
+		assert.Len(t, e.gh.Dispatches(), 2, "an apply already under way sends the rest of its wave")
+		assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+	})
+}
+
 func TestPushUpdatesConfigAndModuleVersions(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	good := []byte("version: 1\napply:\n  mode: on_merge\n  require_approvals: 2\n")

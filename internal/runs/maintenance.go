@@ -30,7 +30,9 @@ import (
 // applying with stacks of its current wave planned, which a failure
 // between its creation and its first dispatch leaves behind, has that
 // wave dispatched while its plans are still current, and is otherwise
-// failed with a comment on its pull request and its locks released.
+// failed with a comment on its pull request and its locks released. An
+// apply none of whose dispatches GitHub ever accepted gets the same check
+// before a dispatch of it is resent.
 func (s *Service) Reconcile(ctx context.Context) error {
 	open, err := s.st.OpenDispatches(ctx)
 	if err != nil {
@@ -170,6 +172,35 @@ func (s *Service) staleApply(ctx context.Context, repo store.Repo, run store.Run
 		return "the plans of " + strings.Join(changed, ", ") + " changed since the apply was requested", nil
 	}
 	return s.recoveredBehind(ctx, c, repo, run, rows)
+}
+
+func (s *Service) abandonUnsentApply(ctx context.Context, repo store.Repo, run store.Run) (bool, error) {
+	if run.Mode != v1.ModeApply || run.Trigger == v1.TriggerManual {
+		return false, nil
+	}
+	dispatches, err := s.st.ListDispatches(ctx, run.ID)
+	if err != nil {
+		return false, storeErr(err, "dispatches of run %s", run.ID)
+	}
+	if slices.ContainsFunc(dispatches, func(d store.Dispatch) bool { return d.SentAt != nil }) {
+		return false, nil
+	}
+	reason, err := s.staleApply(ctx, repo, run)
+	if err != nil || reason == "" {
+		return false, err
+	}
+	if err := s.abandonApply(ctx, repo, run, reason); err != nil {
+		return true, err
+	}
+	for _, d := range dispatches {
+		if d.CompletedAt != nil {
+			continue
+		}
+		if _, err := s.st.CompleteDispatch(ctx, d.ID, "abandoned"); err != nil {
+			return true, storeErr(err, "complete dispatch %s", d.ID)
+		}
+	}
+	return true, nil
 }
 
 func (s *Service) abandonApply(ctx context.Context, repo store.Repo, run store.Run, reason string) error {
