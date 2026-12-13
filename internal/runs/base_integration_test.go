@@ -416,3 +416,47 @@ func TestARefreshJobOfAPlanThatIsNoLongerCompletedDoesNothing(t *testing.T) {
 	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobRefreshPlan, payload))
 	assert.Empty(t, e.checksNamed(report.CheckPlan))
 }
+
+func TestTurningRequireCurrentBaseOffClearsTheOutOfDateNotice(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	const offSHA = "7777777777777777777777777777777777777777"
+	e.gh.SetContents(repoName, offSHA, "stackorder.yaml", []byte(defaultConfig+"apply:\n  require_current_base: false\n"))
+	e.gh.SetComparison(repoName, movedSHA, offSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{{Filename: "stackorder.yaml", Status: "modified", SHA: "c2"}}})
+	require.NoError(t, e.svc.HandlePush(e.ctx, e.gh.PushEvent(repoName, "refs/heads/main", offSHA)))
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestAPlanThatCannotBeComparedWithTheDefaultBranchStaysFailing(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	e.gh.FailNext("GET /repos/{owner}/{repo}/compare/{basehead}", http.StatusInternalServerError, 1000)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Not compared with main", c.Output.Title)
+	assert.Contains(t, e.sticky(7), "**Not compared with `main`.** Stackorder could not compare this plan's head commit with the default branch")
+}
+
+func TestDefaultBranchPushThatCannotBeComparedChecksEveryOpenPlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+
+	e.gh.FailNext("GET /repos/"+repoName+"/compare/"+mainSHA+"..."+movedSHA, http.StatusInternalServerError, 1000)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+}
