@@ -93,6 +93,7 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 	if err != nil {
 		return nil, err
 	}
+	opts.BaseMoved = s.planBaseMoved(ctx, w, run)
 	detail, err := runView(ctx, tx, run.ID)
 	if err != nil {
 		return nil, err

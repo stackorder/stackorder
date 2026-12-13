@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
@@ -166,6 +167,80 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 		return nil, err
 	}
 	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(in.repo, d, pull.HeadSHA)}}, nil
+}
+
+func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.Run) *report.BaseMoved {
+	if run.Mode != v1.ModePlan || run.PRNumber == 0 || run.Status == v1.RunSuperseded || !repoConfig(w.repo).Apply.RequireCurrentBaseEnabled() {
+		return nil
+	}
+	view, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
+	if err != nil || view.status() != v1.RunPlanned || len(view.rows) == 0 {
+		return nil
+	}
+	id, ok := view.graphID()
+	if !ok {
+		return nil
+	}
+	g, err := w.tx.GetGraphByID(ctx, id)
+	if err == nil {
+		var d baseChange
+		if d, err = s.behindBase(ctx, w.c, w.repo, g, run.SHA, view.keys()); err == nil && d.moved() {
+			return &report.BaseMoved{Branch: w.repo.DefaultBranch, Tip: d.tip, Commits: d.commits, Stacks: d.stacks, Partial: !d.complete}
+		}
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", run.ID, "error", err)
+	}
+	return nil
+}
+
+func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, repoID int64, ev *gh.PushEvent) {
+	repo, err := s.st.GetRepo(ctx, repoID)
+	if err != nil {
+		s.log.WarnContext(ctx, "flag open plans", "repo", ev.RepoFullName(), "error", err)
+		return
+	}
+	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || ev.Created || ev.After == "" || strings.Trim(ev.Before, "0") == "" {
+		return
+	}
+	if err := s.flagPlansBehind(ctx, c, repo, ev.Before, ev.After); err != nil {
+		s.log.WarnContext(ctx, "flag open plans", "repo", repo.FullName, "error", err)
+	}
+}
+
+func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, before, after string) error {
+	pushed, err := compare(ctx, c, repo, before, after)
+	if err != nil {
+		return err
+	}
+	pulls, err := c.ListOpenPulls(ctx, repo.FullName, repo.DefaultBranch)
+	if err != nil {
+		return fmt.Errorf("runs: open pull requests of %s: %w", repo.FullName, err)
+	}
+	for _, pull := range pulls {
+		if pull.IsFork() {
+			continue
+		}
+		view, err := planViewAt(ctx, s.st, repo.ID, pull.Number, pull.HeadSHA)
+		if err != nil {
+			return err
+		}
+		id, ok := view.graphID()
+		if !ok || view.status() != v1.RunPlanned || len(view.rows) == 0 {
+			continue
+		}
+		if pushed.Complete() {
+			g, err := s.st.GetGraphByID(ctx, id)
+			if err != nil {
+				return storeErr(err, "graph %s", id)
+			}
+			if len(directlyChanged(g, repoConfig(repo), pushed.Paths(), view.keys())) == 0 {
+				continue
+			}
+		}
+		s.renderQuiet(ctx, view.runs[0].ID, renderOpts{})
+	}
+	return nil
 }
 
 func behindReason(repo store.Repo, d baseChange, head string) string {

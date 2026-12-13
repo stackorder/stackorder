@@ -643,8 +643,10 @@ func (s *Service) syncDefaultBranch(ctx context.Context, repo store.Repo, branch
 }
 
 // HandlePush keeps the stored default-branch configuration and default
-// branch name current, and records module versions when a semver tag is
-// pushed to a repository whose git modules stacks consume.
+// branch name current, marks the plans of open pull requests out of date
+// when a push to the default branch changes their stacks, and records
+// module versions when a semver tag is pushed to a repository whose git
+// modules stacks consume.
 func (s *Service) HandlePush(ctx context.Context, ev *gh.PushEvent) error {
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
 	if err != nil || !ok {
@@ -669,7 +671,11 @@ func (s *Service) HandlePush(ctx context.Context, ev *gh.PushEvent) error {
 		case err != nil:
 			return fmt.Errorf("runs: head of %s: %w", repo.FullName, err)
 		}
-		return s.loadConfig(ctx, c, repo, head, ev.Sender.Login)
+		if err := s.loadConfig(ctx, c, repo, head, ev.Sender.Login); err != nil {
+			return err
+		}
+		s.flagOpenPlans(ctx, c, repo.ID, ev)
+		return nil
 	case ev.IsTag():
 		return s.recordTag(ctx, repo, ev)
 	}
