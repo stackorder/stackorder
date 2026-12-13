@@ -106,3 +106,13 @@ func TestTheStickyOfAMergedPullRequestIsNotOutOfDate(t *testing.T) {
 	require.Contains(t, e.sticky(7), "applied")
 	assert.NotContains(t, e.sticky(7), "Out of date")
 }
+
+func TestAPlanFinishedAfterItsPullRequestMergedIsNotOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedGraphWith(7, testGraph(headSHA), func(planJob, string) {
+		e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: movedSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+		e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	})
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
