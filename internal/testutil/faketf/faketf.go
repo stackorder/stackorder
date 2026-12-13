@@ -4,7 +4,8 @@
 // reads a Config from the JSON file named by EnvConfig and answers version,
 // init, workspace, plan, show, apply and output with the Behavior configured
 // for the stack it runs for, named by EnvStack or else by its directory:
-// plan and apply exit codes, a canned show -json fixture for a plan file, a
+// plan and apply exit codes, a canned show -json fixture for a plan file
+// (the one configured when the plan that wrote the file ran), a
 // canned state for show -json with no file, and an apply that can wait for a
 // file so a test can observe an apply in flight. Every call is
 // recorded with its arguments and the TF_VAR_ and STACKORDER_ variables of
@@ -74,7 +75,7 @@ type Behavior struct {
 	// not fail writes its -out file.
 	PlanExit int `json:"plan_exit,omitempty"`
 	// ShowJSON is the file whose contents show -json prints for a plan
-	// file.
+	// file; one the fake's plan wrote keeps the ShowJSON of that plan.
 	ShowJSON string `json:"show_json,omitempty"`
 	// StateJSON is what show -json prints with no file, the stack's state;
 	// EmptyState when empty.
@@ -261,7 +262,7 @@ func plan(args []string, b Behavior, stdout, stderr io.Writer) int {
 	}
 	for _, a := range args {
 		if out, ok := strings.CutPrefix(a, "-out="); ok {
-			if err := os.WriteFile(out, []byte("faketf plan\n"), 0o600); err != nil { //nolint:gosec
+			if err := os.WriteFile(out, []byte(planFileHeader+b.ShowJSON+"\n"), 0o600); err != nil { //nolint:gosec
 				_, _ = fmt.Fprintln(stderr, "faketf:", err)
 				return ExitMisconfigured
 			}
@@ -296,7 +297,7 @@ func show(args []string, b Behavior, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "Error: Failed to read the given file %s as a state or plan file\n", f)
 		return 1
 	}
-	data, err := os.ReadFile(b.ShowJSON)
+	data, err := os.ReadFile(plannedJSON(f, b.ShowJSON)) //nolint:gosec
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "faketf: show fixture:", err)
 		return ExitMisconfigured
@@ -312,6 +313,20 @@ func show(args []string, b Behavior, stdout, stderr io.Writer) int {
 	}
 	_, _ = io.WriteString(stdout, text)
 	return 0
+}
+
+const planFileHeader = "faketf plan\n"
+
+func plannedJSON(planFile, fallback string) string {
+	data, err := os.ReadFile(planFile) //nolint:gosec
+	if err != nil {
+		return fallback
+	}
+	path, ok := strings.CutPrefix(string(data), planFileHeader)
+	if path = strings.TrimSpace(path); !ok || path == "" {
+		return fallback
+	}
+	return path
 }
 
 func planText(fixture []byte) (string, error) {

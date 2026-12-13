@@ -153,6 +153,29 @@ func TestShow(t *testing.T) {
 	assert.Equal(t, 1, r.code)
 }
 
+func TestShowOfAPlanFilePrintsTheFixtureOfItsPlan(t *testing.T) {
+	f := newFixture(t)
+	plan := filepath.Join(t.TempDir(), "p.tfplan")
+	r := f.run("stacks/prod/vpc", "plan", "-detailed-exitcode", "-out="+plan)
+	require.Equal(t, 2, r.code, r.stderr)
+
+	other := filepath.Join(t.TempDir(), "noop.json")
+	require.NoError(t, os.WriteFile(other, []byte(`{"format_version":"1.2"}`), 0o600))
+	vpc := f.cfg.Stacks["stacks/prod/vpc"]
+	vpc.ShowJSON = other
+	f.cfg.Stacks["stacks/prod/vpc"] = vpc
+
+	r = f.run("stacks/prod/vpc", "show", "-json", "-no-color", plan)
+	require.Equal(t, 0, r.code, r.stderr)
+	assert.JSONEq(t, createPlan, r.stdout, "a saved plan keeps what it planned")
+
+	fresh := filepath.Join(t.TempDir(), "fresh.tfplan")
+	require.Equal(t, 2, f.run("stacks/prod/vpc", "plan", "-detailed-exitcode", "-out="+fresh).code)
+	r = f.run("stacks/prod/vpc", "show", "-json", "-no-color", fresh)
+	require.Equal(t, 0, r.code, r.stderr)
+	assert.JSONEq(t, `{"format_version":"1.2"}`, r.stdout)
+}
+
 func TestShowState(t *testing.T) {
 	const state = `{"format_version":"1.0","values":{"root_module":{"resources":[{"address":"terraform_data.vpc","mode":"managed","type":"terraform_data"}]}}}`
 	f := newFixture(t)
