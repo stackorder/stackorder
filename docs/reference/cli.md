@@ -518,7 +518,7 @@ When GitHub Actions cancels a job, because a newer push cancelled it under `canc
 
 The signal reaches the CLI only when the step runs it as its own process, not as a child of the step's shell, which does not pass the signal on. The composite actions of `stackorder/actions` do this from the release after v1.3.1, which is not yet released; with v1.3.1 or earlier a cancelled job kills the CLI and the tool without an interrupt or a result.
 
-Do not cancel an apply in progress. Terraform seldom finishes the operations it has under way within 5 s, so resources it was creating can exist without being in state. A stack whose apply the interrupt stopped is `failed` once its result reaches the server, and one whose apply had already finished keeps its result; one whose result did not reach the server before the kill becomes `unknown` (see [Runner died mid-apply](/operations/troubleshooting#force-state)).
+Do not cancel an apply in progress. Terraform seldom finishes the operations it has under way within 5 s, so resources it was creating can exist without being in state. A stack whose apply the interrupt stopped is `failed` once its result reaches the server, and one whose apply had already finished keeps its result; one whose result did not reach the server before the kill becomes `unknown` (see [Runner died mid-apply](/operations/troubleshooting#force-state)), except in a manual run, which stays `applying` with its lock held (see [Cancelled job left the state lock](/operations/troubleshooting#cancelled-job)).
 
 ## Environment {#environment}
 
