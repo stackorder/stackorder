@@ -373,6 +373,9 @@ func (s *Service) retryCommand(ctx context.Context, run store.Run) string {
 			retry.Stacks = append(retry.Stacks, rs.Key)
 		}
 	}
+	if !retry.RoundTrips() {
+		return command.Command{Verb: retry.Verb}.String()
+	}
 	return retry.String()
 }
 

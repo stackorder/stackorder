@@ -269,6 +269,13 @@ func TestRollupNamesTheStacksNotApplied(t *testing.T) {
 	assert.Contains(t, got.Summary, "and 1 more. Comment `stackorder apply` to apply them;")
 	assert.Equal(t, "Applied 1 of 22 stacks; 21 not applied", got.Title)
 
+	comma := applyRun(v1.RunApplied,
+		stack("stacks/prod/vpc", "", 0, 0, withStatus(v1.StackApplied)),
+		stack("stacks/a,b", "", 0, 0, withStatus(v1.StackSkipped)))
+	got = RollupCheck(comma, Options{})
+	assert.Contains(t, got.Summary, "**Not applied yet:** `stacks/a,b`. Comment `stackorder apply` to apply them;",
+		"a key the command parser would split is not offered as a command")
+
 	done := applyRun(v1.RunApplied, stack("stacks/prod/vpc", "", 0, 0, withStatus(v1.StackApplied)))
 	assert.NotContains(t, RollupCheck(done, Options{}).Summary, "Not applied yet")
 }
