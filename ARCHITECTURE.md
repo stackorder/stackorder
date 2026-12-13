@@ -1552,7 +1552,8 @@ run, or applied by an earlier apply run of the commit (`applyView.withStatus`),
 before it over `depends_on` and `reads_state` between those stacks and the
 stacks an earlier apply run left `noop`, whose
 summary in the plan view has `output_changes`) is never marked `noop`
-at creation; its job always re-plans into `<plan file>.replanned.tfplan`,
+at creation; its job runs the `pre-plan` hook before `init`, so a var
+file the hook writes exists, and always re-plans into `<plan file>.replanned.tfplan`,
 keeping the saved plan, applies nothing when `tf.NoChanges` holds, applies
 the new plan when `tf.SameChanges` holds against the saved plan, which
 compares data source reads deferred to apply as well (both are false for a

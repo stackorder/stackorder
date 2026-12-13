@@ -234,7 +234,7 @@ In Actions, before touching anything, `apply` confirms with `GET /v1/runs/{id}` 
 
 Any mismatch, no server, or an unreachable server is a refusal: exit 3, fail closed.
 
-Then it runs `init`, with the same backend configuration as `plan`, and chooses what to apply. Every step runs with the `apply` values of the stack's `env`, the re-plan included.
+Then it runs `init`, with the same backend configuration as `plan`, and chooses what to apply. A row with `replan_after` stacks runs the `pre-plan` hook before `init`, as `plan` does, so a var file the hook writes is there for the new plan. Every step runs with the `apply` values of the stack's `env`, the re-plan included.
 
 | Situation | What happens |
 | --- | --- |
