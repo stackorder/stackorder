@@ -243,13 +243,13 @@ func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges bool
 	return true
 }
 
-func replanAfter(g *v1.Graph, selected []string, summaries map[string]*v1.PlanSummary) map[string][]string {
+func replanAfter(g *v1.Graph, selected, applied []string, summaries map[string]*v1.PlanSummary) map[string][]string {
 	out := map[string][]string{}
 	if g == nil {
 		return out
 	}
 	member := map[string]bool{}
-	for _, k := range selected {
+	for _, k := range slices.Concat(selected, applied) {
 		member[k] = true
 	}
 	preds := map[string][]string{}

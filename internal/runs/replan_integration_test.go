@@ -125,6 +125,42 @@ func TestApplyRefusalOfANewPlanBlocksDependentsAndKeepsLocks(t *testing.T) {
 	assert.NotContains(t, e.sticky(7), "Planned again", "a newer plan replaces the refused one")
 }
 
+func TestApplyAfterARefusedNewPlanPlansAgainUntilANewPlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	first := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	e.report(e.dispatchesFrom(2)[0], eks, v1.StackResult{
+		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, ReplanRefused: true, HasChanges: true,
+		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+		ErrorText: "the plan of " + eks + " changed after " + vpc + " applied; refusing to apply",
+	})
+	require.Equal(t, v1.RunFailed, e.run(first.ID).Status)
+
+	for _, tt := range []struct {
+		body string
+		want map[string][]string
+	}{
+		{"stackorder apply", map[string][]string{eks: {vpc}, apps: {vpc}}},
+		{"stackorder apply " + eks, map[string][]string{eks: {vpc}}},
+	} {
+		e.comment(7, applier, tt.body)
+		retry := e.applyRun(7)
+		require.NotEqual(t, first.ID, retry.ID, tt.body)
+		assert.Equal(t, tt.want, replanned(retry), "%s plans the refused stack again after the stack an earlier run applied", tt.body)
+		assert.Equal(t, v1.StackPlanned, stackStatuses(retry)[eks], tt.body)
+		e.reportAll(e.dispatchesFrom(len(e.gh.Dispatches()) - 1)[0], map[string]bool{eks: false})
+	}
+
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply "+eks)
+	assert.Empty(t, replanned(e.applyRun(7)), "a newer plan of the stack an earlier run applied changes no outputs")
+}
+
 func TestStickyCommentShowsOnlyRefusedNewPlans(t *testing.T) {
 	tests := []struct {
 		name string

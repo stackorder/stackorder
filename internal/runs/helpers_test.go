@@ -435,7 +435,7 @@ func TestReplanAfter(t *testing.T) {
 	resources := &v1.PlanSummary{Changes: 1}
 	all := []string{"vpc", "eks", "apps", "dns", "cdn", "other"}
 	inRun := func(selected []string, summaries map[string]*v1.PlanSummary) map[string][]string {
-		return replanAfter(g, selected, summaries)
+		return replanAfter(g, selected, nil, summaries)
 	}
 
 	assert.Empty(t, inRun(all, map[string]*v1.PlanSummary{"vpc": resources, "dns": resources}),
@@ -449,7 +449,14 @@ func TestReplanAfter(t *testing.T) {
 		"a stack the run does not apply passes no new outputs on")
 	assert.Empty(t, inRun([]string{"eks", "apps"}, map[string]*v1.PlanSummary{"vpc": outputs}),
 		"a predecessor outside the run is not applied by it")
-	assert.Empty(t, replanAfter(nil, all, map[string]*v1.PlanSummary{"vpc": outputs}))
+	assert.Equal(t, map[string][]string{"eks": {"vpc"}, "apps": {"vpc"}},
+		replanAfter(g, []string{"eks", "apps"}, []string{"vpc"}, map[string]*v1.PlanSummary{"vpc": outputs}),
+		"a predecessor an earlier run applied passes its new outputs on")
+	assert.Equal(t, map[string][]string{"apps": {"vpc"}},
+		replanAfter(g, []string{"apps"}, []string{"vpc", "eks"}, map[string]*v1.PlanSummary{"vpc": outputs}),
+		"through stacks an earlier run applied")
+	assert.Empty(t, replanAfter(g, []string{"eks"}, []string{"vpc"}, map[string]*v1.PlanSummary{"vpc": resources}))
+	assert.Empty(t, replanAfter(nil, all, nil, map[string]*v1.PlanSummary{"vpc": outputs}))
 }
 
 func TestAugmentExternal(t *testing.T) {

@@ -446,11 +446,16 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, nil, err
 	}
 	waves := subsetWaves(g, req.view.keys(), req.keys)
-	summaries := make(map[string]*v1.PlanSummary, len(req.keys))
-	for _, key := range req.keys {
+	prior, err := applyViewAt(ctx, s.st, req.view, req.repo.ID, req.pr, req.sha)
+	if err != nil {
+		return store.Run{}, nil, err
+	}
+	applied := prior.applied()
+	summaries := make(map[string]*v1.PlanSummary, len(req.keys)+len(applied))
+	for _, key := range slices.Concat(req.keys, applied) {
 		summaries[key] = req.view.stored[key].Summary
 	}
-	replan := replanAfter(g, req.keys, summaries)
+	replan := replanAfter(g, req.keys, applied, summaries)
 	var (
 		rows   []store.RunStack
 		locked []uuid.UUID
