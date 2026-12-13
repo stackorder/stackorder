@@ -214,7 +214,8 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 	s.refreshDriftGauge(ctx)
 	for _, id := range change.Removed {
 		job := CloseDriftIssueJob{RepoID: repo.ID, StackID: id.String(), SHA: sha}
-		err := s.later(ctx, JobCloseDriftIssue, job, "drift-removed:"+id.String()+":"+sha,
+		key := fmt.Sprintf("drift-removed:%s:%s:%d", id, sha, change.RemovedAt.UnixMicro())
+		err := s.later(ctx, JobCloseDriftIssue, job, key,
 			func(ctx context.Context) error { return s.CloseRemovedDriftIssue(ctx, job) })
 		if err != nil {
 			s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack_id", id.String(), "error", err)
