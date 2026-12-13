@@ -919,8 +919,10 @@ protection can pass.
    `apply.require_current_base` (default true), `compare/{head}...{tip}`
    against the default branch tip lists no commits the head lacks that
    change an applied stack directly, through a watch path or through a
-   local module, resolved over the graph the plans were made from; stacks
-   reached only as dependents are left out. A comparison listing 300 files,
+   local module, resolved over the graph the plans were made from and over
+   the default-branch graph (`repos.default_graph_id`), so a local module a
+   stack still uses on the default branch counts even when the pull request
+   stopped using it; stacks reached only as dependents are left out. A comparison listing 300 files,
    GitHub's cut-off, refuses every applied stack. The refusal names the
    first five commits the comparison lists and, when there are more, links
    `compare/{head}...{tip}`.
@@ -943,7 +945,8 @@ comparison would count a rebase merge's own earlier commits as base changes.
 For a squash or rebase merge, `compare/{head}...{merge}` also lists the pull
 request's own changes, so one that changes 300 files or more refuses every
 stack even when the two trees match. The refusal links
-`compare/{head}...{merge}`.
+`compare/{head}...{merge}`. The differing paths are resolved over the
+planned graph and the default-branch graph, as before merging.
 Plan checks, the plan roll-up and the sticky comment apply the same layer 3
 rule when they render: an overtaken stack is "Stale" with `action_required`,
 and so is a roll-up that would otherwise succeed or be neutral.
@@ -961,7 +964,8 @@ branch instead.
 
 A push to the default branch compares `before...after`, lists the open pull
 requests against the default branch and re-renders the plan of each whose
-completed head plans cover a stack the push changed. A plan whose stacks the
+completed head plans cover a stack the push changed, over the plans' graph
+and the default-branch graph. A plan whose stacks the
 push did not change is compared as `compare/{head}...{after}` too and
 re-rendered when that comparison reaches 300 files, since the gate then
 refuses every stack. A push that turns `apply.require_current_base` off,
