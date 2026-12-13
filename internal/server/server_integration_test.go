@@ -103,6 +103,7 @@ func TestEveryJobKindIsExecuted(t *testing.T) {
 		runs.JobStaleLocks:        runs.StaleLocksJob{},
 		runs.JobSyncInstallations: runs.SyncInstallationsJob{},
 		runs.JobCloseDriftIssue:   runs.CloseDriftIssueJob{RepoID: 404, StackID: uuid.NewString(), SHA: "abc"},
+		runs.JobOvertakenPlans:    runs.OvertakenPlansJob{RunID: uuid.NewString(), StackID: uuid.NewString()},
 	}
 	failing := map[string]any{
 		runs.JobDispatchWave:  runs.DispatchWaveJob{RunID: uuid.NewString(), Wave: 0},

@@ -96,9 +96,13 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 	}
 	if run.Mode != v1.ModeDrift {
 		rollup := rollupName(run.Mode)
+		stackOpts, err := runOvertaken(ctx, tx, run, opts)
+		if err != nil {
+			return w.errs, err
+		}
 		for _, rs := range detail.Stacks {
 			if o.allStacks || slices.Contains(o.stacks, uuid.MustParse(rs.StackID)) {
-				w.write(ctx, &run, report.StackCheckName(rollup, rs.Key), report.StackCheck(detail, rs, opts))
+				w.write(ctx, &run, report.StackCheckName(rollup, rs.Key), report.StackCheck(detail, rs, stackOpts))
 			}
 		}
 		if err := s.renderRollup(ctx, w, run, detail, opts); err != nil {
@@ -143,6 +147,11 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 	if len(view.runs) > 0 {
 		owner = view.runs[0]
 	}
+	overtaken, err := view.overtaken(ctx, w.tx, run.PRNumber)
+	if err != nil {
+		return err
+	}
+	opts.Overtaken = overtakenReport(overtaken)
 	rollup := report.RollupCheck(view.v1(), opts)
 	w.write(ctx, &owner, report.CheckPlan, rollup)
 	if view.nothingAffected() && repoConfig(w.repo).Apply.Mode != v1.ApplyOnMerge {
@@ -190,10 +199,11 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 	if err != nil || !ok {
 		return err
 	}
-	view, err := stickyPlan(ctx, w.tx, plan)
+	view, overtaken, err := stickyPlan(ctx, w.tx, plan)
 	if err != nil {
 		return err
 	}
+	opts.Overtaken = overtaken
 	applies, err := pullApplies(ctx, w.tx, repo.ID, pr)
 	if err != nil {
 		return err
@@ -303,15 +313,36 @@ func pullApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]
 	}
 }
 
-func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, error) {
+func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, []report.Overtaken, error) {
 	if plan.Status == v1.RunSuperseded {
-		return runView(ctx, db, plan.ID)
+		view, err := runView(ctx, db, plan.ID)
+		return view, nil, err
 	}
 	pv, err := planViewAt(ctx, db, plan.RepoID, plan.PRNumber, plan.SHA)
 	if err != nil {
-		return v1.Run{}, err
+		return v1.Run{}, nil, err
 	}
-	return pv.v1(), nil
+	overtaken, err := pv.overtaken(ctx, db, plan.PRNumber)
+	if err != nil {
+		return v1.Run{}, nil, err
+	}
+	return pv.v1(), overtakenReport(overtaken), nil
+}
+
+func runOvertaken(ctx context.Context, db *store.Store, run store.Run, opts report.Options) (report.Options, error) {
+	if run.Mode != v1.ModePlan || run.PRNumber == 0 || run.Status == v1.RunSuperseded {
+		return opts, nil
+	}
+	rows, err := db.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return opts, storeErr(err, "stacks of run %s", run.ID)
+	}
+	overtaken, err := overtakenPlans(ctx, db, run.PRNumber, []store.Run{run}, rows)
+	if err != nil {
+		return opts, err
+	}
+	opts.Overtaken = overtakenReport(overtaken)
+	return opts, nil
 }
 
 func (s *Service) reportOptions(ctx context.Context, db *store.Store, repo store.Repo, pr int) (report.Options, error) {

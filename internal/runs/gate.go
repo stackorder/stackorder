@@ -138,7 +138,11 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		res.failures = append(res.failures, f...)
 	}
 	if in.layers&layerPlans != 0 && pull != nil {
-		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, res.keys, cfg)...)
+		overtaken, err := res.view.overtaken(ctx, s.st, in.pr)
+		if err != nil {
+			return res, err
+		}
+		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, res.keys, cfg, overtaken)...)
 	}
 	if in.layers&layerChecks != 0 {
 		res.failures = append(res.failures, gateChecks(res.view, res.keys)...)
@@ -474,12 +478,12 @@ func (s *Service) ownerApproved(ctx context.Context, c *gh.Client, owners, appro
 	return false, nil
 }
 
-func gatePlans(view planView, head string, keys []string, cfg *v1.RepoConfig) []report.GateFailure {
+func gatePlans(view planView, head string, keys []string, cfg *v1.RepoConfig, overtaken map[string]store.StackApply) []report.GateFailure {
 	if len(view.runs) == 0 {
 		return []report.GateFailure{{Layer: report.LayerPlans,
 			Reason: fmt.Sprintf("no plan exists for the head commit %s; push a commit or comment `stackorder plan`", shortSHA(head))}}
 	}
-	var missing, failed, running []string
+	var missing, failed, running, planned []string
 	for _, key := range keys {
 		rs, ok := view.row(key)
 		switch {
@@ -491,6 +495,8 @@ func gatePlans(view planView, head string, keys []string, cfg *v1.RepoConfig) []
 			failed = append(failed, key)
 		case cfg.Apply.FromPlanEnabled() && rs.PlanArtifact == "":
 			missing = append(missing, key)
+		default:
+			planned = append(planned, key)
 		}
 	}
 	var out []report.GateFailure
@@ -504,7 +510,7 @@ func gatePlans(view planView, head string, keys []string, cfg *v1.RepoConfig) []
 	if len(failed) > 0 {
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: failed, Reason: "the plan did not succeed; fix it and plan again"})
 	}
-	return out
+	return append(out, overtakenFailures(planned, overtaken)...)
 }
 
 func gateChecks(view planView, keys []string) []report.GateFailure {
