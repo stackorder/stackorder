@@ -1071,6 +1071,25 @@ func TestUndispatchedReapplyNamesItsStacksToRetry(t *testing.T) {
 	}
 }
 
+func TestApplyUndispatchedInALaterWaveNamesOnlyItsUnappliedStacksToRetry(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.dispatchesFrom(from)
+	require.NotEmpty(t, wave0)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusUnprocessableEntity, 1)
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+
+	r := e.run(apply.ID)
+	require.Equal(t, v1.RunFailed, r.Status)
+	require.Equal(t, v1.StackApplied, stackStatuses(r)[vpc])
+	assert.Contains(t, e.lastComment(7), "then comment `stackorder apply "+eks+" "+apps+"` again.", "the stacks of wave 0 are already applied")
+}
+
 func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)

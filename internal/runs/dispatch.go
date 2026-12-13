@@ -369,7 +369,7 @@ func (s *Service) retryCommand(ctx context.Context, run store.Run) string {
 		return retry.String()
 	}
 	for _, rs := range rows {
-		if rs.Status != v1.StackSkipped {
+		if rs.Status != v1.StackSkipped && rs.Status != v1.StackApplied && rs.Status != v1.StackNoop {
 			retry.Stacks = append(retry.Stacks, rs.Key)
 		}
 	}
