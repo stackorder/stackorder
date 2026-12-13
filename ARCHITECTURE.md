@@ -975,12 +975,12 @@ pull request's completed plan instead, so an out-of-date check clears. A
 failure in any of these steps fails the push event, so the worker retries
 it. Rendering a completed
 plan of a pull request compares its head with the default branch tip and,
-when the tip changed a planned stack and the pull request is still open,
-fails the `stackorder/plan` roll-up as out of date and adds the notice to
+when the tip changed a planned stack and the pull request is still open
+at that head, fails the `stackorder/plan` roll-up as out of date and adds the notice to
 the sticky comment, also when an unconfirmed stack would leave the roll-up
 neutral. When the ref lookup or comparison fails, the roll-up fails as not
-compared instead of passing, and the render returns the error so the event
-that caused it, such as the push, is retried. Rendering an apply in `before_merge` mode rewrites the sticky comment too, so it looks up the
+compared instead of passing, and the render returns the error, so a
+default-branch push that caused it is retried. Rendering an apply in `before_merge` mode rewrites the sticky comment too, so it looks up the
 pull request and, while it is open at the planned head, recomputes the
 notice of that head's plan. Nothing is stored:
 every render recomputes it, so planning the same head again keeps the
