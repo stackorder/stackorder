@@ -44,17 +44,28 @@ func TestOvertakenFailuresNameTheReplanCommand(t *testing.T) {
 	assert.Contains(t, failures[0].Reason, "comment `stackorder plan stacks/prod/vpc stacks/prod/eks` to plan again")
 }
 
-func TestOvertakenFailuresNeverPutAKeyTheParserSplitsInACommand(t *testing.T) {
-	odd := "stacks/a b,c"
+func TestOvertakenFailuresStayWholeForManyStacks(t *testing.T) {
+	var keys []string
+	for i := range 60 {
+		keys = append(keys, fmt.Sprintf("stacks/production/eu-west-1/service-%02d", i))
+	}
+	failures := overtakenFailures(keys, overtakenBy(41, keys...), false, nil)
+	require.Len(t, failures, 1)
+	assert.Contains(t, failures[0].Reason, "comment `stackorder plan` to plan every stack again",
+		"a command too long for the refusal falls back to planning every stack")
+	for _, b := range refusalBullets(t, failures) {
+		assert.NotContains(t, b, "…", "the reason is not cut short")
+	}
+}
+
+func TestOvertakenFailuresNeverPutAnUnplainKeyInACommand(t *testing.T) {
+	odd := "stacks/a b;touch x`"
 	failures := overtakenFailures([]string{odd}, overtakenBy(41, odd), false, nil)
 	require.Len(t, failures, 1)
 	assert.NotContains(t, failures[0].Reason, odd)
 	assert.Contains(t, failures[0].Reason, "comment `stackorder plan` to plan every stack again")
-}
 
-func TestOvertakenFailuresOfAMergeNeverPutAKeyInACommand(t *testing.T) {
-	odd := "stacks/a b;touch x`"
-	failures := overtakenFailures([]string{odd}, overtakenBy(41, odd), true, []string{"stacks/prod/vpc", odd})
+	failures = overtakenFailures([]string{odd}, overtakenBy(41, odd), true, []string{"stacks/prod/vpc", odd})
 	require.Len(t, failures, 2)
 	for _, f := range failures {
 		assert.NotContains(t, f.Reason, odd, "stack keys are listed apart from the commands, where the report escapes them")

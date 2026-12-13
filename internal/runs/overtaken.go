@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
@@ -130,12 +131,29 @@ func overtakenFailures(keys []string, overtaken map[string]store.StackApply, mer
 	return out
 }
 
+const maxReplanCommand = 400
+
 func replanAdvice(stacks []string) string {
-	cmd, named := report.ReplanCommand(stacks)
-	if !named {
-		return "comment `" + cmd + "` to plan every stack again, after updating the branch from the default branch if it does not contain that change"
+	cmd := command.Command{Verb: command.Plan, Stacks: stacks}.String()
+	if len(cmd) > maxReplanCommand || slices.ContainsFunc(stacks, func(k string) bool { return !plainKey(k) }) {
+		return "comment `" + command.Command{Verb: command.Plan}.String() + "` to plan every stack again, after updating the branch from the default branch if it does not contain that change"
 	}
 	return "comment `" + cmd + "` to plan again, after updating the branch from the default branch if it does not contain that change"
+}
+
+func plainKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for _, r := range key {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("._/:-", r):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // applyOrder returns the stacks of keys that an apply of view would not
