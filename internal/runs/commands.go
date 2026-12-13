@@ -450,12 +450,12 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	if err != nil {
 		return store.Run{}, nil, err
 	}
-	applied := prior.applied()
+	applied := prior.withStatus(v1.StackApplied)
 	summaries := make(map[string]*v1.PlanSummary, len(req.keys)+len(applied))
 	for _, key := range slices.Concat(req.keys, applied) {
 		summaries[key] = req.view.stored[key].Summary
 	}
-	replan := replanAfter(g, req.keys, applied, summaries)
+	replan := replanAfter(g, req.keys, slices.Concat(applied, prior.withStatus(v1.StackNoop)), summaries)
 	var (
 		rows   []store.RunStack
 		locked []uuid.UUID

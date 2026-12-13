@@ -161,6 +161,32 @@ func TestApplyAfterARefusedNewPlanPlansAgainUntilANewPlan(t *testing.T) {
 	assert.Empty(t, replanned(e.applyRun(7)), "a newer plan of the stack an earlier run applied changes no outputs")
 }
 
+func TestApplyAfterARefusedNewPlanPlansAgainThroughANoopStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0, apps: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	first := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	e.report(e.dispatchesFrom(2)[0], eks, v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 1000})
+	e.report(e.dispatchesFrom(3)[0], apps, v1.StackResult{
+		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, ReplanRefused: true, HasChanges: true,
+		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"kubernetes_deployment.web"}},
+		ErrorText: "the plan of " + apps + " changed after " + vpc + " applied; refusing to apply",
+	})
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackFailed},
+		stackStatuses(e.run(first.ID)))
+
+	e.comment(7, applier, "stackorder apply")
+	retry := e.applyRun(7)
+	require.NotEqual(t, first.ID, retry.ID)
+	assert.Equal(t, map[string][]string{apps: {vpc}}, replanned(retry),
+		"the refused stack is planned again after the stack an earlier run applied, through the stack it left noop")
+	assert.Equal(t, v1.StackPlanned, stackStatuses(retry)[apps])
+}
+
 func TestStickyCommentShowsOnlyRefusedNewPlans(t *testing.T) {
 	tests := []struct {
 		name string
