@@ -915,7 +915,10 @@ protection can pass.
    the newest `applied` apply row of the stack by a run of another pull
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
-   `created_at`). A row the apply would mark `noop` is exempt. `startApply`
+   `created_at`). A plan row's `started_at` is the earliest of the job
+   start in the `workflow_job` event (else when the event was handled) and
+   the result's arrival less its `duration_ms`, so a late event never
+   dates a plan after the state it read. A row the apply would mark `noop` is exempt. `startApply`
    checks this again in the transaction that creates the apply run, after
    `store.TryLockStacks` takes the locks, so an apply that finished and
    released its locks after the gate read the plans still refuses the stack.
@@ -936,12 +939,14 @@ When `RecordResult` records an `applied` stack and `store.PlansOvertakenBy`
 finds planned rows of other pull requests' plan runs that this apply is the
 first to overtake, it queues an `overtaken_plans` job, which renders each of
 those plan runs again when its pull request is still open at that head and
-the run still holds the pull request's current plan of the stack. The
-re-plan command of a refusal, a plan check or the sticky comment
-(`report.ReplanCommand`) names no stack key the command parser would not
-read back as one key; it falls back to a bare `stackorder plan`. A refusal
-of a merged pull request, which cannot be planned again, names the
-`stackorder apply --local --stack <stack>` manual run from the default
+the run still holds the pull request's current plan of the stack. A
+repeated result queues it again (the dedupe key makes that a no-op once
+queued), and a failure to queue fails the result, so the runner's retry
+queues it. The re-plan command of a refusal, a plan check or the sticky
+comment (`report.ReplanCommand`) names no stack key the command parser
+would not read back as one key; it falls back to a bare `stackorder plan`.
+A refusal of a merged pull request, which cannot be planned again, names
+the `stackorder apply --local --stack <stack>` manual run from the default
 branch instead.
 Comment commands are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
