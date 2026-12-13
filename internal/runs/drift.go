@@ -170,7 +170,7 @@ func (s *Service) closeIfRemovedDuringSync(ctx context.Context, repo store.Repo,
 	if cur.RemovedAt == nil {
 		return
 	}
-	job := CloseDriftIssueJob{RepoID: repo.ID, StackID: stack.ID.String()}
+	job := CloseDriftIssueJob{RepoID: repo.ID, StackID: stack.ID.String(), RemovedAt: *cur.RemovedAt}
 	err = s.later(ctx, JobCloseDriftIssue, job, "drift-removed:"+stack.ID.String()+":drift:"+d.ID.String(),
 		func(ctx context.Context) error { return s.CloseRemovedDriftIssue(ctx, job) })
 	if err != nil {
@@ -231,7 +231,7 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 	}
 	s.refreshDriftGauge(ctx)
 	for _, id := range change.Removed {
-		job := CloseDriftIssueJob{RepoID: repo.ID, StackID: id.String(), SHA: sha}
+		job := CloseDriftIssueJob{RepoID: repo.ID, StackID: id.String(), SHA: sha, RemovedAt: change.RemovedAt}
 		key := fmt.Sprintf("drift-removed:%s:%s:%d", id, sha, change.RemovedAt.UnixMicro())
 		err := s.later(ctx, JobCloseDriftIssue, job, key,
 			func(ctx context.Context) error { return s.CloseRemovedDriftIssue(ctx, job) })
@@ -242,8 +242,9 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 }
 
 // CloseRemovedDriftIssue closes the drift issue Stackorder opened for a
-// stack that commit job.SHA removed from the default branch, commenting
-// why. It acts only while the stack is still removed, the newest drift
+// stack that commit job.SHA removed from the default branch at
+// job.RemovedAt, commenting why. It acts only while the stack is still
+// removed by that same removal, the newest drift
 // observation that names an issue found drift, and that issue is still
 // open and still carries the drift label and title, so an issue a person
 // closed or repurposed, or one a clean drift check already closed, is left
@@ -272,7 +273,7 @@ func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssu
 	if err != nil {
 		return storeErr(err, "stack %s", job.StackID)
 	}
-	if stack.RepoID != repo.ID || stack.RemovedAt == nil {
+	if stack.RepoID != repo.ID || stack.RemovedAt == nil || !stack.RemovedAt.Equal(job.RemovedAt) {
 		return nil
 	}
 	d, err := s.st.LatestDriftIssue(ctx, stack.ID)

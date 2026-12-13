@@ -1348,7 +1348,8 @@ removal time, and of those it restored. Once the transaction commits, the runs s
 drifted-stacks gauge if either list is non-empty, and enqueues one
 `close_drift_issue` job per newly removed stack; the job reads the
 newest drift row that names an issue (`store.LatestDriftIssue`) and, while
-the stack is still removed, that row found drift and GitHub reports the
+the stack is still removed by the removal the job carries (its
+`removed_at`), that row found drift and GitHub reports the
 issue open with the drift label and title, comments and closes it whatever `drift.open_issue` now says.
 The removal time in the job's dedupe key tells apart two removals by
 the same commit, such as a force push back to it after the stack
