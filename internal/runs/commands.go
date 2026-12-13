@@ -446,6 +446,11 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, nil, err
 	}
 	waves := subsetWaves(g, req.view.keys(), req.keys)
+	summaries := make(map[string]*v1.PlanSummary, len(req.keys))
+	for _, key := range req.keys {
+		summaries[key] = req.view.stored[key].Summary
+	}
+	replan := replanAfter(g, req.keys, summaries)
 	var (
 		rows   []store.RunStack
 		locked []uuid.UUID
@@ -467,7 +472,8 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			row.Wave = waves[key]
 			last = max(last, row.Wave)
 			row.Status = v1.StackPlanned
-			if noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
+			row.ReplanAfter = replan[key]
+			if len(row.ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
 				row.Status = v1.StackNoop
 			}
 			locked = append(locked, src.StackID)

@@ -1,0 +1,162 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
+)
+
+func (e *env) plannedWithVPCOutputs(pr int, outputChanges int, adds map[string]int) {
+	e.t.Helper()
+	e.openPull(pr, headSHA)
+	job, runID, resp := e.startPlan(pr, headSHA)
+	for _, a := range resp.Affected {
+		n, ok := adds[a.Key]
+		if !ok {
+			n = 1
+		}
+		res := planResult(a.Key, headSHA, n)
+		if a.Key == vpc {
+			res.Summary.OutputChanges = outputChanges
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+		require.NoError(e.t, err)
+	}
+}
+
+func (e *env) report(d ghfake.Dispatch, key string, res v1.StackResult) {
+	e.t.Helper()
+	for _, en := range entries(e.t, d) {
+		if en.Key != key {
+			continue
+		}
+		p := e.dispatchJob(d.RunID, en.Environment)
+		_, err := e.svc.GetRunForPrincipal(e.ctx, p, d.Inputs["run_id"])
+		require.NoError(e.t, err)
+		_, err = e.svc.RecordResult(e.ctx, p, d.Inputs["run_id"], key, res)
+		require.NoError(e.t, err, "result of %s", key)
+		return
+	}
+	e.t.Fatalf("dispatch %d does not carry %s", d.RunID, key)
+}
+
+func replanned(r v1.Run) map[string][]string {
+	out := map[string][]string{}
+	for _, rs := range r.Stacks {
+		if len(rs.ReplanAfter) > 0 {
+			out[rs.Key] = rs.ReplanAfter
+		}
+	}
+	return out
+}
+
+func TestApplyPlansDependentsAgainAfterAStackChangesOutputs(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, staging: v1.StackPlanned, eks: v1.StackPlanned, apps: v1.StackPlanned},
+		stackStatuses(e.run(apply.ID)), "dependents with empty plans are not noop before the stack whose outputs they read applies")
+	assert.Equal(t, map[string][]string{eks: {vpc}, apps: {vpc}}, replanned(e.run(apply.ID)))
+
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	wave1 := e.dispatchesFrom(2)
+	require.Len(t, wave1, 1)
+	assert.Equal(t, []string{eks}, entryKeys(entries(t, wave1[0])), "the dependent is dispatched to be planned again")
+	empty := v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 1000}
+	e.report(wave1[0], eks, empty)
+
+	wave2 := e.dispatchesFrom(3)
+	require.Len(t, wave2, 1, "a noop dependent blocks nothing")
+	assert.Equal(t, []string{apps}, entryKeys(entries(t, wave2[0])))
+	e.report(wave2[0], apps, empty)
+
+	done := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplied, done.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackNoop}, stackStatuses(done),
+		"a dependent whose new plan is empty is noop")
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
+func TestApplyRefusalOfANewPlanBlocksDependentsAndKeepsLocks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	assert.Equal(t, map[string][]string{eks: {vpc}, apps: {vpc}}, replanned(e.run(apply.ID)))
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	wave1 := e.dispatchesFrom(2)
+	require.Len(t, wave1, 1)
+	e.report(wave1[0], eks, v1.StackResult{
+		Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, ReplanRefused: true, HasChanges: true,
+		Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+		PlanText:  "  # aws_eks_node_group.main will be updated in-place",
+		ErrorText: "the plan of " + eks + " changed after " + vpc + " applied in run " + apply.ID + " and changed outputs; review the new plan and apply again; refusing to apply",
+	})
+
+	assert.Len(t, e.gh.Dispatches(), 3, "the dependents of the refused stack are not dispatched")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackFailed, apps: v1.StackBlocked}, stackStatuses(r))
+	assert.Len(t, e.locks(), 4, "the pull request keeps its locks for the review of the new plan")
+	stack := e.check(report.StackCheckName(report.CheckApply, eks))
+	assert.Equal(t, gh.ConclusionFailure, stack.Conclusion)
+	assert.Contains(t, stack.Output.Text, "aws_eks_node_group.main will be updated in-place", "the stack's check shows the new plan")
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckApply).Conclusion)
+}
+
+func TestApplyKeepsSavedPlansWhenNoStackChangesOutputs(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 0, map[string]int{eks: 0, apps: 0})
+
+	done := e.applyThrough(7, "stackorder apply")
+	assert.Empty(t, replanned(done))
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackNoop}, stackStatuses(done))
+	assert.Len(t, e.gh.Dispatches(), 2, "noop dependents are not dispatched")
+}
+
+func TestSubsetApplyPlansAgainOnlyAfterStacksItApplies(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+
+	done := e.applyThrough(7, "stackorder apply "+staging+" "+eks+" "+apps)
+	assert.Empty(t, replanned(done), "a stack the subset leaves out changes no outputs in it")
+	assert.Equal(t, v1.StackNoop, stackStatuses(done)[eks])
+}
+
+func TestApplyRecordsADependentWhosePlanBecomesEmptyAsNoop(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 1, apps: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	empty := v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 1000}
+	e.report(e.dispatchesFrom(2)[0], eks, empty)
+	e.report(e.dispatchesFrom(3)[0], apps, empty)
+
+	done := e.run(apply.ID)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackNoop}, stackStatuses(done))
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion,
+		"a dependent whose plan had changes and is empty when planned again counts as done")
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Equal(t, apply.ID, e.applyRun(7).ID, "no stack is left to apply")
+	assert.Contains(t, e.lastComment(7), "is already applied")
+}
