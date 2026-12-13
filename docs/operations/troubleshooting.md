@@ -138,7 +138,7 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 
 **Symptom.** A plan or drift check fails with `Error acquiring the state lock` after a newer push cancelled a plan of the same stack, or a cancelled job's log has the warning `stackorder <mode> of <stack> was interrupted`.
 
-**Why.** When GitHub cancels a job, the runner gives it about 10 s before killing it. The CLI passes the interrupt on to Terraform or OpenTofu, which normally stops and releases the state lock in that time (see [Cancelling a job](/reference/cli#cancel)). A tool still refreshing or applying when the runner kills the job leaves the lock held: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB lock item. With `stackorder/actions` v1.3.1 or earlier the interrupt never reaches the CLI, so any cancelled job that held the lock leaves it.
+**Why.** When GitHub cancels a job, the runner gives it about 10 s before killing it. The CLI passes the interrupt on to Terraform or OpenTofu, which normally stops and releases the state lock in that time (see [Cancelling a job](/reference/cli#cancel)). A tool still refreshing or applying 5 s after the interrupt is killed by the CLI, or with the job by the runner, and leaves the lock held: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB lock item. With `stackorder/actions` v1.3.1 or earlier the interrupt never reaches the CLI, so any cancelled job that held the lock leaves it.
 
 **Fix.**
 
