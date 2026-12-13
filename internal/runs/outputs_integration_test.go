@@ -329,7 +329,8 @@ func TestOutputsReadersComeFromTheDefaultBranch(t *testing.T) {
 	onMain := withReaders(mainSHA)
 	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, gid))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
 	e.setStackFile(repoName, headSHA, vpc, listsEKS)
 
 	e.openPull(7, headSHA)
@@ -903,7 +904,8 @@ func TestOutputsStateLocationUnknown(t *testing.T) {
 	g := testGraph(mainSHA)
 	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 	require.NoError(t, err)
-	require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, gid))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
 	e.openPull(7, headSHA)
 	job, runID, _ := e.startPlan(7, headSHA)
 	require.NotNil(t, e.stack(vpc).Backend, "the graph names a backend")
@@ -954,7 +956,8 @@ func TestOutputsLocationComesFromApplyAndDriftResults(t *testing.T) {
 				g := testGraph(mainSHA)
 				gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 				require.NoError(t, err)
-				require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, gid))
+				_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+				require.NoError(t, err)
 				require.NoError(t, e.svc.RunDriftStack(e.ctx, repoID, e.stack(vpc).ID.String()))
 				d := e.newestDispatchOf(vpc)
 				drift := v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}}
@@ -1018,7 +1021,8 @@ func TestOutputsProducerRemovedFromTheDefaultBranch(t *testing.T) {
 		g.Stacks, g.Edges = stacks, edges
 		gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 		require.NoError(t, err)
-		require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, gid))
+		_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+		require.NoError(t, err)
 	}
 	removeVPC := func(_ *testing.T, e *env) { e.pushDefault(pushSHA, shared, eks) }
 	instances := func(stackFile string) func(t *testing.T, e *env) {

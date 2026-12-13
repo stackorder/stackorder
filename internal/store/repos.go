@@ -125,12 +125,14 @@ func (s *Store) UpdateRepoConfig(ctx context.Context, id int64, cfg *v1.RepoConf
 // default branch and reconciles stacks.removed_at to the change: a stack
 // the previous default graph listed and this one does not is stamped
 // removed, and a stack this graph lists has removed_at cleared, so the
-// stack lists and /v1/overview follow the default branch. The graph must
-// belong to the repository, or ErrNotFound is returned and no stack is
-// touched.
-func (s *Store) SetDefaultGraph(ctx context.Context, repoID int64, graphID uuid.UUID) error {
+// stack lists and /v1/overview follow the default branch. It returns the
+// ids of the stacks this change stamped removed, ordered by id; a stack
+// that was already removed is not returned again. The graph must belong to
+// the repository, or ErrNotFound is returned and no stack is touched.
+func (s *Store) SetDefaultGraph(ctx context.Context, repoID int64, graphID uuid.UUID) ([]uuid.UUID, error) {
 	const op = "set default graph"
-	return s.InTx(ctx, func(tx *Store) error {
+	var removed []uuid.UUID
+	err := s.InTx(ctx, func(tx *Store) error {
 		var old *uuid.UUID
 		if err := tx.db.QueryRow(ctx, `SELECT default_graph_id FROM repos WHERE id = $1 FOR UPDATE`, repoID).Scan(&old); err != nil {
 			return wrap(op, err)
@@ -141,8 +143,14 @@ func (s *Store) SetDefaultGraph(ctx context.Context, repoID int64, graphID uuid.
 			repoID, graphID); err != nil {
 			return err
 		}
-		return tx.reconcileRemovedStacks(ctx, repoID, old, graphID)
+		var err error
+		removed, err = tx.reconcileRemovedStacks(ctx, repoID, old, graphID)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return removed, nil
 }
 
 // GetDefaultGraph returns the repository's default-branch graph and its id,

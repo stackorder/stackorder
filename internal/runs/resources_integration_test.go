@@ -98,7 +98,8 @@ func (e *env) setDefaultGraph() {
 	g := testGraph(mainSHA)
 	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 	require.NoError(e.t, err)
-	require.NoError(e.t, e.st.SetDefaultGraph(e.ctx, repoID, gid))
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(e.t, err)
 }
 
 func TestApplyResultRecordsTheResourceList(t *testing.T) {

@@ -190,7 +190,8 @@ func TestModuleVersionsAndConsumers(t *testing.T) {
 
 	_, oldGraphID, err := f.s.GetGraph(f.ctx, f.repo.ID, "old")
 	require.NoError(t, err)
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, oldGraphID))
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, oldGraphID)
+	require.NoError(t, err)
 	consumers, err = f.s.ModuleConsumers(f.ctx, family.ID)
 	require.NoError(t, err)
 	keys := make([]string, len(consumers))

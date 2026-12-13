@@ -68,7 +68,7 @@ func (s *Service) RecordDefaultGraph(ctx context.Context, p principal.Principal,
 		if err != nil {
 			return storeErr(err, "save graph of %s at %s", repo.FullName, shortSHA(g.SHA))
 		}
-		if err := tx.SetDefaultGraph(ctx, repo.ID, id); err != nil {
+		if _, err := tx.SetDefaultGraph(ctx, repo.ID, id); err != nil {
 			return storeErr(err, "record default graph of %s", repo.FullName)
 		}
 		return nil

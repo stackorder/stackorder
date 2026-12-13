@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
@@ -143,17 +144,29 @@ func (s *Store) MarkStacksRemoved(ctx context.Context, repoID int64, keepKeys []
 // stack the new graph lists has removed_at cleared, so a stack deleted from
 // the default branch leaves the stack lists and /v1/overview and a stack
 // that returns is listed again. A stack that was never in the default
-// graph, such as one an open pull request proposes, is left alone.
-func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGraphID *uuid.UUID, newGraphID uuid.UUID) error {
+// graph, such as one an open pull request proposes, is left alone. It
+// returns the ids of the stacks it stamped removed; a stack already marked
+// keeps its original removal time and is not returned.
+func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGraphID *uuid.UUID, newGraphID uuid.UUID) ([]uuid.UUID, error) {
 	const op = "reconcile removed stacks"
+	var removed []uuid.UUID
 	if oldGraphID != nil {
-		if _, err := s.db.Exec(ctx, `
-			UPDATE stacks SET removed_at = now()
-			WHERE repo_id = $1 AND removed_at IS NULL
-			  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)
-			  AND id NOT IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $3)`,
-			repoID, *oldGraphID, newGraphID); err != nil {
-			return wrap(op, err)
+		rows, err := s.db.Query(ctx, `
+			WITH removed AS (
+				UPDATE stacks SET removed_at = now()
+				WHERE repo_id = $1 AND removed_at IS NULL
+				  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)
+				  AND id NOT IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $3)
+				RETURNING id
+			)
+			SELECT id FROM removed ORDER BY id`,
+			repoID, *oldGraphID, newGraphID)
+		if err != nil {
+			return nil, wrap(op, err)
+		}
+		removed, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return nil, wrap(op, err)
 		}
 	}
 	_, err := s.db.Exec(ctx, `
@@ -161,7 +174,10 @@ func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGra
 		WHERE repo_id = $1 AND removed_at IS NOT NULL
 		  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)`,
 		repoID, newGraphID)
-	return wrap(op, err)
+	if err != nil {
+		return nil, wrap(op, err)
+	}
+	return removed, nil
 }
 
 // SetStackStateObject records the state object an apply or drift job of run

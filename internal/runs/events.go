@@ -157,7 +157,7 @@ func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *g
 	}
 	mergeCommit := firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA)
 	_, _, err = s.atDefaultHead(ctx, repo, mergeCommit, func(tx *store.Store) error {
-		if err := tx.SetDefaultGraph(ctx, repo.ID, *graphID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if _, err := tx.SetDefaultGraph(ctx, repo.ID, *graphID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return storeErr(err, "record default graph of %s", repo.FullName)
 		}
 		return nil

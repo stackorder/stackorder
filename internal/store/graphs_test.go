@@ -210,8 +210,10 @@ func TestDefaultGraphAccessors(t *testing.T) {
 	f.saveGraph(f.repo.ID, sampleGraph(f.repo.FullName, "pr-head"))
 	otherID, _ := f.saveGraph(other.ID, &v1.Graph{SHA: "elsewhere"})
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, mergedID))
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, mergedID), "setting it again is a no-op")
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, mergedID)
+	require.NoError(t, err)
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, mergedID)
+	require.NoError(t, err, "setting it again is a no-op")
 	g, id, err := f.s.GetDefaultGraph(f.ctx, f.repo.ID)
 	require.NoError(t, err)
 	assert.Equal(t, mergedID, id)
@@ -225,9 +227,12 @@ func TestDefaultGraphAccessors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pr-head", latest.SHA, "the latest graph is unaffected")
 
-	require.ErrorIs(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, otherID), store.ErrNotFound, "graph of another repository")
-	require.ErrorIs(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, uuid.New()), store.ErrNotFound)
-	require.ErrorIs(t, f.s.SetDefaultGraph(f.ctx, 404, mergedID), store.ErrNotFound)
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, otherID)
+	require.ErrorIs(t, err, store.ErrNotFound, "graph of another repository")
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, uuid.New())
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.s.SetDefaultGraph(f.ctx, 404, mergedID)
+	require.ErrorIs(t, err, store.ErrNotFound)
 	_, _, err = f.s.GetDefaultGraph(f.ctx, other.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 
@@ -235,7 +240,8 @@ func TestDefaultGraphAccessors(t *testing.T) {
 	_, _, err = f.s.GetDefaultGraph(f.ctx, f.repo.ID)
 	require.ErrorIs(t, err, store.ErrNotFound, "deleting the graph clears the default")
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, other.ID, otherID))
+	_, err = f.s.SetDefaultGraph(f.ctx, other.ID, otherID)
+	require.NoError(t, err)
 	require.NoError(t, f.s.DeleteRepo(f.ctx, other.ID), "a repository with a default graph can be deleted")
 	_, err = f.s.GetRepo(f.ctx, other.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
@@ -296,10 +302,13 @@ func TestSetDefaultGraphReconcilesRemoved(t *testing.T) {
 	full := graph("full", "a", "b", "c")
 	trimmed := graph("trimmed", "a", "b")
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, full))
+	removed, err := f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
+	require.NoError(t, err)
+	assert.Empty(t, removed, "the first default graph removes nothing")
 	assert.Equal(t, []string{"a", "b", "c"}, liveKeys(), "every stack is live under the full graph")
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed))
+	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
+	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b"}, liveKeys(), "a stack gone from the default graph is marked removed")
 
 	all, err := f.s.ListStacks(f.ctx, f.repo.ID, true)
@@ -309,18 +318,31 @@ func TestSetDefaultGraphReconcilesRemoved(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, c.RemovedAt)
 	removedAt := *c.RemovedAt
+	assert.Equal(t, []uuid.UUID{c.ID}, removed, "the newly removed stack is returned")
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed), "setting the same default again is idempotent")
+	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
+	require.NoError(t, err, "setting the same default again is idempotent")
+	assert.Empty(t, removed, "a stack that was already removed is not returned again")
 	c, err = f.s.GetStackByKey(f.ctx, f.repo.ID, "c")
 	require.NoError(t, err)
 	require.NotNil(t, c.RemovedAt)
 	assert.Equal(t, removedAt, *c.RemovedAt, "a stack that stays removed keeps its original removal time")
 
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, full))
+	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
+	require.NoError(t, err)
+	assert.Empty(t, removed, "reviving a stack removes nothing")
 	assert.Equal(t, []string{"a", "b", "c"}, liveKeys(), "a stack back in the default graph is revived")
 	c, err = f.s.GetStackByKey(f.ctx, f.repo.ID, "c")
 	require.NoError(t, err)
 	assert.Nil(t, c.RemovedAt)
+
+	b, err := f.s.GetStackByKey(f.ctx, f.repo.ID, "b")
+	require.NoError(t, err)
+	removed, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, graph("only-a", "a"))
+	require.NoError(t, err)
+	want := []uuid.UUID{b.ID, c.ID}
+	slices.SortFunc(want, func(x, y uuid.UUID) int { return cmp.Compare(x.String(), y.String()) })
+	assert.Equal(t, want, removed, "every stack removed at once is returned, ordered by id")
 }
 
 func TestReconcileRemovedStacksMigrationRepairsStaleRows(t *testing.T) {
@@ -389,8 +411,10 @@ func TestSaveGraphKeepsDefaultBranchRemoval(t *testing.T) {
 
 	full := graph("full", "a", "legacy")
 	trimmed := graph("trimmed", "a")
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, full))
-	require.NoError(t, f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed))
+	_, err := f.s.SetDefaultGraph(f.ctx, f.repo.ID, full)
+	require.NoError(t, err)
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
+	require.NoError(t, err)
 	require.Equal(t, []string{"a"}, liveKeys(), "legacy is gone from the default branch")
 
 	graph("open-pr", "a", "legacy")

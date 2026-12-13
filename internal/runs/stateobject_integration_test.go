@@ -193,7 +193,8 @@ func TestDriftResultRecordsTheStateObject(t *testing.T) {
 			g := testGraph(mainSHA)
 			gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 			require.NoError(t, err)
-			require.NoError(t, e.st.SetDefaultGraph(e.ctx, repoID, gid))
+			_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+			require.NoError(t, err)
 			drift := func() (string, ghfake.Dispatch) {
 				require.NoError(t, e.svc.RunDriftStack(e.ctx, repoID, e.stack(vpc).ID.String()))
 				d := e.newestDispatchOf(vpc)
