@@ -158,6 +158,33 @@ func TestAPushThatTakesTheDefaultBranchPastGitHubsFileListMarksAPlanOutOfDate(t 
 	assert.Equal(t, "Out of date: main may have changed the planned stacks", c.Output.Title)
 }
 
+func TestAPushThatLeavesNoChangeToItsStacksClearsAnOutOfDatePlan(t *testing.T) {
+	many := make([]gh.ComparisonFile, gh.MaxComparisonFiles)
+	for i := range many {
+		many[i] = gh.ComparisonFile{Filename: fmt.Sprintf("docs/page-%d.md", i), Status: "modified", SHA: "d1"}
+	}
+	docs := gh.ComparisonFile{Filename: "docs/index.md", Status: "modified", SHA: "d2"}
+	for _, tc := range []struct {
+		name           string
+		moved          []gh.ComparisonFile
+		pushed, behind []gh.ComparisonFile
+	}{
+		{name: "back below GitHub's file list", moved: many, pushed: []gh.ComparisonFile{docs}, behind: []gh.ComparisonFile{docs}},
+		{name: "reset past the change", moved: []gh.ComparisonFile{{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.planned(7, headSHA)
+			e.pushMovedDefault(defaultConfig, tc.moved...)
+			require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+			e.pushDefaultFrom(movedSHA, laterSHA, defaultConfig, tc.pushed, tc.behind)
+			assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+			assert.NotContains(t, e.sticky(7), "Out of date")
+		})
+	}
+}
+
 func TestAPushOnOtherPathsMarksAPlanAnEarlierPushLeftCurrentOutOfDate(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

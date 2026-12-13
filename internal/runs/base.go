@@ -343,19 +343,19 @@ func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, prev store.Re
 	reloaded := head != "" && prev.ConfigSHA == head
 	switch {
 	case was != on || reloaded:
-		return s.flagPlansBehind(ctx, c, repo, nil, "")
+		return s.flagPlansBehind(ctx, c, repo, nil, "", "")
 	case on && !ev.Created && ev.After != "" && strings.Trim(ev.Before, "0") != "":
 		pushed, err := compare(ctx, c, repo, ev.Before, ev.After)
 		if err != nil {
 			s.log.WarnContext(ctx, "compare a push to the default branch; comparing every open plan", "repo", repo.FullName, "error", err)
-			return s.flagPlansBehind(ctx, c, repo, nil, "")
+			return s.flagPlansBehind(ctx, c, repo, nil, "", "")
 		}
-		return s.flagPlansBehind(ctx, c, repo, pushed, ev.After)
+		return s.flagPlansBehind(ctx, c, repo, pushed, ev.Before, ev.After)
 	}
 	return nil
 }
 
-func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, pushed *gh.Comparison, after string) error {
+func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, pushed *gh.Comparison, before, after string) error {
 	pulls, err := c.ListOpenPulls(ctx, repo.FullName, repo.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("runs: open pull requests of %s: %w", repo.FullName, err)
@@ -373,7 +373,7 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 			continue
 		}
 		if pushed != nil && pushed.Complete() {
-			unchanged, err := s.unchangedSince(ctx, c, repo, view, pushed, pull.HeadSHA, after)
+			unchanged, err := s.unchangedSince(ctx, c, repo, view, pushed, pull.HeadSHA, before, after)
 			if err != nil {
 				return err
 			}
@@ -411,7 +411,7 @@ func completedPlan(ctx context.Context, db *store.Store, repo store.Repo, pr int
 	return view, ok && view.status() == v1.RunPlanned && len(view.rows) > 0, nil
 }
 
-func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.Repo, view planView, pushed *gh.Comparison, head, after string) (bool, error) {
+func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.Repo, view planView, pushed *gh.Comparison, head, before, after string) (bool, error) {
 	id, _ := view.graphID()
 	g, err := baseGraphs(ctx, s.st, repo.ID, id)
 	if err != nil {
@@ -421,12 +421,20 @@ func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.R
 	if len(g.changed(cfg, pushed.Paths(), view.keys())) > 0 {
 		return false, nil
 	}
-	cmp, err := compare(ctx, c, repo, head, after)
-	if err != nil {
-		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", view.runs[0].ID, "error", err)
-		return false, nil
+	for _, tip := range []string{after, before} {
+		if tip == head {
+			continue
+		}
+		cmp, err := compare(ctx, c, repo, head, tip)
+		if err != nil {
+			s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", view.runs[0].ID, "error", err)
+			return false, nil
+		}
+		if !cmp.Complete() || len(g.changed(cfg, cmp.Paths(), view.keys())) > 0 {
+			return false, nil
+		}
 	}
-	return cmp.Complete() && len(g.changed(cfg, cmp.Paths(), view.keys())) == 0, nil
+	return true, nil
 }
 
 func behindLead(repo store.Repo, d baseChange, what, commit string) string {
