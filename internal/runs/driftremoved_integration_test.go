@@ -252,6 +252,33 @@ func TestLateDriftResultOfARemovedStackOpensNoIssue(t *testing.T) {
 	assert.Zero(t, drifted)
 }
 
+func TestDriftIssueOpenedWhileItsStackIsRemovedIsClosed(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	check := e.startDriftCheck(gone)
+	e.queue.take()
+
+	var early []queuedJob
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/issues", func() {
+		e.pushWithoutLegacy()
+		early = e.closeDriftIssueJobs()
+		for _, j := range early {
+			assert.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, j.Payload))
+		}
+	})
+	e.reportDrift(check, legacy, true)
+	require.Len(t, early, 1, "the removal's own close job ran before the issue was opened")
+	issues := e.gh.Issues(repoName)
+	require.Len(t, issues, 1)
+	require.Equal(t, gh.IssueOpen, issues[0].State)
+
+	late := e.closeDriftIssueJobs()
+	require.Len(t, late, 1, "the result that opened the issue queues its close")
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, late[0].Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(issues[0].Number).State)
+	assert.Len(t, e.gh.Comments(repoName, issues[0].Number), 1)
+}
+
 func TestRemovedStackCloseRetriesWithoutRepeatingTheComment(t *testing.T) {
 	e := newEnv(t, driftIssueConfig(), withQueue())
 	gone := e.defaultGraphWithLegacy()
