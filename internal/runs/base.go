@@ -253,15 +253,27 @@ func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan
 	return s.planBaseMoved(ctx, w, plan)
 }
 
-func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, repoID int64, ev *gh.PushEvent) error {
-	repo, err := s.st.GetRepo(ctx, repoID)
+func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, prior store.Repo, ev *gh.PushEvent) error {
+	repo, err := s.st.GetRepo(ctx, prior.ID)
 	if err != nil {
 		return storeErr(err, "repository %s", ev.RepoFullName())
 	}
-	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || ev.Created || ev.After == "" || strings.Trim(ev.Before, "0") == "" {
+	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() {
+		if repoConfig(prior).Apply.RequireCurrentBaseEnabled() || pushTouches(ev, config.RootFile) {
+			return s.renderOpenPlans(ctx, c, repo, nil)
+		}
+		return nil
+	}
+	if ev.Created || ev.After == "" || strings.Trim(ev.Before, "0") == "" {
 		return nil
 	}
 	return s.flagPlansBehind(ctx, c, repo, ev.Before, ev.After)
+}
+
+func pushTouches(ev *gh.PushEvent, path string) bool {
+	return slices.ContainsFunc(ev.Commits, func(c gh.PushCommit) bool {
+		return slices.Contains(c.Added, path) || slices.Contains(c.Modified, path) || slices.Contains(c.Removed, path)
+	})
 }
 
 func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, before, after string) error {
@@ -269,6 +281,26 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 	if err != nil {
 		return err
 	}
+	return s.renderOpenPlans(ctx, c, repo, func(pull gh.PullRequest, view planView, id uuid.UUID) (bool, error) {
+		if !pushed.Complete() {
+			return true, nil
+		}
+		g, err := s.st.GetGraphByID(ctx, id)
+		if err != nil {
+			return false, storeErr(err, "graph %s", id)
+		}
+		if len(directlyChanged(g, repoConfig(repo), pushed.Paths(), view.keys())) > 0 {
+			return true, nil
+		}
+		behind, err := compare(ctx, c, repo, pull.HeadSHA, after)
+		if err != nil {
+			return false, err
+		}
+		return !behind.Complete(), nil
+	})
+}
+
+func (s *Service) renderOpenPlans(ctx context.Context, c *gh.Client, repo store.Repo, stale func(gh.PullRequest, planView, uuid.UUID) (bool, error)) error {
 	pulls, err := c.ListOpenPulls(ctx, repo.FullName, repo.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("runs: open pull requests of %s: %w", repo.FullName, err)
@@ -286,20 +318,10 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 		if !ok || !view.baseChecked() {
 			continue
 		}
-		if pushed.Complete() {
-			g, err := s.st.GetGraphByID(ctx, id)
-			if err != nil {
-				return storeErr(err, "graph %s", id)
-			}
-			if len(directlyChanged(g, repoConfig(repo), pushed.Paths(), view.keys())) == 0 {
-				behind, err := compare(ctx, c, repo, pull.HeadSHA, after)
-				if err != nil {
-					errs = append(errs, err)
-					continue
-				}
-				if behind.Complete() {
-					continue
-				}
+		if stale != nil {
+			if render, err := stale(pull, view, id); err != nil || !render {
+				errs = append(errs, err)
+				continue
 			}
 		}
 		if err := s.render(ctx, view.runs[0].ID, renderOpts{}); err != nil {

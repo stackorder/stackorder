@@ -153,6 +153,36 @@ func TestDefaultBranchPushWithoutRequireCurrentBaseKeepsThePlanCurrent(t *testin
 	assert.NotContains(t, e.sticky(7), "Out of date")
 }
 
+func TestTurningRequireCurrentBaseOffClearsAnOutOfDatePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	const offSHA = "7777777777777777777777777777777777777777"
+	e.gh.SetContents(repoName, offSHA, "stackorder.yaml", []byte(defaultConfig+"apply:\n  require_current_base: false\n"))
+	push := e.gh.PushEvent(repoName, "refs/heads/main", offSHA, "stackorder.yaml")
+	e.gh.FailNext("GET /repos/{owner}/{repo}/pulls", http.StatusForbidden, 1)
+	require.Error(t, e.svc.HandlePush(e.ctx, push))
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	require.NoError(t, e.svc.HandlePush(e.ctx, push), "the retry finds the policy already off and still refreshes the plan")
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestAPushThatTurnsRequireCurrentBaseOffClearsAnOutOfDatePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	const offSHA = "7777777777777777777777777777777777777777"
+	e.gh.SetContents(repoName, offSHA, "stackorder.yaml", []byte(defaultConfig+"apply:\n  require_current_base: false\n"))
+	require.NoError(t, e.svc.HandlePush(e.ctx, e.gh.PushEvent(repoName, "refs/heads/main", offSHA)))
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+}
+
 func TestApplyingAnotherStackKeepsTheOutOfDateNotice(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
