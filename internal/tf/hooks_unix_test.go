@@ -189,6 +189,36 @@ func TestRunHookKillsTheChildOfAnInterruptedHook(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "the hook's sleep outlived the interrupted hook")
 }
 
+func TestRunHookWithTheDefaultTimeoutLeavesTheHelperOfAnInterruptedHookRunning(t *testing.T) {
+	root := t.TempDir()
+	helperPID := filepath.Join(t.TempDir(), "helper.pid")
+	writeHook(t, root, HookPrePlan, "sleep 30 >/dev/null 2>&1 &\necho $! > \"$HELPER_PID.tmp\"\nmv \"$HELPER_PID.tmp\" \"$HELPER_PID\"\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n", 0o755)
+	ctx, cancel := context.WithCancel(execContext(t))
+	defer cancel()
+	pid := make(chan int, 1)
+	go func() {
+		for ctx.Err() == nil {
+			if b, err := os.ReadFile(helperPID); err == nil {
+				n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+				if err == nil {
+					pid <- n
+				}
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"HELPER_PID": helperPID}, nil, nil, 0)
+	assert.True(t, ran)
+	require.ErrorIs(t, err, context.Canceled)
+	helper := <-pid
+	t.Cleanup(func() { _ = syscall.Kill(helper, syscall.SIGKILL) })
+	time.Sleep(200 * time.Millisecond)
+	assert.NoError(t, syscall.Kill(helper, 0), "the helper of a hook that exited on its interrupt was killed outside a bounded interrupt timeout")
+}
+
 func TestRunHookWaitsPastTheInterruptTimeoutForTheOutputOfAHookThatExited(t *testing.T) {
 	root := t.TempDir()
 	writeHook(t, root, HookPrePlan, "(sleep 0.5; echo late) &\necho early\n", 0o755)

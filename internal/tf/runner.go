@@ -32,11 +32,12 @@ var automationEnv = []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DIS
 // interrupt, so Terraform can release locks and persist state, and is killed
 // only if it has not exited after InterruptTimeout. On Unix the command runs
 // in its own process group so that a terminal Ctrl-C reaches it only through
-// that forwarded interrupt, and once an interrupted command is done every
-// process left in its group is killed; callers must cancel the context on
-// SIGINT and SIGTERM. A GitHub Actions runner kills a cancelled job about 10 seconds
+// that forwarded interrupt; callers must cancel the context on SIGINT and
+// SIGTERM. A GitHub Actions runner kills a cancelled job about 10 seconds
 // after its first signal, so a caller there sets InterruptTimeout well below
-// that to keep time to report the result.
+// that to keep time to report the result. With a non-zero InterruptTimeout,
+// every process left in the command's process group on Unix is also killed
+// once an interrupted command is done.
 type Runner struct {
 	// Bin is the terraform or tofu binary, as returned by Detect.
 	Bin string
@@ -53,7 +54,7 @@ type Runner struct {
 	// "default".
 	Workspace string
 	// InterruptTimeout bounds the wait after an interrupt; zero means
-	// DefaultInterruptTimeout.
+	// DefaultInterruptTimeout and leaves the command's process group alone.
 	InterruptTimeout time.Duration
 }
 
@@ -352,7 +353,8 @@ func (r *Runner) run(ctx context.Context, args, env []string, stdout, stderr io.
 
 func runInterruptible(ctx context.Context, cmd *exec.Cmd, timeout time.Duration) error {
 	if timeout <= 0 {
-		timeout = DefaultInterruptTimeout
+		configureInterrupt(cmd, DefaultInterruptTimeout)
+		return cmd.Run()
 	}
 	configureInterrupt(cmd, timeout)
 	err := cmd.Run()
