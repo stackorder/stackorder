@@ -1012,6 +1012,40 @@ func TestApplyCheckFollowsAPlanThatFinishesAfterTheApply(t *testing.T) {
 	assert.Equal(t, "Applied 4 stacks: 3 added, 0 changed, 0 destroyed", check.Output.Title)
 }
 
+func TestApplyCheckReopensWhenANoopStackIsReplannedWithChanges(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	applied := e.applyThrough(7, "stackorder apply")
+	require.Equal(t, v1.StackNoop, stackStatuses(applied)[eks])
+	require.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder plan "+eks)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, from+1)
+	replan := ds[from]
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: replan.RunID})))
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(replan.RunID, v1.DefaultEnvironment), replan.Inputs["run_id"], eks, planResult(eks, headSHA, 2))
+	require.NoError(t, err)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "the earlier no-op no longer matches the plan")
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+eks, check.Output.Title)
+
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackApplied, apps: v1.StackSkipped}, stackStatuses(rest),
+		"a bare apply applies the stack whose plan now has changes")
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+}
+
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

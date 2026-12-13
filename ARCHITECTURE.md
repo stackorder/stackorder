@@ -856,7 +856,8 @@ still running.
 The `stackorder/apply` check of a comment-triggered (`before_merge`) apply
 is not the roll-up of one run: `applyViewAt` takes every stack of the head
 commit's plan view from the newest apply run at that SHA whose row for it is
-not `skipped` (and, in a finished run, is terminal), and renders that view on
+not `skipped` (and, in a finished run, is terminal; a `noop` row counts only
+while the stack's newest plan is still a no-op), and renders that view on
 the newest apply run's check. A stack no apply covered is `skipped` in the
 view, or `noop` when its plan succeeded and makes it a no-op candidate.
 The view numbers every row by its plan wave. When no stack failed, is
