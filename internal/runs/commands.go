@@ -537,7 +537,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return store.Run{}, failures, nil
 	}
 	if errors.Is(err, errPlanOvertaken) {
-		return store.Run{}, overtakenFailures(req.keys, overtaken, req.merged), nil
+		return store.Run{}, overtakenFailures(req.keys, overtaken, req.merged, applyOrder(req.view, req.keys, waves)), nil
 	}
 	if err != nil {
 		return store.Run{}, nil, storeErr(err, "apply run on %s", req.repo.FullName)

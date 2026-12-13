@@ -88,7 +88,12 @@ func overtakenReport(m map[string]store.StackApply) []report.Overtaken {
 	return out
 }
 
-func overtakenFailures(keys []string, overtaken map[string]store.StackApply, merged bool) []report.GateFailure {
+// overtakenFailures refuses the stacks of keys that another apply
+// overtook, one failure per overtaking run. While the pull request is open
+// each failure says how to plan again. Once it is merged, merged is true,
+// and a first failure lists unapplied, the stacks an on_merge apply leaves
+// unapplied, in apply order, with the manual run that applies each.
+func overtakenFailures(keys []string, overtaken map[string]store.StackApply, merged bool, unapplied []string) []report.GateFailure {
 	byRun := map[uuid.UUID][]string{}
 	var order []uuid.UUID
 	for _, key := range keys {
@@ -101,7 +106,13 @@ func overtakenFailures(keys []string, overtaken map[string]store.StackApply, mer
 		}
 		byRun[a.RunID] = append(byRun[a.RunID], key)
 	}
-	out := make([]report.GateFailure, 0, len(order))
+	out := make([]report.GateFailure, 0, len(order)+1)
+	if merged && len(order) > 0 && len(unapplied) > 0 {
+		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: unapplied,
+			Reason: "the pull request is merged and cannot be planned again, so the merge applied none of these stacks. " +
+				"Apply each, in this order, with a manual run from an up-to-date checkout of the default branch, which plans afresh: " +
+				"`stackorder apply --local --stack <stack>`. If this list is cut short, the `" + report.CheckPlan + "` check lists every stack by wave"})
+	}
 	for _, id := range order {
 		stacks := byRun[id]
 		a := overtaken[stacks[0]]
@@ -109,22 +120,49 @@ func overtakenFailures(keys []string, overtaken map[string]store.StackApply, mer
 		if a.PRNumber > 0 {
 			by = fmt.Sprintf("#%d", a.PRNumber)
 		}
-		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: stacks,
-			Reason: fmt.Sprintf("applied by %s (run %s) at %s, after this plan started, so the saved plan no longer matches the state; %s",
-				by, a.RunID, a.FinishedAt.UTC().Format("2006-01-02 15:04 UTC"), overtakenRecovery(stacks, merged))})
+		reason := fmt.Sprintf("applied by %s (run %s) at %s, after this plan started, so the saved plan no longer matches the state",
+			by, a.RunID, a.FinishedAt.UTC().Format("2006-01-02 15:04 UTC"))
+		if !merged {
+			reason += "; " + replanAdvice(stacks)
+		}
+		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: stacks, Reason: reason})
 	}
 	return out
 }
 
-func overtakenRecovery(stacks []string, merged bool) string {
-	if merged {
-		return "the pull request is merged and cannot be planned again, so apply its change with a manual run from an up-to-date checkout of the default branch, which plans afresh: `stackorder apply --local --stack <stack>` for each stack it changed"
-	}
+func replanAdvice(stacks []string) string {
 	cmd, named := report.ReplanCommand(stacks)
 	if !named {
 		return "comment `" + cmd + "` to plan every stack again, after updating the branch from the default branch if it does not contain that change"
 	}
 	return "comment `" + cmd + "` to plan again, after updating the branch from the default branch if it does not contain that change"
+}
+
+// applyOrder returns the stacks of keys that an apply of view would not
+// mark noop, by wave and then in the view's order.
+func applyOrder(view planView, keys []string, waves map[string]int) []string {
+	var out []string
+	for _, key := range view.keys() {
+		rs, ok := view.stored[key]
+		if !ok || !slices.Contains(keys, key) || noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges) {
+			continue
+		}
+		out = append(out, key)
+	}
+	slices.SortStableFunc(out, func(a, b string) int { return waves[a] - waves[b] })
+	return out
+}
+
+func (s *Service) unappliedOrder(ctx context.Context, view planView, keys []string) ([]string, error) {
+	var waves map[string]int
+	if id, ok := view.graphID(); ok {
+		g, err := s.st.GetGraphByID(ctx, id)
+		if err != nil {
+			return nil, storeErr(err, "graph %s", id)
+		}
+		waves = subsetWaves(g, view.keys(), keys)
+	}
+	return applyOrder(view, keys, waves), nil
 }
 
 func (s *Service) flagOvertakenPlans(ctx context.Context, run store.Run, rs store.RunStack) error {

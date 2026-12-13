@@ -142,7 +142,13 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		if err != nil {
 			return res, err
 		}
-		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		var unapplied []string
+		if pull.Merged && cfg.Apply.Mode == v1.ApplyOnMerge && len(overtaken) > 0 {
+			if unapplied, err = s.unappliedOrder(ctx, res.view, res.keys); err != nil {
+				return res, err
+			}
+		}
+		res.failures = append(res.failures, gatePlans(res.view, pull, res.keys, cfg, overtaken, unapplied)...)
 	}
 	if in.layers&layerChecks != 0 {
 		res.failures = append(res.failures, gateChecks(res.view, res.keys)...)
@@ -478,10 +484,10 @@ func (s *Service) ownerApproved(ctx context.Context, c *gh.Client, owners, appro
 	return false, nil
 }
 
-func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.RepoConfig, overtaken map[string]store.StackApply) []report.GateFailure {
+func gatePlans(view planView, pull *gh.PullRequest, keys []string, cfg *v1.RepoConfig, overtaken map[string]store.StackApply, unapplied []string) []report.GateFailure {
 	if len(view.runs) == 0 {
 		return []report.GateFailure{{Layer: report.LayerPlans,
-			Reason: fmt.Sprintf("no plan exists for the head commit %s; push a commit or comment `stackorder plan`", shortSHA(head))}}
+			Reason: fmt.Sprintf("no plan exists for the head commit %s; push a commit or comment `stackorder plan`", shortSHA(pull.HeadSHA))}}
 	}
 	var missing, failed, running, planned []string
 	for _, key := range keys {
@@ -502,7 +508,7 @@ func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.R
 	var out []report.GateFailure
 	if len(missing) > 0 {
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: missing,
-			Reason: fmt.Sprintf("no successful plan with an artifact for the head commit %s", shortSHA(head))})
+			Reason: fmt.Sprintf("no successful plan with an artifact for the head commit %s", shortSHA(pull.HeadSHA))})
 	}
 	if len(running) > 0 {
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: running, Reason: "the plan is still running"})
@@ -510,7 +516,7 @@ func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.R
 	if len(failed) > 0 {
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: failed, Reason: "the plan did not succeed; fix it and plan again"})
 	}
-	return append(out, overtakenFailures(planned, overtaken, merged)...)
+	return append(out, overtakenFailures(planned, overtaken, pull.Merged, unapplied)...)
 }
 
 func gateChecks(view planView, keys []string) []report.GateFailure {

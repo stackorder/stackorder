@@ -160,12 +160,38 @@ func TestOnMergeApplyRefusesAPlanAnotherMergeApplied(t *testing.T) {
 	refusal := e.lastComment(42)
 	assert.Contains(t, refusal, "`stackorder apply (on merge)` was refused.")
 	assert.Contains(t, refusal, "applied by #41 (run "+first.ID+")")
-	assert.Contains(t, refusal, "the pull request is merged and cannot be planned again, so apply its change with a manual run from an up-to-date checkout of the default branch")
-	assert.Contains(t, refusal, "`stackorder apply --local --stack <stack>` for each stack it changed")
+	assert.Contains(t, refusal, "the pull request is merged and cannot be planned again, so the merge applied none of these stacks")
+	assert.Contains(t, refusal, "with a manual run from an up-to-date checkout of the default branch, which plans afresh: `stackorder apply --local --stack <stack>`")
 	assert.NotContains(t, refusal, "comment `stackorder plan", "a merged pull request cannot be planned again")
 	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
 	assert.Empty(t, e.applyRuns(42), "no apply starts to fail mid-wave")
 	assert.Empty(t, e.locks())
+}
+
+func TestOnMergeRefusalListsEveryStackTheMergeLeftUnapplied(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg, withQueue())
+	e.planned(42, newHeadSHA)
+	e.openPull(41, headSHA)
+	job, runID, resp := e.startPlan(41, headSHA, staging+"/main.tf")
+	require.Len(t, resp.Affected, 1)
+	_, err := e.svc.RecordResult(e.ctx, job.p, runID, staging, planResult(staging, headSHA, 1))
+	require.NoError(t, err)
+
+	from := len(e.gh.Dispatches())
+	e.merge(41, mergeSHA, headSHA)
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+
+	dispatched := len(e.gh.Dispatches())
+	e.merge(42, secondMerge, newHeadSHA)
+	refusal := e.lastComment(42)
+	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`"+vpc+"`, `"+staging+"`, `"+eks+"`, `"+apps+"`): the pull request is merged",
+		"every stack the refused apply leaves unapplied, by wave, not only the stale one")
+	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`"+staging+"`): applied by #41")
+	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
+	assert.Empty(t, e.applyRuns(42))
 }
 
 func TestAPlanThatStartedBeforeAnotherApplyFinishedIsStale(t *testing.T) {
