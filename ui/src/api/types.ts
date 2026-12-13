@@ -313,6 +313,7 @@ export interface RunStack {
   truncated?: boolean;
   checks?: Check[];
   blocked_by?: string[];
+  replan_after?: string[];
   plan_output?: string;
   plan_url?: string;
   lock?: LockInfo;

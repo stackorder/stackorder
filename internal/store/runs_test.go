@@ -270,7 +270,7 @@ func TestRunStacks(t *testing.T) {
 	r := f.run(store.CreateRunParams{Mode: v1.ModeApply})
 
 	rows := []store.RunStack{
-		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production"},
+		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}},
 		{StackID: ids["stacks/a"], Wave: 0, Reasons: []v1.Reason{v1.ReasonChanged, v1.ReasonModule}, Environment: "production"},
 		{StackID: ids["stacks/c"], Wave: 0, Status: v1.StackSkipped, Mode: v1.ModePlan},
 	}
@@ -288,20 +288,25 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, v1.ModePlan, got[1].Mode)
 	assert.Empty(t, got[1].Reasons)
 	assert.Equal(t, v1.DefaultEnvironment, got[1].Environment, "no environment mapping runs under the default one")
+	assert.Empty(t, got[0].ReplanAfter)
+	assert.Equal(t, []string{"stacks/a"}, got[2].ReplanAfter)
+	assert.Equal(t, []string{"stacks/a"}, got[2].ToV1().ReplanAfter)
+	assert.Nil(t, got[0].ToV1().ReplanAfter)
 
 	a := ids["stacks/a"]
 	planned := v1.StackPlanned
 	summary := &v1.PlanSummary{Adds: 2, Changes: 1, Replaces: 1, Added: []string{"aws_vpc.main"}}
 	text := strings.Repeat("é", store.MaxPlanTextBytes)
 	updated, err := f.s.UpdateRunStack(f.ctx, r.ID, a, store.RunStackPatch{
-		Status:       &planned,
-		Summary:      summary,
-		HasChanges:   ptr(true),
-		ExitCode:     ptr(2),
-		JobURL:       ptr("https://github.com/acme/infra/actions/runs/1/job/2"),
-		PlanArtifact: ptr(v1.PlanArtifactName("stacks/a", "abc123")),
-		PlanRunID:    ptr(int64(1)),
-		PlanText:     &text,
+		Status:        &planned,
+		Summary:       summary,
+		HasChanges:    ptr(true),
+		ExitCode:      ptr(2),
+		ReplanRefused: ptr(true),
+		JobURL:        ptr("https://github.com/acme/infra/actions/runs/1/job/2"),
+		PlanArtifact:  ptr(v1.PlanArtifactName("stacks/a", "abc123")),
+		PlanRunID:     ptr(int64(1)),
+		PlanText:      &text,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, v1.StackPlanned, updated.Status)
@@ -310,6 +315,8 @@ func TestRunStacks(t *testing.T) {
 	assert.True(t, updated.HasChanges)
 	require.NotNil(t, updated.ExitCode)
 	assert.Equal(t, 2, *updated.ExitCode)
+	assert.True(t, updated.ReplanRefused)
+	assert.False(t, got[0].ReplanRefused)
 	assert.Equal(t, summary, updated.Summary)
 	assert.True(t, updated.PlanTextTruncated)
 	assert.LessOrEqual(t, len(updated.PlanText), store.MaxPlanTextBytes)

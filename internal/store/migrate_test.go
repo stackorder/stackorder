@@ -40,11 +40,11 @@ func TestMigrateUpDownUp(t *testing.T) {
 		wantTables int
 		wantVer    uint
 	}{
-		{"up", s.Migrate, 23, 16},
-		{"up again is a no-op", s.Migrate, 23, 16},
+		{"up", s.Migrate, 23, 17},
+		{"up again is a no-op", s.Migrate, 23, 17},
 		{"down", s.MigrateDown, 0, 0},
 		{"down again is a no-op", s.MigrateDown, 0, 0},
-		{"up after down", s.Migrate, 23, 16},
+		{"up after down", s.Migrate, 23, 17},
 	}
 	for _, step := range steps {
 		require.NoError(t, step.apply(ctx), step.name)
@@ -76,7 +76,7 @@ func populateForDowngrade(f *fixture) {
 
 	require.NoError(t, s.UpsertRunStacks(ctx, apply.ID, []store.RunStack{
 		{StackID: stackA, Status: v1.StackApplied, Via: []string{"a"}, PlanURL: "s3://plans/a", PlanOutput: "changes", BlockedBy: []string{"x"}},
-		{StackID: stackB, Wave: 1, Status: v1.StackApplied},
+		{StackID: stackB, Wave: 1, Status: v1.StackApplied, ReplanAfter: []string{"a"}},
 	}))
 
 	_, _, err = s.CreateDispatchChunk(ctx, apply.ID, 0, "prod", v1.ModeApply, 0)
@@ -461,7 +461,7 @@ func TestMigrateWithSingleConnectionPool(t *testing.T) {
 	t.Cleanup(s.Close)
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(16), ver)
+	assert.Equal(t, uint(17), ver)
 	assert.False(t, dirty)
 }
 
