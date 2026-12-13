@@ -523,6 +523,8 @@ type RunStack struct {
 	// ReplanRefused says the CLI refused to apply the new plan it made after
 	// the ReplanAfter stacks applied; Summary and the plan text are that plan's.
 	ReplanRefused bool `db:"replan_refused"`
+	// SourceRunID is the plan run an apply row's plan was taken from.
+	SourceRunID *uuid.UUID `db:"source_run_id"`
 	// DispatchID is the workflow dispatch the stack was sent in, if any.
 	DispatchID *uuid.UUID `db:"dispatch_id"`
 	StartedAt  *time.Time `db:"started_at"`
@@ -606,7 +608,7 @@ const runStackColsHead = `rs.run_id, rs.stack_id, s.key, s.path, s.workspace, rs
 	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.summary, `
 
 const runStackColsTail = `, rs.plan_text_truncated, rs.error_text, rs.plan_url, rs.plan_output, rs.blocked_by,
-	rs.via, rs.replan_after, rs.replan_refused, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
+	rs.via, rs.replan_after, rs.replan_refused, rs.source_run_id, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
 
 const runStackCols = runStackColsHead + `COALESCE(rs.plan_text, '') AS plan_text` + runStackColsTail
 
@@ -614,7 +616,7 @@ const runStackColsNoText = runStackColsHead + `'' AS plan_text` + runStackColsTa
 
 // UpsertRunStacks records the affected stacks of a run. New rows take the
 // given status (pending by default) and mode (the run's by default), and
-// the given summary, change flag, plan artifact and plan run, which is how
+// the given summary, change flag, plan artifact, plan run and source run, which is how
 // an apply run inherits its plans; existing rows only have their wave,
 // reasons, via, replan_after, environment and plan output refreshed, so results already
 // reported are kept. An empty environment is v1.DefaultEnvironment.
@@ -629,11 +631,11 @@ func (s *Store) UpsertRunStacks(ctx context.Context, runID uuid.UUID, stacks []R
 		for _, rs := range sorted {
 			b.Queue(`
 				INSERT INTO run_stacks (run_id, stack_id, wave, mode, status, reasons, environment, plan_output,
-				                        summary, adds, changes, destroys, replaces, has_changes, plan_artifact, plan_run_id, via, replan_after)
+				                        summary, adds, changes, destroys, replaces, has_changes, plan_artifact, plan_run_id, via, replan_after, source_run_id)
 				VALUES ($1, $2, $3,
 				        COALESCE(NULLIF($4::text, ''), (SELECT mode FROM runs WHERE id = $1), 'plan'),
 				        COALESCE(NULLIF($5::text, ''), 'pending'), $6::text[], $7, $8,
-				        $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::text[], $18::text[])
+				        $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::text[], $18::text[], $19::uuid)
 				ON CONFLICT (run_id, stack_id) DO UPDATE SET
 					wave = EXCLUDED.wave,
 					reasons = EXCLUDED.reasons,
@@ -645,7 +647,7 @@ func (s *Store) UpsertRunStacks(ctx context.Context, runID uuid.UUID, stacks []R
 				runID, rs.StackID, rs.Wave, string(rs.Mode), string(rs.Status), strs(nonNil(rs.Reasons)),
 				environmentOrDefault(rs.Environment), rs.PlanOutput,
 				rs.Summary, rs.Adds, rs.Changes, rs.Destroys, rs.Replaces, rs.HasChanges, rs.PlanArtifact, rs.PlanRunID,
-				nonNil(rs.Via), nonNil(rs.ReplanAfter))
+				nonNil(rs.Via), nonNil(rs.ReplanAfter), rs.SourceRunID)
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
