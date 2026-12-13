@@ -43,6 +43,7 @@ const (
 	JobSyncInstallations = "sync_installations"
 	JobCloseDriftIssue   = "close_drift_issue"
 	JobOvertakenPlans    = "overtaken_plans"
+	JobRefreshPlan       = "refresh_plan"
 )
 
 const (

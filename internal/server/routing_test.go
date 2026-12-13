@@ -232,6 +232,7 @@ func TestEveryJobKindReachesTheRunService(t *testing.T) {
 		runs.JobSyncInstallations,
 		runs.JobCloseDriftIssue,
 		runs.JobOvertakenPlans,
+		runs.JobRefreshPlan,
 	}
 	svc := &fakeRuns{}
 	_, r := routed(t, svc)

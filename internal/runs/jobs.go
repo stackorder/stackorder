@@ -63,6 +63,20 @@ type StaleLocksJob struct{}
 // SyncInstallationsJob is the payload of JobSyncInstallations.
 type SyncInstallationsJob struct{}
 
+// RefreshPlanJob is the payload of JobRefreshPlan: compare the completed
+// plan of pull request PR at Head with the default branch again after a
+// push to it, and render it. With Verify, set when the push itself changes
+// none of the plan's stacks, the plan is rendered only when Head lacks
+// default-branch changes to its stacks at After or at Before.
+type RefreshPlanJob struct {
+	RepoID int64  `json:"repo_id"`
+	PR     int    `json:"pr"`
+	Head   string `json:"head"`
+	Verify bool   `json:"verify,omitempty"`
+	Before string `json:"before,omitempty"`
+	After  string `json:"after,omitempty"`
+}
+
 // HandleJob decodes a queued job by kind and runs it.
 func (s *Service) HandleJob(ctx context.Context, kind string, payload json.RawMessage) error {
 	decode := func(v any) error {
@@ -136,6 +150,12 @@ func (s *Service) HandleJob(ctx context.Context, kind string, payload json.RawMe
 			return err
 		}
 		return s.RefreshOvertakenPlans(ctx, j)
+	case JobRefreshPlan:
+		var j RefreshPlanJob
+		if err := decode(&j); err != nil {
+			return err
+		}
+		return s.refreshPlan(ctx, j)
 	}
 	return principal.Wrap(principal.ErrInvalid, "unknown job kind %q", kind)
 }

@@ -341,21 +341,30 @@ func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, prev store.Re
 	}
 	was, on := repoConfig(prev).Apply.RequireCurrentBaseEnabled(), repoConfig(repo).Apply.RequireCurrentBaseEnabled()
 	reloaded := head != "" && prev.ConfigSHA == head
+	push := pushKey(ctx, firstNonEmpty(ev.After, head))
 	switch {
 	case was != on || reloaded:
-		return s.flagPlansBehind(ctx, c, repo, nil, "", "")
+		return s.flagPlansBehind(ctx, c, repo, nil, "", "", push)
 	case on && !ev.Created && ev.After != "" && strings.Trim(ev.Before, "0") != "":
 		pushed, err := compare(ctx, c, repo, ev.Before, ev.After)
 		if err != nil {
 			s.log.WarnContext(ctx, "compare a push to the default branch; comparing every open plan", "repo", repo.FullName, "error", err)
-			return s.flagPlansBehind(ctx, c, repo, nil, "", "")
+			return s.flagPlansBehind(ctx, c, repo, nil, "", "", push)
 		}
-		return s.flagPlansBehind(ctx, c, repo, pushed, ev.Before, ev.After)
+		return s.flagPlansBehind(ctx, c, repo, pushed, ev.Before, ev.After, push)
 	}
 	return nil
 }
 
-func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, pushed *gh.Comparison, before, after string) error {
+func pushKey(ctx context.Context, after string) string {
+	at := receivedAt(ctx)
+	if at.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("%s:%d", after, at.UnixNano())
+}
+
+func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, pushed *gh.Comparison, before, after, push string) error {
 	pulls, err := c.ListOpenPulls(ctx, repo.FullName, repo.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("runs: open pull requests of %s: %w", repo.FullName, err)
@@ -372,20 +381,53 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 		if !ok {
 			continue
 		}
+		job := RefreshPlanJob{RepoID: repo.ID, PR: pull.Number, Head: pull.HeadSHA}
 		if pushed != nil && pushed.Complete() {
-			unchanged, err := s.unchangedSince(ctx, c, repo, view, pushed, pull.HeadSHA, before, after)
+			id, _ := view.graphID()
+			g, err := baseGraphs(ctx, s.st, repo.ID, id)
 			if err != nil {
 				return err
 			}
-			if unchanged {
-				continue
+			if len(g.changed(repoConfig(repo), pushed.Paths(), view.keys())) == 0 {
+				job.Verify, job.Before, job.After = true, before, after
 			}
 		}
-		if err := s.render(ctx, view.runs[0].ID, renderOpts{}); err != nil {
+		var key string
+		if push != "" {
+			key = fmt.Sprintf("%s:%d:%d:%s:%s", JobRefreshPlan, repo.ID, pull.Number, pull.HeadSHA, push)
+		}
+		if err := s.later(ctx, JobRefreshPlan, job, key, func(ctx context.Context) error { return s.refreshPlan(ctx, job) }); err != nil {
 			errs = append(errs, fmt.Errorf("runs: plan of #%d: %w", pull.Number, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) refreshPlan(ctx context.Context, j RefreshPlanJob) error {
+	repo, err := s.st.GetRepo(ctx, j.RepoID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
+		return storeErr(err, "repository %d", j.RepoID)
+	case repo.Suspended:
+		return nil
+	}
+	view, ok, err := completedPlan(ctx, s.st, repo, j.PR, j.Head)
+	if err != nil || !ok {
+		return err
+	}
+	if j.Verify {
+		c, err := s.client(ctx, repo)
+		if err != nil {
+			return err
+		}
+		unchanged, err := s.unchangedSince(ctx, c, repo, view, j.Head, j.Before, j.After)
+		if err != nil || unchanged {
+			return err
+		}
+	}
+	return s.render(ctx, view.runs[0].ID, renderOpts{})
 }
 
 func (s *Service) reevaluatePlan(ctx context.Context, repo store.Repo, pr *gh.PullRequest) error {
@@ -411,16 +453,13 @@ func completedPlan(ctx context.Context, db *store.Store, repo store.Repo, pr int
 	return view, ok && view.status() == v1.RunPlanned && len(view.rows) > 0, nil
 }
 
-func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.Repo, view planView, pushed *gh.Comparison, head, before, after string) (bool, error) {
+func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.Repo, view planView, head, before, after string) (bool, error) {
 	id, _ := view.graphID()
 	g, err := baseGraphs(ctx, s.st, repo.ID, id)
 	if err != nil {
 		return false, err
 	}
 	cfg := repoConfig(repo)
-	if len(g.changed(cfg, pushed.Paths(), view.keys())) > 0 {
-		return false, nil
-	}
 	for _, tip := range []string{after, before} {
 		if tip == head {
 			continue

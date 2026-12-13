@@ -3,15 +3,18 @@
 package runs_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/runs"
 )
 
 const (
@@ -365,4 +368,51 @@ func TestRetargetingAPullRequestToTheDefaultBranchComparesItsPlanAgain(t *testin
 	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
 	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
 	assert.Contains(t, e.sticky(7), "**Out of date with `main`.**")
+}
+
+func TestADefaultBranchPushRefreshesEachOpenPlanInItsOwnJob(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(7, headSHA)
+	e.planned(8, newHeadSHA)
+	e.queue.take()
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	e.gh.SetContents(repoName, movedSHA, "stackorder.yaml", []byte(defaultConfig))
+	e.gh.SetComparison(repoName, mainSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{nat}})
+	e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{nat}})
+	e.gh.SetComparison(repoName, newHeadSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{nat}})
+	ctx := runs.WithReceivedAt(e.ctx, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+	push := e.gh.PushEvent(repoName, "refs/heads/main", movedSHA)
+	require.NoError(t, e.svc.HandlePush(ctx, push))
+
+	jobs := map[int]queuedJob{}
+	for _, j := range e.queue.take() {
+		require.Equal(t, runs.JobRefreshPlan, j.Kind)
+		var p runs.RefreshPlanJob
+		require.NoError(t, json.Unmarshal(j.Payload, &p))
+		assert.Equal(t, repoID, p.RepoID)
+		assert.False(t, p.Verify, "the push changes the planned stacks")
+		jobs[p.PR] = j
+	}
+	require.Len(t, jobs, 2, "one job for each open plan")
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion, "the push itself renders nothing")
+
+	require.NoError(t, e.svc.HandlePush(ctx, push))
+	assert.Empty(t, e.queue.take(), "a retry of the same delivery queues no plan twice")
+
+	e.gh.FailNext("PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}", http.StatusUnprocessableEntity, 1)
+	require.Error(t, e.svc.HandleJob(e.ctx, jobs[7].Kind, jobs[7].Payload))
+	require.NoError(t, e.svc.HandleJob(e.ctx, jobs[8].Kind, jobs[8].Payload))
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(newHeadSHA).Conclusion, "a failed plan does not hold back the others")
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, jobs[7].Kind, jobs[7].Payload))
+	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion, "the failed job is retried on its own")
+}
+
+func TestARefreshJobOfAPlanThatIsNoLongerCompletedDoesNothing(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	payload, err := json.Marshal(runs.RefreshPlanJob{RepoID: repoID, PR: 7, Head: headSHA})
+	require.NoError(t, err)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobRefreshPlan, payload))
+	assert.Empty(t, e.checksNamed(report.CheckPlan))
 }
