@@ -199,6 +199,42 @@ func TestAPushWhoseOpenPullRequestsTheServerCouldNotListIsRetried(t *testing.T) 
 	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
 }
 
+func TestARedeliveredPushThatToggledRequireCurrentBaseReevaluatesThePlans(t *testing.T) {
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	cfgFile := gh.ComparisonFile{Filename: "stackorder.yaml", Status: "modified", SHA: "c2"}
+	off := defaultConfig + "apply:\n  require_current_base: false\n"
+	for _, tc := range []struct {
+		name          string
+		before, after string
+		initial, want string
+	}{
+		{name: "off", before: defaultConfig, after: off, initial: gh.ConclusionFailure, want: gh.ConclusionSuccess},
+		{name: "on", before: off, after: defaultConfig, initial: gh.ConclusionSuccess, want: gh.ConclusionFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baseConfig()
+			if tc.before == off {
+				cfg.Apply.RequireCurrentBase = ptr(false)
+			}
+			e := newEnv(t, cfg)
+			e.planned(7, headSHA)
+			e.pushMovedDefault(tc.before, nat)
+			require.Equal(t, tc.initial, e.planCheckOf(headSHA).Conclusion)
+
+			e.gh.SetContents(repoName, laterSHA, "stackorder.yaml", []byte(tc.after))
+			e.gh.SetComparison(repoName, movedSHA, laterSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{cfgFile}})
+			e.gh.SetComparison(repoName, headSHA, laterSHA, gh.Comparison{AheadBy: 2, Files: []gh.ComparisonFile{nat, cfgFile}})
+			push := e.gh.PushEvent(repoName, "refs/heads/main", laterSHA)
+			e.gh.FailNext("GET /repos/{owner}/{repo}/pulls", http.StatusUnprocessableEntity, 1)
+			require.Error(t, e.svc.HandlePush(e.ctx, push))
+			require.Equal(t, tc.initial, e.planCheckOf(headSHA).Conclusion)
+
+			require.NoError(t, e.svc.HandlePush(e.ctx, push))
+			assert.Equal(t, tc.want, e.planCheckOf(headSHA).Conclusion, "the redelivery re-renders the plans the first delivery could not")
+		})
+	}
+}
+
 func TestApplyingAnotherStackKeepsTheOutOfDateNotice(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

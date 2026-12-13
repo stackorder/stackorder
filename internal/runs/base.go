@@ -334,14 +334,15 @@ func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan
 	return s.planBaseMoved(ctx, w, plan)
 }
 
-func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, prev store.Repo, ev *gh.PushEvent) error {
+func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, prev store.Repo, ev *gh.PushEvent, head string) error {
 	repo, err := s.st.GetRepo(ctx, prev.ID)
 	if err != nil {
 		return storeErr(err, "repository %s", ev.RepoFullName())
 	}
 	was, on := repoConfig(prev).Apply.RequireCurrentBaseEnabled(), repoConfig(repo).Apply.RequireCurrentBaseEnabled()
+	reloaded := head != "" && prev.ConfigSHA == head
 	switch {
-	case was != on:
+	case was != on || reloaded:
 		return s.flagPlansBehind(ctx, c, repo, nil, "")
 	case on && !ev.Created && ev.After != "" && strings.Trim(ev.Before, "0") != "":
 		pushed, err := compare(ctx, c, repo, ev.Before, ev.After)
