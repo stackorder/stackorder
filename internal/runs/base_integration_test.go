@@ -127,3 +127,42 @@ func TestAPlanTheServerCouldNotCompareWithTheDefaultBranchFails(t *testing.T) {
 	assert.Equal(t, "Not compared with main", c.Output.Title)
 	assert.Contains(t, e.sticky(7), "**Not compared with `main`.** Stackorder could not compare this plan's head commit with the default branch")
 }
+
+const laterSHA = "7777777777777777777777777777777777777777"
+
+func (e *env) pushDefaultFrom(before, after, config string, pushed, behind []gh.ComparisonFile) {
+	e.t.Helper()
+	e.gh.SetContents(repoName, after, "stackorder.yaml", []byte(config))
+	e.gh.SetComparison(repoName, before, after, gh.Comparison{AheadBy: 1, Files: pushed})
+	e.gh.SetComparison(repoName, headSHA, after, gh.Comparison{AheadBy: 2, Files: behind})
+	require.NoError(e.t, e.svc.HandlePush(e.ctx, e.gh.PushEvent(repoName, "refs/heads/main", after)))
+}
+
+func TestTurningRequireCurrentBaseOffClearsAnOutOfDatePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	e.pushMovedDefault(defaultConfig, nat)
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	off := gh.ComparisonFile{Filename: "stackorder.yaml", Status: "modified", SHA: "c2"}
+	e.pushDefaultFrom(movedSHA, laterSHA, defaultConfig+"apply:\n  require_current_base: false\n", []gh.ComparisonFile{off}, []gh.ComparisonFile{nat, off})
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestTurningRequireCurrentBaseOnFlagsAPlanTheDefaultBranchMovedPast(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.RequireCurrentBase = ptr(false)
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	e.pushMovedDefault(defaultConfig+"apply:\n  require_current_base: false\n", nat)
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+
+	on := gh.ComparisonFile{Filename: "stackorder.yaml", Status: "modified", SHA: "c2"}
+	e.pushDefaultFrom(movedSHA, laterSHA, defaultConfig, []gh.ComparisonFile{on}, []gh.ComparisonFile{nat, on})
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+}

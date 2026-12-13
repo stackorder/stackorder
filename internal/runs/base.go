@@ -295,25 +295,28 @@ func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan
 	return s.planBaseMoved(ctx, w, plan)
 }
 
-func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, repoID int64, ev *gh.PushEvent) {
-	repo, err := s.st.GetRepo(ctx, repoID)
+func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, prev store.Repo, ev *gh.PushEvent) {
+	repo, err := s.st.GetRepo(ctx, prev.ID)
 	if err != nil {
 		s.log.WarnContext(ctx, "flag open plans", "repo", ev.RepoFullName(), "error", err)
 		return
 	}
-	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || ev.Created || ev.After == "" || strings.Trim(ev.Before, "0") == "" {
-		return
+	was, on := repoConfig(prev).Apply.RequireCurrentBaseEnabled(), repoConfig(repo).Apply.RequireCurrentBaseEnabled()
+	switch {
+	case was != on:
+		err = s.flagPlansBehind(ctx, c, repo, nil)
+	case on && !ev.Created && ev.After != "" && strings.Trim(ev.Before, "0") != "":
+		var pushed *gh.Comparison
+		if pushed, err = compare(ctx, c, repo, ev.Before, ev.After); err == nil {
+			err = s.flagPlansBehind(ctx, c, repo, pushed)
+		}
 	}
-	if err := s.flagPlansBehind(ctx, c, repo, ev.Before, ev.After); err != nil {
+	if err != nil {
 		s.log.WarnContext(ctx, "flag open plans", "repo", repo.FullName, "error", err)
 	}
 }
 
-func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, before, after string) error {
-	pushed, err := compare(ctx, c, repo, before, after)
-	if err != nil {
-		return err
-	}
+func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.Repo, pushed *gh.Comparison) error {
 	pulls, err := c.ListOpenPulls(ctx, repo.FullName, repo.DefaultBranch)
 	if err != nil {
 		return fmt.Errorf("runs: open pull requests of %s: %w", repo.FullName, err)
@@ -322,26 +325,43 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 		if pull.IsFork() {
 			continue
 		}
-		view, err := planViewAt(ctx, s.st, repo.ID, pull.Number, pull.HeadSHA)
+		view, ok, err := completedPlan(ctx, s.st, repo, pull.Number, pull.HeadSHA)
 		if err != nil {
 			return err
 		}
-		id, ok := view.graphID()
-		if !ok || view.status() != v1.RunPlanned || len(view.rows) == 0 {
+		if !ok {
 			continue
 		}
-		if pushed.Complete() {
-			g, err := baseGraphs(ctx, s.st, repo.ID, id)
+		if pushed != nil && pushed.Complete() {
+			unchanged, err := s.unchangedSince(ctx, repo, view, pushed)
 			if err != nil {
 				return err
 			}
-			if len(g.changed(repoConfig(repo), pushed.Paths(), view.keys())) == 0 {
+			if unchanged {
 				continue
 			}
 		}
 		s.renderQuiet(ctx, view.runs[0].ID, renderOpts{})
 	}
 	return nil
+}
+
+func completedPlan(ctx context.Context, db *store.Store, repo store.Repo, pr int, head string) (planView, bool, error) {
+	view, err := planViewAt(ctx, db, repo.ID, pr, head)
+	if err != nil {
+		return view, false, err
+	}
+	_, ok := view.graphID()
+	return view, ok && view.status() == v1.RunPlanned && len(view.rows) > 0, nil
+}
+
+func (s *Service) unchangedSince(ctx context.Context, repo store.Repo, view planView, pushed *gh.Comparison) (bool, error) {
+	id, _ := view.graphID()
+	g, err := baseGraphs(ctx, s.st, repo.ID, id)
+	if err != nil {
+		return false, err
+	}
+	return len(g.changed(repoConfig(repo), pushed.Paths(), view.keys())) == 0, nil
 }
 
 func behindReason(repo store.Repo, d baseChange, head string) string {

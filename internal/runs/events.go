@@ -693,7 +693,7 @@ func (s *Service) HandlePush(ctx context.Context, ev *gh.PushEvent) error {
 		if err := s.loadConfig(ctx, c, repo, head, ev.Sender.Login); err != nil {
 			return err
 		}
-		s.flagOpenPlans(ctx, c, repo.ID, ev)
+		s.flagOpenPlans(ctx, c, repo, ev)
 		return nil
 	case ev.IsTag():
 		return s.recordTag(ctx, repo, ev)
