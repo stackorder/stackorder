@@ -858,8 +858,19 @@ is not the roll-up of one run: `applyViewAt` takes every stack of the head
 commit's plan view from the newest apply run at that SHA whose row for it is
 not `skipped` (and, in a finished run, is terminal), and renders that view on
 the newest apply run's check. A stack no apply covered is `skipped` in the
-view, or `noop` when its plan succeeded and makes it a no-op candidate.
-The view numbers every row by its plan wave. When no stack failed, is
+view, or `noop` when its newest plan succeeded and makes it a no-op
+candidate; an apply's `noop` row covers a stack only while that still
+holds, and its `applied` row only while the stack's newest plan is the
+plan it applied (same plan run ID, and not newer than the apply run) or
+has no changes, so a re-plan that finds changes in it reopens it. The view
+reads every plan and apply run of the SHA, page by page, the stack rows of
+the plan runs in one query, and the detail and plan text only of the plan
+runs that hold a stack's newest plan; it numbers every row by its plan
+wave. Each render of a plan run of the SHA also re-renders the check on
+whichever run of the SHA holds its newest GitHub check run: the newest
+apply run, or a plan run, superseded or not, whose empty plan passed it,
+so a later plan that finds stacks reopens it, also after the head moved
+away and back, with or without an earlier apply. When no stack failed, is
 running or is unconfirmed, a `skipped` stack makes the check
 `action_required`, so a subset apply cannot satisfy branch protection while
 other affected stacks wait. A bare `stackorder apply` targets the plan-view

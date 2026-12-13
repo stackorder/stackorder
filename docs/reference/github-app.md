@@ -114,7 +114,7 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 | `stackorder/plan: <key>` | The plan for one stack |
 | `stackorder/plan` | Roll-up of every stack's plan for the head commit |
 | `stackorder/apply: <key>` | The apply for one stack |
-| `stackorder/apply` | Roll-up of the apply. In `before_merge` mode it covers every apply of the head commit and is green only when every affected stack is `applied` or `noop`, possibly across several subset applies; while stacks remain it is `action_required` and names them ([Run states](/guide/how-it-works#run-states)). Green for a `before_merge` pull request that affects nothing. In `on_merge` mode, green when the last wave of the apply is green |
+| `stackorder/apply` | Roll-up of the apply. In `before_merge` mode it covers every apply of the head commit and is green only when every affected stack is `applied` or `noop`, possibly across several subset applies; while stacks remain it is `action_required` and names them ([Run states](/guide/how-it-works#run-states)). Green for a `before_merge` pull request that affects nothing, until a plan of the head commit finds affected stacks. In `on_merge` mode, green when the last wave of the apply is green |
 | `stackorder/<check-name>: <key>` | A named policy or cost check reported with `stackorder check`: `pass` succeeds, `warn` is neutral, `fail` fails |
 
 Require `stackorder/plan` in branch protection, and `stackorder/apply` too in `before_merge` mode. In `on_merge` mode the apply runs after the merge, so a required `stackorder/apply` check would block every merge. Stackorder reports; GitHub enforces the merge.
