@@ -197,12 +197,14 @@ func TestApplyGateLayers(t *testing.T) {
 		{
 			name: "layer 3 refuses a head behind the default branch on an applied stack",
 			setup: func(e *env) {
-				e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 2, Files: []gh.ComparisonFile{
-					{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
-					{Filename: "README.md", Status: "modified", SHA: "r1"},
-				}})
+				e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 2,
+					Commits: []gh.ComparisonCommit{{SHA: "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"}, {SHA: "e4f5a6b7c8d90123456789abcdef0123456789ab"}},
+					Files: []gh.ComparisonFile{
+						{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+						{Filename: "README.md", Status: "modified", SHA: "r1"},
+					}})
 			},
-			want: []string{"**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 1111111) has 2 commits that the head commit 3333333 does not contain, and they change these stacks"},
+			want: []string{"**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 1111111) has 2 commits (a1b2c3d, e4f5a6b) that the head commit 3333333 does not contain, and they change these stacks"},
 		},
 		{
 			name: "layer 3 refuses a head behind the default branch through a local module",
