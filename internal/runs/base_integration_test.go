@@ -61,6 +61,24 @@ func TestDefaultBranchPushMarksAPlanOfItsStacksOutOfDate(t *testing.T) {
 	assert.NotContains(t, e.sticky(7), "Out of date")
 }
 
+func TestDefaultBranchPushMarksAPlanWithAnUnconfirmedStackOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		res := planResult(a.Key, headSHA, 1)
+		res.Unconfirmed = a.Key == staging
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+		require.NoError(t, err)
+	}
+	require.Equal(t, gh.ConclusionNeutral, e.planCheckOf(headSHA).Conclusion)
+
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+}
+
 func TestDefaultBranchPushOnOtherPathsKeepsThePlanCurrent(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
