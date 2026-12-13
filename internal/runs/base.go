@@ -396,7 +396,9 @@ func (s *Service) reevaluatePlan(ctx context.Context, repo store.Repo, pr *gh.Pu
 	if err != nil || !ok {
 		return err
 	}
-	s.renderQuiet(ctx, view.runs[0].ID, renderOpts{})
+	if err := s.render(ctx, view.runs[0].ID, renderOpts{}); err != nil {
+		return fmt.Errorf("runs: plan of #%d: %w", pr.Number, err)
+	}
 	return nil
 }
 

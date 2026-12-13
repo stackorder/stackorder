@@ -278,6 +278,23 @@ func TestReopeningAPullRequestComparesItsPlanAgain(t *testing.T) {
 	assert.Contains(t, e.sticky(7), "**Out of date with `main`.**")
 }
 
+func TestReopeningAPullRequestWhosePlanCheckCouldNotBeUpdatedIsRetried(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	pull := gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, HeadRef: "feature", BaseSHA: baseSHA, User: gh.User{Login: author}}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("closed", repoName, pull)))
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+
+	pull.State = gh.IssueOpen
+	reopened := e.gh.PullRequestEvent("reopened", repoName, pull)
+	e.gh.FailNext("PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}", http.StatusUnprocessableEntity, 1)
+	require.Error(t, e.svc.HandlePullRequest(e.ctx, reopened))
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, reopened))
+	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+}
+
 func TestReopeningAPullRequestWithoutRequireCurrentBaseClearsAnOutOfDatePlan(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
