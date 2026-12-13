@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -73,6 +74,17 @@ func (e *env) pushWithoutLegacy() {
 	require.True(e.t, resp.Recorded)
 }
 
+func (e *env) restoreLegacy() {
+	e.t.Helper()
+	back := testGraph(mergeSHA)
+	back.Stacks = append(back.Stacks, v1.Stack{Key: legacy, Path: legacy})
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	resp, err := e.svc.RecordDefaultGraph(e.ctx, e.pushJob("main", mergeSHA), repoName, v1.RecordGraphRequest{Graph: back})
+	require.NoError(e.t, err)
+	require.True(e.t, resp.Recorded)
+	require.Nil(e.t, e.stack(legacy).RemovedAt)
+}
+
 func (e *env) closeDriftIssueJobs() []queuedJob {
 	e.t.Helper()
 	var out []queuedJob
@@ -130,7 +142,9 @@ func TestPushRemovingADriftedStackQueuesItsIssueClose(t *testing.T) {
 	e.pushWithoutLegacy()
 	jobs := e.closeDriftIssueJobs()
 	require.Len(t, jobs, 1, "one close job per newly removed stack")
-	assert.Equal(t, "drift-removed:"+gone.ID.String()+":"+newHeadSHA, jobs[0].Dedupe)
+	removedAt := e.stack(legacy).RemovedAt
+	require.NotNil(t, removedAt)
+	assert.Equal(t, fmt.Sprintf("drift-removed:%s:%s:%d", gone.ID, newHeadSHA, removedAt.UnixMicro()), jobs[0].Dedupe)
 	var job runs.CloseDriftIssueJob
 	require.NoError(t, json.Unmarshal(jobs[0].Payload, &job))
 	assert.Equal(t, runs.CloseDriftIssueJob{RepoID: repoID, StackID: gone.ID.String(), SHA: newHeadSHA}, job)
@@ -178,19 +192,42 @@ func TestRemovedStackCloseSkipsAStackBackOnTheDefaultBranch(t *testing.T) {
 	require.Len(t, jobs, 1)
 	_, drifted, _ := e.m.snapshot()
 	require.Zero(t, drifted)
-	back := testGraph(mergeSHA)
-	back.Stacks = append(back.Stacks, v1.Stack{Key: legacy, Path: legacy})
-	e.gh.SetRef(repoName, "heads/main", mergeSHA)
-	resp, err := e.svc.RecordDefaultGraph(e.ctx, e.pushJob("main", mergeSHA), repoName, v1.RecordGraphRequest{Graph: back})
-	require.NoError(t, err)
-	require.True(t, resp.Recorded)
-	require.Nil(t, e.stack(legacy).RemovedAt)
+	e.restoreLegacy()
 	_, drifted, _ = e.m.snapshot()
 	assert.Equal(t, 1, drifted, "the gauge counts a returning stack's retained drift again, as the overview does")
 
 	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
 	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "drift checks resume for a stack back on the default branch")
 	assert.Empty(t, e.gh.Comments(repoName, num))
+}
+
+func TestStackRemovedAgainByTheSameCommitQueuesAnotherClose(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	first := e.openDriftIssue(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	require.Equal(t, gh.IssueClosed, e.issue(first).State)
+
+	e.restoreLegacy()
+	e.reportDrift(e.startDriftCheck(gone), legacy, true)
+	issues := e.gh.Issues(repoName)
+	require.Len(t, issues, 2)
+	second := issues[len(issues)-1].Number
+	require.NotEqual(t, first, second)
+	require.Equal(t, gh.IssueOpen, e.issue(second).State)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	again := e.closeDriftIssueJobs()
+	require.Len(t, again, 1, "a second removal by the same commit is not deduplicated against the first")
+	assert.NotEqual(t, jobs[0].Dedupe, again[0].Dedupe)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, again[0].Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(second).State)
 }
 
 func TestLateDriftResultOfARemovedStackOpensNoIssue(t *testing.T) {

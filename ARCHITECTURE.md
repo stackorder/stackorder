@@ -1325,7 +1325,8 @@ over `STACKORDER_SCHEDULER_CATCH_UP` (`1h` by default, at most `168h`),
 keeping the latest fire per window; dedupe keys are
 `reconcile:<minute>`, `prune:<hour>`, `stale_locks:<day>`,
 `schedule_drift:<repo>:<fire unix>`, `drift:<stack>:<hour>`,
-`dispatch_wave:<run>:<wave>`, `drift-removed:<stack>:<commit>`,
+`dispatch_wave:<run>:<wave>`,
+`drift-removed:<stack>:<commit>:<removed at unix µs>`,
 `sync_installations:<fire unix>` and
 `sync_installations:start:<minute unix>`. `store.UpsertRepo` takes a
 transaction-level advisory lock on the lowercased full name so two workers
@@ -1341,15 +1342,17 @@ and the new one does not, and clearing `removed_at` on a stack the new one
 lists, so the stack lists and `/v1/overview`, which filter on
 `removed_at IS NULL`, follow the default branch; a stack never on the
 default branch, such as one an open pull request proposes, is left alone.
-It returns the ids of the stacks it newly stamped removed and of those it
-restored. Once the transaction commits, the runs service refreshes the
+It returns the ids of the stacks it newly stamped removed, with their
+removal time, and of those it restored. Once the transaction commits, the runs service refreshes the
 drifted-stacks gauge if either list is non-empty, and enqueues one
 `close_drift_issue` job per newly removed stack; the job reads the
 newest drift row that names an issue (`store.LatestDriftIssue`) and, while
 the stack is still removed, that row found drift and GitHub reports the
 issue open with the drift label and title, comments and closes it whatever `drift.open_issue` now says.
-A drift result for a stack already removed is recorded but never opens,
-updates or closes an issue.
+The removal time in the job's dedupe key tells apart two removals by
+the same commit, such as a force push back to it after the stack
+returned. A drift result for a stack already removed is recorded but
+never opens, updates or closes an issue.
 Saving a non-default graph (`store.SaveGraph`, from any plan run) never
 clears `removed_at`, so a stack deleted from the default branch stays
 removed even while an open pull request's plan still lists it; this holds
