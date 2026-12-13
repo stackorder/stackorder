@@ -197,14 +197,17 @@ func directReason(r v1.Reason) bool {
 
 func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullRequest, view planView, keys []string) ([]report.GateFailure, error) {
 	id, ok := view.graphID()
-	if !ok || len(keys) == 0 || in.mergeSHA == "" && !pullOpen(pull) {
+	if !ok || len(keys) == 0 || !in.merged && !pullOpen(pull) {
 		return nil, nil
+	}
+	if in.merged && in.mergeSHA == "" {
+		return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: keys, Reason: mergeUnknownReason(pull.HeadSHA)}}, nil
 	}
 	g, err := s.gateGraphs(ctx, in, id)
 	if err != nil {
 		return nil, err
 	}
-	if in.mergeSHA != "" {
+	if in.merged {
 		d, err := s.mergeDiffers(ctx, in.client, in.repo, g, pull.HeadSHA, in.mergeSHA, keys)
 		if err != nil || !d.moved() {
 			return nil, err
@@ -369,4 +372,8 @@ func mergeDiffersReason(repo store.Repo, d baseChange, head string) string {
 	}
 	return fmt.Sprintf("the merge commit %s differs from the planned head commit %s in these stacks, because the default branch changed them after the plan (the commits it brings in are listed at %s); the merge commit was not applied, so apply it with a manual run",
 		shortSHA(d.tip), shortSHA(head), compared)
+}
+
+func mergeUnknownReason(head string) string {
+	return fmt.Sprintf("GitHub did not report the merge commit, so it cannot be compared with the planned head commit %s; the merge commit was not applied, so apply it with a manual run", shortSHA(head))
 }

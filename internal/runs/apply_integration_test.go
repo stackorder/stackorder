@@ -1403,6 +1403,43 @@ func TestApplyOnMergeResolvesTheMergeOverTheDefaultGraphFromBeforeIt(t *testing.
 	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the merge commit 5555555 differs from the planned head commit 3333333 in these stacks")
 }
 
+func TestApplyOnMergeReadsAMergeCommitTheEventLacks(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	e.gh.SetComparison(repoName, headSHA, mergeSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+		{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+	}})
+	pull := gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}}
+	merged := e.gh.PullRequestEvent("closed", repoName, pull)
+	merged.Sender = gh.User{Login: applier}
+	pull.MergeCommitSHA = mergeSHA
+	e.gh.SetPull(repoName, pull)
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the merge commit 5555555 differs from the planned head commit 3333333")
+}
+
+func TestApplyOnMergeRefusesAnUnknownMergeCommit(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	pull := gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}}
+	merged := e.gh.PullRequestEvent("closed", repoName, pull)
+	merged.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Empty(t, e.locks())
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply (on merge)` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, "**Layer 3, current base** (")
+	assert.Contains(t, body, "GitHub did not report the merge commit, so it cannot be compared with the planned head commit 3333333; the merge commit was not applied")
+}
+
 func TestApplyOnMergeAppliesASquashOfThePlannedChanges(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.Mode = v1.ApplyOnMerge

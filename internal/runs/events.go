@@ -178,10 +178,18 @@ func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *g
 
 func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent, preMerge *v1.Graph) error {
 	pr := &ev.PullRequest
-	sha := firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA)
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return err
+	}
+	mergeSHA, err := s.mergeCommit(ctx, c, repo, pr)
+	if err != nil {
+		return err
+	}
+	sha := firstNonEmpty(mergeSHA, pr.HeadSHA)
 	merger := ev.Sender.Login
 	var existing bool
-	err := s.st.InTx(ctx, func(tx *store.Store) error {
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("merge:%d:%d", repo.ID, pr.Number)); err != nil {
 			return err
 		}
@@ -195,11 +203,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	if existing {
 		return nil
 	}
-	c, err := s.client(ctx, repo)
-	if err != nil {
-		return err
-	}
-	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr.Number, requester: merger, pull: pr, mergeSHA: sha, preMerge: preMerge,
+	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr.Number, requester: merger, pull: pr, merged: true, mergeSHA: mergeSHA, preMerge: preMerge,
 		layers: layerAuthorization | layerPlans | layerChecks | layerLocks})
 	if err != nil {
 		return err
@@ -230,6 +234,17 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 		s.comment(ctx, repo, pr.Number, report.RefusalComment(cmd, failures, opts))
 	}
 	return nil
+}
+
+func (s *Service) mergeCommit(ctx context.Context, c *gh.Client, repo store.Repo, pr *gh.PullRequest) (string, error) {
+	if pr.MergeCommitSHA != "" || !repoConfig(repo).Apply.RequireCurrentBaseEnabled() {
+		return pr.MergeCommitSHA, nil
+	}
+	p, err := c.GetPull(ctx, repo.FullName, pr.Number)
+	if err != nil {
+		return "", fmt.Errorf("runs: pull request %s#%d: %w", repo.FullName, pr.Number, err)
+	}
+	return p.MergeCommitSHA, nil
 }
 
 func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int) error {
