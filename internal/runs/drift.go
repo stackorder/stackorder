@@ -157,7 +157,25 @@ func (s *Service) recordDrift(ctx context.Context, repo store.Repo, run store.Ru
 	if err := s.syncDriftIssue(ctx, repo, stack, d); err != nil {
 		s.log.WarnContext(ctx, "update drift issue", "repo", repo.FullName, "stack", stack.Key, "error", err)
 	}
+	s.closeIfRemovedDuringSync(ctx, repo, stack, d)
 	return nil
+}
+
+func (s *Service) closeIfRemovedDuringSync(ctx context.Context, repo store.Repo, stack store.Stack, d store.Drift) {
+	cur, err := s.st.GetStack(ctx, stack.ID)
+	if err != nil {
+		s.log.WarnContext(ctx, "recheck removal of drifted stack", "repo", repo.FullName, "stack", stack.Key, "error", err)
+		return
+	}
+	if cur.RemovedAt == nil {
+		return
+	}
+	job := CloseDriftIssueJob{RepoID: repo.ID, StackID: stack.ID.String()}
+	err = s.later(ctx, JobCloseDriftIssue, job, "drift-removed:"+stack.ID.String()+":drift:"+d.ID.String(),
+		func(ctx context.Context) error { return s.CloseRemovedDriftIssue(ctx, job) })
+	if err != nil {
+		s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack", stack.Key, "error", err)
+	}
 }
 
 func (s *Service) syncDriftIssue(ctx context.Context, repo store.Repo, stack store.Stack, d store.Drift) error {

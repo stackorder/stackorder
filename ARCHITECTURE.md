@@ -1327,6 +1327,7 @@ keeping the latest fire per window; dedupe keys are
 `schedule_drift:<repo>:<fire unix>`, `drift:<stack>:<hour>`,
 `dispatch_wave:<run>:<wave>`,
 `drift-removed:<stack>:<commit>:<removed at unix µs>`,
+`drift-removed:<stack>:drift:<drift row>`,
 `sync_installations:<fire unix>` and
 `sync_installations:start:<minute unix>`. `store.UpsertRepo` takes a
 transaction-level advisory lock on the lowercased full name so two workers
@@ -1352,7 +1353,10 @@ issue open with the drift label and title, comments and closes it whatever `drif
 The removal time in the job's dedupe key tells apart two removals by
 the same commit, such as a force push back to it after the stack
 returned. A drift result for a stack already removed is recorded but
-never opens, updates or closes an issue.
+never opens, updates or closes an issue. After syncing an issue, a drift
+result reads the stack again and, if a removal committed meanwhile,
+enqueues its own `close_drift_issue` job, since the removal's job may
+have run before the issue was recorded.
 Saving a non-default graph (`store.SaveGraph`, from any plan run) never
 clears `removed_at`, so a stack deleted from the default branch stays
 removed even while an open pull request's plan still lists it; this holds
