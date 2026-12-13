@@ -546,7 +546,8 @@ func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
 // plan run. A plan stack that starts without the job's start is left
 // without one, so it counts from its run's creation. A job start earlier
 // than the stack's recorded one, or one reported after the stack's result,
-// becomes the stack's start. Jobs it cannot match to a stack are ignored.
+// becomes the stack's start. Jobs of an attempt older than the one the run
+// records, and jobs it cannot match to a stack, are ignored.
 func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent) error {
 	job := ev.WorkflowJob
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
@@ -556,6 +557,9 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID)
 	if err != nil || !found {
 		return err
+	}
+	if run.WorkflowRunID == job.RunID && job.RunAttempt > 0 && job.RunAttempt < run.WorkflowRunAttempt {
+		return nil
 	}
 	rs, ok := matchJobStack(job.Name, carried)
 	if !ok {

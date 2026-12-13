@@ -311,6 +311,44 @@ func TestALateJobEventWithoutItsStartDatesAPlanFromItsRun(t *testing.T) {
 	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
 }
 
+func TestAJobEventOfAnOlderAttemptLeavesThePlanAlone(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(41, headSHA)
+	e.openPull(42, newHeadSHA)
+	firstAttemptStarted := e.clock.Now()
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+
+	e.clock.Advance(time.Minute)
+	job := e.planJob(42)
+	job.p.Claims.RunAttempt = "2"
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: newHeadSHA, BaseSHA: baseSHA, PRNumber: 42, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(newHeadSHA), ChangedPaths: []string{"modules/vpc/main.tf"}})
+	require.NoError(t, err)
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+	attempt := func(n int, key string, started time.Time) *gh.WorkflowJobEvent {
+		return e.gh.WorkflowJobEvent("in_progress", repoName, gh.WorkflowJob{
+			RunID: wr, RunAttempt: n, Name: "plan / plan (" + key + ")", Status: gh.RunStatusInProgress, StartedAt: started,
+		})
+	}
+	for _, a := range resp.Affected {
+		require.NoError(t, e.svc.HandleWorkflowJob(e.ctx, attempt(2, a.Key, e.clock.Now())))
+		require.NoError(t, e.svc.HandleWorkflowJob(e.ctx, attempt(1, a.Key, firstAttemptStarted)),
+			"the first attempt's event arrives late")
+		_, err := e.svc.RecordResult(e.ctx, job.p, created.RunID, a.Key, planResult(a.Key, newHeadSHA, 1))
+		require.NoError(t, err)
+	}
+	for _, rs := range e.run(created.RunID).Stacks {
+		assert.NotContains(t, e.checkAt(report.StackCheckName(report.CheckPlan, rs.Key), newHeadSHA).Output.Title, "Stale",
+			"%s: an older attempt's start does not date the newer attempt's plan", rs.Key)
+	}
+}
+
 func TestAPlanWhoseResultArrivesBeforeItsJobEventIsDatedFromItsRun(t *testing.T) {
 	e := newEnv(t, baseConfig(), withQueue())
 	e.planned(41, headSHA)
