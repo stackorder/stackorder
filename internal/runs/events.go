@@ -195,7 +195,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	if err != nil {
 		return err
 	}
-	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr.Number, requester: merger, pull: pr,
+	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr.Number, requester: merger, pull: pr, mergeSHA: sha,
 		layers: layerAuthorization | layerPlans | layerChecks | layerLocks})
 	if err != nil {
 		return err

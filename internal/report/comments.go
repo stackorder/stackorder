@@ -17,7 +17,9 @@ const (
 	// mergeable, then review count, four eyes and code owner review.
 	LayerApprovals = 2
 	// LayerPlans checks for a planned row on the current head SHA that no
-	// apply by another pull request or a manual run overtook.
+	// apply by another pull request or a manual run overtook, and that the
+	// default branch has no commits the head lacks that change a stack
+	// being applied.
 	LayerPlans = 3
 	// LayerChecks checks that every named policy check passed.
 	LayerChecks = 4

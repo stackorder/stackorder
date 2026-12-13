@@ -45,6 +45,7 @@ type gateInput struct {
 	keys      []string
 	layers    gateLayers
 	reviewSHA string
+	mergeSHA  string
 	pull      *gh.PullRequest
 	stacks    []store.RunStack
 	unapplied bool
@@ -143,6 +144,13 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		if cfg.Apply.RequireCurrentBaseEnabled() {
+			f, err := s.gateBase(ctx, in, pull, res.view, res.keys)
+			if err != nil {
+				return res, err
+			}
+			res.failures = append(res.failures, f...)
+		}
 	}
 	if in.layers&layerChecks != 0 {
 		res.failures = append(res.failures, gateChecks(res.view, res.keys)...)

@@ -5,7 +5,9 @@ package runs_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -193,6 +195,36 @@ func TestApplyGateLayers(t *testing.T) {
 			want: []string{"**Layer 3, plans for the head commit** (`stacks/prod/apps`)", "the plan did not succeed"},
 		},
 		{
+			name: "layer 3 refuses a head behind the default branch on an applied stack",
+			setup: func(e *env) {
+				e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 2, Files: []gh.ComparisonFile{
+					{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+					{Filename: "README.md", Status: "modified", SHA: "r1"},
+				}})
+			},
+			want: []string{"**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 1111111) has 2 commits that the head commit 3333333 does not contain, and they change these stacks"},
+		},
+		{
+			name: "layer 3 refuses a head behind the default branch through a local module",
+			setup: func(e *env) {
+				e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+					{Filename: "modules/vpc/main.tf", Status: "modified", SHA: "m1"},
+				}})
+			},
+			want: []string{"**Layer 3, current base** (`stacks/prod/vpc`, `stacks/staging/vpc`): the default branch `main` (at 1111111) has 1 commit that"},
+		},
+		{
+			name: "layer 3 refuses a head behind the default branch on more files than GitHub lists",
+			setup: func(e *env) {
+				files := make([]gh.ComparisonFile, gh.MaxComparisonFiles)
+				for i := range files {
+					files[i] = gh.ComparisonFile{Filename: fmt.Sprintf("docs/page-%d.md", i), Status: "modified", SHA: "d1"}
+				}
+				e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 40, Files: files})
+			},
+			want: []string{"**Layer 3, current base** (", "`stacks/prod/apps`", "`stacks/prod/eks`", "they change more than 299 files, so they may change these stacks"},
+		},
+		{
 			name: "layer 4 refuses a failing policy check",
 			postPlan: func(e *env, job planJob, runID string) {
 				_, err := e.svc.RecordCheck(e.ctx, job.p, runID, vpc, "policy",
@@ -291,6 +323,39 @@ func TestEvaluateApplyGatePasses(t *testing.T) {
 	require.Len(t, failures, 1)
 	assert.Equal(t, report.LayerPlans, failures[0].Layer)
 	assert.Equal(t, []string{"stacks/none"}, failures[0].Stacks)
+}
+
+func TestApplyGateIgnoresDefaultBranchCommitsOnOtherPaths(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 3, Files: []gh.ComparisonFile{
+		{Filename: "stacks/dev/other/main.tf", Status: "modified", SHA: "o1"},
+		{Filename: "docs/index.md", Status: "modified", SHA: "d1"},
+	}})
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEmpty(t, e.gh.Dispatches(), "a head behind only on stacks it does not apply may apply")
+}
+
+func TestApplyGateIgnoresDependentsOfAStackTheDefaultBranchChanged(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+		{Filename: "stacks/prod/vpc/main.tf", Status: "modified", SHA: "v1"},
+	}})
+	e.comment(7, applier, "stackorder apply "+eks+" "+apps)
+	assert.NotEmpty(t, e.gh.Dispatches(), "eks and apps only depend on the changed vpc")
+}
+
+func TestApplyGateWithoutRequireCurrentBase(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.RequireCurrentBase = ptr(false)
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+		{Filename: "stacks/prod/vpc/main.tf", Status: "modified", SHA: "v1"},
+	}})
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEmpty(t, e.gh.Dispatches(), "apply.require_current_base: false turns the check off")
 }
 
 func TestApplyAcrossThreeWaves(t *testing.T) {
@@ -1256,6 +1321,53 @@ func TestApplyOnMerge(t *testing.T) {
 	assert.Contains(t, sticky, "### Stackorder: planned")
 	assert.Contains(t, sticky, "[`3333333`](https://github.com/acme/infra/commit/"+headSHA+")", "the sticky keeps the plan of the head commit")
 	assert.Contains(t, sticky, "- [`5555555`](https://github.com/acme/infra/commit/"+mergeSHA+"): applied, started on merge by octocat. ")
+}
+
+func TestApplyOnMergeRefusesAMergeCommitThatDiffersFromThePlan(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	own := gh.ComparisonFile{Filename: "stacks/prod/vpc/tags.tf", Status: "modified", SHA: "t2"}
+	e.gh.SetComparison(repoName, headSHA, mergeSHA, gh.Comparison{AheadBy: 2, Files: []gh.ComparisonFile{
+		own, {Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+	}})
+	e.gh.SetComparison(repoName, mergeSHA, headSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{own}})
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Empty(t, e.locks())
+	applyRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, applyRuns)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply (on merge)` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, "**Layer 3, current base** (`stacks/prod/vpc`): the merge commit 5555555 differs from the planned head commit 3333333 in these stacks")
+	assert.Contains(t, body, "the merge commit was not applied")
+}
+
+func TestApplyOnMergeAppliesASquashOfThePlannedChanges(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	own := []gh.ComparisonFile{
+		{Filename: "modules/vpc/main.tf", Status: "modified", SHA: "m2"},
+		{Filename: "stacks/prod/vpc/old.tf", Status: "removed"},
+	}
+	e.gh.SetComparison(repoName, headSHA, mergeSHA, gh.Comparison{AheadBy: 2, Files: append(slices.Clone(own),
+		gh.ComparisonFile{Filename: "stacks/dev/other/main.tf", Status: "modified", SHA: "o1"})})
+	e.gh.SetComparison(repoName, mergeSHA, headSHA, gh.Comparison{AheadBy: 3, BehindBy: 2, Files: own})
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+	assert.NotEmpty(t, e.gh.Dispatches(), "a squash repeats the planned changes, and the base changed only a stack this merge does not apply")
 }
 
 func TestClosedUnmergedKeepsLocks(t *testing.T) {
