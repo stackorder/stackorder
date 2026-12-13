@@ -292,7 +292,14 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 				return storeErr(err, "graph %s", id)
 			}
 			if len(directlyChanged(g, repoConfig(repo), pushed.Paths(), view.keys())) == 0 {
-				continue
+				behind, err := compare(ctx, c, repo, pull.HeadSHA, after)
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				if behind.Complete() {
+					continue
+				}
 			}
 		}
 		if err := s.render(ctx, view.runs[0].ID, renderOpts{}); err != nil {
