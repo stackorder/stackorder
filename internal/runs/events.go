@@ -38,8 +38,9 @@ func (s *Service) eventRepo(ctx context.Context, ev *gh.EventCommon) (store.Repo
 
 // HandlePullRequest reacts to pull request activity: a fork gets a neutral
 // plan check and nothing runs, a new head commit supersedes older plans, a
-// reopened pull request has its plan compared with the default branch
-// again, a merge into the default branch releases locks (before_merge) or starts the
+// reopened pull request, or one retargeted to the default branch, has its
+// plan compared with the default branch again, a merge into the default
+// branch releases locks (before_merge) or starts the
 // apply (on_merge) and makes the pull request's graph the default-branch
 // graph, and a close without such a merge warns about the locks it keeps.
 func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent) error {
@@ -69,6 +70,11 @@ func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent
 		}
 		s.supersede(ctx, repo, pr.Number, head)
 		return nil
+	case "edited":
+		if !ev.Retargeted() || pr.IsFork() {
+			return nil
+		}
+		return s.reevaluatePlan(ctx, repo, pr)
 	case "closed":
 		if repo, err = s.syncDefaultBranch(ctx, repo, ev.Repository.DefaultBranch); err != nil {
 			return err

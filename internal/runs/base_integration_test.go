@@ -340,3 +340,29 @@ func TestReopeningAPullRequestWithoutRequireCurrentBaseClearsAnOutOfDatePlan(t *
 	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
 	assert.NotContains(t, e.sticky(7), "Out of date")
 }
+
+func TestRetargetingAPullRequestToTheDefaultBranchComparesItsPlanAgain(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	pull := gh.PullRequest{Number: 7, State: gh.IssueOpen, HeadSHA: headSHA, HeadRef: "feature", BaseRef: "release", BaseSHA: baseSHA, User: gh.User{Login: author}}
+	away := e.gh.PullRequestEvent("edited", repoName, pull)
+	away.Changes = &gh.PullChanges{Base: &gh.BaseChange{}}
+	away.Changes.Base.Ref.From = "main"
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, away))
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion, "a pull request against another base is not listed")
+
+	pull.BaseRef = "main"
+	titled := e.gh.PullRequestEvent("edited", repoName, pull)
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, titled))
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion, "an edit that keeps the base compares nothing")
+
+	back := e.gh.PullRequestEvent("edited", repoName, pull)
+	back.Changes = &gh.PullChanges{Base: &gh.BaseChange{}}
+	back.Changes.Base.Ref.From = "release"
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, back))
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+	assert.Contains(t, e.sticky(7), "**Out of date with `main`.**")
+}
