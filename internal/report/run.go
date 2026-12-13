@@ -110,6 +110,10 @@ func stackStatusWord(rs v1.RunStack, o Options) string {
 	switch rs.Status {
 	case v1.StackNoop:
 		return "no-op"
+	case v1.StackPlanned:
+		if _, ok := o.overtakenFor(rs); ok {
+			return "stale"
+		}
 	case v1.StackApplying:
 		if _, ok := o.approvalFor(rs.Environment); ok {
 			return "awaiting approval"

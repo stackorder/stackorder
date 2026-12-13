@@ -17,7 +17,7 @@ const minDetailBody = 1024
 // under MaxComment bytes.
 func StickyComment(run v1.Run, o Options) string {
 	stacks := sortedStacks(run.Stacks)
-	head := stickyHead(run, stacks, o)
+	head := stickyHead(run, stacks, o) + overtakenSection(run, o)
 	applies := appliesSection(o)
 	approvals := approvalsSection(o)
 	locks := locksSection(run, o)

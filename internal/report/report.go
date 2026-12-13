@@ -94,6 +94,24 @@ type Options struct {
 	// Applies lists the apply runs of the pull request, newest first, listed
 	// by the sticky comment.
 	Applies []ApplyRef
+	// Overtaken lists the planned stacks of a plan that another pull request
+	// or a manual run applied after the plan started. Their plan checks and
+	// the plan roll-up ask for a new plan, and the sticky comment lists them.
+	Overtaken []Overtaken
+}
+
+// Overtaken is the apply that made the saved plan of a stack stale: a
+// successful apply by another pull request or a manual run that finished
+// after the plan of the stack started.
+type Overtaken struct {
+	// StackKey is the planned stack.
+	StackKey string
+	// RunID is the apply run.
+	RunID string
+	// PRNumber is the pull request of the apply run, or 0 for a manual run.
+	PRNumber int
+	// AppliedAt is when the apply of the stack finished.
+	AppliedAt time.Time
 }
 
 // ApplyRef is an apply run of a pull request and the comment that tracks it.
