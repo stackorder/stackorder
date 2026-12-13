@@ -213,3 +213,65 @@ func (c *Client) CodeownersFor(ctx context.Context, repo, ref string) (*Codeowne
 	}
 	return nil, fmt.Errorf("gh: CODEOWNERS in %s at %q: %w", repo, ref, ErrNotFound)
 }
+
+// MaxComparisonFiles is the most changed files GitHub lists in a comparison
+// of two commits; a longer list is cut.
+const MaxComparisonFiles = 300
+
+// Comparison is GitHub's comparison of two commits, base...head: the
+// commits of head that base lacks, and the files changed between their
+// merge base and head.
+type Comparison struct {
+	Status   string           `json:"status"`
+	AheadBy  int              `json:"ahead_by"`
+	BehindBy int              `json:"behind_by"`
+	Files    []ComparisonFile `json:"files"`
+}
+
+// ComparisonFile is a file a comparison changes. SHA is its blob at the
+// head of the comparison.
+type ComparisonFile struct {
+	Filename         string `json:"filename"`
+	PreviousFilename string `json:"previous_filename,omitempty"`
+	Status           string `json:"status"`
+	SHA              string `json:"sha,omitempty"`
+}
+
+// Complete reports whether Files lists every changed file; GitHub cuts the
+// list at MaxComparisonFiles.
+func (c *Comparison) Complete() bool { return len(c.Files) < MaxComparisonFiles }
+
+// Paths returns the paths the comparison changes. A renamed file
+// contributes both its new and its previous path.
+func (c *Comparison) Paths() []string {
+	paths := make([]string, 0, len(c.Files))
+	seen := map[string]bool{}
+	for _, f := range c.Files {
+		for _, p := range []string{f.Filename, f.PreviousFilename} {
+			if p != "" && !seen[p] {
+				seen[p] = true
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
+}
+
+// CompareCommits compares base with head, each a commit SHA or a branch
+// name, as GitHub's base...head comparison does.
+func (c *Client) CompareCommits(ctx context.Context, repo, base, head string) (*Comparison, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range []string{base, head} {
+		if v == "" || strings.Contains(v, "...") {
+			return nil, fmt.Errorf("gh: compare %q...%q: %q is not a commit or branch", base, head, v)
+		}
+	}
+	var out Comparison
+	if err := c.get(ctx, "/repos/{owner}/{repo}/compare/{basehead}", rp+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(head), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

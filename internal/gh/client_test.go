@@ -50,6 +50,8 @@ func TestInvalidRepositoryNameEveryMethod(t *testing.T) {
 		"GetPull":        func() error { _, err := c.GetPull(ctx, bad, 1); return err },
 		"ListReviews":    func() error { _, err := c.ListReviews(ctx, bad, 1); return err },
 		"ListPullFiles":  func() error { _, err := c.ListPullFiles(ctx, bad, 1); return err },
+		"ListOpenPulls":  func() error { _, err := c.ListOpenPulls(ctx, bad, "main"); return err },
+		"Compare":        func() error { _, err := c.CompareCommits(ctx, bad, "a", "b"); return err },
 		"ListComments":   func() error { _, err := c.ListIssueComments(ctx, bad, 1); return err },
 		"CreateComment":  func() error { _, err := c.CreateIssueComment(ctx, bad, 1, "x"); return err },
 		"UpdateComment":  func() error { _, err := c.UpdateIssueComment(ctx, bad, 1, "x"); return err },
@@ -379,6 +381,65 @@ func TestListPullFiles(t *testing.T) {
 
 	_, err = c.ListPullFiles(context.Background(), repo, 404)
 	require.ErrorIs(t, err, gh.ErrNotFound)
+}
+
+func TestListOpenPulls(t *testing.T) {
+	fake, c := setup(t)
+	fake.SetPull(repo, gh.PullRequest{Number: 3, HeadSHA: "h3"})
+	fake.SetPull(repo, gh.PullRequest{Number: 4, State: gh.IssueClosed})
+	fake.SetPull(repo, gh.PullRequest{Number: 5, BaseRef: "release"})
+	fake.SetPull(repo, gh.PullRequest{Number: 6, HeadSHA: "h6"})
+	fake.SetPageSize(1)
+	got, err := c.ListOpenPulls(context.Background(), repo, "main")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, 3, got[0].Number)
+	assert.Equal(t, "h3", got[0].HeadSHA)
+	assert.Equal(t, 6, got[1].Number)
+}
+
+func TestCompareCommits(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		_, _ = w.Write([]byte(`{"status":"diverged","ahead_by":2,"behind_by":1,"files":[` +
+			`{"filename":"stacks/new/main.tf","previous_filename":"stacks/old/main.tf","status":"renamed","sha":"b1"},` +
+			`{"filename":"modules/vpc/main.tf","status":"modified","sha":"b2"},` +
+			`{"filename":"stacks/new/main.tf","status":"modified","sha":"b1"}]}`))
+	}))
+	defer srv.Close()
+	c, err := gh.NewTokenClient(gh.Config{BaseURL: srv.URL}, "t")
+	require.NoError(t, err)
+	cmp, err := c.CompareCommits(context.Background(), repo, "3333333", "release/v1")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/repos/acme/infra/compare/3333333...release%2Fv1"}, paths)
+	assert.Equal(t, 2, cmp.AheadBy)
+	assert.Equal(t, 1, cmp.BehindBy)
+	assert.Equal(t, "b2", cmp.Files[1].SHA)
+	assert.Equal(t, []string{"stacks/new/main.tf", "stacks/old/main.tf", "modules/vpc/main.tf"}, cmp.Paths())
+	assert.True(t, cmp.Complete())
+
+	for _, bad := range [][2]string{{"", "main"}, {"a", ""}, {"a...b", "c"}} {
+		_, err := c.CompareCommits(context.Background(), repo, bad[0], bad[1])
+		require.Error(t, err, bad)
+	}
+	assert.Len(t, paths, 1, "an invalid comparison sends no request")
+
+	cut := gh.Comparison{Files: make([]gh.ComparisonFile, gh.MaxComparisonFiles)}
+	assert.False(t, cut.Complete(), "GitHub lists at most 300 files, so 300 may be a cut list")
+}
+
+func TestCompareCommitsAgainstTheFake(t *testing.T) {
+	fake, c := setup(t)
+	fake.SetComparison(repo, "3333333", "1111111", gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{{Filename: "stacks/prod/vpc/main.tf", Status: "modified"}}})
+	cmp, err := c.CompareCommits(context.Background(), repo, "3333333", "1111111")
+	require.NoError(t, err)
+	assert.Equal(t, 1, cmp.AheadBy)
+	assert.Equal(t, []string{"stacks/prod/vpc/main.tf"}, cmp.Paths())
+	cmp, err = c.CompareCommits(context.Background(), repo, "4444444", "1111111")
+	require.NoError(t, err)
+	assert.Zero(t, cmp.AheadBy, "an unset comparison lists no commits")
+	assert.Empty(t, cmp.Files)
 }
 
 func TestComments(t *testing.T) {
