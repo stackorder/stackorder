@@ -89,7 +89,7 @@ func overtakenReport(m map[string]store.StackApply) []report.Overtaken {
 	return out
 }
 
-func overtakenFailures(keys []string, overtaken map[string]store.StackApply) []report.GateFailure {
+func overtakenFailures(keys []string, overtaken map[string]store.StackApply, merged bool) []report.GateFailure {
 	byRun := map[uuid.UUID][]string{}
 	var order []uuid.UUID
 	for _, key := range keys {
@@ -110,12 +110,19 @@ func overtakenFailures(keys []string, overtaken map[string]store.StackApply) []r
 		if a.PRNumber > 0 {
 			by = fmt.Sprintf("#%d", a.PRNumber)
 		}
-		replan := command.Command{Verb: command.Plan, Stacks: stacks}.String()
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: stacks,
-			Reason: fmt.Sprintf("applied by %s (run %s) at %s, after this plan started, so the saved plan no longer matches the state; comment `%s` to plan again, after updating the branch from the default branch if it does not contain that change",
-				by, a.RunID, a.FinishedAt.UTC().Format("2006-01-02 15:04 UTC"), replan)})
+			Reason: fmt.Sprintf("applied by %s (run %s) at %s, after this plan started, so the saved plan no longer matches the state; %s",
+				by, a.RunID, a.FinishedAt.UTC().Format("2006-01-02 15:04 UTC"), overtakenRecovery(stacks, merged))})
 	}
 	return out
+}
+
+func overtakenRecovery(stacks []string, merged bool) string {
+	if merged {
+		return "the pull request is merged and cannot be planned again, so apply its change with a manual run from an up-to-date checkout of the default branch, which plans afresh: `stackorder apply --local --stack <stack>` for each stack it changed"
+	}
+	replan := command.Command{Verb: command.Plan, Stacks: stacks}.String()
+	return fmt.Sprintf("comment `%s` to plan again, after updating the branch from the default branch if it does not contain that change", replan)
 }
 
 func (s *Service) flagOvertakenPlans(ctx context.Context, run store.Run, stackID uuid.UUID) {
