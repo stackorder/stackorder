@@ -37,6 +37,11 @@ func TestDriftIssueGolden(t *testing.T) {
 	}
 }
 
+func TestDriftRemovedCommentGolden(t *testing.T) {
+	golden(t, "drift_removed", DriftRemovedComment("acme/infra", "stacks/legacy/dns", "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", testOpts))
+	golden(t, "drift_removed_minimal", DriftRemovedComment("", "stacks/legacy/dns", "", Options{ServerName: "Infra bot"}))
+}
+
 func TestDriftIssueKey(t *testing.T) {
 	tests := []struct {
 		name  string

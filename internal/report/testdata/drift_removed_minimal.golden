@@ -1,0 +1,4 @@
+<!-- stackorder:drift-removed -->
+`stacks/legacy/dns` was removed from the default branch, so Infra bot no longer checks it for drift and closes this issue.
+
+If the stack returns to the default branch, drift checks resume and a new issue is opened when drift is found.

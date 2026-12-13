@@ -12,6 +12,28 @@ import (
 // which the server searches for to update an existing issue.
 func DriftIssueTitle(key string) string { return "Drift detected in " + key }
 
+// DriftRemovedMarker is the hidden first line of the comment that closes
+// the drift issue of a stack removed from the default branch.
+const DriftRemovedMarker = "<!-- stackorder:drift-removed -->"
+
+// DriftRemovedComment renders the comment left on a stack's drift issue
+// when the stack is removed from the default branch at sha and the issue
+// is closed. Its first line is DriftRemovedMarker.
+func DriftRemovedComment(repo, key, sha string, o Options) string {
+	where := code(key)
+	if repo != "" {
+		where += " in " + code(repo)
+	}
+	at := ""
+	if sha != "" {
+		at = " at " + link(code(shortSHA(sha)), o.commitURL(repo, sha))
+	}
+	name := Escape(o.name())
+	return tidy(DriftRemovedMarker + "\n" +
+		where + " was removed from the default branch" + at + ", so " + name + " no longer checks it for drift and closes this issue.\n\n" +
+		"If the stack returns to the default branch, drift checks resume and a new issue is opened when drift is found.\n")
+}
+
 // DriftIssue renders the GitHub issue opened or updated when a scheduled
 // drift check finds that a stack no longer matches its configuration. The
 // title depends only on the stack key; when drift.Drifted is false the body
