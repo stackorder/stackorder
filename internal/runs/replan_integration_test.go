@@ -366,3 +366,52 @@ func TestStickyCommentKeepsARefusedNewPlanAfterAPlanOfAnotherStack(t *testing.T)
 	plan(eks)
 	assert.NotContains(t, e.sticky(7), "planned again after", "a new plan of the refused stack replaces the refused one")
 }
+
+func TestApplyDoesNotCountANoopForARerunOfThePlanWorkflow(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	plan := func(job planJob) {
+		t.Helper()
+		created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+		require.NoError(t, err)
+		resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"modules/vpc/main.tf"}})
+		require.NoError(t, err)
+		for _, a := range resp.Affected {
+			res := planResult(a.Key, headSHA, 1)
+			switch a.Key {
+			case vpc:
+				res.Summary.OutputChanges = 1
+			case apps:
+				res = planResult(a.Key, headSHA, 0)
+			}
+			_, err := e.svc.RecordResult(e.ctx, job.p, created.RunID, a.Key, res)
+			require.NoError(t, err)
+		}
+	}
+	job := e.planJob(7)
+	plan(job)
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	wave1 := e.dispatchesFrom(2)[0]
+	for _, en := range entries(t, wave1) {
+		if en.Key == eks {
+			_, err := e.svc.GetRunForPrincipal(e.ctx, e.dispatchJob(wave1.RunID, en.Environment), wave1.Inputs["run_id"])
+			require.NoError(t, err)
+		}
+	}
+	claims := *job.p.Claims
+	claims.RunAttempt = "2"
+	rerun := job
+	rerun.p.Claims = &claims
+	plan(rerun)
+	e.report(wave1, eks, v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 1})
+	e.report(e.dispatchesFrom(3)[0], apps, applyResult(true))
+
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackApplied}, stackStatuses(e.run(apply.ID)))
+	assert.NotEqual(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion,
+		"a rerun of the plan workflow keeps the Actions run id and the artifact name, but its plan is not the one the noop was planned again from")
+}
