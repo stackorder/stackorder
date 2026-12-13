@@ -338,6 +338,25 @@ func TestApplyGateIgnoresDefaultBranchCommitsOnOtherPaths(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "a head behind only on stacks it does not apply may apply")
 }
 
+func TestApplyComparesTheDefaultBranchAgainAfterTakingTheLocks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.AfterNext("GET /repos/{owner}/{repo}/compare/{basehead}", func() {
+		e.gh.SetRef(repoName, "heads/main", movedSHA)
+		e.gh.SetComparison(repoName, headSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+			{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+		}})
+	})
+	e.comment(7, applier, "stackorder apply")
+
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Empty(t, e.locks())
+	applyRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, applyRuns)
+	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 6666666) has 1 commit that the head commit 3333333 does not contain")
+}
+
 func TestApplyGateResolvesDefaultBranchCommitsOverTheDefaultGraphToo(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.setDefaultGraph()

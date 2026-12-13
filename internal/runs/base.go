@@ -214,11 +214,15 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 		}
 		return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: mergeDiffersReason(in.repo, d, pull.HeadSHA)}}, nil
 	}
-	d, err := s.behindBase(ctx, in.client, in.repo, g, pull.HeadSHA, keys)
+	return s.behindFailures(ctx, in.client, in.repo, g, pull.HeadSHA, keys)
+}
+
+func (s *Service) behindFailures(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, head string, keys []string) ([]report.GateFailure, error) {
+	d, err := s.behindBase(ctx, c, repo, g, head, keys)
 	if err != nil || !d.moved() {
 		return nil, err
 	}
-	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(in.repo, d, pull.HeadSHA)}}, nil
+	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(repo, d, head)}}, nil
 }
 
 func (s *Service) gateGraphs(ctx context.Context, in gateInput, id uuid.UUID) (stackGraphs, error) {

@@ -395,7 +395,8 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		return commandOutcome{reason: gateSummary(res.failures)}, nil
 	}
 	run, failures, err := s.startApply(ctx, applyRequest{
-		repo: repo, pr: pr, sha: res.pull.HeadSHA, baseSHA: res.pull.BaseSHA, view: res.view,
+		repo: repo, client: c, checkBase: repoConfig(repo).Apply.RequireCurrentBaseEnabled(),
+		pr: pr, sha: res.pull.HeadSHA, baseSHA: res.pull.BaseSHA, view: res.view,
 		keys: res.keys, trigger: v1.TriggerComment, requester: login,
 	})
 	if err != nil {
@@ -422,6 +423,8 @@ func gateSummary(failures []report.GateFailure) string {
 
 type applyRequest struct {
 	repo      store.Repo
+	client    *gh.Client
+	checkBase bool
 	pr        int
 	sha       string
 	baseSHA   string
@@ -478,6 +481,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		run       store.Run
 		conflicts []store.Lock
 		running   store.Run
+		behind    []report.GateFailure
 	)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("apply:%d:%d", req.repo.ID, req.pr)); err != nil {
@@ -505,6 +509,18 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		if len(conflicts) > 0 {
 			return errLockConflict
 		}
+		if req.checkBase {
+			graphs, err := withDefaultGraph(ctx, tx, req.repo.ID, g, graphID)
+			if err != nil {
+				return err
+			}
+			if behind, err = s.behindFailures(ctx, req.client, req.repo, graphs, req.sha, req.keys); err != nil {
+				return err
+			}
+			if len(behind) > 0 {
+				return errBaseMoved
+			}
+		}
 		if err := tx.UpsertRunStacks(ctx, run.ID, rows); err != nil {
 			return err
 		}
@@ -513,6 +529,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	if errors.Is(err, errApplyRunning) {
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
 			Reason: fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)}}, nil
+	}
+	if errors.Is(err, errBaseMoved) {
+		return store.Run{}, behind, nil
 	}
 	if errors.Is(err, errLockConflict) {
 		failures := make([]report.GateFailure, 0, len(conflicts))
@@ -538,7 +557,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	return run, nil, nil
 }
 
-var errApplyRunning = errors.New("runs: an apply of the pull request is running")
+var (
+	errApplyRunning = errors.New("runs: an apply of the pull request is running")
+	errBaseMoved    = errors.New("runs: the default branch moved while the apply was starting")
+)
 
 func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now time.Time) (store.Run, bool, error) {
 	if pr <= 0 {
