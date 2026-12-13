@@ -4,6 +4,7 @@
 package command
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 
@@ -86,6 +87,12 @@ func (c Command) String() string {
 	parts = append(parts, Prefix, string(c.Verb))
 	parts = append(parts, c.Stacks...)
 	return strings.Join(parts, " ")
+}
+
+// RoundTrips reports whether String parses back to the same verb and stacks.
+func (c Command) RoundTrips() bool {
+	parsed, ok := Parse(c.String())
+	return ok && parsed.Verb == c.Verb && slices.Equal(parsed.Stacks, c.Stacks)
 }
 
 // Parse finds the first comment command in a pull request comment body. A
