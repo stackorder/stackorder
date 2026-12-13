@@ -234,7 +234,7 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 			p.PlanRunID = &claimRunID
 		}
 	}
-	if res.DurationMS > 0 && row.StartedAt == nil {
+	if res.DurationMS > 0 && (row.StartedAt == nil || run.Mode == v1.ModePlan) {
 		started := s.now().Add(-time.Duration(res.DurationMS) * time.Millisecond)
 		p.StartedAt = &started
 	}

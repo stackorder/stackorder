@@ -184,6 +184,47 @@ func TestAPlanThatStartedBeforeAnotherApplyFinishedIsStale(t *testing.T) {
 	assert.NotContains(t, refusal, "`stacks/prod/apps`")
 }
 
+func TestALateJobEventDoesNotMakeAPlanLookNewer(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(41, headSHA)
+	e.openPull(42, newHeadSHA)
+	job, runID, resp := e.startPlan(42, newHeadSHA)
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+	jobsStarted := e.clock.Now().Add(-time.Minute)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+
+	for i, key := range []string{vpc, eks, apps} {
+		started := gh.WorkflowJob{RunID: wr, Name: "plan / plan (" + key + ")", Status: gh.RunStatusInProgress,
+			HTMLURL: "https://github.com/acme/infra/actions/runs/5/job/" + itoa(i)}
+		if key == vpc {
+			started.StartedAt = jobsStarted
+		}
+		require.NoError(t, e.svc.HandleWorkflowJob(e.ctx, e.gh.WorkflowJobEvent("in_progress", repoName, started)),
+			"the job events of the plan arrive after the other apply finished")
+	}
+
+	e.clock.Advance(time.Hour)
+	for _, a := range resp.Affected {
+		res := planResult(a.Key, newHeadSHA, 1)
+		if a.Key == eks {
+			res.DurationMS = (2 * time.Hour).Milliseconds()
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+		require.NoError(t, err)
+	}
+	title := func(key string) string {
+		return e.checkAt(report.StackCheckName(report.CheckPlan, key), newHeadSHA).Output.Title
+	}
+	assert.Equal(t, "Stale: applied by #41", title(vpc), "the job's start as GitHub reports it counts, not when its event arrived")
+	assert.Equal(t, "Stale: applied by #41", title(eks), "the duration the result reports moves the start back")
+	assert.NotContains(t, title(apps), "Stale", "a job that started after the apply, by both measures, is current")
+}
+
 func TestOnlyThePlanRunHoldingTheCurrentPlanIsRenderedAgain(t *testing.T) {
 	e := newEnv(t, baseConfig(), withQueue())
 	first := e.planned(42, newHeadSHA)

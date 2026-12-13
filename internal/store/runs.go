@@ -587,8 +587,9 @@ type RunStackPatch struct {
 	BlockedBy *[]string
 	// DispatchID records the dispatch the stack was sent in.
 	DispatchID *uuid.UUID
-	// StartedAt sets started_at when the row has none and the patch does
-	// not start the stack itself.
+	// StartedAt, in a patch that starts the stack, is its start time when
+	// earlier than now; in any other patch it moves started_at back to it
+	// when the row has none or a later one.
 	StartedAt *time.Time
 }
 
@@ -686,8 +687,8 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				blocked_by = COALESCE($24::text[], blocked_by),
 				dispatch_id = COALESCE($25::uuid, dispatch_id),
 				started_at = CASE
-					WHEN $3::text IS NOT NULL AND $3::text <> status AND $3::text = ANY($20::text[]) THEN now()
-					WHEN $26::timestamptz IS NOT NULL THEN COALESCE(started_at, $26::timestamptz)
+					WHEN $3::text IS NOT NULL AND $3::text <> status AND $3::text = ANY($20::text[]) THEN LEAST($26::timestamptz, now())
+					WHEN $26::timestamptz IS NOT NULL THEN LEAST(started_at, $26::timestamptz)
 					ELSE started_at END,
 				finished_at = CASE
 					WHEN $3::text IS NULL OR $3::text = status THEN finished_at

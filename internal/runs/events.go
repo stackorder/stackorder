@@ -540,10 +540,10 @@ func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
 }
 
 // HandleWorkflowJob records the job URL of a stack and moves it to
-// planning or applying when its matrix job starts, for jobs of a bound
-// dispatch of stackorder-run.yml and for the plan jobs of the pull request
-// workflow run that registered a plan run. Jobs it cannot match to a stack
-// are ignored.
+// planning or applying when its matrix job starts, as of the job's start
+// when GitHub sends one, for jobs of a bound dispatch of stackorder-run.yml
+// and for the plan jobs of the pull request workflow run that registered a
+// plan run. Jobs it cannot match to a stack are ignored.
 func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent) error {
 	job := ev.WorkflowJob
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
@@ -570,6 +570,9 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 		}
 		if slices.Contains(from, rs.Status) {
 			patch.Status, patch.IfStatus = &started, from
+			if !job.StartedAt.IsZero() {
+				patch.StartedAt = &job.StartedAt
+			}
 		}
 	}
 	if patch.Status == nil && patch.JobURL == nil {

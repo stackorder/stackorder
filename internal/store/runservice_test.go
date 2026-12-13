@@ -103,7 +103,24 @@ func TestRunStackServiceFields(t *testing.T) {
 	later := started.Add(time.Hour)
 	b, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{StartedAt: &later})
 	require.NoError(t, err)
-	assert.True(t, started.Equal(*b.StartedAt), "an existing start time is kept")
+	assert.True(t, started.Equal(*b.StartedAt), "a later start time is ignored")
+
+	earlier := started.Add(-time.Hour)
+	b, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{StartedAt: &earlier})
+	require.NoError(t, err)
+	assert.True(t, earlier.Equal(*b.StartedAt), "an earlier start time moves it back")
+
+	jobStart := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Microsecond)
+	b, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{Status: ptr(v1.StackApplying), StartedAt: &jobStart})
+	require.NoError(t, err)
+	assert.True(t, jobStart.Equal(*b.StartedAt), "a stack that starts takes the given start time when it is earlier than now")
+
+	future := time.Now().Add(time.Hour)
+	b, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{Status: ptr(v1.StackPlanned)})
+	require.NoError(t, err)
+	b, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{Status: ptr(v1.StackApplying), StartedAt: &future})
+	require.NoError(t, err)
+	assert.True(t, b.StartedAt.Before(future), "a start time after now is not taken")
 
 	v := b.ToV1()
 	assert.Equal(t, []string{"stacks/a"}, v.BlockedBy)
