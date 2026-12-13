@@ -92,7 +92,8 @@ func overtakenReport(m map[string]store.StackApply) []report.Overtaken {
 // overtook, one failure per overtaking run. While the pull request is open
 // each failure says how to plan again. Once it is merged, merged is true,
 // and a first failure lists unapplied, the stacks an on_merge apply leaves
-// unapplied, in apply order, with the manual run that applies each.
+// unapplied, in apply order and in full, with the manual run that applies
+// each.
 func overtakenFailures(keys []string, overtaken map[string]store.StackApply, merged bool, unapplied []string) []report.GateFailure {
 	byRun := map[uuid.UUID][]string{}
 	var order []uuid.UUID
@@ -108,10 +109,10 @@ func overtakenFailures(keys []string, overtaken map[string]store.StackApply, mer
 	}
 	out := make([]report.GateFailure, 0, len(order)+1)
 	if merged && len(order) > 0 && len(unapplied) > 0 {
-		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: unapplied,
+		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: unapplied, Ordered: true,
 			Reason: "the pull request is merged and cannot be planned again, so the merge applied none of these stacks. " +
-				"Apply each, in this order, with a manual run from an up-to-date checkout of the default branch, which plans afresh: " +
-				"`stackorder apply --local --stack <stack>`. If this list is cut short, the `" + report.CheckPlan + "` check lists every stack by wave"})
+				"Apply each, in the order listed below, with a manual run from an up-to-date checkout of the default branch, which plans afresh: " +
+				"`stackorder apply --local --stack <stack>`"})
 	}
 	for _, id := range order {
 		stacks := byRun[id]

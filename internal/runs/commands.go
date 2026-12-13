@@ -391,7 +391,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		return commandOutcome{reason: reason}, nil
 	}
 	if len(res.failures) > 0 {
-		s.comment(ctx, repo, pr, report.RefusalComment(cmd.String(), res.failures, opts))
+		s.refusal(ctx, repo, pr, cmd.String(), res.failures, opts)
 		return commandOutcome{reason: gateSummary(res.failures)}, nil
 	}
 	run, failures, err := s.startApply(ctx, applyRequest{
@@ -402,7 +402,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		return commandOutcome{}, err
 	}
 	if len(failures) > 0 {
-		s.comment(ctx, repo, pr, report.RefusalComment(cmd.String(), failures, opts))
+		s.refusal(ctx, repo, pr, cmd.String(), failures, opts)
 		return commandOutcome{reason: gateSummary(failures)}, nil
 	}
 	return commandOutcome{accepted: true, dispatched: true, runID: run.ID}, nil

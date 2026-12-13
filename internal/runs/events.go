@@ -209,7 +209,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	}
 	cmd := "stackorder apply (on merge)"
 	if len(res.failures) > 0 {
-		s.comment(ctx, repo, pr.Number, report.RefusalComment(cmd, res.failures, opts))
+		s.refusal(ctx, repo, pr.Number, cmd, res.failures, opts)
 		return nil
 	}
 	if len(res.keys) == 0 {
@@ -223,7 +223,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 		return err
 	}
 	if len(failures) > 0 {
-		s.comment(ctx, repo, pr.Number, report.RefusalComment(cmd, failures, opts))
+		s.refusal(ctx, repo, pr.Number, cmd, failures, opts)
 	}
 	return nil
 }

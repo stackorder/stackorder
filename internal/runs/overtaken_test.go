@@ -85,18 +85,23 @@ func TestOvertakenFailuresOfAMergeListEveryUnappliedStack(t *testing.T) {
 	recovery, stale := failures[0], failures[1]
 	assert.Equal(t, unapplied, recovery.Stacks, "the stacks a merge left unapplied, not only the stale one")
 	assert.Contains(t, recovery.Reason, "the merge applied none of these stacks")
-	assert.Contains(t, recovery.Reason, "in this order")
+	assert.Contains(t, recovery.Reason, "in the order listed below")
 	assert.Contains(t, recovery.Reason, "`stackorder apply --local --stack <stack>`")
+	assert.True(t, recovery.Ordered, "the refusal lists the stacks in full and in order")
 	assert.Equal(t, []string{"stacks/staging/vpc"}, stale.Stacks)
 	assert.NotContains(t, stale.Reason, "comment `stackorder plan", "a merged pull request cannot be planned again")
 
 	many := manyStacks(60)
-	bullets := refusalBullets(t, overtakenFailures(many, overtakenBy(41, many...), true, many))
+	failures = overtakenFailures(many, overtakenBy(41, many...), true, many)
+	bullets := refusalBullets(t, failures)
 	require.Len(t, bullets, 2)
-	assert.Contains(t, bullets[0], "and 40 more")
-	assert.Contains(t, bullets[0], "check lists every stack by wave", "a list cut short points to the complete one")
+	assert.Contains(t, bullets[0], "(60 stacks, listed in order below)")
 	for _, b := range bullets {
 		assert.NotContains(t, b, "…", "the reason is not cut short")
+	}
+	comment := report.RefusalComment("stackorder apply (on merge)", failures, report.Options{})
+	for i, key := range many {
+		assert.Contains(t, comment, fmt.Sprintf("\n%d. `%s`\n", i+1, key), "every stack is listed, in order")
 	}
 }
 

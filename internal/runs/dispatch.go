@@ -16,6 +16,7 @@ import (
 	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
 )
 
@@ -377,6 +378,12 @@ func (s *Service) retryCommand(ctx context.Context, run store.Run) string {
 		return command.Command{Verb: retry.Verb}.String()
 	}
 	return retry.String()
+}
+
+func (s *Service) refusal(ctx context.Context, repo store.Repo, pr int, cmd string, failures []report.GateFailure, opts report.Options) {
+	for _, body := range report.RefusalComments(cmd, failures, opts) {
+		s.comment(ctx, repo, pr, body)
+	}
 }
 
 func (s *Service) comment(ctx context.Context, repo store.Repo, pr int, body string) {

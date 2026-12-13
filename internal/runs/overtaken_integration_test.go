@@ -187,7 +187,8 @@ func TestOnMergeRefusalListsEveryStackTheMergeLeftUnapplied(t *testing.T) {
 	dispatched := len(e.gh.Dispatches())
 	e.merge(42, secondMerge, newHeadSHA)
 	refusal := e.lastComment(42)
-	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`"+vpc+"`, `"+staging+"`, `"+eks+"`, `"+apps+"`): the pull request is merged",
+	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (4 stacks, listed in order below): the pull request is merged")
+	assert.Contains(t, refusal, "**Layer 3, plans for the head commit, in order** (4 stacks):\n\n1. `"+vpc+"`\n2. `"+staging+"`\n3. `"+eks+"`\n4. `"+apps+"`\n",
 		"every stack the refused apply leaves unapplied, by wave, not only the stale one")
 	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`"+staging+"`): applied by #41")
 	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")

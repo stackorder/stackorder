@@ -952,7 +952,8 @@ queues it. A refusal after an `on_merge` merge dispatched nothing, so
 instead of a re-plan, which a merged pull request cannot have, it leads
 with every stack the apply would not mark `noop`, by wave, and the
 `stackorder apply --local --stack <stack>` manual run to apply each from
-the default branch. The re-plan command of a refusal, a plan check or the
+the default branch; `report.RefusalComments` numbers those stacks in full
+after the reasons, in further comments when one comment cannot hold them. The re-plan command of a refusal, a plan check or the
 sticky comment (`report.ReplanCommand`) names no stack key when one holds
 characters outside letters, digits and `._/:-` or the command would pass
 400 bytes; it falls back to a bare `stackorder plan`.
