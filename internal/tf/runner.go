@@ -37,7 +37,9 @@ var automationEnv = []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DIS
 // after its first signal, so a caller there sets InterruptTimeout well below
 // that to keep time to report the result. With a non-zero InterruptTimeout,
 // every process left in the command's process group on Unix is also killed
-// once an interrupted command is done.
+// once an interrupted command is done or InterruptTimeout after the
+// interrupt, whichever comes first, so that a child still holding the
+// command's output cannot keep it waiting.
 type Runner struct {
 	// Bin is the terraform or tofu binary, as returned by Detect.
 	Bin string
@@ -53,8 +55,9 @@ type Runner struct {
 	// Workspace is the workspace SelectWorkspace selects; empty means
 	// "default".
 	Workspace string
-	// InterruptTimeout bounds the wait after an interrupt; zero means
-	// DefaultInterruptTimeout and leaves the command's process group alone.
+	// InterruptTimeout bounds the wait after an interrupt, including the
+	// command's process group on Unix; zero means DefaultInterruptTimeout,
+	// for the command alone.
 	InterruptTimeout time.Duration
 }
 
@@ -357,7 +360,20 @@ func runInterruptible(ctx context.Context, cmd *exec.Cmd, timeout time.Duration)
 		return cmd.Run()
 	}
 	configureInterrupt(cmd, timeout)
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	waited := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-waited:
+		case <-time.After(timeout):
+			killGroup(cmd)
+		}
+	})
+	err := cmd.Wait()
+	close(waited)
+	stop()
 	if ctx.Err() != nil {
 		killGroup(cmd)
 	}

@@ -219,6 +219,31 @@ func TestRunHookWithTheDefaultTimeoutLeavesTheHelperOfAnInterruptedHookRunning(t
 	assert.NoError(t, syscall.Kill(helper, 0), "the helper of a hook that exited on its interrupt was killed outside a bounded interrupt timeout")
 }
 
+func TestRunHookInterruptedAfterItExitedStopsWaitingForItsChildsOutput(t *testing.T) {
+	root := t.TempDir()
+	ready := filepath.Join(t.TempDir(), "ready")
+	writeHook(t, root, HookPrePlan, "sh -c 'while kill -0 '$$' 2>/dev/null; do sleep 0.05; done; : > \"$HOOK_READY\"; exec sleep 30' &\necho early\n", 0o755)
+	ctx, cancel := context.WithCancel(execContext(t))
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(ready); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	begin := time.Now()
+	var stdout bytes.Buffer
+	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"HOOK_READY": ready}, &stdout, nil, 200*time.Millisecond)
+	assert.True(t, ran)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Less(t, time.Since(begin), 10*time.Second, "the child holding the exited hook's output kept it waiting for DefaultInterruptTimeout")
+	assert.Equal(t, "early\n", stdout.String())
+}
+
 func TestRunHookWaitsPastTheInterruptTimeoutForTheOutputOfAHookThatExited(t *testing.T) {
 	root := t.TempDir()
 	writeHook(t, root, HookPrePlan, "(sleep 0.5; echo late) &\necho early\n", 0o755)
