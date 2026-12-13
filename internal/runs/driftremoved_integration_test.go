@@ -189,6 +189,28 @@ func TestRemovedStackCloseSkipsAStackBackOnTheDefaultBranch(t *testing.T) {
 	assert.Empty(t, e.gh.Comments(repoName, num))
 }
 
+func TestLateDriftResultOfARemovedStackOpensNoIssue(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	before := e.startDriftCheck(gone)
+	after := e.startDriftCheck(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+
+	e.reportDrift(before, legacy, true)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State, "a drift result recorded after the removal does not hide the issue to close")
+
+	e.reportDrift(after, legacy, true)
+	assert.Len(t, e.gh.Issues(repoName), 1, "a drift result for a removed stack opens no new issue")
+	_, drifted, _ := e.m.snapshot()
+	assert.Zero(t, drifted)
+}
+
 func TestRemovedStackCloseRetriesWithoutRepeatingTheComment(t *testing.T) {
 	e := newEnv(t, driftIssueConfig(), withQueue())
 	gone := e.defaultGraphWithLegacy()
