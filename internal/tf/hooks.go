@@ -81,7 +81,8 @@ func HookPath(repoRoot, name string) string {
 // ErrHookNotExecutable, except on Windows, which has no such bit. A non-zero
 // exit is returned as an *ExitError. When ctx is cancelled the script receives
 // a single interrupt and is killed if it has not exited after
-// interruptTimeout; zero means DefaultInterruptTimeout.
+// interruptTimeout; zero means DefaultInterruptTimeout. On Unix any process
+// the interrupted script left running in its process group is killed too.
 func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, stdout, stderr io.Writer, interruptTimeout time.Duration) (bool, error) {
 	if !hookName.MatchString(name) {
 		return false, fmt.Errorf("%w: %q", ErrInvalidHookName, name)
@@ -119,11 +120,7 @@ func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, 
 	captured := &tailBuffer{max: maxHookOutput}
 	cmd.Stdout = &lockedWriter{mu: &mu, w: io.MultiWriter(captured, orDiscard(stdout))}
 	cmd.Stderr = &lockedWriter{mu: &mu, w: io.MultiWriter(captured, orDiscard(stderr))}
-	if interruptTimeout <= 0 {
-		interruptTimeout = DefaultInterruptTimeout
-	}
-	configureInterrupt(cmd, interruptTimeout)
-	err = cmd.Run()
+	err = runInterruptible(ctx, cmd, interruptTimeout)
 	if ctx.Err() != nil {
 		return true, fmt.Errorf("tf: hook %s interrupted: %w", name, ctx.Err())
 	}

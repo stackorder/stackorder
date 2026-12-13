@@ -26,3 +26,9 @@ func configureInterrupt(cmd *exec.Cmd, timeout time.Duration) {
 		return nil
 	}
 }
+
+func killGroup(cmd *exec.Cmd) {
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+}
