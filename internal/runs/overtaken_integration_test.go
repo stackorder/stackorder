@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -43,6 +44,16 @@ func (e *env) drive(from int) []string {
 		}
 	}
 	return kinds
+}
+
+func (e *env) refreshes() []queuedJob {
+	var out []queuedJob
+	for _, j := range e.queue.take() {
+		if j.Kind == runs.JobOvertakenPlans {
+			out = append(out, j)
+		}
+	}
+	return out
 }
 
 func (e *env) checkAt(name, sha string) ghfake.CheckRun {
@@ -223,6 +234,38 @@ func TestALateJobEventDoesNotMakeAPlanLookNewer(t *testing.T) {
 	assert.Equal(t, "Stale: applied by #41", title(vpc), "the job's start as GitHub reports it counts, not when its event arrived")
 	assert.Equal(t, "Stale: applied by #41", title(eks), "the duration the result reports moves the start back")
 	assert.NotContains(t, title(apps), "Stale", "a job that started after the apply, by both measures, is current")
+}
+
+func TestARefreshThatCannotBeQueuedIsQueuedWhenTheResultIsPostedAgain(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(42, newHeadSHA)
+	e.planned(41, headSHA)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	ds := e.dispatchesFrom(from)
+	require.NotEmpty(t, ds)
+	d := ds[0]
+	en := entries(t, d)[0]
+	p := e.dispatchJob(d.RunID, en.Environment)
+	applyID := d.Inputs["run_id"]
+	_, err := e.svc.GetRunForPrincipal(e.ctx, p, applyID)
+	require.NoError(t, err)
+	e.queue.take()
+
+	e.queue.failNext(runs.JobOvertakenPlans, errors.New("queue unavailable"))
+	_, err = e.svc.RecordResult(e.ctx, p, applyID, en.Key, applyResult(true))
+	require.Error(t, err, "a refresh that cannot be queued fails the result, so the runner posts it again")
+	assert.Equal(t, v1.StackApplied, stackStatuses(e.run(applyID))[en.Key], "the apply itself is recorded")
+	assert.Empty(t, e.refreshes())
+
+	_, err = e.svc.RecordResult(e.ctx, p, applyID, en.Key, applyResult(true))
+	require.NoError(t, err)
+	refresh := e.refreshes()
+	require.Len(t, refresh, 1, "the repeated result queues the refresh")
+	require.NoError(t, e.svc.HandleJob(e.ctx, refresh[0].Kind, refresh[0].Payload))
+	assert.Equal(t, "Stale: applied by #41", e.checkAt(report.StackCheckName(report.CheckPlan, en.Key), newHeadSHA).Output.Title)
+	assert.Equal(t, gh.ConclusionActionRequired, e.checkAt(report.CheckPlan, newHeadSHA).Conclusion)
 }
 
 func TestOnlyThePlanRunHoldingTheCurrentPlanIsRenderedAgain(t *testing.T) {

@@ -127,21 +127,20 @@ func overtakenRecovery(stacks []string, merged bool) string {
 	return "comment `" + cmd + "` to plan again, after updating the branch from the default branch if it does not contain that change"
 }
 
-func (s *Service) flagOvertakenPlans(ctx context.Context, run store.Run, stackID uuid.UUID) {
-	plans, err := s.st.PlansOvertakenBy(ctx, run.ID, stackID)
+func (s *Service) flagOvertakenPlans(ctx context.Context, run store.Run, rs store.RunStack) error {
+	if run.Mode != v1.ModeApply || rs.Status != v1.StackApplied {
+		return nil
+	}
+	plans, err := s.st.PlansOvertakenBy(ctx, run.ID, rs.StackID)
 	if err != nil {
-		s.log.WarnContext(ctx, "find plans overtaken by an apply", "run_id", run.ID, "stack_id", stackID, "error", err)
-		return
+		return storeErr(err, "plans overtaken by run %s", run.ID)
 	}
 	if len(plans) == 0 {
-		return
+		return nil
 	}
-	job := OvertakenPlansJob{RunID: run.ID.String(), StackID: stackID.String()}
-	err = s.later(ctx, JobOvertakenPlans, job, "overtaken:"+job.RunID+":"+job.StackID,
+	job := OvertakenPlansJob{RunID: run.ID.String(), StackID: rs.StackID.String()}
+	return s.later(ctx, JobOvertakenPlans, job, "overtaken:"+job.RunID+":"+job.StackID,
 		func(ctx context.Context) error { return s.RefreshOvertakenPlans(ctx, job) })
-	if err != nil {
-		s.log.WarnContext(ctx, "flag plans overtaken by an apply", "run_id", run.ID, "stack_id", stackID, "error", err)
-	}
 }
 
 // RefreshOvertakenPlans renders again the plan checks and sticky comment

@@ -183,9 +183,19 @@ type queuedJob struct {
 }
 
 type jobQueue struct {
-	mu   sync.Mutex
-	jobs []queuedJob
-	keys map[string]bool
+	mu    sync.Mutex
+	jobs  []queuedJob
+	keys  map[string]bool
+	fails map[string]error
+}
+
+func (q *jobQueue) failNext(kind string, err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.fails == nil {
+		q.fails = map[string]error{}
+	}
+	q.fails[kind] = err
 }
 
 func (q *jobQueue) enqueue(_ context.Context, kind string, payload any, runAfter time.Time, dedupeKey string) error {
@@ -195,6 +205,10 @@ func (q *jobQueue) enqueue(_ context.Context, kind string, payload any, runAfter
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if err, ok := q.fails[kind]; ok {
+		delete(q.fails, kind)
+		return err
+	}
 	if dedupeKey != "" {
 		if q.keys[dedupeKey] {
 			return nil

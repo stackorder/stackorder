@@ -38,8 +38,10 @@ const stateObjectTimeout = 10 * time.Second
 // unconfirmed result counts as read when its run was created. Invalid
 // items are dropped and the list is marked truncated, and
 // a list that cannot be recorded never fails the result. A plan result's
-// list and a refused result's are ignored. Otherwise posting the same
-// result twice changes nothing.
+// list and a refused result's are ignored. An applied stack queues the
+// refresh of the plans it overtook, again when the result is repeated, and
+// a refresh that cannot be queued fails the result so that the runner
+// posts it again. Otherwise posting the same result twice changes nothing.
 func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID, stackKey string, res v1.StackResult) (*v1.RunStack, error) {
 	run, repo, err := s.loadRun(ctx, runID)
 	if err != nil {
@@ -81,6 +83,9 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 			return nil, err
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{stacks: []uuid.UUID{stack.ID}})
+		if err := s.flagOvertakenPlans(ctx, run, row); err != nil {
+			return nil, err
+		}
 		return s.runStackView(ctx, run.ID, stack.ID)
 	}
 	allowed := updatableStatuses(run.Mode)
@@ -112,9 +117,6 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 		}
 		changed = append(changed, blocked...)
 	}
-	if run.Mode == v1.ModeApply && updated.Status == v1.StackApplied {
-		s.flagOvertakenPlans(ctx, run, stack.ID)
-	}
 	if run.Mode == v1.ModeDrift && res.Status == v1.ResultSuccess && !res.Unconfirmed {
 		if err := s.recordDrift(ctx, repo, run, stack, res); err != nil {
 			return nil, err
@@ -124,6 +126,9 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 		return nil, err
 	}
 	s.renderQuiet(ctx, run.ID, renderOpts{stacks: changed})
+	if err := s.flagOvertakenPlans(ctx, run, updated); err != nil {
+		return nil, err
+	}
 	return s.runStackView(ctx, run.ID, stack.ID)
 }
 
