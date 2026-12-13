@@ -156,4 +156,9 @@ func TestBaseChangeReasons(t *testing.T) {
 	assert.Equal(t, "the merge commit 5555555 differs from the planned head commit 3333333 in these stacks, because the default branch changed them after the plan (the commits it brings in are listed at https://github.com/acme/infra/compare/"+head+"...5555555555555555555555555555555555555555); the merge commit was not applied, so apply it with a manual run",
 		mergeDiffersReason(repo, baseChange{tip: "5555555555555555555555555555555555555555", complete: true}, head))
 	assert.Contains(t, mergeDiffersReason(repo, baseChange{tip: "5555555555555555555555555555555555555555"}, head), "differ in more than 299 files, so they may differ in these stacks (compared at https://github.com/acme/infra/compare/"+head+"...5555555555555555555555555555555555555555)")
+	merge := "5555555555555555555555555555555555555555"
+	assert.Equal(t, "the default branch `main` (at 1111111) has 1 commit that the merge commit 5555555 does not contain, and they change these stacks, so applying the merge commit would undo them; the merge commit was not applied, so apply the default branch with a manual run",
+		mergeBehindReason(repo, baseChange{tip: tip, commits: 1, complete: true}, merge))
+	assert.Equal(t, "the default branch `main` (at 1111111) has 2 commits that the merge commit 5555555 does not contain, and they change more than 299 files, so they may change these stacks; the merge commit was not applied, so apply the default branch with a manual run",
+		mergeBehindReason(repo, baseChange{tip: tip, commits: 2}, merge))
 }

@@ -425,6 +425,7 @@ type applyRequest struct {
 	repo      store.Repo
 	client    *gh.Client
 	checkBase bool
+	merged    bool
 	pr        int
 	sha       string
 	baseSHA   string
@@ -514,7 +515,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			if err != nil {
 				return err
 			}
-			if behind, err = s.behindFailures(ctx, req.client, req.repo, graphs, req.sha, req.keys); err != nil {
+			if behind, err = s.behindFailures(ctx, req.client, req.repo, graphs, req.sha, req.keys, req.merged); err != nil {
 				return err
 			}
 			if len(behind) > 0 {

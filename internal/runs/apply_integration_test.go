@@ -1422,6 +1422,31 @@ func TestApplyOnMergeResolvesTheMergeOverTheDefaultGraphFromBeforeIt(t *testing.
 	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the merge commit 5555555 differs from the planned head commit 3333333 in these stacks")
 }
 
+func TestApplyOnMergeRefusesAMergeCommitALaterMergeMovedPast(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.planned(7, headSHA)
+	e.gh.SetRef(repoName, "heads/main", movedSHA)
+	e.gh.SetComparison(repoName, mergeSHA, movedSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+		{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
+	}})
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged), "the merge of #7 is delivered after a later merge applied")
+
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Empty(t, e.locks())
+	applyRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, applyRuns)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply (on merge)` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, "**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 6666666) has 1 commit that the merge commit 5555555 does not contain, and they change these stacks, so applying the merge commit would undo them; the merge commit was not applied, so apply the default branch with a manual run")
+}
+
 func TestApplyOnMergeReadsAMergeCommitTheEventLacks(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.Mode = v1.ApplyOnMerge

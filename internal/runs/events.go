@@ -228,7 +228,8 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 		return nil
 	}
 	_, failures, err := s.startApply(ctx, applyRequest{
-		repo: repo, pr: pr.Number, sha: sha, baseSHA: pr.BaseSHA, view: res.view,
+		repo: repo, client: c, checkBase: repoConfig(repo).Apply.RequireCurrentBaseEnabled(), merged: true,
+		pr: pr.Number, sha: sha, baseSHA: pr.BaseSHA, view: res.view,
 		keys: res.keys, trigger: v1.TriggerPullRequest, requester: merger,
 	})
 	if err != nil {

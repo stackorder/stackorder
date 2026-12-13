@@ -214,15 +214,19 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 		}
 		return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: mergeDiffersReason(in.repo, d, pull.HeadSHA)}}, nil
 	}
-	return s.behindFailures(ctx, in.client, in.repo, g, pull.HeadSHA, keys)
+	return s.behindFailures(ctx, in.client, in.repo, g, pull.HeadSHA, keys, false)
 }
 
-func (s *Service) behindFailures(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, head string, keys []string) ([]report.GateFailure, error) {
-	d, err := s.behindBase(ctx, c, repo, g, head, keys)
+func (s *Service) behindFailures(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, commit string, keys []string, merged bool) ([]report.GateFailure, error) {
+	d, err := s.behindBase(ctx, c, repo, g, commit, keys)
 	if err != nil || !d.moved() {
 		return nil, err
 	}
-	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(repo, d, head)}}, nil
+	reason := behindReason(repo, d, commit)
+	if merged {
+		reason = mergeBehindReason(repo, d, commit)
+	}
+	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: reason}}, nil
 }
 
 func (s *Service) gateGraphs(ctx context.Context, in gateInput, id uuid.UUID) (stackGraphs, error) {
@@ -384,16 +388,31 @@ func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.R
 	return cmp.Complete(), nil
 }
 
-func behindReason(repo store.Repo, d baseChange, head string) string {
+func behindLead(repo store.Repo, d baseChange, what, commit string) string {
 	commits := "1 commit"
 	if d.commits != 1 {
 		commits = fmt.Sprintf("%d commits", d.commits)
 	}
-	lead := fmt.Sprintf("the default branch `%s` (at %s) has %s%s that the head commit %s does not contain", repo.DefaultBranch, shortSHA(d.tip), commits, commitList(repo, d, head), shortSHA(head))
+	lead := fmt.Sprintf("the default branch `%s` (at %s) has %s%s that the %s %s does not contain", repo.DefaultBranch, shortSHA(d.tip), commits, commitList(repo, d, commit), what, shortSHA(commit))
 	if !d.complete {
-		return fmt.Sprintf("%s, and they change more than %d files, so they may change these stacks; update the branch and plan again", lead, gh.MaxComparisonFiles-1)
+		return fmt.Sprintf("%s, and they change more than %d files, so they may change these stacks", lead, gh.MaxComparisonFiles-1)
 	}
-	return lead + ", and they change these stacks, so this plan would undo them; update the branch and plan again"
+	return lead + ", and they change these stacks"
+}
+
+func behindReason(repo store.Repo, d baseChange, head string) string {
+	if !d.complete {
+		return behindLead(repo, d, "head commit", head) + "; update the branch and plan again"
+	}
+	return behindLead(repo, d, "head commit", head) + ", so this plan would undo them; update the branch and plan again"
+}
+
+func mergeBehindReason(repo store.Repo, d baseChange, merge string) string {
+	lead := behindLead(repo, d, "merge commit", merge)
+	if d.complete {
+		lead += ", so applying the merge commit would undo them"
+	}
+	return lead + "; the merge commit was not applied, so apply the default branch with a manual run"
 }
 
 func commitList(repo store.Repo, d baseChange, from string) string {
