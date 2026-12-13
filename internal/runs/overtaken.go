@@ -198,30 +198,23 @@ func (s *Service) RefreshOvertakenPlans(ctx context.Context, job OvertakenPlansJ
 		if pull.State != gh.IssueOpen || pull.Merged || pull.HeadSHA != p.SHA {
 			continue
 		}
-		current, err := s.currentPlanRow(ctx, repo, p, stackID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !current {
-			continue
-		}
-		if err := s.render(ctx, p.RunID, renderOpts{stacks: []uuid.UUID{stackID}}); err != nil {
+		if err := s.render(ctx, p.RunID, renderOpts{stacks: []uuid.UUID{stackID}, heldOnly: true}); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) currentPlanRow(ctx context.Context, repo store.Repo, p store.PlanRef, stackID uuid.UUID) (bool, error) {
-	view, err := planViewAt(ctx, s.st, repo.ID, p.PRNumber, p.SHA)
+func heldPlanStacks(ctx context.Context, db *store.Store, run store.Run, stacks []uuid.UUID) ([]uuid.UUID, error) {
+	view, err := planViewAt(ctx, db, run.RepoID, run.PRNumber, run.SHA)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	var held []uuid.UUID
 	for _, rs := range view.stored {
-		if rs.StackID == stackID {
-			return rs.RunID == p.RunID, nil
+		if rs.RunID == run.ID && slices.Contains(stacks, rs.StackID) {
+			held = append(held, rs.StackID)
 		}
 	}
-	return false, nil
+	return held, nil
 }
