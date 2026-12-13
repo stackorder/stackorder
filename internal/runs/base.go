@@ -190,7 +190,7 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 		return nil
 	}
 	view, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
-	if err != nil || view.status() != v1.RunPlanned || len(view.rows) == 0 {
+	if err != nil || !view.baseChecked() {
 		return nil
 	}
 	id, ok := view.graphID()
@@ -208,6 +208,11 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", run.ID, "error", err)
 	}
 	return nil
+}
+
+func (v planView) baseChecked() bool {
+	st := v.status()
+	return len(v.rows) > 0 && (st == v1.RunPlanned || st == v1.RunUnconfirmed)
 }
 
 func (s *Service) planPullOpen(ctx context.Context, w *checkWriter, run store.Run) bool {
@@ -269,7 +274,7 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 			return err
 		}
 		id, ok := view.graphID()
-		if !ok || view.status() != v1.RunPlanned || len(view.rows) == 0 {
+		if !ok || !view.baseChecked() {
 			continue
 		}
 		if pushed.Complete() {
