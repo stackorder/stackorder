@@ -32,7 +32,7 @@ jobs:
 ```
 
 - **Trigger.** `pull_request` on `opened`, `synchronize` and `reopened`. Plans never wait for the server: GitHub starts them.
-- **Concurrency.** One group per PR with `cancel-in-progress: true`, so a new push cancels the plan of the previous one.
+- **Concurrency.** One group per PR with `cancel-in-progress: true`, so a new push cancels the plan of the previous one. A cancelled plan that held the state lock can leave it behind; see [Cancelling a job](#cancel).
 - **Jobs.** The reusable `plan.yml` runs a `resolve` job, which checks out the full history, scans the repository, posts the graph and gets the matrix back, and a `plan` job with one matrix entry per affected stack, which checks out the entry's `sha`. Plan jobs declare no `environment`, so planning is never held behind an environment's reviewers. For a pull request from a fork it runs neither; see [Fork pull requests](#forks).
 
 ### The default-branch graph {#default-graph}
@@ -111,6 +111,13 @@ The file has no `concurrency` group and is never cancelled in progress. Inside `
 | `drift` | The drift schedule | Always `default` | `aws-plan-role-arn`, else `aws-role-arn` |
 
 An apply is dispatched once per wave and environment, at most `apply.max_parallel` stacks per dispatch. Each job declares `environment: ${{ matrix.environment }}`, so that environment's protection rules gate the job and its OIDC token carries `environment:<name>` in its subject. Plan and drift dispatches run under `default` so that an environment with required reviewers never holds a read-only job, and so that the plan role's trust policy covers them: see [Security hardening](/operations/security-hardening#trust-policies).
+
+## Cancelling a job {#cancel}
+
+GitHub cancels a job when a newer push supersedes a plan under `cancel-in-progress: true`, when someone cancels the workflow run, and when the job reaches its `timeout-minutes`. The runner then sends `SIGINT` to the running step, `SIGTERM` 7.5 s later, and kills it about 10 s after the first signal. The CLI passes the interrupt on to `terraform` or `tofu` at once, kills the tool if it has not exited after 5 s, reports the result within 3 s, and writes a warning annotation naming the stack; the [CLI reference](/reference/cli#cancel) has the details. The composite actions run the CLI as the step's own process so that it receives the signal, from the `stackorder/actions` release after v1.3.1, which is not yet released.
+
+- **Plans.** Terraform and OpenTofu take the state lock during a plan. A plan cancelled by a newer push usually exits in time and releases it, but one killed first leaves the `.tflock` object or the DynamoDB lock item behind, and the next plan or drift check of the stack fails with `Error acquiring the state lock`. See [Cancelled job left the state lock](/operations/troubleshooting#cancelled-job).
+- **Applies.** Do not cancel a `stackorder-run.yml` run while an apply is in progress. An apply interrupted while it creates resources rarely finishes within the window, so resources can exist without being in state, and the state lock can stay held.
 
 ## Reusable workflow inputs {#inputs}
 

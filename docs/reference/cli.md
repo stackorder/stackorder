@@ -505,6 +505,21 @@ stackorder 1.0.0 (a1b2c3d, 2026-09-28T09:00:00Z, go1.26.0, linux/amd64)
 
 [Exit codes](/reference/exit-codes) has the full table, command by command.
 
+## Cancelling a job {#cancel}
+
+When `plan`, `apply` or `drift` gets `SIGINT` or `SIGTERM`, it sends a single interrupt to the running `terraform`, `tofu` or [hook](/configuration/workflows#hooks), so it can stop and release the state lock, and ignores any later signal. A tool that has not exited when the interrupt timeout runs out is killed. The CLI then reports the result, with the status `error` and an `interrupted` error text, within the report timeout:
+
+| | In GitHub Actions | Elsewhere |
+| --- | --- | --- |
+| Interrupt timeout, for `terraform`, `tofu` and hooks | 5 s | 2 min |
+| Report timeout | 3 s | 30 s |
+
+When GitHub Actions cancels a job, because a newer push cancelled it under `cancel-in-progress: true`, someone cancelled the workflow run, or the job reached its `timeout-minutes`, the runner sends `SIGINT` to each running step, `SIGTERM` 7.5 s later, and kills the step about 10 s after the first signal. The shorter timeouts fit the interrupt and the report inside that window. As soon as it is interrupted in Actions, the CLI also writes a warning annotation naming the mode and the stack: if the runner kills the job before the tool exits, the state lock may still be held. [Cancelled job left the state lock](/operations/troubleshooting#cancelled-job) says how to check it.
+
+The signal reaches the CLI only when the step runs it as its own process, not as a child of the step's shell, which does not pass the signal on. The composite actions of `stackorder/actions` do this from the release after v1.3.1, which is not yet released; with v1.3.1 or earlier a cancelled job kills the CLI and the tool without an interrupt or a result.
+
+Do not cancel an apply in progress. Terraform seldom finishes the operations it has under way within 5 s, so resources it was creating can exist without being in state, and a stack whose result did not reach the server before the kill becomes `unknown` (see [Runner died mid-apply](/operations/troubleshooting#force-state)).
+
 ## Environment {#environment}
 
 | Variable | Purpose |
