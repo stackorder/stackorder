@@ -78,6 +78,13 @@ func (e *env) merge(pr int, mergeCommit, head string) {
 	require.NoError(e.t, e.svc.HandlePullRequest(e.ctx, ev))
 }
 
+func (e *env) applyFinished(pr int) time.Time {
+	e.t.Helper()
+	run := e.applyRun(pr)
+	require.NotNil(e.t, run.FinishedAt, "apply run of #%d finished", pr)
+	return *run.FinishedAt
+}
+
 func (e *env) applyRuns(pr int) []store.Run {
 	e.t.Helper()
 	out, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: pr, Mode: v1.ModeApply})
@@ -172,6 +179,12 @@ func TestAPlanThatStartedBeforeAnotherApplyFinishedIsStale(t *testing.T) {
 	kinds := e.drive(from)
 	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
 	assert.NotContains(t, kinds, runs.JobOvertakenPlans, "a plan still running has nothing to flag yet")
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+	afterApply := e.applyFinished(41).Add(time.Second)
+	require.NoError(t, e.svc.HandleWorkflowJob(e.ctx, e.gh.WorkflowJobEvent("in_progress", repoName, gh.WorkflowJob{
+		RunID: wr, Name: "plan / plan (" + apps + ")", Status: gh.RunStatusInProgress, StartedAt: afterApply,
+	})))
 
 	e.clock.Advance(time.Hour)
 	for _, a := range resp.Affected {
@@ -234,6 +247,44 @@ func TestALateJobEventDoesNotMakeAPlanLookNewer(t *testing.T) {
 	assert.Equal(t, "Stale: applied by #41", title(vpc), "the job's start as GitHub reports it counts, not when its event arrived")
 	assert.Equal(t, "Stale: applied by #41", title(eks), "the duration the result reports moves the start back")
 	assert.NotContains(t, title(apps), "Stale", "a job that started after the apply, by both measures, is current")
+}
+
+func TestAPlanWhoseResultArrivesBeforeItsJobEventIsDatedFromItsRun(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(41, headSHA)
+	e.openPull(42, newHeadSHA)
+	job, runID, resp := e.startPlan(42, newHeadSHA)
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+	jobsStarted := e.clock.Now()
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+
+	e.clock.Advance(time.Hour)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, newHeadSHA, 1))
+		require.NoError(t, err, "the result arrives an hour late, after retries its duration does not count")
+	}
+	title := func(key string) string {
+		return e.checkAt(report.StackCheckName(report.CheckPlan, key), newHeadSHA).Output.Title
+	}
+	for _, key := range []string{vpc, eks, apps} {
+		assert.Equal(t, "Stale: applied by #41", title(key), "%s: without its job's start, a plan dates from its run's creation", key)
+	}
+
+	jobEvent := func(key string, started time.Time) {
+		require.NoError(t, e.svc.HandleWorkflowJob(e.ctx, e.gh.WorkflowJobEvent("completed", repoName, gh.WorkflowJob{
+			RunID: wr, Name: "plan / plan (" + key + ")", Status: gh.RunStatusCompleted, StartedAt: started,
+		})))
+	}
+	jobEvent(vpc, jobsStarted)
+	jobEvent(apps, e.applyFinished(41).Add(time.Second))
+	assert.Equal(t, "Stale: applied by #41", title(vpc), "a job that started before the apply stays stale")
+	assert.NotContains(t, title(apps), "Stale", "the job start a late event reports dates the plan")
+	assert.Equal(t, "Stale: applied by #41", title(eks))
 }
 
 func TestARefreshThatCannotBeQueuedIsQueuedWhenTheResultIsPostedAgain(t *testing.T) {

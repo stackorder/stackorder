@@ -543,7 +543,9 @@ func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
 // planning or applying when its matrix job starts, as of the job's start
 // when GitHub sends one, for jobs of a bound dispatch of stackorder-run.yml
 // and for the plan jobs of the pull request workflow run that registered a
-// plan run. Jobs it cannot match to a stack are ignored.
+// plan run. A job start earlier than the stack's recorded one, or one
+// reported after the stack's result, becomes the stack's start. Jobs it
+// cannot match to a stack are ignored.
 func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent) error {
 	job := ev.WorkflowJob
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
@@ -570,12 +572,12 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 		}
 		if slices.Contains(from, rs.Status) {
 			patch.Status, patch.IfStatus = &started, from
-			if !job.StartedAt.IsZero() {
-				patch.StartedAt = &job.StartedAt
-			}
 		}
 	}
-	if patch.Status == nil && patch.JobURL == nil {
+	if !job.StartedAt.IsZero() && (patch.Status != nil || rs.StartedAt == nil || job.StartedAt.Before(*rs.StartedAt)) {
+		patch.StartedAt = &job.StartedAt
+	}
+	if patch.Status == nil && patch.JobURL == nil && patch.StartedAt == nil {
 		return nil
 	}
 	if _, err := s.st.UpdateRunStack(ctx, run.ID, rs.StackID, patch); err != nil && !errors.Is(err, store.ErrConflict) {
