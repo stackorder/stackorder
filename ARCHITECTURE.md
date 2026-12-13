@@ -874,7 +874,12 @@ away and back, with or without an earlier apply. When no stack failed, is
 running or is unconfirmed, a `skipped` stack makes the check
 `action_required`, so a subset apply cannot satisfy branch protection while
 other affected stacks wait. A bare `stackorder apply` targets the plan-view
-stacks no apply run covered as `applied` or `noop`.
+stacks no apply run covered as `applied` or `noop`. Under the pull
+request's apply lock, `startApply` rereads the plan view of every apply and
+refuses it when a plan changed the view meanwhile, so a named apply cannot
+dispatch an outdated plan, or when a policy check of the reread plans
+failed; for a bare apply it also recomputes that set and refuses the apply
+when another apply changed it.
 The apply comment and run page keep the per-run view. `on_merge` applies
 keep the per-run roll-up.
 

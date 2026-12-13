@@ -90,6 +90,8 @@ A `stackorder apply [stack…]` comment starts an apply in `before_merge` mode; 
 
 All failures are collected and reported together in one PR comment naming each failing layer and the exact reason, never a silent no-op. Gate policy is read from `stackorder.yaml` on the default branch, never from the PR's copy. In `on_merge` repositories `stackorder apply` comments are refused; the merge itself starts the apply of the merge commit with the head commit's plans, checking layers 1 (for the person who merged), 3, 4 and 5.
 
+When the apply starts, the server reads the plans of the head commit again and refuses the apply if a plan finished meanwhile changed them, so an apply never runs a plan older than the one the gate checked, or if a policy check of those plans failed meanwhile.
+
 These checks are the fast, friendly layer. The hard stops are the GitHub environment gate and the IAM trust policy. See [Environments and authorization](/configuration/environments-and-authorization).
 
 ### Waves {#waves}
