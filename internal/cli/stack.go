@@ -286,7 +286,7 @@ func (a *app) newSession(ctx context.Context, key, runID string, mode v1.RunMode
 
 func interruptWarning(mode v1.RunMode, key string) string {
 	return fmt.Sprintf("stackorder %s of %s was interrupted, so the running terraform, tofu or hook was asked to stop and release the state lock. "+
-		"If the runner kills the job before it exits, the state lock of %s may still be held: check it before the next run, "+
+		"If it is killed before it exits, by stackorder after the interrupt timeout or with the job by the runner, the state lock of %s may still be held: check it before the next run, "+
 		"as described under \"Cancelled job left the state lock\" in the Stackorder troubleshooting docs.", mode, key, key)
 }
 
