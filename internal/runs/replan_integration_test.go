@@ -285,3 +285,28 @@ func TestApplyRecordsADependentWhosePlanBecomesEmptyAsNoop(t *testing.T) {
 	assert.Equal(t, apply.ID, e.applyRun(7).ID, "no stack is left to apply")
 	assert.Contains(t, e.lastComment(7), "is already applied")
 }
+
+func TestApplyDoesNotCountANoopForAPlanMadeWhileTheStackWasPlannedAgain(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 1, apps: 0})
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	wave1 := e.dispatchesFrom(2)[0]
+	for _, en := range entries(t, wave1) {
+		if en.Key == eks {
+			_, err := e.svc.GetRunForPrincipal(e.ctx, e.dispatchJob(wave1.RunID, en.Environment), wave1.Inputs["run_id"])
+			require.NoError(t, err)
+		}
+	}
+	e.planned(7, headSHA)
+	e.report(wave1, eks, v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 1})
+	e.report(e.dispatchesFrom(3)[0], apps, applyResult(true))
+
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackApplied}, stackStatuses(e.run(apply.ID)))
+	assert.NotEqual(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion,
+		"the noop of "+eks+" says nothing about a plan made after its job started planning it again")
+}

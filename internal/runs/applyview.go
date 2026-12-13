@@ -2,7 +2,6 @@ package runs
 
 import (
 	"context"
-	"time"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/store"
@@ -84,17 +83,8 @@ func plannedNoop(rs store.RunStack) bool {
 }
 
 func replannedNoop(plan planView, rs store.RunStack) bool {
-	return len(rs.ReplanAfter) > 0 && rs.FinishedAt != nil && plan.plannedAt(rs.Key).Before(*rs.FinishedAt)
-}
-
-func (v planView) plannedAt(key string) time.Time {
-	id := v.stored[key].RunID
-	for _, r := range v.runs {
-		if r.ID == id {
-			return r.CreatedAt
-		}
-	}
-	return time.Time{}
+	src, ok := plan.stored[rs.Key]
+	return len(rs.ReplanAfter) > 0 && ok && src.PlanArtifact == rs.PlanArtifact && src.PlanRunID == rs.PlanRunID
 }
 
 func notYetApplied(src store.RunStack) store.RunStack {
