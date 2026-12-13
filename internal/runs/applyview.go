@@ -135,10 +135,10 @@ func (v applyView) unapplied() []string {
 	return out
 }
 
-func (v applyView) applied() []string {
+func (v applyView) withStatus(status v1.StackStatus) []string {
 	var out []string
 	for _, rs := range v.rows {
-		if rs.Status == v1.StackApplied {
+		if rs.Status == status {
 			out = append(out, rs.Key)
 		}
 	}

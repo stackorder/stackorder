@@ -1548,8 +1548,9 @@ With `--plan-file` missing (an expired artifact) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;
 `apply.from_plan: false` always re-plans and compares. A row with
 `replan_after` (set by `startApply` from `replanAfter`: the stacks of the
-run, or applied by an earlier apply run of the commit (`applyView.applied`),
-before it over `depends_on` and `reads_state` between those stacks, whose
+run, or applied by an earlier apply run of the commit (`applyView.withStatus`),
+before it over `depends_on` and `reads_state` between those stacks and the
+stacks an earlier apply run left `noop`, whose
 summary in the plan view has `output_changes`) is never marked `noop`
 at creation; its job always re-plans into `<plan file>.replanned.tfplan`,
 keeping the saved plan, applies nothing when `tf.NoChanges` holds, applies
