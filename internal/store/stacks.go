@@ -143,6 +143,8 @@ func (s *Store) MarkStacksRemoved(ctx context.Context, repoID int64, keepKeys []
 type DefaultGraphChange struct {
 	// Removed are the stacks newly stamped removed.
 	Removed []uuid.UUID
+	// RemovedAt is the removal time stamped on Removed, zero when none.
+	RemovedAt time.Time
 	// Restored are the removed stacks the new graph lists again.
 	Restored []uuid.UUID
 }
@@ -154,8 +156,8 @@ type DefaultGraphChange struct {
 // the default branch leaves the stack lists and /v1/overview and a stack
 // that returns is listed again. A stack that was never in the default
 // graph, such as one an open pull request proposes, is left alone. It
-// returns the stacks it stamped removed and those it restored; a stack
-// already marked keeps its original removal time and is not returned.
+// returns the stacks it stamped removed, with their removal time, and
+// those it restored; a stack already marked keeps its original removal time and is not returned.
 func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGraphID *uuid.UUID, newGraphID uuid.UUID) (DefaultGraphChange, error) {
 	const op = "reconcile removed stacks"
 	var change DefaultGraphChange
@@ -168,20 +170,30 @@ func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGra
 		return out, wrap(op, err)
 	}
 	if oldGraphID != nil {
-		removed, err := ids(`
+		rows, err := s.db.Query(ctx, `
 			WITH removed AS (
 				UPDATE stacks SET removed_at = now()
 				WHERE repo_id = $1 AND removed_at IS NULL
 				  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)
 				  AND id NOT IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $3)
-				RETURNING id
+				RETURNING id, removed_at
 			)
-			SELECT id FROM removed ORDER BY id`,
+			SELECT id, removed_at FROM removed ORDER BY id`,
 			repoID, *oldGraphID, newGraphID)
 		if err != nil {
-			return DefaultGraphChange{}, err
+			return DefaultGraphChange{}, wrap(op, err)
 		}
-		change.Removed = removed
+		var (
+			id uuid.UUID
+			at time.Time
+		)
+		if _, err := pgx.ForEachRow(rows, []any{&id, &at}, func() error {
+			change.Removed = append(change.Removed, id)
+			change.RemovedAt = at
+			return nil
+		}); err != nil {
+			return DefaultGraphChange{}, wrap(op, err)
+		}
 	}
 	restored, err := ids(`
 		WITH restored AS (

@@ -126,9 +126,10 @@ func (s *Store) UpdateRepoConfig(ctx context.Context, id int64, cfg *v1.RepoConf
 // the previous default graph listed and this one does not is stamped
 // removed, and a stack this graph lists has removed_at cleared, so the
 // stack lists and /v1/overview follow the default branch. It returns the
-// stacks this change stamped removed and those it restored; a stack that
-// was already removed is not returned again. The graph must belong to the
-// repository, or ErrNotFound is returned and no stack is touched.
+// stacks this change stamped removed, with their removal time, and those
+// it restored; a stack that was already removed is not returned again.
+// The graph must belong to the repository, or ErrNotFound is returned and
+// no stack is touched.
 func (s *Store) SetDefaultGraph(ctx context.Context, repoID int64, graphID uuid.UUID) (DefaultGraphChange, error) {
 	const op = "set default graph"
 	var change DefaultGraphChange
