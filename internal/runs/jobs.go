@@ -130,6 +130,12 @@ func (s *Service) HandleJob(ctx context.Context, kind string, payload json.RawMe
 		return s.RemindStaleLocks(ctx)
 	case JobSyncInstallations:
 		return s.SyncInstallations(ctx)
+	case JobOvertakenPlans:
+		var j OvertakenPlansJob
+		if err := decode(&j); err != nil {
+			return err
+		}
+		return s.RefreshOvertakenPlans(ctx, j)
 	}
 	return principal.Wrap(principal.ErrInvalid, "unknown job kind %q", kind)
 }

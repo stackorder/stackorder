@@ -112,6 +112,9 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 		}
 		changed = append(changed, blocked...)
 	}
+	if run.Mode == v1.ModeApply && updated.Status == v1.StackApplied {
+		s.flagOvertakenPlans(ctx, run, stack.ID)
+	}
 	if run.Mode == v1.ModeDrift && res.Status == v1.ResultSuccess && !res.Unconfirmed {
 		if err := s.recordDrift(ctx, repo, run, stack, res); err != nil {
 			return nil, err
