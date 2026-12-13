@@ -843,7 +843,8 @@ terminal state when a new head SHA arrives for the same PR.
 Stack status within a run: `pending -> planning -> planned -> applying -> applied`;
 `failed` from `planning` and `applying`; `blocked` when a transitive
 `depends_on` or `reads_state` predecessor failed (`v1.RunStack.BlockedBy`
-names them); `noop` when a propagated stack's plan is empty at apply time;
+names them); `noop` when a propagated stack's plan is empty and no stack in its
+`replan_after` changes outputs, or, for any stack, its re-plan after them is empty;
 `unconfirmed` when the CLI reported without a confirmed server round trip;
 `unknown` when the job vanished; `skipped` when the requester named a subset
 that excludes the stack.
@@ -1545,7 +1546,23 @@ and refuses unless the stack row's `lock` (`store.RunDetail` fills it with
 the stack's current lock) names the run.
 With `--plan-file` missing (an expired artifact) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;
-`apply.from_plan: false` always re-plans and compares. Outside Actions,
+`apply.from_plan: false` always re-plans and compares. A row with
+`replan_after` (set by `startApply` from `replanAfter`: the stacks of the
+run before it, over `depends_on` and `reads_state` between stacks of the
+run, whose recorded summary has `output_changes`) is never marked `noop`
+at creation; its job always re-plans into `<plan file>.replanned.tfplan`,
+keeping the saved plan, applies nothing when `tf.NoChanges` holds, applies
+the new plan when `tf.SameChanges` holds against the saved plan, which
+compares data source reads deferred to apply as well (both are false for a
+plan whose `complete` is false or that has `deferred_changes`), and
+otherwise refuses with exit 3 and posts the new plan's summary and text
+with `replan_refused`. `resultStatus` records a successful empty result of
+such a row as `noop`, a stack the pull request changes too, so it blocks
+nothing and is no apply that overtakes other pull requests' plans, and
+`applyViewAt` counts that `noop` as done when it finished after the plan
+run of the stack's newest plan was created. The sticky comment lists the rows with
+`replan_refused` of the newest apply started after the plan
+(`report.Options.Replanned`) until a newer plan run. Outside Actions,
 `plan` and `drift` post results only when a server, a run id and an API key
 are all set.
 

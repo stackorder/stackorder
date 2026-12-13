@@ -112,6 +112,14 @@ Waves are the longest-path layering of the affected stacks over `depends_on` and
 
 With `apply.from_plan: true`, the default, the apply job applies the saved plan file. If the artifact has expired, the CLI re-plans and refuses to apply unless the new plan's resource-address set matches the recorded one. Once the tool has run, the job reads the stack's [resource list](./concepts#resources) from its state and reports it with the result.
 
+Every plan of a pull request reads the outputs of the stacks it depends on as their last apply left them. When the plan of a stack in the run changes outputs, the stacks after it in the run, over `depends_on` and `reads_state`, would apply values read before it applied. The server marks each of them when the run starts, with the stacks it follows in the row's `replan_after`, and keeps it `planned` even when its plan is empty. Its apply job plans it again once those stacks have applied, whatever `apply.from_plan` says:
+
+- The new plan is complete and changes nothing: nothing is applied, no apply hook runs, and the stack is recorded as `noop`, which the `stackorder/apply` check counts as done and which does not make other pull requests' plans of the stack [stale](#stale-plans).
+- The new plan makes the same resource and output changes, invokes the same actions and defers the same data source reads, with the same configuration, as the reviewed plan, with the same planned values and, where the provider reports no resource identity, destroys the same objects: it is applied.
+- Otherwise, including a plan Terraform did not complete, such as one with deferred changes, the job refuses with exit 3 and "the plan of stacks/prod/eks changed after stacks/prod/vpc applied in run … and changed outputs; review the new plan and apply again", and reports the new plan's summary and text, which the stack's `stackorder/apply` check and the sticky comment show. Its dependents are blocked, the run fails and, in `before_merge` mode, the pull request keeps its locks. Comment `stackorder plan`, review the new plans, which now read the applied outputs, and comment `stackorder apply`, which applies the stacks not applied yet. In `on_merge` mode, see [Plan changed after an earlier wave](/operations/troubleshooting#replan-after).
+
+Stacks after predecessors whose plans change no outputs apply their saved plans as before. Only predecessors the run applies count: a stack a subset apply leaves out changes no outputs in it. Consumers in other repositories are outside the run's waves.
+
 ### Locks {#locks}
 
 A stack lock is an orchestration lock in Postgres, separate from the S3 state lock. The server takes locks on all affected stacks before it dispatches wave 0. It releases them when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).
@@ -169,7 +177,7 @@ sequenceDiagram
 
 The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. Once every affected stack is applied, in one apply or across several subset applies, the `stackorder/apply` check turns green, so the PR can merge.
 
-The sticky comment holds the plans of the head commit. An apply does not rewrite it, apart from its list of applies, which links each apply's own comment. Each apply of a pull request gets one comment, posted under its command, or after the merge in `on_merge` mode, and edited as the waves run: it shows the current wave, the pending environment approvals and a row per stack. When the apply succeeds or fails, the App replies with the result.
+The sticky comment holds the plans of the head commit. An apply does not rewrite it, apart from its list of applies, which links each apply's own comment, and the new plans of stacks the newest apply [planned again](#waves) and refused. Each apply of a pull request gets one comment, posted under its command, or after the merge in `on_merge` mode, and edited as the waves run: it shows the current wave, the pending environment approvals and a row per stack. When the apply succeeds or fails, the App replies with the result.
 
 In `on_merge` mode the gate runs when the PR merges, and the waves apply the merged commit. Branch protection and required reviews then gate the merge itself.
 
@@ -202,7 +210,7 @@ Each stack in a run has its own status:
 | `pending`, `planning`, `planned`, `applying`, `applied` | The normal path. |
 | `failed` | The plan or apply failed. |
 | `blocked` | A transitive `depends_on` or `reads_state` predecessor failed. |
-| `noop` | A propagated stack whose plan is empty at apply time; it is skipped. |
+| `noop` | A propagated stack with nothing to apply: its pull request plan is empty and no stack before it in the run changes outputs, so it is not dispatched, or its apply job [planned it again](#waves) after such a stack applied and the new plan is empty. A stack the pull request changes is `noop` only in that last case. |
 | `unconfirmed` | The CLI reported without a confirmed round trip to the server. |
 | `unknown` | The job vanished, for example because the runner died mid-apply. |
 | `skipped` | The requester named a subset that excludes the stack. |
