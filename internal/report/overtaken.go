@@ -61,8 +61,24 @@ func overtakenLine(x Overtaken, repo string, o Options) string {
 	return line
 }
 
+// ReplanCommand returns the comment command that plans the stacks of keys
+// again, and whether it names them. A key the command parser would not
+// read back as one key gives the bare command, which plans every stack
+// again.
+func ReplanCommand(keys []string) (string, bool) {
+	named := command.Command{Verb: command.Plan, Stacks: keys}
+	if !named.RoundTrips() {
+		return command.Command{Verb: command.Plan}.String(), false
+	}
+	return named.String(), true
+}
+
 func replanCommand(keys []string) string {
-	return code(command.Command{Verb: command.Plan, Stacks: keys}.String())
+	cmd, named := ReplanCommand(keys)
+	if !named {
+		return code(cmd) + ", which plans every stack again"
+	}
+	return code(cmd)
 }
 
 func overtakenFix(n int) string {

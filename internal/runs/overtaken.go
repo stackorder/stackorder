@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
-	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
@@ -121,8 +120,11 @@ func overtakenRecovery(stacks []string, merged bool) string {
 	if merged {
 		return "the pull request is merged and cannot be planned again, so apply its change with a manual run from an up-to-date checkout of the default branch, which plans afresh: `stackorder apply --local --stack <stack>` for each stack it changed"
 	}
-	replan := command.Command{Verb: command.Plan, Stacks: stacks}.String()
-	return fmt.Sprintf("comment `%s` to plan again, after updating the branch from the default branch if it does not contain that change", replan)
+	cmd, named := report.ReplanCommand(stacks)
+	if !named {
+		return "comment `" + cmd + "` to plan every stack again, after updating the branch from the default branch if it does not contain that change"
+	}
+	return "comment `" + cmd + "` to plan again, after updating the branch from the default branch if it does not contain that change"
 }
 
 func (s *Service) flagOvertakenPlans(ctx context.Context, run store.Run, stackID uuid.UUID) {
