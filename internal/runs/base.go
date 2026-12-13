@@ -16,9 +16,12 @@ import (
 
 const currentBaseName = "current base"
 
+const listedCommits = 5
+
 type baseChange struct {
 	tip      string
 	commits  int
+	shas     []string
 	stacks   []string
 	complete bool
 }
@@ -50,7 +53,7 @@ func (s *Service) behindBase(ctx context.Context, c *gh.Client, repo store.Repo,
 	if err != nil {
 		return baseChange{}, err
 	}
-	out := baseChange{tip: tip, commits: cmp.AheadBy, complete: cmp.Complete()}
+	out := baseChange{tip: tip, commits: cmp.AheadBy, shas: commitSHAs(cmp), complete: cmp.Complete()}
 	switch {
 	case cmp.AheadBy == 0:
 	case !out.complete:
@@ -59,6 +62,16 @@ func (s *Service) behindBase(ctx context.Context, c *gh.Client, repo store.Repo,
 		out.stacks = directlyChanged(g, repoConfig(repo), cmp.Paths(), keys)
 	}
 	return out, nil
+}
+
+func commitSHAs(cmp *gh.Comparison) []string {
+	out := make([]string, 0, len(cmp.Commits))
+	for _, c := range cmp.Commits {
+		if c.SHA != "" {
+			out = append(out, c.SHA)
+		}
+	}
+	return out
 }
 
 func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Repo, g *v1.Graph, head, merge string, keys []string) (baseChange, error) {
@@ -159,7 +172,7 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 		if err != nil || !d.moved() {
 			return nil, err
 		}
-		return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: mergeDiffersReason(d, pull.HeadSHA)}}, nil
+		return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: mergeDiffersReason(in.repo, d, pull.HeadSHA)}}, nil
 	}
 	d, err := s.behindBase(ctx, in.client, in.repo, g, pull.HeadSHA, keys)
 	if err != nil || !d.moved() {
@@ -269,18 +282,34 @@ func behindReason(repo store.Repo, d baseChange, head string) string {
 	if d.commits != 1 {
 		commits = fmt.Sprintf("%d commits", d.commits)
 	}
-	lead := fmt.Sprintf("the default branch `%s` (at %s) has %s that the head commit %s does not contain", repo.DefaultBranch, shortSHA(d.tip), commits, shortSHA(head))
+	lead := fmt.Sprintf("the default branch `%s` (at %s) has %s%s that the head commit %s does not contain", repo.DefaultBranch, shortSHA(d.tip), commits, commitList(repo, d, head), shortSHA(head))
 	if !d.complete {
 		return fmt.Sprintf("%s, and they change more than %d files, so they may change these stacks; update the branch and plan again", lead, gh.MaxComparisonFiles-1)
 	}
 	return lead + ", and they change these stacks, so this plan would undo them; update the branch and plan again"
 }
 
-func mergeDiffersReason(d baseChange, head string) string {
-	if !d.complete {
-		return fmt.Sprintf("the merge commit %s and the planned head commit %s differ in more than %d files, so they may differ in these stacks; the merge commit was not applied, so apply it with a manual run",
-			shortSHA(d.tip), shortSHA(head), gh.MaxComparisonFiles-1)
+func commitList(repo store.Repo, d baseChange, from string) string {
+	if len(d.shas) == 0 {
+		return ""
 	}
-	return fmt.Sprintf("the merge commit %s differs from the planned head commit %s in these stacks, because the default branch changed them after the plan; the merge commit was not applied, so apply it with a manual run",
-		shortSHA(d.tip), shortSHA(head))
+	short := make([]string, 0, listedCommits)
+	for _, sha := range d.shas[:min(len(d.shas), listedCommits)] {
+		short = append(short, shortSHA(sha))
+	}
+	list := strings.Join(short, ", ")
+	if more := d.commits - len(short); more > 0 {
+		list += fmt.Sprintf(" and %d more, listed at %s/compare/%s...%s", more, repoWebURL(repo), from, d.tip)
+	}
+	return " (" + list + ")"
+}
+
+func mergeDiffersReason(repo store.Repo, d baseChange, head string) string {
+	compared := fmt.Sprintf("%s/compare/%s...%s", repoWebURL(repo), head, d.tip)
+	if !d.complete {
+		return fmt.Sprintf("the merge commit %s and the planned head commit %s differ in more than %d files, so they may differ in these stacks (compared at %s); the merge commit was not applied, so apply it with a manual run",
+			shortSHA(d.tip), shortSHA(head), gh.MaxComparisonFiles-1, compared)
+	}
+	return fmt.Sprintf("the merge commit %s differs from the planned head commit %s in these stacks, because the default branch changed them after the plan (the commits it brings in are listed at %s); the merge commit was not applied, so apply it with a manual run",
+		shortSHA(d.tip), shortSHA(head), compared)
 }

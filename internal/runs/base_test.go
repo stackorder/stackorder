@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -133,8 +134,16 @@ func TestBaseChangeReasons(t *testing.T) {
 	assert.Equal(t, "the default branch `main` (at 1111111) has 2 commits that the head commit 3333333 does not contain, and they change these stacks, so this plan would undo them; update the branch and plan again",
 		behindReason(repo, baseChange{tip: tip, commits: 2, complete: true}, head))
 	assert.Contains(t, behindReason(repo, baseChange{tip: tip, commits: 1, complete: true}, head), "has 1 commit that")
+	assert.Contains(t, behindReason(repo, baseChange{tip: tip, commits: 2, shas: []string{"a1b2c3d4e5", "e4f5a6b7c8"}, complete: true}, head),
+		"has 2 commits (a1b2c3d, e4f5a6b) that the head commit 3333333 does not contain")
+	many := baseChange{tip: tip, commits: 300, complete: true}
+	for i := range 250 {
+		many.shas = append(many.shas, fmt.Sprintf("%07d", i))
+	}
+	assert.Contains(t, behindReason(repo, many, head),
+		"has 300 commits (0000000, 0000001, 0000002, 0000003, 0000004 and 295 more, listed at https://github.com/acme/infra/compare/"+head+"..."+tip+") that the head commit")
 	assert.Contains(t, behindReason(repo, baseChange{tip: tip, commits: 40}, head), "they change more than 299 files, so they may change these stacks")
-	assert.Equal(t, "the merge commit 5555555 differs from the planned head commit 3333333 in these stacks, because the default branch changed them after the plan; the merge commit was not applied, so apply it with a manual run",
-		mergeDiffersReason(baseChange{tip: "5555555555555555555555555555555555555555", complete: true}, head))
-	assert.Contains(t, mergeDiffersReason(baseChange{tip: "5555555555555555555555555555555555555555"}, head), "differ in more than 299 files")
+	assert.Equal(t, "the merge commit 5555555 differs from the planned head commit 3333333 in these stacks, because the default branch changed them after the plan (the commits it brings in are listed at https://github.com/acme/infra/compare/"+head+"...5555555555555555555555555555555555555555); the merge commit was not applied, so apply it with a manual run",
+		mergeDiffersReason(repo, baseChange{tip: "5555555555555555555555555555555555555555", complete: true}, head))
+	assert.Contains(t, mergeDiffersReason(repo, baseChange{tip: "5555555555555555555555555555555555555555"}, head), "differ in more than 299 files, so they may differ in these stacks (compared at https://github.com/acme/infra/compare/"+head+"...5555555555555555555555555555555555555555)")
 }
