@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +14,7 @@ import (
 )
 
 const (
+	compareRoute  = "GET /repos/{owner}/{repo}/compare/{basehead}"
 	movedSHA      = "6666666666666666666666666666666666666666"
 	defaultConfig = "version: 1\nenvironments:\n  stacks/prod/: production\n  stacks/staging/: staging\n"
 )
@@ -59,6 +61,24 @@ func TestDefaultBranchPushMarksAPlanOfItsStacksOutOfDate(t *testing.T) {
 	e.planned(7, newHeadSHA)
 	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(newHeadSHA).Conclusion, "a head that contains the commits is current")
 	assert.NotContains(t, e.sticky(7), "Out of date")
+}
+
+func TestAPlanThatCouldNotBeComparedStaysOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+
+	e.gh.FailNext(compareRoute, http.StatusForbidden, 50)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion, "a failed comparison must not clear the out-of-date check")
+	assert.Equal(t, "Out of date: could not compare with main", c.Output.Title)
+	assert.Contains(t, e.sticky(7), "**Not compared with `main`.**")
 }
 
 func TestDefaultBranchPushMarksAPlanWithAnUnconfirmedStackOutOfDate(t *testing.T) {
