@@ -1451,7 +1451,8 @@ func TestApplyOnMergeReadsAMergeCommitTheEventLacks(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.Mode = v1.ApplyOnMerge
 	e := newEnv(t, cfg)
-	e.planned(7, headSHA)
+	planRun := e.planned(7, headSHA)
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
 	e.gh.SetComparison(repoName, headSHA, mergeSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
 		{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"},
 	}})
@@ -1464,6 +1465,11 @@ func TestApplyOnMergeReadsAMergeCommitTheEventLacks(t *testing.T) {
 
 	assert.Empty(t, e.gh.Dispatches())
 	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the merge commit 5555555 differs from the planned head commit 3333333")
+	_, id, err := e.st.GetDefaultGraph(e.ctx, repoID)
+	require.NoError(t, err, "the merged graph becomes the default-branch graph at the merge commit read from GitHub")
+	plan, err := e.st.GetRun(e.ctx, uuid.MustParse(planRun))
+	require.NoError(t, err)
+	assert.Equal(t, *plan.GraphID, id)
 }
 
 func TestApplyOnMergeRefusesAnUnknownMergeCommit(t *testing.T) {

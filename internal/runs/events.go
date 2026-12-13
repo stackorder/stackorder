@@ -106,20 +106,32 @@ func (s *Service) forkNotice(ctx context.Context, repo store.Repo, sha string) e
 
 func (s *Service) onMerged(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent) error {
 	pr := &ev.PullRequest
-	if repoConfig(repo).Apply.Mode == v1.ApplyOnMerge {
-		preMerge, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
+	onMerge := repoConfig(repo).Apply.Mode == v1.ApplyOnMerge
+	var preMerge *v1.Graph
+	if onMerge {
+		g, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return storeErr(err, "default graph of %s", repo.FullName)
 		}
-		if err := s.recordDefaultGraph(ctx, repo, pr); err != nil {
-			return err
-		}
-		return s.applyOnMerge(ctx, repo, ev, preMerge)
-	}
-	if err := s.releaseMergeLocks(ctx, repo, ev); err != nil {
+		preMerge = g
+	} else if err := s.releaseMergeLocks(ctx, repo, ev); err != nil {
 		return err
 	}
-	return s.recordDefaultGraph(ctx, repo, pr)
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return err
+	}
+	mergeSHA, err := s.mergeCommit(ctx, c, repo, pr)
+	if err != nil {
+		return err
+	}
+	if err := s.recordDefaultGraph(ctx, repo, pr, mergeSHA); err != nil {
+		return err
+	}
+	if onMerge {
+		return s.applyOnMerge(ctx, repo, c, ev, mergeSHA, preMerge)
+	}
+	return nil
 }
 
 func (s *Service) releaseMergeLocks(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent) error {
@@ -142,7 +154,7 @@ func (s *Service) releaseMergeLocks(ctx context.Context, repo store.Repo, ev *gh
 	return nil
 }
 
-func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *gh.PullRequest) error {
+func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *gh.PullRequest, mergeSHA string) error {
 	runs, _, err := s.st.ListRuns(ctx, store.RunFilter{RepoID: repo.ID, PRNumber: pr.Number, Mode: v1.ModePlan, Limit: 50})
 	if err != nil {
 		return storeErr(err, "plan runs of #%d", pr.Number)
@@ -163,7 +175,7 @@ func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *g
 	if graphID == nil {
 		return nil
 	}
-	mergeCommit := firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA)
+	mergeCommit := firstNonEmpty(mergeSHA, pr.HeadSHA)
 	var change store.DefaultGraphChange
 	_, _, err = s.atDefaultHead(ctx, repo, mergeCommit, func(tx *store.Store) error {
 		var err error
@@ -180,20 +192,12 @@ func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *g
 	return nil
 }
 
-func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent, preMerge *v1.Graph) error {
+func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, c *gh.Client, ev *gh.PullRequestEvent, mergeSHA string, preMerge *v1.Graph) error {
 	pr := &ev.PullRequest
-	c, err := s.client(ctx, repo)
-	if err != nil {
-		return err
-	}
-	mergeSHA, err := s.mergeCommit(ctx, c, repo, pr)
-	if err != nil {
-		return err
-	}
 	sha := firstNonEmpty(mergeSHA, pr.HeadSHA)
 	merger := ev.Sender.Login
 	var existing bool
-	err = s.st.InTx(ctx, func(tx *store.Store) error {
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("merge:%d:%d", repo.ID, pr.Number)); err != nil {
 			return err
 		}
@@ -242,7 +246,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 }
 
 func (s *Service) mergeCommit(ctx context.Context, c *gh.Client, repo store.Repo, pr *gh.PullRequest) (string, error) {
-	if pr.MergeCommitSHA != "" || !repoConfig(repo).Apply.RequireCurrentBaseEnabled() {
+	if pr.MergeCommitSHA != "" {
 		return pr.MergeCommitSHA, nil
 	}
 	p, err := c.GetPull(ctx, repo.FullName, pr.Number)
