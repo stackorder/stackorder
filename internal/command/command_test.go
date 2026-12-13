@@ -152,6 +152,14 @@ func TestCommandString(t *testing.T) {
 	}
 }
 
+func TestCommandRoundTrips(t *testing.T) {
+	assert.True(t, Command{Verb: Apply}.RoundTrips())
+	assert.True(t, Command{Verb: Apply, Stacks: []string{"stacks/a", "stacks/b:blue"}}.RoundTrips())
+	for _, key := range []string{"stacks/a,b", "stacks/a b", "stacks/`a`"} {
+		assert.False(t, Command{Verb: Apply, Stacks: []string{key}}.RoundTrips(), key)
+	}
+}
+
 func TestHelpText(t *testing.T) {
 	help := HelpText()
 	for _, v := range Verbs() {
