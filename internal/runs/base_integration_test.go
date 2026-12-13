@@ -79,3 +79,30 @@ func TestDefaultBranchPushWithoutRequireCurrentBaseKeepsThePlanCurrent(t *testin
 	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
 	assert.NotContains(t, e.sticky(7), "Out of date")
 }
+
+func TestApplyingAnotherStackKeepsTheOutOfDateNotice(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+	require.Contains(t, e.sticky(7), "**Out of date with `main`.**")
+
+	e.comment(7, applier, "stackorder apply "+staging)
+	require.NotEmpty(t, e.gh.Dispatches(), "the default branch did not change the staging stack")
+	sticky := e.sticky(7)
+	assert.Contains(t, sticky, "applying, requested by octocat")
+	assert.Contains(t, sticky, "**Out of date with `main`.** The default branch has 1 commit, up to [`6666666`]")
+	assert.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+}
+
+func TestTheStickyOfAMergedPullRequestIsNotOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply "+staging)
+	require.Len(t, e.gh.Dispatches(), 1)
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: movedSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+	e.pushMovedDefault(defaultConfig, gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"})
+
+	e.reportAll(e.gh.Dispatches()[0], nil)
+	require.Contains(t, e.sticky(7), "applied")
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}
