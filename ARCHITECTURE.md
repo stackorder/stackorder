@@ -862,7 +862,8 @@ view, or `noop` when its plan succeeded and makes it a no-op candidate.
 The view numbers every row by its plan wave. When no stack failed, is
 running or is unconfirmed, a `skipped` stack makes the check
 `action_required`, so a subset apply cannot satisfy branch protection while
-other affected stacks wait. A bare `stackorder apply` targets the plan-view
+other affected stacks wait. Because the view depends on the plans, rendering
+a plan run at the SHA renders the newest apply run's check again. A bare `stackorder apply` targets the plan-view
 stacks no apply run covered as `applied` or `noop`.
 The apply comment and run page keep the per-run view. `on_merge` applies
 keep the per-run roll-up.
