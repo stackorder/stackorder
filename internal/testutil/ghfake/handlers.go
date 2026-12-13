@@ -122,6 +122,9 @@ func (s *Server) handle(pattern string, mode authMode, h handlerFunc) {
 			case <-time.After(latency):
 			}
 		}
+		if fn := s.takeHook(r); fn != nil {
+			fn()
+		}
 		s.rateHeaders(sw)
 		if s.injectFailure(sw, r) {
 			return

@@ -114,6 +114,7 @@ type Server struct {
 	requests       []Request
 	failures       []failure
 	applyFailures  []failure
+	beforeNext     []hook
 	onDispatch     func(Dispatch)
 	nextID         int64
 	nextRepoID     int64
@@ -141,6 +142,11 @@ type orgMembership struct {
 type reaction struct {
 	content string
 	login   string
+}
+
+type hook struct {
+	route string
+	fn    func()
 }
 
 type failure struct {
@@ -853,6 +859,27 @@ func (s *Server) FailNext(route string, status, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.failures = append(s.failures, failure{route: route, status: status, left: n})
+}
+
+// BeforeNext runs fn once, before the next request matching route is
+// handled, so a test can change state while a caller is between requests.
+// route follows the same matching as FailNext.
+func (s *Server) BeforeNext(route string, fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.beforeNext = append(s.beforeNext, hook{route: route, fn: fn})
+}
+
+func (s *Server) takeHook(r *http.Request) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, h := range s.beforeNext {
+		if h.route == "" || h.route == r.Pattern || h.route == r.Method+" "+r.URL.Path {
+			s.beforeNext = slices.Delete(s.beforeNext, i, i+1)
+			return h.fn
+		}
+	}
+	return nil
 }
 
 // ApplyThenFailNext makes the next n requests matching route apply their
