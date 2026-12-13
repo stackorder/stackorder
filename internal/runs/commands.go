@@ -429,6 +429,7 @@ type applyRequest struct {
 	keys      []string
 	trigger   v1.Trigger
 	requester string
+	merged    bool
 }
 
 func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, []report.GateFailure, error) {
@@ -447,9 +448,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	}
 	waves := subsetWaves(g, req.view.keys(), req.keys)
 	var (
-		rows   []store.RunStack
-		locked []uuid.UUID
-		last   int
+		rows    []store.RunStack
+		planned []store.RunStack
+		locked  []uuid.UUID
+		last    int
 	)
 	for _, key := range req.view.keys() {
 		src := req.view.stored[key]
@@ -470,6 +472,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			if noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
 				row.Status = v1.StackNoop
 			}
+			planned = append(planned, src)
 			locked = append(locked, src.StackID)
 		}
 		rows = append(rows, row)
@@ -478,6 +481,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		run       store.Run
 		conflicts []store.Lock
 		running   store.Run
+		overtaken map[string]store.StackApply
 	)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("apply:%d:%d", req.repo.ID, req.pr)); err != nil {
@@ -505,6 +509,12 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		if len(conflicts) > 0 {
 			return errLockConflict
 		}
+		if overtaken, err = overtakenPlans(ctx, tx, req.pr, req.view.runs, planned); err != nil {
+			return err
+		}
+		if len(overtaken) > 0 {
+			return errPlanOvertaken
+		}
 		if err := tx.UpsertRunStacks(ctx, run.ID, rows); err != nil {
 			return err
 		}
@@ -526,6 +536,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		}
 		return store.Run{}, failures, nil
 	}
+	if errors.Is(err, errPlanOvertaken) {
+		return store.Run{}, overtakenFailures(req.keys, overtaken, req.merged), nil
+	}
 	if err != nil {
 		return store.Run{}, nil, storeErr(err, "apply run on %s", req.repo.FullName)
 	}
@@ -538,7 +551,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	return run, nil, nil
 }
 
-var errApplyRunning = errors.New("runs: an apply of the pull request is running")
+var (
+	errApplyRunning  = errors.New("runs: an apply of the pull request is running")
+	errPlanOvertaken = errors.New("runs: another apply overtook the plan")
+)
 
 func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now time.Time) (store.Run, bool, error) {
 	if pr <= 0 {
