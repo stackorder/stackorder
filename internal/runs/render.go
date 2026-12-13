@@ -120,7 +120,7 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 		s.renderRunComment(ctx, w, &run, detail, opts)
 	}
 	if run.PRNumber > 0 {
-		if err := s.renderSticky(ctx, w, repo, run.PRNumber, opts); err != nil {
+		if err := s.renderSticky(ctx, w, repo, run, opts); err != nil {
 			return w.errs, err
 		}
 	}
@@ -201,10 +201,14 @@ func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan pl
 	return nil
 }
 
-func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.Repo, pr int, opts report.Options) error {
+func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.Repo, run store.Run, opts report.Options) error {
+	pr := run.PRNumber
 	plan, ok, err := latestPlanRun(ctx, w.tx, repo.ID, pr)
 	if err != nil || !ok {
 		return err
+	}
+	if plan.SHA != run.SHA {
+		opts.BaseMoved = nil
 	}
 	view, overtaken, err := stickyPlan(ctx, w.tx, plan)
 	if err != nil {
