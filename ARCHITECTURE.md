@@ -963,9 +963,9 @@ A push to the default branch compares `before...after`, lists the open pull
 requests against the default branch and re-renders the plan of each whose
 completed head plans cover a stack the push changed. Rendering a completed
 plan of a pull request compares its head with the default branch tip and,
-when the tip changed a planned stack, fails the `stackorder/plan` roll-up as
-out of date and adds the notice to the sticky comment. Rendering an apply
-in `before_merge` mode rewrites the sticky comment too, so it looks up the
+when the tip changed a planned stack and the pull request is still open,
+fails the `stackorder/plan` roll-up as out of date and adds the notice to
+the sticky comment. Rendering an apply in `before_merge` mode rewrites the sticky comment too, so it looks up the
 pull request and, while it is open at the planned head, recomputes the
 notice of that head's plan. Nothing is stored:
 every render recomputes it, so planning the same head again keeps the
