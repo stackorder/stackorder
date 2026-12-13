@@ -507,7 +507,7 @@ stackorder 1.0.0 (a1b2c3d, 2026-09-28T09:00:00Z, go1.26.0, linux/amd64)
 
 ## Cancelling a job {#cancel}
 
-When `plan`, `apply` or `drift` gets `SIGINT` or `SIGTERM`, it sends a single interrupt to the running `terraform`, `tofu` or [hook](/configuration/workflows#hooks), so it can stop and release the state lock, and ignores any later signal. A tool that has not exited when the interrupt timeout runs out is killed. The CLI then reports the result, with the status `error` and an `interrupted` error text, within the report timeout:
+When `plan`, `apply` or `drift` gets `SIGINT` or `SIGTERM`, it sends a single interrupt to the running `terraform`, `tofu` or [hook](/configuration/workflows#hooks), so it can stop and release the state lock, and ignores any later signal. A tool that has not exited when the interrupt timeout runs out is killed. A plan, apply or drift check that the interrupt stopped has the status `error` and an `interrupted` error text; one that had already finished keeps its result, without the [resource list](/guide/concepts#resources) when the interrupt cut short the read of the state that follows it. The CLI reports the result within the report timeout:
 
 | | In GitHub Actions | Elsewhere |
 | --- | --- | --- |
@@ -518,7 +518,7 @@ When GitHub Actions cancels a job, because a newer push cancelled it under `canc
 
 The signal reaches the CLI only when the step runs it as its own process, not as a child of the step's shell, which does not pass the signal on. The composite actions of `stackorder/actions` do this from the release after v1.3.1, which is not yet released; with v1.3.1 or earlier a cancelled job kills the CLI and the tool without an interrupt or a result.
 
-Do not cancel an apply in progress. Terraform seldom finishes the operations it has under way within 5 s, so resources it was creating can exist without being in state. A stack whose interrupted result reached the server is `failed`; one whose result did not reach it before the kill becomes `unknown` (see [Runner died mid-apply](/operations/troubleshooting#force-state)).
+Do not cancel an apply in progress. Terraform seldom finishes the operations it has under way within 5 s, so resources it was creating can exist without being in state. A stack whose apply the interrupt stopped is `failed` once its result reaches the server, and one whose apply had already finished keeps its result; one whose result did not reach the server before the kill becomes `unknown` (see [Runner died mid-apply](/operations/troubleshooting#force-state)).
 
 ## Environment {#environment}
 

@@ -146,7 +146,7 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 2. Release the stale lock as in step 2 of [Runner died mid-apply](#force-state), with `tofu force-unlock <LOCK_ID>` or `terraform force-unlock <LOCK_ID>` from the stack directory. The lock id is in the `Error acquiring the state lock` message.
 3. Push again or comment `stackorder plan` to re-plan.
 
-If the cancelled job was an apply, check its state in either case: resources it was creating may exist without being in state. A stack whose interrupted result reached the server is `failed`, and the pull request keeps its locks as in [Apply failed in a wave](#apply-failed). A stack whose result did not arrive is `unknown`; follow [Runner died mid-apply](#force-state) before applying again.
+If the cancelled job was an apply, check its state in either case: resources it was creating may exist without being in state. A stack whose apply the interrupt stopped is `failed` once its result reaches the server, and the pull request keeps its locks as in [Apply failed in a wave](#apply-failed). A stack whose result did not arrive is `unknown`; follow [Runner died mid-apply](#force-state) before applying again.
 
 ## Lost webhooks {#lost-webhooks}
 
