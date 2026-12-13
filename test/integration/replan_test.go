@@ -50,7 +50,7 @@ func TestApplyPlansAnUnchangedDependentAgainAfterVPCOutputsChange(t *testing.T) 
 	results := f.apply(wave1[0], nil)
 	for _, key := range []string{prodEKS, prodApps} {
 		requireExit(t, 0, results[key])
-		assert.Contains(t, results[key].stderr, "stacks/prod/vpc planned changes to outputs and applied earlier in run "+a.runID+", so "+key+" is planned again")
+		assert.Contains(t, results[key].stderr, "stacks/prod/vpc planned changes to outputs and applied, so "+key+" is planned again")
 		assert.Equal(t, 2, planCalls(t, f, key), "%s is planned again in its apply job", key)
 	}
 	f.complete(wave1[0], "success")
@@ -78,7 +78,7 @@ func TestApplyRefusesAChangedDependentWhoseNewPlanDiffers(t *testing.T) {
 	requireExit(t, 0, results[prodApps])
 	eks := results[prodEKS]
 	requireExit(t, 3, eks)
-	assert.Contains(t, eks.stderr, "the plan of stacks/prod/eks changed after stacks/prod/vpc applied in run "+a.runID+" and changed outputs; review the new plan and apply again")
+	assert.Contains(t, eks.stderr, "the plan of stacks/prod/eks changed after stacks/prod/vpc applied and changed outputs; review the new plan and apply again")
 	for _, c := range faketf.Calls(t, f.tf.Log) {
 		if c.Stack() == prodEKS {
 			assert.NotEqual(t, "apply", c.Args[0], "the new plan is not applied")

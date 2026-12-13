@@ -182,7 +182,7 @@ When the refusal came after the merge, in `on_merge` mode, the pull request can 
 
 ## Plan changed after an earlier wave {#replan-after}
 
-**Symptom.** An apply job in a later wave failed with exit 3 and "the plan of stacks/prod/eks changed after stacks/prod/vpc applied in run … and changed outputs". The stack's `stackorder/apply` check shows a new plan; its dependents are `blocked`.
+**Symptom.** An apply job in a later wave failed with exit 3 and "the plan of stacks/prod/eks changed after stacks/prod/vpc applied and changed outputs". The stack's `stackorder/apply` check shows a new plan; its dependents are `blocked`.
 
 **Why.** A stack earlier in the run, or applied by an earlier apply of the commit, changed outputs this stack reads, so its apply job [planned it again](/guide/how-it-works#waves) after that stack applied. The new plan differs from the one reviewed, or the reviewed plan file was not available to compare it with, so nothing was applied to the stack.
 
