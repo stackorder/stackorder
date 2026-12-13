@@ -1371,6 +1371,38 @@ func TestApplyOnMergeRefusesAMergeCommitThatDiffersFromThePlan(t *testing.T) {
 	assert.Contains(t, body, "the merge commit was not applied")
 }
 
+func TestApplyOnMergeResolvesTheMergeOverTheDefaultGraphFromBeforeIt(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg)
+	e.setDefaultGraph()
+	g := testGraph(headSHA)
+	g.Edges = slices.DeleteFunc(g.Edges, func(ed v1.Edge) bool { return ed.From == v1.StackRef(vpc) && ed.Type == v1.EdgeUsesModule })
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlanGraph(7, g, vpc+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	own := gh.ComparisonFile{Filename: "stacks/prod/vpc/main.tf", Status: "modified", SHA: "v2"}
+	e.gh.SetComparison(repoName, headSHA, mergeSHA, gh.Comparison{AheadBy: 2, Files: []gh.ComparisonFile{
+		own, {Filename: "modules/vpc/main.tf", Status: "modified", SHA: "m1"},
+	}})
+	e.gh.SetComparison(repoName, mergeSHA, headSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{own}})
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+	_, defID, err := e.st.GetDefaultGraph(e.ctx, repoID)
+	require.NoError(t, err)
+	require.Equal(t, *e.storedRun(runID).GraphID, defID, "the merge recorded the planned graph as the default graph")
+	assert.Empty(t, e.gh.Dispatches(), "the default branch changed a module its stack used before the merge")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the merge commit 5555555 differs from the planned head commit 3333333 in these stacks")
+}
+
 func TestApplyOnMergeAppliesASquashOfThePlannedChanges(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.Mode = v1.ApplyOnMerge
