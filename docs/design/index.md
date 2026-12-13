@@ -174,10 +174,10 @@ The resolve job posts the repo's dependency graph for the commit; the server ans
 The CLI writes the plan file and its JSON under `STACKORDER_PLAN_DIR`; the `plan` action uploads the artifact. The artifact name replaces `/` and `:` in the stack key with `-`: `stackorder-plan-<key with / and : replaced by ->-<sha>`, holding `<artifact name>.tfplan`.
 :::
 
-**Apply gate.** On a `stackorder apply [stack…]` comment (or on merge, in `on_merge` mode) the server verifies, in order: the commenter is allowed to apply every affected stack (see Apply authorization below); the PR is not a draft, has the configured approvals and is mergeable; every affected stack has a plan for the current head SHA that no other pull request's or manual apply has overtaken since it started; every named policy check on those stacks is green; no affected stack is locked by another PR. Any failure is a comment with the exact reason, not a silent no-op. The server-side checks are the fast, friendly layer; the hard stops are the GitHub environment gate and the IAM trust policy described in that section.
+**Apply gate.** On a `stackorder apply [stack…]` comment (or on merge, in `on_merge` mode) the server verifies, in order: the commenter is allowed to apply every affected stack (see Apply authorization below); the PR is not a draft, has the configured approvals and is mergeable; every affected stack has a plan for the current head SHA that no other pull request's or manual apply has overtaken since it started, and the default branch has not since changed those stacks; every named policy check on those stacks is green; no affected stack is locked by another PR. Any failure is a comment with the exact reason, not a silent no-op. The server-side checks are the fast, friendly layer; the hard stops are the GitHub environment gate and the IAM trust policy described in that section.
 
 ::: info Implementation note
-Every layer is evaluated and all failures are reported together in one comment. Approvals count only on the head commit and from users with push permission; a `dirty` merge state refuses and `blocked` does not; with `apply.from_plan` every stack needs a plan artifact; a pull request has at most one apply in flight. Named checks also accept `warn`, which passes. In `on_merge` repositories `stackorder apply` comments are refused, and the merge applies the merge commit with the head commit's plans, checking layers 1 (for the person who merged), 3, 4 and 5. See [How it works](/guide/how-it-works#apply-gate).
+Every layer is evaluated and all failures are reported together in one comment. Approvals count only on the head commit and from users with push permission; a `dirty` merge state refuses and `blocked` does not; with `apply.from_plan` every stack needs a plan artifact; with `apply.require_current_base`, the default, default-branch commits the head lacks refuse the stacks they change directly, through a watch path or through a local module, and a push that changes the stacks of an open PR's plan fails its `stackorder/plan` check as out of date; a pull request has at most one apply in flight. Named checks also accept `warn`, which passes. In `on_merge` repositories `stackorder apply` comments are refused, and the merge applies the merge commit with the head commit's plans, checking layers 1 (for the person who merged), 3, 4 and 5; at layer 3 the merge commit must match the planned head commit in every stack it applies. See [How it works](/guide/how-it-works#apply-gate).
 :::
 
 **Waves.** Waves are the longest-path layering of the affected subgraph over `depends_on` edges. Wave n is dispatched only after wave n-1 has fully finished; within a wave the matrix runs with `fail-fast: false` so unrelated stacks complete. A failed stack marks every transitive dependent `blocked`, and the run ends after the current wave. `apply.from_plan: true` (default) applies the saved plan file; if the artifact has expired the CLI re-plans and refuses to apply unless the new plan's resource-address set matches the recorded one.
@@ -656,6 +656,7 @@ apply:
   allowed_teams: [platform-eng]   # who may comment `stackorder apply`; default is anyone with write
   four_eyes: true                 # applier must not be the PR author
   from_plan: true
+  require_current_base: true      # refuse a plan the default branch changed since
   max_parallel: 6
 
 propagate:
@@ -670,7 +671,7 @@ plan_output: full                 # or summary
 ```
 
 ::: info Implementation note
-Defaults when a key is absent: `tool: terraform`, `apply.mode: before_merge`, `require_approvals: 0`, `max_parallel: 6`, `from_plan: true`, `propagate.dependents: true`, `cross_repo: off`, `plan_output: full`, no drift schedule. `apply.max_parallel` caps the stacks in one dispatch rather than concurrent jobs. `allowed_teams` entries are `slug` or `org/slug`, with or without `@`. `modules.paths` keeps module directories from being discovered as stacks; it does not limit which local modules propagate. `drift.schedule` is evaluated in UTC unless it starts with `CRON_TZ=`. Unknown keys are errors. See [`stackorder.yaml`](/configuration/stackorder-yaml).
+Defaults when a key is absent: `tool: terraform`, `apply.mode: before_merge`, `require_approvals: 0`, `max_parallel: 6`, `from_plan: true`, `require_current_base: true`, `propagate.dependents: true`, `cross_repo: off`, `plan_output: full`, no drift schedule. `apply.max_parallel` caps the stacks in one dispatch rather than concurrent jobs. `allowed_teams` entries are `slug` or `org/slug`, with or without `@`. `modules.paths` keeps module directories from being discovered as stacks; it does not limit which local modules propagate. `drift.schedule` is evaluated in UTC unless it starts with `CRON_TZ=`. Unknown keys are errors. See [`stackorder.yaml`](/configuration/stackorder-yaml).
 :::
 
 **Per-stack `.stackorder.yaml`** (in the stack directory)
