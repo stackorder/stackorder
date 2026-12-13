@@ -916,12 +916,12 @@ protection can pass.
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
    `created_at`). A plan row's `started_at` is the earliest job start the
-   `workflow_job` events report (else when the starting event was
-   handled), moved back to the result's arrival less its `duration_ms`
-   when that is earlier. A result that arrives before any job event leaves
-   it unset, since `duration_ms` leaves out the result's delivery, so the
-   row counts from its run's creation until an event, even one after the
-   result, reports the job's start. A late event never dates a plan after
+   `workflow_job` events report, moved back to the result's arrival less
+   its `duration_ms` when that is earlier. A starting event without the
+   job's start, or a result that arrives before any job event, leaves it
+   unset, since neither the event's arrival nor `duration_ms` counts the
+   delivery, so the row counts from its run's creation until an event,
+   even one after the result, reports the job's start. A late event never dates a plan after
    the state it read. A row the apply would mark `noop` is exempt. `startApply`
    checks this again in the transaction that creates the apply run, after
    `store.TryLockStacks` takes the locks, so an apply that finished and

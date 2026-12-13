@@ -591,6 +591,9 @@ type RunStackPatch struct {
 	// earlier than now; in any other patch it moves started_at back to it
 	// when the row has none or a later one.
 	StartedAt *time.Time
+	// StartUnknown, in a patch that starts the stack without StartedAt,
+	// leaves started_at unset instead of stamping now.
+	StartUnknown bool
 }
 
 const runStackColsHead = `rs.run_id, rs.stack_id, s.key, s.path, s.workspace, rs.wave, rs.mode, rs.status,
@@ -687,7 +690,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				blocked_by = COALESCE($24::text[], blocked_by),
 				dispatch_id = COALESCE($25::uuid, dispatch_id),
 				started_at = CASE
-					WHEN $3::text IS NOT NULL AND $3::text <> status AND $3::text = ANY($20::text[]) THEN LEAST($26::timestamptz, now())
+					WHEN $3::text IS NOT NULL AND $3::text <> status AND $3::text = ANY($20::text[]) THEN CASE WHEN $27::boolean THEN $26::timestamptz ELSE LEAST($26::timestamptz, now()) END
 					WHEN $26::timestamptz IS NOT NULL THEN LEAST(started_at, $26::timestamptz)
 					ELSE started_at END,
 				finished_at = CASE
@@ -703,7 +706,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 		runID, stackID, p.Status, p.Mode, p.Wave, p.Environment, p.Summary,
 		adds, changes, destroys, replaces, p.HasChanges, p.ExitCode, p.JobURL, p.PlanArtifact,
 		p.PlanRunID, text, truncated, p.ErrorText, startedStatuses, finishedStackStates, strs(p.IfStatus),
-		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt)
+		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.StartUnknown)
 	if errors.Is(err, pgx.ErrNoRows) && len(p.IfStatus) > 0 {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM run_stacks WHERE run_id = $1 AND stack_id = $2`, runID, stackID)
 	}

@@ -122,6 +122,16 @@ func TestRunStackServiceFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, b.StartedAt.Before(future), "a start time after now is not taken")
 
+	_, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{Status: ptr(v1.StackPlanned)})
+	require.NoError(t, err)
+	unknown, err := f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{Status: ptr(v1.StackPlanning), StartUnknown: true})
+	require.NoError(t, err)
+	assert.Nil(t, unknown.StartedAt, "a stack that starts at an unknown time is left without a start")
+	unknown, err = f.s.UpdateRunStack(f.ctx, r.ID, ids["stacks/b"], store.RunStackPatch{StartedAt: &later})
+	require.NoError(t, err)
+	require.NotNil(t, unknown.StartedAt)
+	assert.True(t, later.Equal(*unknown.StartedAt), "a start reported later is taken")
+
 	v := b.ToV1()
 	assert.Equal(t, []string{"stacks/a"}, v.BlockedBy)
 	assert.Equal(t, "https://bucket/plan.txt", v.PlanURL)

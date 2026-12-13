@@ -247,10 +247,11 @@ func TestALateJobEventDoesNotMakeAPlanLookNewer(t *testing.T) {
 	e.comment(41, applier, "stackorder apply")
 	e.drive(from)
 	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+	afterApply := e.applyFinished(41).Add(time.Second)
 
 	for i, key := range []string{vpc, eks, apps} {
 		started := gh.WorkflowJob{RunID: wr, Name: "plan / plan (" + key + ")", Status: gh.RunStatusInProgress,
-			HTMLURL: "https://github.com/acme/infra/actions/runs/5/job/" + itoa(i)}
+			HTMLURL: "https://github.com/acme/infra/actions/runs/5/job/" + itoa(i), StartedAt: afterApply}
 		if key == vpc {
 			started.StartedAt = jobsStarted
 		}
@@ -273,6 +274,41 @@ func TestALateJobEventDoesNotMakeAPlanLookNewer(t *testing.T) {
 	assert.Equal(t, "Stale: applied by #41", title(vpc), "the job's start as GitHub reports it counts, not when its event arrived")
 	assert.Equal(t, "Stale: applied by #41", title(eks), "the duration the result reports moves the start back")
 	assert.NotContains(t, title(apps), "Stale", "a job that started after the apply, by both measures, is current")
+}
+
+func TestALateJobEventWithoutItsStartDatesAPlanFromItsRun(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.FromPlan = ptr(false)
+	e := newEnv(t, cfg, withQueue())
+	e.planned(41, headSHA)
+	e.openPull(42, newHeadSHA)
+	job, runID, resp := e.startPlan(42, newHeadSHA)
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+
+	e.clock.Advance(time.Hour)
+	for _, a := range resp.Affected {
+		require.NoError(t, e.svc.HandleWorkflowJob(e.ctx, e.gh.WorkflowJobEvent("in_progress", repoName, gh.WorkflowJob{
+			RunID: wr, Name: "plan / plan (" + a.Key + ")", Status: gh.RunStatusInProgress,
+		})), "the job event, without the job's start, arrives an hour late")
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, newHeadSHA, 1))
+		require.NoError(t, err, "and so does the result")
+	}
+	for _, a := range resp.Affected {
+		assert.Equal(t, "Stale: applied by #41", e.checkAt(report.StackCheckName(report.CheckPlan, a.Key), newHeadSHA).Output.Title,
+			"%s: a plan with no reported start dates from its run's creation, not from when its event arrived", a.Key)
+	}
+
+	e.merge(41, mergeSHA, headSHA)
+	dispatched := len(e.gh.Dispatches())
+	e.comment(42, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(42), "applied by #41", "with apply.from_plan false the gate refuses the stale stacks too")
+	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
 }
 
 func TestAPlanWhoseResultArrivesBeforeItsJobEventIsDatedFromItsRun(t *testing.T) {
