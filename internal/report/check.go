@@ -283,13 +283,14 @@ func (t tally) broken() int { return t.n(v1.StackFailed, v1.StackBlocked, v1.Sta
 // succeeds when every stack is planned (plan phase) or applied or noop
 // (apply phase), and is in progress otherwise. During an apply a planned
 // stack is still waiting for its wave, and a skipped stack is one no apply
-// has covered yet. A plan that would succeed needs action instead when
-// o.Overtaken names any of its planned stacks.
+// has covered yet. A plan that would succeed or be neutral needs action
+// instead when o.Overtaken names any of its planned stacks, since GitHub
+// lets a neutral required check pass.
 func RollupCheck(run v1.Run, o Options) CheckOutput {
 	p := phaseOf(run)
 	t := tallyOf(run.Stacks, p)
 	out := rollupState(run, t, p)
-	if n := len(overtakenStacks(run, o)); n > 0 && out.Conclusion == ConclusionSuccess {
+	if n := len(overtakenStacks(run, o)); n > 0 && (out.Conclusion == ConclusionSuccess || out.Conclusion == ConclusionNeutral) {
 		out = completed(overtakenRollupTitle(n), ConclusionActionRequired)
 	}
 	out.Summary = rollupSummary(run, t, p, o)
