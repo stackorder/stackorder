@@ -992,6 +992,26 @@ func TestApplyCheckWaitsForAStackWithoutASuccessfulPlan(t *testing.T) {
 	}
 }
 
+func TestApplyCheckFollowsAPlanThatFinishesAfterTheApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		if a.Key != eks {
+			_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+			require.NoError(t, err)
+		}
+	}
+	e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
+	require.Equal(t, gh.ConclusionActionRequired, e.check(report.CheckApply).Conclusion)
+
+	_, err := e.svc.RecordResult(e.ctx, job.p, runID, eks, planResult(eks, headSHA, 0))
+	require.NoError(t, err)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "the propagated stack's empty plan needs no apply")
+	assert.Equal(t, "Applied 4 stacks: 3 added, 0 changed, 0 destroyed", check.Output.Title)
+}
+
 func TestUndispatchedReapplyOfASubsetNamesItsStacksToRetry(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

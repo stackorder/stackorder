@@ -125,7 +125,11 @@ func rollupName(mode v1.RunMode) string {
 
 func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Run, detail v1.Run, opts report.Options) error {
 	if run.Mode == v1.ModeApply && run.PRNumber > 0 && run.Trigger == v1.TriggerComment {
-		return s.renderApplyRollup(ctx, w, run, detail, opts)
+		plan, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
+		if err != nil {
+			return err
+		}
+		return s.renderApplyRollup(ctx, w, plan, run, detail, opts)
 	}
 	if run.Mode != v1.ModePlan || run.PRNumber == 0 {
 		w.write(ctx, &run, rollupName(run.Mode), report.RollupCheck(detail, opts))
@@ -143,15 +147,27 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 	w.write(ctx, &owner, report.CheckPlan, rollup)
 	if view.nothingAffected() && repoConfig(w.repo).Apply.Mode != v1.ApplyOnMerge {
 		w.write(ctx, &owner, report.CheckApply, rollup)
+		return nil
 	}
-	return nil
+	return s.refreshApplyRollup(ctx, w, view, run, opts)
 }
 
-func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, run store.Run, detail v1.Run, opts report.Options) error {
-	plan, err := planViewAt(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
+func (s *Service) refreshApplyRollup(ctx context.Context, w *checkWriter, plan planView, run store.Run, opts report.Options) error {
+	applies, _, err := w.tx.ListRuns(ctx, store.RunFilter{RepoID: run.RepoID, PRNumber: run.PRNumber, SHA: run.SHA, Mode: v1.ModeApply, Limit: 1})
 	if err != nil {
-		return err
+		return storeErr(err, "apply runs of pull request %d", run.PRNumber)
 	}
+	if len(applies) == 0 || applies[0].Trigger != v1.TriggerComment || applies[0].Status == v1.RunSuperseded {
+		return nil
+	}
+	detail, err := w.tx.RunDetail(ctx, applies[0].ID)
+	if err != nil {
+		return storeErr(err, "run %s", applies[0].ID)
+	}
+	return s.renderApplyRollup(ctx, w, plan, applies[0], detail, opts)
+}
+
+func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan planView, run store.Run, detail v1.Run, opts report.Options) error {
 	view, err := applyViewAt(ctx, w.tx, plan, run.RepoID, run.PRNumber, run.SHA)
 	if err != nil {
 		return err
