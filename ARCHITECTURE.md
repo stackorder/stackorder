@@ -1562,10 +1562,14 @@ otherwise refuses with exit 3 and posts the new plan's summary and text
 with `replan_refused`. `resultStatus` records a successful empty result of
 such a row as `noop`, a stack the pull request changes too, so it blocks
 nothing and is no apply that overtakes other pull requests' plans, and
-`applyViewAt` counts that `noop` as done when it finished after the plan
-run of the stack's newest plan was created. The sticky comment lists the rows with
-`replan_refused` of the newest apply started after the plan
-(`report.Options.Replanned`) until a newer plan run. Outside Actions,
+`applyViewAt` counts that `noop` as done only while the stack's newest plan
+has the row's `plan_artifact` and `plan_run_id`, so a plan made while the job
+planned the stack again is not counted. `startApply` reads the earlier
+applies and marks the rows inside the transaction that holds the pull
+request's apply lock, after the check for a running apply. The sticky comment
+(`report.Options.Replanned`) lists, per stack, the row with `replan_refused`
+of the newest apply that did not skip the stack, when that apply started
+after the plan run of the stack's newest plan. Outside Actions,
 `plan` and `drift` post results only when a server, a run id and an API key
 are all set.
 
