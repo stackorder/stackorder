@@ -518,6 +518,11 @@ type RunStack struct {
 	BlockedBy []string `db:"blocked_by"`
 	// Via lists the node keys through which the change reached the stack.
 	Via []string `db:"via"`
+	// ReplanAfter lists the earlier stacks of an apply run whose plans change outputs.
+	ReplanAfter []string `db:"replan_after"`
+	// ReplanRefused says the CLI refused to apply the new plan it made after
+	// the ReplanAfter stacks applied; Summary and the plan text are that plan's.
+	ReplanRefused bool `db:"replan_refused"`
 	// DispatchID is the workflow dispatch the stack was sent in, if any.
 	DispatchID *uuid.UUID `db:"dispatch_id"`
 	StartedAt  *time.Time `db:"started_at"`
@@ -556,6 +561,9 @@ func (rs RunStack) ToV1() v1.RunStack {
 	if len(rs.BlockedBy) > 0 {
 		out.BlockedBy = rs.BlockedBy
 	}
+	if len(rs.ReplanAfter) > 0 {
+		out.ReplanAfter = rs.ReplanAfter
+	}
 	return out
 }
 
@@ -569,13 +577,14 @@ type RunStackPatch struct {
 	Mode     *v1.RunMode
 	Wave     *int
 	// Environment set to "" stores v1.DefaultEnvironment.
-	Environment  *string
-	Summary      *v1.PlanSummary
-	HasChanges   *bool
-	ExitCode     *int
-	JobURL       *string
-	PlanArtifact *string
-	PlanRunID    *int64
+	Environment   *string
+	Summary       *v1.PlanSummary
+	HasChanges    *bool
+	ExitCode      *int
+	ReplanRefused *bool
+	JobURL        *string
+	PlanArtifact  *string
+	PlanRunID     *int64
 	// PlanText replaces the stored text, cut to MaxPlanTextBytes.
 	PlanText *string
 	// PlanTextTruncated says the sender already truncated PlanText.
@@ -597,7 +606,7 @@ const runStackColsHead = `rs.run_id, rs.stack_id, s.key, s.path, s.workspace, rs
 	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.summary, `
 
 const runStackColsTail = `, rs.plan_text_truncated, rs.error_text, rs.plan_url, rs.plan_output, rs.blocked_by,
-	rs.via, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
+	rs.via, rs.replan_after, rs.replan_refused, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
 
 const runStackCols = runStackColsHead + `COALESCE(rs.plan_text, '') AS plan_text` + runStackColsTail
 
@@ -607,7 +616,7 @@ const runStackColsNoText = runStackColsHead + `'' AS plan_text` + runStackColsTa
 // given status (pending by default) and mode (the run's by default), and
 // the given summary, change flag, plan artifact and plan run, which is how
 // an apply run inherits its plans; existing rows only have their wave,
-// reasons, via, environment and plan output refreshed, so results already
+// reasons, via, replan_after, environment and plan output refreshed, so results already
 // reported are kept. An empty environment is v1.DefaultEnvironment.
 func (s *Store) UpsertRunStacks(ctx context.Context, runID uuid.UUID, stacks []RunStack) error {
 	if len(stacks) == 0 {
@@ -620,22 +629,23 @@ func (s *Store) UpsertRunStacks(ctx context.Context, runID uuid.UUID, stacks []R
 		for _, rs := range sorted {
 			b.Queue(`
 				INSERT INTO run_stacks (run_id, stack_id, wave, mode, status, reasons, environment, plan_output,
-				                        summary, adds, changes, destroys, replaces, has_changes, plan_artifact, plan_run_id, via)
+				                        summary, adds, changes, destroys, replaces, has_changes, plan_artifact, plan_run_id, via, replan_after)
 				VALUES ($1, $2, $3,
 				        COALESCE(NULLIF($4::text, ''), (SELECT mode FROM runs WHERE id = $1), 'plan'),
 				        COALESCE(NULLIF($5::text, ''), 'pending'), $6::text[], $7, $8,
-				        $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::text[])
+				        $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::text[], $18::text[])
 				ON CONFLICT (run_id, stack_id) DO UPDATE SET
 					wave = EXCLUDED.wave,
 					reasons = EXCLUDED.reasons,
 					via = EXCLUDED.via,
+					replan_after = EXCLUDED.replan_after,
 					environment = EXCLUDED.environment,
 					plan_output = EXCLUDED.plan_output,
 					updated_at = now()`,
 				runID, rs.StackID, rs.Wave, string(rs.Mode), string(rs.Status), strs(nonNil(rs.Reasons)),
 				environmentOrDefault(rs.Environment), rs.PlanOutput,
 				rs.Summary, rs.Adds, rs.Changes, rs.Destroys, rs.Replaces, rs.HasChanges, rs.PlanArtifact, rs.PlanRunID,
-				nonNil(rs.Via))
+				nonNil(rs.Via), nonNil(rs.ReplanAfter))
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
@@ -676,6 +686,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				replaces = COALESCE($11::integer, replaces),
 				has_changes = COALESCE($12::boolean, has_changes),
 				exit_code = COALESCE($13::integer, exit_code),
+				replan_refused = COALESCE($27::boolean, replan_refused),
 				job_url = COALESCE($14::text, job_url),
 				plan_artifact = COALESCE($15::text, plan_artifact),
 				plan_run_id = COALESCE($16::bigint, plan_run_id),
@@ -702,7 +713,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 		runID, stackID, p.Status, p.Mode, p.Wave, p.Environment, p.Summary,
 		adds, changes, destroys, replaces, p.HasChanges, p.ExitCode, p.JobURL, p.PlanArtifact,
 		p.PlanRunID, text, truncated, p.ErrorText, startedStatuses, finishedStackStates, strs(p.IfStatus),
-		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt)
+		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused)
 	if errors.Is(err, pgx.ErrNoRows) && len(p.IfStatus) > 0 {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM run_stacks WHERE run_id = $1 AND stack_id = $2`, runID, stackID)
 	}

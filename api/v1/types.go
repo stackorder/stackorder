@@ -474,6 +474,9 @@ type StackResult struct {
 	// Unconfirmed is set when the CLI could not reach the server during the
 	// run and is reporting late.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// ReplanRefused is set when the CLI refused to apply the new plan it made
+	// after the stacks in replan_after applied; Summary and PlanText are that plan's.
+	ReplanRefused bool `json:"replan_refused,omitempty"`
 }
 
 // MaxResultBytes is the largest StackResult body the server accepts.
@@ -663,6 +666,8 @@ type RunStack struct {
 	// BlockedBy lists the keys of the failed predecessors that put a
 	// blocked stack in that state.
 	BlockedBy []string `json:"blocked_by,omitempty"`
+	// ReplanAfter lists the earlier stacks of an apply run whose plans change outputs.
+	ReplanAfter []string `json:"replan_after,omitempty"`
 	// PlanOutput is the stack's effective plan_output; "summary" means plan
 	// text must never be rendered for it.
 	PlanOutput string `json:"plan_output,omitempty"`
