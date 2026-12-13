@@ -103,10 +103,14 @@ func (s *Service) forkNotice(ctx context.Context, repo store.Repo, sha string) e
 func (s *Service) onMerged(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent) error {
 	pr := &ev.PullRequest
 	if repoConfig(repo).Apply.Mode == v1.ApplyOnMerge {
+		preMerge, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return storeErr(err, "default graph of %s", repo.FullName)
+		}
 		if err := s.recordDefaultGraph(ctx, repo, pr); err != nil {
 			return err
 		}
-		return s.applyOnMerge(ctx, repo, ev)
+		return s.applyOnMerge(ctx, repo, ev, preMerge)
 	}
 	if err := s.releaseMergeLocks(ctx, repo, ev); err != nil {
 		return err
@@ -172,7 +176,7 @@ func (s *Service) recordDefaultGraph(ctx context.Context, repo store.Repo, pr *g
 	return nil
 }
 
-func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent) error {
+func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent, preMerge *v1.Graph) error {
 	pr := &ev.PullRequest
 	sha := firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA)
 	merger := ev.Sender.Login
@@ -195,7 +199,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	if err != nil {
 		return err
 	}
-	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr.Number, requester: merger, pull: pr, mergeSHA: sha,
+	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr.Number, requester: merger, pull: pr, mergeSHA: sha, preMerge: preMerge,
 		layers: layerAuthorization | layerPlans | layerChecks | layerLocks})
 	if err != nil {
 		return err

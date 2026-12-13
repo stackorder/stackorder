@@ -200,7 +200,7 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 	if !ok || len(keys) == 0 || in.mergeSHA == "" && !pullOpen(pull) {
 		return nil, nil
 	}
-	g, err := baseGraphs(ctx, s.st, in.repo.ID, id)
+	g, err := s.gateGraphs(ctx, in, id)
 	if err != nil {
 		return nil, err
 	}
@@ -216,6 +216,17 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 		return nil, err
 	}
 	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(in.repo, d, pull.HeadSHA)}}, nil
+}
+
+func (s *Service) gateGraphs(ctx context.Context, in gateInput, id uuid.UUID) (stackGraphs, error) {
+	if in.preMerge == nil {
+		return baseGraphs(ctx, s.st, in.repo.ID, id)
+	}
+	g, err := s.st.GetGraphByID(ctx, id)
+	if err != nil {
+		return nil, storeErr(err, "graph %s", id)
+	}
+	return stackGraphs{g, in.preMerge}, nil
 }
 
 func pullOpen(pull *gh.PullRequest) bool {
