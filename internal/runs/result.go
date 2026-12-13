@@ -219,11 +219,12 @@ func duplicateResult(row store.RunStack, target v1.StackStatus, res v1.StackResu
 
 func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunStack, res v1.StackResult, target v1.StackStatus, claimRunID int64) store.RunStackPatch {
 	p := store.RunStackPatch{
-		Status:     &target,
-		HasChanges: &res.HasChanges,
-		ExitCode:   &res.ExitCode,
-		ErrorText:  &res.ErrorText,
-		Summary:    res.Summary,
+		Status:        &target,
+		HasChanges:    &res.HasChanges,
+		ExitCode:      &res.ExitCode,
+		ReplanRefused: &res.ReplanRefused,
+		ErrorText:     &res.ErrorText,
+		Summary:       res.Summary,
 	}
 	if res.JobURL != "" {
 		p.JobURL = &res.JobURL
