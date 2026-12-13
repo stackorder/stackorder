@@ -402,7 +402,7 @@ func TestCompareCommits(t *testing.T) {
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.EscapedPath())
-		_, _ = w.Write([]byte(`{"status":"diverged","ahead_by":2,"behind_by":1,"files":[` +
+		_, _ = w.Write([]byte(`{"status":"diverged","ahead_by":2,"behind_by":1,"commits":[{"sha":"c1"},{"sha":"c2"}],"files":[` +
 			`{"filename":"stacks/new/main.tf","previous_filename":"stacks/old/main.tf","status":"renamed","sha":"b1"},` +
 			`{"filename":"modules/vpc/main.tf","status":"modified","sha":"b2"},` +
 			`{"filename":"stacks/new/main.tf","status":"modified","sha":"b1"}]}`))
@@ -415,6 +415,7 @@ func TestCompareCommits(t *testing.T) {
 	assert.Equal(t, []string{"/repos/acme/infra/compare/3333333...release%2Fv1"}, paths)
 	assert.Equal(t, 2, cmp.AheadBy)
 	assert.Equal(t, 1, cmp.BehindBy)
+	assert.Equal(t, []gh.ComparisonCommit{{SHA: "c1"}, {SHA: "c2"}}, cmp.Commits)
 	assert.Equal(t, "b2", cmp.Files[1].SHA)
 	assert.Equal(t, []string{"stacks/new/main.tf", "stacks/old/main.tf", "modules/vpc/main.tf"}, cmp.Paths())
 	assert.True(t, cmp.Complete())

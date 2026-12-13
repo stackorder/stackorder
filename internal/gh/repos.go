@@ -220,12 +220,19 @@ const MaxComparisonFiles = 300
 
 // Comparison is GitHub's comparison of two commits, base...head: the
 // commits of head that base lacks, and the files changed between their
-// merge base and head.
+// merge base and head. Commits lists at most 250 of the AheadBy commits,
+// oldest first.
 type Comparison struct {
-	Status   string           `json:"status"`
-	AheadBy  int              `json:"ahead_by"`
-	BehindBy int              `json:"behind_by"`
-	Files    []ComparisonFile `json:"files"`
+	Status   string             `json:"status"`
+	AheadBy  int                `json:"ahead_by"`
+	BehindBy int                `json:"behind_by"`
+	Commits  []ComparisonCommit `json:"commits,omitempty"`
+	Files    []ComparisonFile   `json:"files"`
+}
+
+// ComparisonCommit is a commit a comparison lists.
+type ComparisonCommit struct {
+	SHA string `json:"sha"`
 }
 
 // ComparisonFile is a file a comparison changes. SHA is its blob at the

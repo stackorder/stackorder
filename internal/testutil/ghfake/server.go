@@ -498,6 +498,7 @@ func (s *Server) SetComparison(repo, base, head string, c gh.Comparison) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c.Files = slices.Clone(c.Files)
+	c.Commits = slices.Clone(c.Commits)
 	s.ensureRepo(repo).compares[base+"..."+head] = c
 }
 
