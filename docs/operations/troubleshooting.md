@@ -62,12 +62,23 @@ The gate checks every layer and reports all failures in one comment:
 | No code-owner approval on the head SHA | With `require_codeowner_review`, an approval from the owning team must be on the current head commit. Re-request review after a push. |
 | The requester is the PR author | With `four_eyes`, someone else must comment `stackorder apply`. |
 | A stack has no plan for the head SHA | Wait for the plans of the latest push, or fix the stack whose plan failed. |
+| `current base`: the default branch has commits the head commit does not contain, and they change these stacks | Another PR changed the stacks after this branch was planned, so this plan would undo its changes. Update the branch with the default branch (merge or rebase) and push; the new head is planned and the refusal clears. Commenting `stackorder plan` on the same head does not help. See [Plan out of date](#plan-out-of-date). |
+| `current base` on merge: the merge commit differs from the planned head commit | In `on_merge` mode the default branch changed the stacks after the branch was planned, so the merge commit was not applied. Apply the default branch with a [manual run](/reference/cli#apply) (`stackorder apply --local` from a checkout of it), or open a PR that changes the stacks and merge it. Make `stackorder/plan` a required check so an out-of-date plan cannot be merged. |
+| `current base` on merge: the merge commit and the planned head commit differ in more than 299 files | GitHub's comparison stops at 300 files. A squash or rebase merge lists the PR's own changes in it, so a PR that changes 300 files or more gets this even when nothing on the default branch touched its stacks. The merge commit was not applied: apply the default branch with a [manual run](/reference/cli#apply). Merging such a PR with a merge commit usually avoids it, since that comparison then lists only the default branch's changes. |
 | A named check failed | Fix what the check reported. `warn` does not block; `fail` does. |
 | A stack is locked by another PR | Wait for that PR to merge, or see [Locks after a closed PR](#locks-after-close). |
 | Another apply of this PR is in flight | Wait for it to finish. An apply the server recorded but never dispatched is dispatched by the server within about three minutes, or, when its plans are no longer the head's, failed with its locks released and a comment. The locks stay held when an earlier apply of the PR changed what is deployed. |
 | `apply.mode` is `on_merge` | Merge the PR; the merge starts the apply. |
 
 Gate policy comes from `stackorder.yaml` on the default branch. Changing it in the PR does not change the gate for that PR.
+
+## Plan out of date {#plan-out-of-date}
+
+**Symptom.** The `stackorder/plan` check of a PR turned red after it passed, titled `Out of date: main changed 1 planned stack`, and the sticky comment starts with **Out of date with `main`**. `stackorder apply` is refused at layer 3, `current base`.
+
+**Why.** A push to the default branch, usually another PR's merge, changed stacks this PR has planned. The plan was made from a head commit without those changes, so applying it would revert them. With `apply.require_current_base`, the default, the server refuses such an apply and marks the plan out of date. Only stacks the push changes directly, through a watch path or through a local module count; a stack that merely depends on one does not, and a push to unrelated paths leaves the plan as it is.
+
+**Fix.** Update the branch with the default branch, by merging it in or rebasing, and push. The new head is planned and the check clears once its plans are green. Planning the same head again with `stackorder plan` keeps it out of date, because the commits are still missing. To turn the check off for a repository, set `apply.require_current_base: false` in `stackorder.yaml` on the default branch.
 
 ## Apply failed in a wave {#apply-failed}
 

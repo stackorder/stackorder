@@ -47,6 +47,7 @@ apply:
   allowed_teams: [platform-eng]   # who may comment `stackorder apply`; default is anyone with write
   four_eyes: true                 # applier must not be the PR author
   from_plan: true
+  require_current_base: true      # refuse a plan the default branch changed since
   max_parallel: 6
 
 propagate:
@@ -107,6 +108,7 @@ outputs:                          # who may read every stack's outputs through t
 | `apply.allowed_teams` | list of teams | `[]` | Who may request an apply: an active member of any listed team, nested teams included. A team is `slug` (in the repository owner's organisation) or `org/slug`, with or without a leading `@`. Empty means anyone with push permission on the repository. Needs the App's `Members: Read` permission. |
 | `apply.four_eyes` | boolean | `false` | Refuse an apply requested by the PR author. |
 | `apply.from_plan` | boolean | `true` | Apply the saved plan file, and require every affected stack to have a plan artifact before an apply starts. If the artifact has expired, the CLI re-plans and refuses unless the resource-address set matches the recorded plan. `false` always re-plans at apply time and compares the same way, which does not catch a plan another apply overtook, since the addresses can match while the values differ; the apply gate refuses such [stale plans](/guide/how-it-works#stale-plans) with either setting. |
+| `apply.require_current_base` | boolean | `true` | Refuse an apply when the default branch has commits the planned head commit does not contain and those commits change a stack being applied, directly, through a watch path or through a local module, because applying the plan would undo them. Commits that change only other stacks, or only stacks that depend on an applied one, do not refuse. When a push to the default branch changes the stacks an open PR planned, its `stackorder/plan` check fails as out of date and the sticky comment says so until a new head that contains those commits is planned. In `on_merge` mode the merge commit is not applied when it differs from the planned head commit in an applied stack. See [Apply gate](/guide/how-it-works#apply-gate). |
 | `apply.max_parallel` | integer, 1 or more | `6` | The most stacks the server puts in one dispatch of `stackorder-run.yml`. A wave with more stacks for one environment is split into several dispatches. How many jobs of one dispatch run at once is the calling workflow's `max-parallel` input. |
 
 ### `propagate`

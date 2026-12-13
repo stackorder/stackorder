@@ -915,7 +915,15 @@ protection can pass.
    the newest `applied` apply row of the stack by a run of another pull
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
-   `created_at`). A row the apply would mark `noop` is exempt.
+   `created_at`). A row the apply would mark `noop` is exempt. With
+   `apply.require_current_base` (default true), `compare/{head}...{tip}`
+   against the default branch tip lists no commits the head lacks that
+   change an applied stack directly, through a watch path or through a
+   local module, resolved over the graph the plans were made from; stacks
+   reached only as dependents are left out. A comparison listing 300 files,
+   GitHub's cut-off, refuses every applied stack. The refusal names the
+   first five commits the comparison lists and, when there are more, links
+   `compare/{head}...{tip}`.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight.
@@ -926,6 +934,16 @@ default branch `stackorder.yaml` (`repos.config`), never from the PR's copy.
 In `on_merge` repositories `stackorder apply` comments are refused; the
 merge evaluates layers 1 (with the merger), 3, 4 and 5, applies the merge
 commit with the head commit's plans, and releases the locks on completion.
+At layer 3 the merge compares the trees of the head and the merge commit
+rather than the default branch tip: `compare/{head}...{merge}` and
+`compare/{merge}...{head}` share a merge base, so a path differs between the
+two trees when it appears on one side only, or on both with different blobs.
+This holds for merge, squash and rebase merges alike; a first-parent
+comparison would count a rebase merge's own earlier commits as base changes.
+For a squash or rebase merge, `compare/{head}...{merge}` also lists the pull
+request's own changes, so one that changes 300 files or more refuses every
+stack even when the two trees match. The refusal links
+`compare/{head}...{merge}`.
 Plan checks, the plan roll-up and the sticky comment apply the same layer 3
 rule when they render: an overtaken stack is "Stale" with `action_required`,
 and so is a roll-up that would otherwise succeed or be neutral.
@@ -940,6 +958,18 @@ read back as one key; it falls back to a bare `stackorder plan`. A refusal
 of a merged pull request, which cannot be planned again, names the
 `stackorder apply --local --stack <stack>` manual run from the default
 branch instead.
+
+A push to the default branch compares `before...after`, lists the open pull
+requests against the default branch and re-renders the plan of each whose
+completed head plans cover a stack the push changed. Rendering a completed
+plan of a pull request compares its head with the default branch tip and,
+when the tip changed a planned stack, fails the `stackorder/plan` roll-up as
+out of date and adds the notice to the sticky comment. Rendering an apply
+in `before_merge` mode rewrites the sticky comment too, so it looks up the
+pull request and, while it is open at the planned head, recomputes the
+notice of that head's plan. Nothing is stored:
+every render recomputes it, so planning the same head again keeps the
+notice, and a new head that contains the commits clears it.
 Comment commands are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
