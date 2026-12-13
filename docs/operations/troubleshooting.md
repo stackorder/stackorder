@@ -80,6 +80,8 @@ Gate policy comes from `stackorder.yaml` on the default branch. Changing it in t
 
 **Fix.** Update the branch with the default branch, by merging it in or rebasing, and push. The new head is planned and the check clears once its plans are green. Planning the same head again with `stackorder plan` keeps it out of date, because the commits are still missing. To turn the check off for a repository, set `apply.require_current_base: false` in `stackorder.yaml` on the default branch.
 
+A check titled `Out of date: could not compare with main`, with **Not compared with `main`** in the sticky comment, means the server could not look up the default branch or compare the head commit with it, so it cannot rule out that the default branch changed the planned stacks. The server log has a `compare a plan with the default branch` warning with the GitHub error. Once GitHub answers again, comment `stackorder plan` to compare again.
+
 ## Apply failed in a wave {#apply-failed}
 
 **Symptom.** One stack's apply job failed. `stackorder/apply` is red; its dependents are `blocked`; unrelated stacks in the same wave finished.
