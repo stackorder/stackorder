@@ -120,3 +120,36 @@ func TestGateFailureLimits(t *testing.T) {
 	assert.Contains(t, out, ": reason with a newline")
 	assert.Contains(t, out, "- **Layer 1, authorization** (")
 }
+
+func TestRefusalListsAnOrderedFailureInFull(t *testing.T) {
+	keys := make([]string, 3000)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("stacks/production/eu-west-1/service-%04d", i)
+	}
+	failures := []GateFailure{
+		{Layer: LayerPlans, Reason: "applied by #41", Stacks: keys[:1]},
+		{Layer: LayerPlans, Reason: "apply each in order", Stacks: keys, Ordered: true},
+	}
+	comments := RefusalComments("stackorder apply (on merge)", failures, Options{})
+	assert.Greater(t, len(comments), 1, "a list one comment cannot hold continues in further comments")
+	assert.Equal(t, comments[0], RefusalComment("stackorder apply (on merge)", failures, Options{}))
+	assert.Contains(t, comments[0], "- **Layer 3, plans for the head commit** (3000 stacks, listed in order below): apply each in order")
+	assert.Contains(t, comments[0], "**Layer 3, plans for the head commit, in order** (3000 stacks):\n\n1. `stacks/production/eu-west-1/service-0000`\n")
+	var items []string
+	for i, c := range comments {
+		assert.LessOrEqual(t, len(c), MaxComment)
+		if i > 0 {
+			assert.True(t, strings.HasPrefix(c, "**`stackorder apply (on merge)` was refused**, continued.\n\n**Layer 3, plans for the head commit, in order**, from "), c[:120])
+		}
+		for line := range strings.SplitSeq(c, "\n") {
+			if _, item, ok := strings.Cut(line, ". `"); ok && line[0] >= '0' && line[0] <= '9' {
+				items = append(items, strings.TrimSuffix(item, "`"))
+			}
+		}
+	}
+	assert.Equal(t, keys, items, "every stack once, in order, across the comments")
+
+	short := RefusalComments("stackorder apply (on merge)", []GateFailure{{Layer: LayerPlans, Reason: "r", Stacks: []string{"stacks/a"}, Ordered: true}}, Options{})
+	assert.Len(t, short, 1)
+	assert.Contains(t, short[0], "\n1. `stacks/a`\n")
+}

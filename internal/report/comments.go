@@ -53,11 +53,22 @@ type GateFailure struct {
 	Reason string
 	// Stacks lists the stack keys the failure applies to, if specific.
 	Stacks []string
+	// Ordered numbers every stack of Stacks, in order, after the bullets
+	// instead of naming them in the bullet, never cut short.
+	Ordered bool
 }
 
 // RefusalComment renders the pull request comment explaining why a comment
 // command was refused, one bullet per failure naming its layer and reason.
+// It is the first of RefusalComments.
 func RefusalComment(cmd string, failures []GateFailure, o Options) string {
+	return RefusalComments(cmd, failures, o)[0]
+}
+
+// RefusalComments renders RefusalComment followed by the comments that
+// continue its ordered lists of stacks when one comment cannot hold them
+// within MaxComment.
+func RefusalComments(cmd string, failures []GateFailure, o Options) []string {
 	sorted := append([]GateFailure(nil), failures...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Layer < sorted[j].Layer })
 	var b strings.Builder
@@ -74,7 +85,39 @@ func RefusalComment(cmd string, failures []GateFailure, o Options) string {
 	}
 	b.WriteString("\nThe server checks these before anything runs; GitHub environment reviewers and the AWS trust policy still gate the apply job itself. ")
 	b.WriteString("Fix the above and comment " + code(cmd) + " again, or " + code(command.Help.Usage()) + " for the list of commands.\n")
-	return b.String()
+	var out []string
+	for i, f := range sorted {
+		if i == maxListItems {
+			break
+		}
+		if !f.Ordered || len(f.Stacks) == 0 {
+			continue
+		}
+		title := orderedTitle(f)
+		b.WriteString("\n" + title + " (" + plural(len(f.Stacks), "stack") + "):\n\n")
+		for n, key := range f.Stacks {
+			item := fmt.Sprintf("%d. %s\n", n+1, code(key))
+			if b.Len()+len(item) > MaxComment {
+				out = append(out, b.String())
+				b.Reset()
+				fmt.Fprintf(&b, "**%s was refused**, continued.\n\n%s, from %d:\n\n", code(cmd), title, n+1)
+			}
+			b.WriteString(item)
+		}
+	}
+	return append(out, b.String())
+}
+
+func orderedTitle(f GateFailure) string {
+	name := f.Name
+	if name == "" {
+		name = LayerName(f.Layer)
+	}
+	title := fmt.Sprintf("**Layer %d", f.Layer)
+	if name != "" {
+		title += ", " + Escape(name)
+	}
+	return title + ", in order**"
 }
 
 func gateBullet(f GateFailure) string {
@@ -87,7 +130,10 @@ func gateBullet(f GateFailure) string {
 		label += ", " + Escape(name)
 	}
 	label += "**"
-	if len(f.Stacks) > 0 {
+	switch {
+	case f.Ordered && len(f.Stacks) > 0:
+		label += " (" + plural(len(f.Stacks), "stack") + ", listed in order below)"
+	case len(f.Stacks) > 0:
 		label += " (" + codeList(f.Stacks, maxListItems) + ")"
 	}
 	return label + ": " + strings.TrimSpace(oneLine(clip(f.Reason, 2*maxItemBytes)))
