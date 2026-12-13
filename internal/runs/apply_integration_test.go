@@ -338,6 +338,25 @@ func TestApplyGateIgnoresDefaultBranchCommitsOnOtherPaths(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "a head behind only on stacks it does not apply may apply")
 }
 
+func TestApplyGateResolvesDefaultBranchCommitsOverTheDefaultGraphToo(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.setDefaultGraph()
+	g := testGraph(headSHA)
+	g.Edges = slices.DeleteFunc(g.Edges, func(ed v1.Edge) bool { return ed.From == v1.StackRef(vpc) && ed.Type == v1.EdgeUsesModule })
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlanGraph(7, g, vpc+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	e.gh.SetComparison(repoName, headSHA, mainSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{
+		{Filename: "modules/vpc/main.tf", Status: "modified", SHA: "m1"},
+	}})
+	e.comment(7, applier, "stackorder apply")
+	assert.Empty(t, e.gh.Dispatches(), "the default branch changed a module its stack still uses there")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 1111111) has 1 commit")
+}
+
 func TestApplyGateIgnoresDependentsOfAStackTheDefaultBranchChanged(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

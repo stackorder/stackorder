@@ -66,6 +66,16 @@ func TestDirectlyChangedRefusesEveryKeyOfAnInvalidGraph(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, directlyChanged(nil, nil, []string{"x"}, []string{"a", "b"}))
 }
 
+func TestStackGraphsChangedUnitesEveryGraph(t *testing.T) {
+	planned := baseGraph()
+	planned.Edges = planned.Edges[1:]
+	keys := []string{"stacks/prod/vpc", "stacks/staging/vpc"}
+	paths := []string{"modules/vpc/main.tf"}
+	assert.Empty(t, stackGraphs{planned}.changed(nil, paths, keys), "the planned graph no longer uses the module")
+	assert.Equal(t, []string{"stacks/prod/vpc"}, stackGraphs{planned, baseGraph()}.changed(nil, paths, keys), "the default-branch graph still uses it")
+	assert.Equal(t, []string{"stacks/prod/vpc"}, stackGraphs{baseGraph(), baseGraph()}.changed(nil, []string{"stacks/prod/vpc/main.tf"}, keys), "a stack both graphs change is named once")
+}
+
 func TestDifferingPaths(t *testing.T) {
 	tests := []struct {
 		name     string

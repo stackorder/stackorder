@@ -47,7 +47,37 @@ func compare(ctx context.Context, c *gh.Client, repo store.Repo, base, head stri
 	return cmp, nil
 }
 
-func (s *Service) behindBase(ctx context.Context, c *gh.Client, repo store.Repo, g *v1.Graph, head string, keys []string) (baseChange, error) {
+type stackGraphs []*v1.Graph
+
+func baseGraphs(ctx context.Context, db *store.Store, repoID int64, id uuid.UUID) (stackGraphs, error) {
+	g, err := db.GetGraphByID(ctx, id)
+	if err != nil {
+		return nil, storeErr(err, "graph %s", id)
+	}
+	def, defID, err := db.GetDefaultGraph(ctx, repoID)
+	switch {
+	case errors.Is(err, store.ErrNotFound) || err == nil && defID == id:
+		return stackGraphs{g}, nil
+	case err != nil:
+		return nil, storeErr(err, "default graph of repository %d", repoID)
+	}
+	return stackGraphs{g, def}, nil
+}
+
+func (gs stackGraphs) changed(cfg *v1.RepoConfig, paths, keys []string) []string {
+	var out []string
+	for _, g := range gs {
+		for _, k := range directlyChanged(g, cfg, paths, keys) {
+			if !slices.Contains(out, k) {
+				out = append(out, k)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (s *Service) behindBase(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, head string, keys []string) (baseChange, error) {
 	tip, err := s.defaultTip(ctx, c, repo)
 	if err != nil || tip == head {
 		return baseChange{tip: tip, complete: true}, err
@@ -62,7 +92,7 @@ func (s *Service) behindBase(ctx context.Context, c *gh.Client, repo store.Repo,
 	case !out.complete:
 		out.stacks = slices.Clone(keys)
 	default:
-		out.stacks = directlyChanged(g, repoConfig(repo), cmp.Paths(), keys)
+		out.stacks = g.changed(repoConfig(repo), cmp.Paths(), keys)
 	}
 	return out, nil
 }
@@ -77,7 +107,7 @@ func commitSHAs(cmp *gh.Comparison) []string {
 	return out
 }
 
-func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Repo, g *v1.Graph, head, merge string, keys []string) (baseChange, error) {
+func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, head, merge string, keys []string) (baseChange, error) {
 	if merge == "" || merge == head {
 		return baseChange{tip: merge, complete: true}, nil
 	}
@@ -94,7 +124,7 @@ func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Rep
 		out.stacks = slices.Clone(keys)
 		return out, nil
 	}
-	out.stacks = directlyChanged(g, repoConfig(repo), differingPaths(toMerge.Files, toHead.Files), keys)
+	out.stacks = g.changed(repoConfig(repo), differingPaths(toMerge.Files, toHead.Files), keys)
 	return out, nil
 }
 
@@ -166,9 +196,9 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 	if !ok || len(keys) == 0 || in.mergeSHA == "" && !pullOpen(pull) {
 		return nil, nil
 	}
-	g, err := s.st.GetGraphByID(ctx, id)
+	g, err := baseGraphs(ctx, s.st, in.repo.ID, id)
 	if err != nil {
-		return nil, storeErr(err, "graph %s", id)
+		return nil, err
 	}
 	if in.mergeSHA != "" {
 		d, err := s.mergeDiffers(ctx, in.client, in.repo, g, pull.HeadSHA, in.mergeSHA, keys)
@@ -214,9 +244,9 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 }
 
 func (s *Service) planBehindBase(ctx context.Context, w *checkWriter, run store.Run, id uuid.UUID, keys []string) (baseChange, error) {
-	g, err := w.tx.GetGraphByID(ctx, id)
+	g, err := baseGraphs(ctx, w.tx, run.RepoID, id)
 	if err != nil {
-		return baseChange{}, storeErr(err, "graph %s", id)
+		return baseChange{}, err
 	}
 	return s.behindBase(ctx, w.c, w.repo, g, run.SHA, keys)
 }
@@ -285,11 +315,11 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 		if !pushed.Complete() {
 			return true, nil
 		}
-		g, err := s.st.GetGraphByID(ctx, id)
+		g, err := baseGraphs(ctx, s.st, repo.ID, id)
 		if err != nil {
-			return false, storeErr(err, "graph %s", id)
+			return false, err
 		}
-		if len(directlyChanged(g, repoConfig(repo), pushed.Paths(), view.keys())) > 0 {
+		if len(g.changed(repoConfig(repo), pushed.Paths(), view.keys())) > 0 {
 			return true, nil
 		}
 		behind, err := compare(ctx, c, repo, pull.HeadSHA, after)
