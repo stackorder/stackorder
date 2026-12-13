@@ -120,6 +120,16 @@ func TestParsePullRequestEvents(t *testing.T) {
 	assert.Equal(t, "e5bd3914e2e596debea16f433f57875b5b90bcd6", closed.PullRequest.MergeCommitSHA)
 	require.NotNil(t, closed.PullRequest.MergedAt)
 	assert.Equal(t, time.Date(2026, 9, 28, 9, 15, 0, 0, time.UTC), closed.PullRequest.MergedAt.UTC())
+	assert.False(t, closed.Retargeted())
+
+	edited := parse[gh.PullRequestEvent](t, gh.EventPullRequest, "pull_request_edited")
+	require.NotNil(t, edited.Changes)
+	require.NotNil(t, edited.Changes.Base)
+	assert.Equal(t, "release", edited.Changes.Base.Ref.From)
+	assert.Equal(t, "main", edited.PullRequest.BaseRef)
+	assert.True(t, edited.Retargeted())
+	edited.Changes.Base = nil
+	assert.False(t, edited.Retargeted(), "a title or body edit keeps the base")
 }
 
 func TestParseReviewAndCommentEvents(t *testing.T) {

@@ -87,11 +87,30 @@ type Label struct {
 // PullRequestEvent reports activity on a pull request.
 type PullRequestEvent struct {
 	EventCommon
-	Number      int         `json:"number"`
-	PullRequest PullRequest `json:"pull_request"`
-	Before      string      `json:"before,omitempty"`
-	After       string      `json:"after,omitempty"`
-	Label       *Label      `json:"label,omitempty"`
+	Number      int          `json:"number"`
+	PullRequest PullRequest  `json:"pull_request"`
+	Before      string       `json:"before,omitempty"`
+	After       string       `json:"after,omitempty"`
+	Label       *Label       `json:"label,omitempty"`
+	Changes     *PullChanges `json:"changes,omitempty"`
+}
+
+// PullChanges is what an edited action changed. Base is set when the pull
+// request was retargeted to another base branch.
+type PullChanges struct {
+	Base *BaseChange `json:"base,omitempty"`
+}
+
+// BaseChange holds the base branch a pull request was retargeted from.
+type BaseChange struct {
+	Ref struct {
+		From string `json:"from"`
+	} `json:"ref"`
+}
+
+// Retargeted reports whether an edited action changed the base branch.
+func (e *PullRequestEvent) Retargeted() bool {
+	return e.Action == "edited" && e.Changes != nil && e.Changes.Base != nil
 }
 
 // PullRequestReviewEvent reports a review submitted, edited or dismissed.

@@ -1,0 +1,24 @@
+{
+  "action": "edited",
+  "number": 42,
+  "changes": {
+    "base": {
+      "ref": {"from": "release"},
+      "sha": {"from": "2b7e4a1c9d0f3e5a6b8c7d9e0f1a2b3c4d5e6f70"}
+    }
+  },
+  "pull_request": {
+    "number": 42,
+    "state": "open",
+    "title": "Widen the prod VPC CIDR",
+    "user": {"login": "alice", "id": 1001, "type": "User"},
+    "labels": [],
+    "merged": false,
+    "mergeable": null,
+    "head": {"ref": "widen-vpc", "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e", "repo": {"id": 700001, "full_name": "acme/infra", "fork": false}},
+    "base": {"ref": "main", "sha": "9049f1265b7d61be4a8904a9a27120d2064dab3b", "repo": {"id": 700001, "full_name": "acme/infra", "fork": false}}
+  },
+  "repository": {"id": 700001, "name": "infra", "full_name": "acme/infra", "private": true, "default_branch": "main"},
+  "sender": {"login": "alice", "id": 1001, "type": "User"},
+  "installation": {"id": 51234567}
+}
