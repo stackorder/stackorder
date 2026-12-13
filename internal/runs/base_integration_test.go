@@ -158,6 +158,20 @@ func TestAPushThatTakesTheDefaultBranchPastGitHubsFileListMarksAPlanOutOfDate(t 
 	assert.Equal(t, "Out of date: main may have changed the planned stacks", c.Output.Title)
 }
 
+func TestAPushOnOtherPathsMarksAPlanAnEarlierPushLeftCurrentOutOfDate(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	e.gh.SetRef(repoName, "heads/main", movedSHA)
+	require.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion, "the push that changed the stack was not processed")
+
+	docs := gh.ComparisonFile{Filename: "docs/index.md", Status: "modified", SHA: "d1"}
+	e.pushDefaultFrom(movedSHA, laterSHA, defaultConfig, []gh.ComparisonFile{docs}, []gh.ComparisonFile{nat, docs})
+	c := e.planCheckOf(headSHA)
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
+}
+
 func TestApplyingAnotherStackKeepsTheOutOfDateNotice(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

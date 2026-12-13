@@ -377,7 +377,8 @@ func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.R
 	if err != nil {
 		return false, err
 	}
-	if len(g.changed(repoConfig(repo), pushed.Paths(), view.keys())) > 0 {
+	cfg := repoConfig(repo)
+	if len(g.changed(cfg, pushed.Paths(), view.keys())) > 0 {
 		return false, nil
 	}
 	cmp, err := compare(ctx, c, repo, head, after)
@@ -385,7 +386,7 @@ func (s *Service) unchangedSince(ctx context.Context, c *gh.Client, repo store.R
 		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", view.runs[0].ID, "error", err)
 		return false, nil
 	}
-	return cmp.Complete(), nil
+	return cmp.Complete() && len(g.changed(cfg, cmp.Paths(), view.keys())) == 0, nil
 }
 
 func behindLead(repo store.Repo, d baseChange, what, commit string) string {
