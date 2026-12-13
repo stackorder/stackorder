@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -309,4 +310,59 @@ func TestApplyDoesNotCountANoopForAPlanMadeWhileTheStackWasPlannedAgain(t *testi
 	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackNoop, apps: v1.StackApplied}, stackStatuses(e.run(apply.ID)))
 	assert.NotEqual(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion,
 		"the noop of "+eks+" says nothing about a plan made after its job started planning it again")
+}
+
+func (e *env) refuseNewPlanOfEKS(body string) {
+	e.t.Helper()
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, body)
+	e.applyRun(7)
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		d := e.gh.Dispatches()[i]
+		if !slices.Contains(entryKeys(entries(e.t, d)), eks) {
+			e.reportAll(d, nil)
+			continue
+		}
+		e.report(d, eks, v1.StackResult{
+			Mode: v1.ModeApply, Status: v1.ResultFailure, ExitCode: 3, ReplanRefused: true, HasChanges: true,
+			Summary:   &v1.PlanSummary{Changes: 1, Changed: []string{"aws_eks_node_group.main"}},
+			ErrorText: "the plan of " + eks + " changed after " + vpc + " applied; refusing to apply",
+		})
+	}
+	require.Contains(e.t, e.sticky(7), "<code>"+eks+"</code>: planned again after "+vpc+" applied")
+}
+
+func TestStickyCommentKeepsARefusedNewPlanAfterALaterSubsetApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+	e.refuseNewPlanOfEKS("stackorder apply " + vpc + " " + eks)
+
+	later := e.applyThrough(7, "stackorder apply "+staging)
+	require.Equal(t, v1.StackSkipped, stackStatuses(later)[eks])
+	assert.Contains(t, e.sticky(7), "<code>"+eks+"</code>: planned again after "+vpc+" applied",
+		"an apply that leaves the refused stack out does not hide its new plan")
+}
+
+func TestStickyCommentKeepsARefusedNewPlanAfterAPlanOfAnotherStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 2, map[string]int{eks: 0})
+	e.refuseNewPlanOfEKS("stackorder apply " + vpc + " " + eks)
+	plan := func(key string) {
+		t.Helper()
+		from := len(e.gh.Dispatches())
+		e.comment(7, applier, "stackorder plan "+key)
+		ds := e.gh.Dispatches()
+		require.Len(t, ds, from+1)
+		d := ds[from]
+		require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
+		_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], key, planResult(key, headSHA, 1))
+		require.NoError(t, err)
+	}
+
+	plan(staging)
+	assert.Contains(t, e.sticky(7), "<code>"+eks+"</code>: planned again after "+vpc+" applied",
+		"a plan of another stack leaves the refused stack's reviewed plan as it was")
+
+	plan(eks)
+	assert.NotContains(t, e.sticky(7), "planned again after", "a new plan of the refused stack replaces the refused one")
 }

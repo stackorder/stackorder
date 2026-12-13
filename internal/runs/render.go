@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -208,7 +209,7 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 		return err
 	}
 	opts.BaseMoved = s.stickyBaseMoved(ctx, w, run, plan, opts.BaseMoved)
-	view, overtaken, err := stickyPlan(ctx, w.tx, plan)
+	view, pv, overtaken, err := stickyPlan(ctx, w.tx, plan)
 	if err != nil {
 		return err
 	}
@@ -220,7 +221,7 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 	for _, a := range applies {
 		opts.Applies = append(opts.Applies, report.ApplyRef{Run: a.ToV1(), CommentURL: commentURL(repo, pr, a.CommentID)})
 	}
-	if opts.Replanned, opts.ReplannedOnMerge, err = refusedReplans(ctx, w.tx, plan, applies); err != nil {
+	if opts.Replanned, opts.ReplannedOnMerge, err = refusedReplans(ctx, w.tx, plan, pv, applies); err != nil {
 		return err
 	}
 	body := report.StickyComment(view, opts)
@@ -325,38 +326,63 @@ func pullApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]
 	}
 }
 
-func refusedReplans(ctx context.Context, db *store.Store, plan store.Run, applies []store.Run) ([]v1.RunStack, bool, error) {
-	i := slices.IndexFunc(applies, func(a store.Run) bool { return a.Status != v1.RunSuperseded })
-	if i < 0 || !applies[i].CreatedAt.After(plan.CreatedAt) {
-		return nil, false, nil
+func refusedReplans(ctx context.Context, db *store.Store, plan store.Run, pv planView, applies []store.Run) ([]v1.RunStack, bool, error) {
+	plannedAt := func(key string) time.Time {
+		if t, ok := pv.plannedAt(key); ok {
+			return t
+		}
+		return plan.CreatedAt
 	}
-	rows, err := db.GetRunStacksWithText(ctx, applies[i].ID)
-	if err != nil {
-		return nil, false, storeErr(err, "stacks of run %s", applies[i].ID)
-	}
-	var out []v1.RunStack
-	for _, rs := range rows {
-		if len(rs.ReplanAfter) > 0 && rs.Status == v1.StackFailed && rs.ReplanRefused {
-			out = append(out, rs.ToV1())
+	oldest := plan.CreatedAt
+	for _, r := range pv.runs {
+		if r.CreatedAt.Before(oldest) {
+			oldest = r.CreatedAt
 		}
 	}
-	return out, applies[i].Trigger == v1.TriggerPullRequest, nil
+	decided := map[string]bool{}
+	var (
+		out     []v1.RunStack
+		onMerge bool
+	)
+	for _, a := range applies {
+		if a.Status == v1.RunSuperseded {
+			continue
+		}
+		if !a.CreatedAt.After(oldest) {
+			break
+		}
+		rows, err := db.GetRunStacksWithText(ctx, a.ID)
+		if err != nil {
+			return nil, false, storeErr(err, "stacks of run %s", a.ID)
+		}
+		for _, rs := range rows {
+			if decided[rs.Key] || rs.Status == v1.StackSkipped {
+				continue
+			}
+			decided[rs.Key] = true
+			if len(rs.ReplanAfter) > 0 && rs.Status == v1.StackFailed && rs.ReplanRefused && a.CreatedAt.After(plannedAt(rs.Key)) {
+				out = append(out, rs.ToV1())
+				onMerge = onMerge || a.Trigger == v1.TriggerPullRequest
+			}
+		}
+	}
+	return out, onMerge, nil
 }
 
-func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, []report.Overtaken, error) {
+func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, planView, []report.Overtaken, error) {
 	if plan.Status == v1.RunSuperseded {
 		view, err := runView(ctx, db, plan.ID)
-		return view, nil, err
+		return view, planView{}, nil, err
 	}
 	pv, err := planViewAt(ctx, db, plan.RepoID, plan.PRNumber, plan.SHA)
 	if err != nil {
-		return v1.Run{}, nil, err
+		return v1.Run{}, planView{}, nil, err
 	}
 	overtaken, err := pv.overtaken(ctx, db, plan.PRNumber)
 	if err != nil {
-		return v1.Run{}, nil, err
+		return v1.Run{}, planView{}, nil, err
 	}
-	return pv.v1(), overtakenReport(overtaken), nil
+	return pv.v1(), pv, overtakenReport(overtaken), nil
 }
 
 func runOvertaken(ctx context.Context, db *store.Store, run store.Run, opts report.Options) (report.Options, error) {
@@ -612,6 +638,19 @@ func (v planView) graphID() (uuid.UUID, bool) {
 
 func (v planView) nothingAffected() bool {
 	return len(v.runs) > 0 && len(v.rows) == 0 && v.status() == v1.RunPlanned
+}
+
+func (v planView) plannedAt(key string) (time.Time, bool) {
+	rs, ok := v.stored[key]
+	if !ok {
+		return time.Time{}, false
+	}
+	for _, r := range v.runs {
+		if r.ID == rs.RunID {
+			return r.CreatedAt, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func (v planView) keys() []string {

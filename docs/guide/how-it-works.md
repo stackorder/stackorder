@@ -177,7 +177,7 @@ sequenceDiagram
 
 The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. Once every affected stack is applied, in one apply or across several subset applies, the `stackorder/apply` check turns green, so the PR can merge.
 
-The sticky comment holds the plans of the head commit. An apply does not rewrite it, apart from its list of applies, which links each apply's own comment, and the new plans of stacks the newest apply [planned again](#waves) and refused. Each apply of a pull request gets one comment, posted under its command, or after the merge in `on_merge` mode, and edited as the waves run: it shows the current wave, the pending environment approvals and a row per stack. When the apply succeeds or fails, the App replies with the result.
+The sticky comment holds the plans of the head commit. An apply does not rewrite it, apart from its list of applies, which links each apply's own comment, and the new plans of stacks an apply [planned again](#waves) and refused, each shown until a later apply that does not skip the stack, or a new plan of the stack. Each apply of a pull request gets one comment, posted under its command, or after the merge in `on_merge` mode, and edited as the waves run: it shows the current wave, the pending environment approvals and a row per stack. When the apply succeeds or fails, the App replies with the result.
 
 In `on_merge` mode the gate runs when the PR merges, and the waves apply the merged commit. Branch protection and required reviews then gate the merge itself.
 
