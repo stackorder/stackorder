@@ -150,7 +150,7 @@ func (s *Service) recordDrift(ctx context.Context, repo store.Repo, run store.Ru
 		return storeErr(err, "record drift of %s", stack.Key)
 	}
 	s.refreshDriftGauge(ctx)
-	if !repoConfig(repo).Drift.OpenIssue {
+	if !repoConfig(repo).Drift.OpenIssue || stack.RemovedAt != nil {
 		return nil
 	}
 	if err := s.syncDriftIssue(ctx, repo, stack, d); err != nil {
