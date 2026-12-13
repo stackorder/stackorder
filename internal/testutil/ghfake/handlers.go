@@ -74,6 +74,7 @@ func (s *Server) routes() {
 	s.handle("POST /repos/{owner}/{repo}/issues/comments/{comment_id}/reactions", authToken, s.createReaction)
 	s.handle("GET /repos/{owner}/{repo}/issues", authToken, s.listIssues)
 	s.handle("POST /repos/{owner}/{repo}/issues", authToken, s.createIssue)
+	s.handle("GET /repos/{owner}/{repo}/issues/{issue_number}", authToken, s.getIssue)
 	s.handle("PATCH /repos/{owner}/{repo}/issues/{issue_number}", authToken, s.updateIssue)
 
 	s.handle("GET /repos/{owner}/{repo}/collaborators/{username}/permission", authToken, s.collaboratorPermission)
@@ -845,6 +846,39 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request, c *caller) 
 	writeJSON(w, http.StatusCreated, is)
 }
 
+func pullIssue(pr *gh.PullRequest) gh.Issue {
+	return gh.Issue{
+		Number:      pr.Number,
+		Title:       pr.Title,
+		State:       pr.State,
+		Labels:      pr.Labels,
+		User:        pr.User,
+		HTMLURL:     pr.HTMLURL,
+		PullRequest: &gh.IssuePullRequest{HTMLURL: pr.HTMLURL},
+	}
+}
+
+func (s *Server) getIssue(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repoFor(w, r, c)
+	if !ok {
+		return
+	}
+	n := int(pathInt(r, "issue_number"))
+	for _, is := range rs.issues {
+		if is.Number == n {
+			writeJSON(w, http.StatusOK, is)
+			return
+		}
+	}
+	if pr, ok := rs.pulls[n]; ok {
+		writeJSON(w, http.StatusOK, pullIssue(pr))
+		return
+	}
+	writeError(w, http.StatusNotFound, "Not Found")
+}
+
 func (s *Server) updateIssue(w http.ResponseWriter, r *http.Request, c *caller) {
 	var p gh.IssueParams
 	if !decodeBody(w, r, &p) {
@@ -931,15 +965,7 @@ func (s *Server) listIssues(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	for _, pr := range rs.pulls {
 		if match(pr.State, pr.Labels) {
-			out = append(out, gh.Issue{
-				Number:      pr.Number,
-				Title:       pr.Title,
-				State:       pr.State,
-				Labels:      pr.Labels,
-				User:        pr.User,
-				HTMLURL:     pr.HTMLURL,
-				PullRequest: &gh.IssuePullRequest{HTMLURL: pr.HTMLURL},
-			})
+			out = append(out, pullIssue(pr))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Number > out[j].Number })

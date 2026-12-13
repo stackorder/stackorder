@@ -58,6 +58,7 @@ func TestInvalidRepositoryNameEveryMethod(t *testing.T) {
 		"Sticky":         func() error { _, err := c.UpsertStickyComment(ctx, bad, 1, "<!-- m -->", "x"); return err },
 		"Reaction":       func() error { return c.CreateReaction(ctx, bad, 1, gh.ReactionEyes) },
 		"CreateIssue":    func() error { _, err := c.CreateIssue(ctx, bad, gh.IssueParams{}); return err },
+		"GetIssue":       func() error { _, err := c.GetIssue(ctx, bad, 1); return err },
 		"UpdateIssue":    func() error { _, err := c.UpdateIssue(ctx, bad, 1, gh.IssueParams{}); return err },
 		"ListIssues":     func() error { _, err := c.ListIssues(ctx, bad, nil, ""); return err },
 		"Permission":     func() error { _, err := c.CollaboratorPermission(ctx, bad, "u"); return err },
@@ -961,6 +962,17 @@ func TestIssues(t *testing.T) {
 	all, err := c.ListIssues(ctx, repo, nil, gh.IssueAll)
 	require.NoError(t, err)
 	assert.Len(t, all, 2)
+
+	got, err := c.GetIssue(ctx, repo, other.Number)
+	require.NoError(t, err)
+	assert.Equal(t, other.Number, got.Number)
+	assert.Equal(t, gh.IssueClosed, got.State)
+	assert.Nil(t, got.PullRequest)
+	pull, err := c.GetIssue(ctx, repo, 1)
+	require.NoError(t, err)
+	assert.NotNil(t, pull.PullRequest, "a pull request is an issue too")
+	_, err = c.GetIssue(ctx, repo, 99)
+	require.ErrorIs(t, err, gh.ErrNotFound)
 
 	reopened, err := c.UpdateIssue(ctx, repo, other.Number, gh.IssueParams{State: gh.IssueOpen, Title: "Drift again", Labels: []string{"x"}})
 	require.NoError(t, err)
