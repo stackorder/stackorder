@@ -16,8 +16,8 @@ import (
 
 func TestDrift(t *testing.T) {
 	f := newFixture(t)
-	ids := f.stacks("stacks/a", "stacks/b", "stacks/gone")
-	a, b := ids["stacks/a"], ids["stacks/b"]
+	ids := f.stacks("stacks/a", "stacks/b", "stacks/c", "stacks/gone")
+	a, b, c := ids["stacks/a"], ids["stacks/b"], ids["stacks/c"]
 	r := f.run(store.CreateRunParams{Mode: v1.ModeDrift, Trigger: v1.TriggerSchedule})
 	now := time.Now().UTC()
 
@@ -58,9 +58,20 @@ func TestDrift(t *testing.T) {
 	assert.Equal(t, []string{"stacks/a", "stacks/b"}, []string{forRepo[0].StackKey, forRepo[1].StackKey})
 	assert.Equal(t, latestA.ID, forRepo[0].ID)
 
+	opened, err := f.s.RecordDrift(f.ctx, store.Drift{StackID: c, CheckedAt: now.Add(-100 * 24 * time.Hour), Drifted: true})
+	require.NoError(t, err)
+	require.NoError(t, f.s.SetDriftIssue(f.ctx, opened.ID, 7))
+	for _, at := range []time.Duration{95 * 24 * time.Hour, time.Hour} {
+		_, err := f.s.RecordDrift(f.ctx, store.Drift{StackID: c, CheckedAt: now.Add(-at), Drifted: true})
+		require.NoError(t, err)
+	}
+
 	pruned, err := f.s.PruneDrift(f.ctx, 90*24*time.Hour)
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), pruned, "old history goes, the newest row of each stack stays")
+	assert.Equal(t, int64(3), pruned, "old history goes, the newest row of each stack stays")
+	keptIssue, err := f.s.LatestDriftIssue(f.ctx, c)
+	require.NoError(t, err)
+	assert.Equal(t, opened.ID, keptIssue.ID, "the newest row naming an issue outlives retention")
 	stillB, err := f.s.LatestDrift(f.ctx, b)
 	require.NoError(t, err)
 	assert.True(t, stillB.Drifted)
