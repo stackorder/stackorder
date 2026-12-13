@@ -3,6 +3,7 @@ package tf
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 
 	tfjson "github.com/hashicorp/terraform-json"
@@ -10,9 +11,10 @@ import (
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
 
-// ParsePlanJSON decodes `show -json` output and validates its format version.
+// ParsePlanJSON decodes `show -json` output, keeping numbers exact, and validates its format version.
 func ParsePlanJSON(data []byte) (*tfjson.Plan, error) {
 	var p tfjson.Plan
+	p.UseJSONNumber(true)
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("tf: decoding plan JSON: %w", err)
 	}
@@ -106,4 +108,79 @@ func sortedUnique(in []string) []string {
 	out := slices.Clone(in)
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// SameChanges reports whether two complete plans make the same resource, output and action changes with the same planned values, and defer the same data reads.
+func SameChanges(a, b *tfjson.Plan) bool {
+	return complete(a) && complete(b) && reflect.DeepEqual(plannedChanges(a, true), plannedChanges(b, true))
+}
+
+// NoChanges reports whether a complete plan changes no managed resource and no output and invokes no action, counting forgets, moves and imports.
+func NoChanges(p *tfjson.Plan) bool {
+	return complete(p) && len(plannedChanges(p, false)) == 0
+}
+
+func complete(p *tfjson.Plan) bool {
+	return p == nil || ((p.Complete == nil || *p.Complete) && len(p.DeferredChanges) == 0)
+}
+
+type plannedChange struct {
+	previous       string
+	importing      *tfjson.Importing
+	actions        tfjson.Actions
+	before         any
+	beforeIdentity any
+	afterIdentity  any
+	after          any
+	afterUnknown   any
+	afterSensitive any
+}
+
+func plannedChanges(p *tfjson.Plan, reads bool) map[string]plannedChange {
+	out := map[string]plannedChange{}
+	if p == nil {
+		return out
+	}
+	for _, rc := range p.ResourceChanges {
+		if rc == nil || rc.Change == nil {
+			continue
+		}
+		c := rc.Change
+		if rc.Mode == tfjson.DataResourceMode {
+			if reads && slices.Contains(c.Actions, tfjson.ActionRead) {
+				out["data "+rc.Address] = plannedChange{actions: c.Actions, after: c.After, afterUnknown: c.AfterUnknown, afterSensitive: c.AfterSensitive}
+			}
+			continue
+		}
+		moved := rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address
+		if c.Actions.NoOp() && !moved && c.Importing == nil {
+			continue
+		}
+		pc := plannedChange{
+			previous: rc.PreviousAddress, importing: c.Importing, actions: c.Actions,
+			beforeIdentity: c.BeforeIdentity, afterIdentity: c.AfterIdentity,
+			after: c.After, afterUnknown: c.AfterUnknown, afterSensitive: c.AfterSensitive,
+		}
+		if c.BeforeIdentity == nil && (slices.Contains(c.Actions, tfjson.ActionDelete) || slices.Contains(c.Actions, tfjson.ActionForget)) {
+			pc.before = c.Before
+		}
+		out["resource "+rc.Address+" "+rc.DeposedKey] = pc
+	}
+	for _, ai := range p.ActionInvocations {
+		if ai == nil {
+			continue
+		}
+		trigger := "invoke"
+		if t := ai.LifecycleActionTrigger; t != nil {
+			trigger = fmt.Sprintf("%s %s %d %d", t.TriggeringResourceAddress, t.ActionTriggerEvent, t.ActionTriggerBlockIndex, t.ActionsListIndex)
+		}
+		out["action "+ai.Address+" "+trigger] = plannedChange{after: ai.ConfigValues, afterUnknown: ai.ConfigUnknown, afterSensitive: ai.ConfigSensitive}
+	}
+	for name, oc := range p.OutputChanges {
+		if oc == nil || len(oc.Actions) == 0 || oc.Actions.NoOp() {
+			continue
+		}
+		out["output "+name] = plannedChange{actions: oc.Actions, after: oc.After, afterUnknown: oc.AfterUnknown, afterSensitive: oc.AfterSensitive}
+	}
+	return out
 }
