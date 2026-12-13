@@ -157,6 +157,16 @@ The command is the first line whose first word is `stackorder` and second word a
 
 **Fix.** Wait for the new plans, then comment `stackorder apply` again.
 
+## Saved plan is stale {#stale-plan}
+
+**Symptom.** `stackorder apply` is refused at layer 3 with "applied by #41 … after this plan started", or the `stackorder/plan` check of a stack says "Stale: applied by #41". An apply job that started before this check existed failed with `Saved plan is stale`.
+
+**Why.** Another pull request, an `on_merge` apply of another merge or a manual run applied the stack after this pull request's plan of it started. The saved plan was made against the state before that apply, so Terraform and OpenTofu refuse it, and a re-plan of a branch without the other change could undo it. See [stale plans](/guide/how-it-works#stale-plans).
+
+**Fix.** Update the branch from the default branch if it does not contain the other change; the push re-plans. Otherwise comment the `stackorder plan` command the refusal, the stack's check or the sticky comment names, review the new plan, and apply again. When a stack key holds a comma, whitespace or a backtick, they name a bare `stackorder plan`, which plans every stack again.
+
+When the refusal came after the merge, in `on_merge` mode, the pull request can no longer be planned or applied, and the refused apply dispatched nothing, so none of its change is applied, not only the stale stacks. Apply each stack it changed, wave by wave as the `stackorder/plan` check lists them, with a [manual run](/reference/cli#apply) from an up-to-date checkout of the default branch, which plans afresh: `stackorder apply --local --stack <stack>`, with `STACKORDER_SERVER_URL` and an API key that is not read-only in `STACKORDER_API_KEY`.
+
 ## Expired plan artifacts {#artifact-expired}
 
 **Symptom.** An apply re-planned instead of using the saved plan, then refused.

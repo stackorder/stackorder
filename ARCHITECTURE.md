@@ -911,7 +911,11 @@ protection can pass.
    `require_codeowner_review` (owner reviews also only from users with push
    permission) when set.
 3. Every affected stack has a `planned` row for the current head SHA, with
-   a plan artifact when `apply.from_plan` is true.
+   a plan artifact when `apply.from_plan` is true, that no apply overtook:
+   the newest `applied` apply row of the stack by a run of another pull
+   request or a manual run (`store.LatestApplies`) must not have finished
+   after the plan row started (`started_at`, else the plan run's
+   `created_at`). A row the apply would mark `noop` is exempt.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight.
@@ -922,6 +926,20 @@ default branch `stackorder.yaml` (`repos.config`), never from the PR's copy.
 In `on_merge` repositories `stackorder apply` comments are refused; the
 merge evaluates layers 1 (with the merger), 3, 4 and 5, applies the merge
 commit with the head commit's plans, and releases the locks on completion.
+Plan checks, the plan roll-up and the sticky comment apply the same layer 3
+rule when they render: an overtaken stack is "Stale" with `action_required`,
+and so is a roll-up that would otherwise succeed or be neutral.
+When `RecordResult` records an `applied` stack and `store.PlansOvertakenBy`
+finds planned rows of other pull requests' plan runs that this apply is the
+first to overtake, it queues an `overtaken_plans` job, which renders each of
+those plan runs again when its pull request is still open at that head and
+the run still holds the pull request's current plan of the stack. The
+re-plan command of a refusal, a plan check or the sticky comment
+(`report.ReplanCommand`) names no stack key the command parser would not
+read back as one key; it falls back to a bare `stackorder plan`. A refusal
+of a merged pull request, which cannot be planned again, names the
+`stackorder apply --local --stack <stack>` manual run from the default
+branch instead.
 Comment commands are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
@@ -1342,7 +1360,7 @@ over `STACKORDER_SCHEDULER_CATCH_UP` (`1h` by default, at most `168h`),
 keeping the latest fire per window; dedupe keys are
 `reconcile:<minute>`, `prune:<hour>`, `stale_locks:<day>`,
 `schedule_drift:<repo>:<fire unix>`, `drift:<stack>:<hour>`,
-`dispatch_wave:<run>:<wave>`,
+`dispatch_wave:<run>:<wave>`, `overtaken:<run>:<stack>`,
 `drift-removed:<stack>:<commit>:<removed at unix µs>`,
 `drift-removed:<stack>:drift:<drift row>`,
 `sync_installations:<fire unix>` and

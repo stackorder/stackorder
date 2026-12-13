@@ -84,7 +84,7 @@ A `stackorder apply [stack…]` comment starts an apply in `before_merge` mode; 
 
 1. The commenter may apply every affected stack: active membership of `apply.allowed_teams` (nested teams count, cached 60 s), or push permission when the list is empty.
 2. The PR is open, not a draft, not merged and mergeable (a draft refuses until it is marked ready for review; a `dirty` merge state refuses; `blocked` does not, since `stackorder/apply` is itself a required check), has `apply.require_approvals` approvals on the head commit from users with push permission, and satisfies `four_eyes` and `require_codeowner_review` when set.
-3. Every affected stack has a `planned` result for the current head SHA, with a plan artifact when `apply.from_plan` is true.
+3. Every affected stack has a `planned` result for the current head SHA, with a plan artifact when `apply.from_plan` is true, and no other pull request or manual run has applied the stack since that plan started (see [stale plans](#stale-plans)).
 4. Every named check on those stacks passes. `warn` passes; `fail` refuses.
 5. No affected stack is locked by another PR, and no other apply of this PR is in flight.
 
@@ -114,7 +114,13 @@ With `apply.from_plan: true`, the default, the apply job applies the saved plan 
 
 A stack lock is an orchestration lock in Postgres, separate from the S3 state lock. The server takes locks on all affected stacks before it dispatches wave 0. It releases them when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).
 
-Plans on a locked stack still run, with a warning on the check. A PR closed without merging after an apply keeps its locks and gets a warning comment, because the default branch no longer matches what is deployed, and a daily reminder at 08:00 UTC while its locks are more than a day old. A `stackorder unlock` comment (push permission required), the UI, or `stackorder unlock` with an API key releases them.
+Plans on a locked stack still run, with a warning on the check, and become [stale](#stale-plans) once the apply that holds the lock succeeds. A PR closed without merging after an apply keeps its locks and gets a warning comment, because the default branch no longer matches what is deployed, and a daily reminder at 08:00 UTC while its locks are more than a day old. A `stackorder unlock` comment (push permission required), the UI, or `stackorder unlock` with an API key releases them.
+
+### Stale plans {#stale-plans}
+
+A saved plan records the state it was made against, so it no longer applies once anything else has applied the stack. When an apply of another pull request, an `on_merge` apply of another merge or a manual run applies a stack successfully, every open pull request whose plan of that stack started before the apply finished is out of date. The plan's start counts, not its end, so a plan that was running while the other apply finished is out of date too. The pull request's own applies do not count, and neither do stacks that the apply would skip as `noop`.
+
+The server re-renders those pull requests at once: the stack's `stackorder/plan: <stack>` check becomes "Stale: applied by #41" with the `action_required` conclusion, the `stackorder/plan` roll-up needs action too, so a required plan check stops the merge, and the sticky comment lists the stacks with the apply that overtook each one. Apply gate layer 3 refuses those stacks, in both apply modes, before any lock is taken. Plan them again with `stackorder plan <stack…>`, after updating the branch from the default branch if it does not contain the other change; a new push re-plans as well. A pull request already merged in `on_merge` mode cannot be planned again, and the refused apply applied none of its stacks: the refusal names a manual run, `stackorder apply --local`, from the default branch (see [stale plans](/operations/troubleshooting#stale-plan)).
 
 ### Drift
 
@@ -214,5 +220,6 @@ In `before_merge` mode the `stackorder/apply` check of a pull request rolls up e
 | Webhook lost | Every minute the server reconciles open dispatches with GitHub: it resends dispatches GitHub never accepted, binds workflow runs by their title, and marks stacks `unknown` whose dispatch no workflow run picked up within 30 minutes or whose workflow run ended without reporting. The CLI's result call is the source of truth. |
 | Runner dies mid-apply | The stack is marked `unknown`; the S3 lock is left as is; a human runs `stackorder unlock --force-state`. |
 | Head SHA changes after plan | Plans are invalidated, `stackorder apply` refuses, and the new push re-plans. |
+| Another pull request or a manual run applied a stack after this plan started | The plan check and roll-up need action, the sticky comment says which apply overtook the plan, and the apply gate refuses the stack until it is planned again. See [stale plans](#stale-plans). |
 
 [Troubleshooting](/operations/troubleshooting) turns each row into symptoms and fixes.
