@@ -24,6 +24,14 @@ func overtakenBy(pr int, keys ...string) map[string]store.StackApply {
 	return out
 }
 
+func manyStacks(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("stacks/production/eu-west-1/service-%02d", i)
+	}
+	return out
+}
+
 func refusalBullets(t *testing.T, failures []report.GateFailure) []string {
 	t.Helper()
 	var out []string
@@ -45,10 +53,7 @@ func TestOvertakenFailuresNameTheReplanCommand(t *testing.T) {
 }
 
 func TestOvertakenFailuresStayWholeForManyStacks(t *testing.T) {
-	var keys []string
-	for i := range 60 {
-		keys = append(keys, fmt.Sprintf("stacks/production/eu-west-1/service-%02d", i))
-	}
+	keys := manyStacks(60)
 	failures := overtakenFailures(keys, overtakenBy(41, keys...), false, nil)
 	require.Len(t, failures, 1)
 	assert.Contains(t, failures[0].Reason, "comment `stackorder plan` to plan every stack again",
@@ -85,10 +90,7 @@ func TestOvertakenFailuresOfAMergeListEveryUnappliedStack(t *testing.T) {
 	assert.Equal(t, []string{"stacks/staging/vpc"}, stale.Stacks)
 	assert.NotContains(t, stale.Reason, "comment `stackorder plan", "a merged pull request cannot be planned again")
 
-	var many []string
-	for i := range 60 {
-		many = append(many, fmt.Sprintf("stacks/production/eu-west-1/service-%02d", i))
-	}
+	many := manyStacks(60)
 	bullets := refusalBullets(t, overtakenFailures(many, overtakenBy(41, many...), true, many))
 	require.Len(t, bullets, 2)
 	assert.Contains(t, bullets[0], "and 40 more")
