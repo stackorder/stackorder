@@ -1,0 +1,182 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/runs"
+	"github.com/stackorder/stackorder/internal/store"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
+)
+
+const (
+	replannedSHA = "6666666666666666666666666666666666666666"
+	closedSHA    = "7777777777777777777777777777777777777777"
+	secondMerge  = "8888888888888888888888888888888888888888"
+)
+
+func (e *env) drive(from int) []string {
+	e.t.Helper()
+	var kinds []string
+	reported := map[int64]bool{}
+	for progressed := true; progressed; {
+		progressed = false
+		for _, d := range e.dispatchesFrom(from) {
+			if !reported[d.RunID] {
+				reported[d.RunID] = true
+				e.reportAll(d, nil)
+				progressed = true
+			}
+		}
+		for _, j := range e.queue.take() {
+			kinds = append(kinds, j.Kind)
+			require.NoError(e.t, e.svc.HandleJob(e.ctx, j.Kind, j.Payload))
+			progressed = true
+		}
+	}
+	return kinds
+}
+
+func (e *env) checkAt(name, sha string) ghfake.CheckRun {
+	e.t.Helper()
+	var found *ghfake.CheckRun
+	for _, c := range e.gh.CheckRuns(repoName) {
+		if c.Name == name && c.HeadSHA == sha {
+			c := c
+			found = &c
+		}
+	}
+	require.NotNil(e.t, found, "check run %q on %s", name, sha)
+	return *found
+}
+
+func (e *env) merge(pr int, mergeCommit, head string) {
+	e.t.Helper()
+	ev := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: pr, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeCommit, HeadSHA: head, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	ev.Sender = gh.User{Login: applier}
+	require.NoError(e.t, e.svc.HandlePullRequest(e.ctx, ev))
+}
+
+func (e *env) applyRuns(pr int) []store.Run {
+	e.t.Helper()
+	out, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: pr, Mode: v1.ModeApply})
+	require.NoError(e.t, err)
+	return out
+}
+
+func TestApplyGateRefusesAPlanAnotherPullRequestApplied(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(42, newHeadSHA)
+	e.planned(43, closedSHA)
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 43, State: gh.IssueClosed, HeadSHA: closedSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+	closedChecks := len(e.checkAt(report.StackCheckName(report.CheckPlan, vpc), closedSHA).History)
+	e.planned(41, headSHA)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	kinds := e.drive(from)
+	first := e.applyRun(41)
+	require.Equal(t, v1.RunApplied, first.Status)
+	assert.Contains(t, kinds, runs.JobOvertakenPlans, "recording the apply queues the refresh of the plans it overtook")
+
+	stale := e.checkAt(report.StackCheckName(report.CheckPlan, vpc), newHeadSHA)
+	assert.Equal(t, "Stale: applied by #41", stale.Output.Title)
+	assert.Equal(t, gh.ConclusionActionRequired, stale.Conclusion)
+	assert.Contains(t, stale.Output.Summary, "comment `stackorder plan stacks/prod/vpc`")
+	rollup := e.checkAt(report.CheckPlan, newHeadSHA)
+	assert.Equal(t, "Stale: 4 stacks applied since this plan", rollup.Output.Title)
+	assert.Equal(t, gh.ConclusionActionRequired, rollup.Conclusion, "a required stackorder/plan check stops the merge")
+	assert.Contains(t, e.sticky(42), "**Stale plans.**")
+	assert.Contains(t, e.sticky(42), "| stale |")
+
+	assert.Equal(t, gh.ConclusionSuccess, e.checkAt(report.CheckPlan, headSHA).Conclusion, "the applier's own plan is not stale")
+	assert.NotContains(t, e.sticky(41), "Stale")
+	assert.Len(t, e.checkAt(report.StackCheckName(report.CheckPlan, vpc), closedSHA).History, closedChecks, "a closed pull request is left alone")
+
+	e.merge(41, mergeSHA, headSHA)
+	require.Empty(t, e.locks())
+
+	dispatched := len(e.gh.Dispatches())
+	e.comment(42, applier, "stackorder apply")
+	refusal := e.lastComment(42)
+	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`stacks/prod/vpc`, ")
+	assert.Contains(t, refusal, "applied by #41 (run "+first.ID+") at ")
+	assert.Contains(t, refusal, "comment `stackorder plan stacks/prod/vpc ")
+	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
+	assert.Empty(t, e.locks(), "no lock is taken")
+	assert.Empty(t, e.applyRuns(42))
+
+	e.clock.Advance(time.Hour)
+	e.planned(42, replannedSHA)
+	e.comment(42, applier, "stackorder apply")
+	assert.NotEmpty(t, e.dispatchesFrom(dispatched), "a plan made after the other apply is applied")
+	assert.Len(t, e.applyRuns(42), 1)
+}
+
+func TestOnMergeApplyRefusesAPlanAnotherMergeApplied(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg, withQueue())
+	e.planned(42, newHeadSHA)
+	e.planned(41, headSHA)
+
+	from := len(e.gh.Dispatches())
+	e.merge(41, mergeSHA, headSHA)
+	e.drive(from)
+	first := e.applyRun(41)
+	require.Equal(t, v1.RunApplied, first.Status)
+	assert.Equal(t, gh.ConclusionActionRequired, e.checkAt(report.CheckPlan, newHeadSHA).Conclusion)
+
+	dispatched := len(e.gh.Dispatches())
+	e.merge(42, secondMerge, newHeadSHA)
+	refusal := e.lastComment(42)
+	assert.Contains(t, refusal, "`stackorder apply (on merge)` was refused.")
+	assert.Contains(t, refusal, "applied by #41 (run "+first.ID+")")
+	assert.Len(t, e.gh.Dispatches(), dispatched, "nothing is dispatched")
+	assert.Empty(t, e.applyRuns(42), "no apply starts to fail mid-wave")
+	assert.Empty(t, e.locks())
+}
+
+func TestAPlanThatStartedBeforeAnotherApplyFinishedIsStale(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(41, headSHA)
+	e.openPull(42, newHeadSHA)
+	job, runID, resp := e.startPlan(42, newHeadSHA)
+
+	from := len(e.gh.Dispatches())
+	e.comment(41, applier, "stackorder apply")
+	kinds := e.drive(from)
+	require.Equal(t, v1.RunApplied, e.applyRun(41).Status)
+	assert.NotContains(t, kinds, runs.JobOvertakenPlans, "a plan still running has nothing to flag yet")
+
+	e.clock.Advance(time.Hour)
+	for _, a := range resp.Affected {
+		res := planResult(a.Key, newHeadSHA, 1)
+		res.DurationMS = (2 * time.Hour).Milliseconds()
+		if a.Key == apps {
+			res.DurationMS = 1500
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, "Stale: applied by #41", e.checkAt(report.StackCheckName(report.CheckPlan, vpc), newHeadSHA).Output.Title,
+		"a plan that started before the apply finished counts, though it finished after")
+	assert.Equal(t, gh.ConclusionSuccess, e.checkAt(report.StackCheckName(report.CheckPlan, apps), newHeadSHA).Conclusion,
+		"a plan that started after the apply finished does not")
+
+	e.merge(41, mergeSHA, headSHA)
+	e.comment(42, applier, "stackorder apply")
+	refusal := e.lastComment(42)
+	assert.Contains(t, refusal, "**Layer 3, plans for the head commit** (`stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`): applied by #41")
+	assert.NotContains(t, refusal, "`stacks/prod/apps`")
+}
