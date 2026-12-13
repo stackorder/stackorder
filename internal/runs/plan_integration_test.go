@@ -82,7 +82,7 @@ func TestPlanFlow(t *testing.T) {
 	last, err := e.svc.RecordResult(e.ctx, job.p, created.RunID, apps, planResult(apps, headSHA, 0))
 	require.NoError(t, err)
 	require.NotNil(t, last.ExitCode)
-	require.NotNil(t, last.StartedAt, "the reported duration backdates the start")
+	assert.Nil(t, last.StartedAt, "without its job's start a plan counts from its run's creation, since the reported duration leaves out the result's delivery")
 
 	run = e.run(created.RunID)
 	assert.Equal(t, v1.RunPlanned, run.Status)
