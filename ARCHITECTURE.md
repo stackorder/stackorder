@@ -1549,8 +1549,15 @@ only when the new plan's resource address set matches the recorded summary;
 `apply.from_plan: false` always re-plans and compares. A row with
 `replan_after` (set by `startApply` from `replanAfter`: the stacks of the
 run before it, over `depends_on` and `reads_state` between stacks of the
-run, whose recorded summary has `output_changes`) is never marked `noop`
-at creation; its job always re-plans into `<plan file>.replanned.tfplan`,
+run, whose recorded summary has `output_changes`, and the stacks an earlier
+apply run at the same SHA applied with `output_changes` after the plan run
+of the row's plan was created, reached through stacks it applied or
+recorded as `noop` since; `priorApplies` reads them inside the transaction
+that holds the pull request's apply lock, after it found no active apply,
+from every applied, `noop`, unconfirmed, unknown or failed row of those
+runs except one with `replan_refused`, since Terraform may have applied
+before a `post-apply` hook failed, not only from the newest row of each
+stack) is never marked `noop` at creation; its job always re-plans into `<plan file>.replanned.tfplan`,
 keeping the saved plan, applies nothing when `tf.NoChanges` holds, applies
 the new plan when `tf.SameChanges` holds against the saved plan, which
 compares data source reads deferred to apply as well (both are false for a
@@ -1559,8 +1566,9 @@ otherwise refuses with exit 3 and posts the new plan's summary and text
 with `replan_refused`. `resultStatus` records a successful empty result of
 such a row as `noop`, a stack the pull request changes too, so it blocks
 nothing and is no apply that overtakes other pull requests' plans, and
-`applyViewAt` counts that `noop` as done when it finished after the plan
-run of the stack's newest plan was created. The sticky comment lists the rows with
+`applyViewAt` counts that `noop` as done while the stack's newest plan is
+still the one the row was created from (the same `plan_artifact` and
+`plan_run_id`). The sticky comment lists the rows with
 `replan_refused` of the newest apply started after the plan
 (`report.Options.Replanned`) until a newer plan run. Outside Actions,
 `plan` and `drift` post results only when a server, a run id and an API key
