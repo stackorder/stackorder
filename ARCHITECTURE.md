@@ -919,9 +919,12 @@ protection can pass.
    `apply.require_current_base` (default true), `compare/{head}...{tip}`
    against the default branch tip lists no commits the head lacks that
    change an applied stack directly, through a watch path or through a
-   local module, resolved over the graph the plans were made from; stacks
-   reached only as dependents are left out. A comparison listing 300 files,
-   GitHub's cut-off, refuses every applied stack. The refusal names the
+   local module, resolved over the graph the plans were made from and over
+   the default-branch graph (`repos.default_graph_id`), so a local module a
+   stack still uses on the default branch counts even when the pull request
+   stopped using it; stacks reached only as dependents are left out. A
+   comparison listing 300 files, GitHub's cut-off, refuses every applied
+   stack. The refusal names the
    first five commits the comparison lists and, when there are more, links
    `compare/{head}...{tip}`.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
@@ -944,6 +947,9 @@ For a squash or rebase merge, `compare/{head}...{merge}` also lists the pull
 request's own changes, so one that changes 300 files or more refuses every
 stack even when the two trees match. The refusal links
 `compare/{head}...{merge}`.
+The differing paths are resolved over the planned graph and the
+default-branch graph from before the merge, read before the merge records
+the planned graph as the default graph.
 Plan checks, the plan roll-up and the sticky comment apply the same layer 3
 rule when they render: an overtaken stack is "Stale" with `action_required`,
 and so is a roll-up that would otherwise succeed or be neutral.
