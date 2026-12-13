@@ -507,7 +507,7 @@ stackorder 1.0.0 (a1b2c3d, 2026-09-28T09:00:00Z, go1.26.0, linux/amd64)
 
 ## Cancelling a job {#cancel}
 
-When `plan`, `apply` or `drift` gets `SIGINT` or `SIGTERM`, it sends a single interrupt to the running `terraform`, `tofu` or [hook](/configuration/workflows#hooks), so it can stop and release the state lock, and ignores any later signal. A tool that has not exited when the interrupt timeout runs out is killed. A plan, apply or drift check that the interrupt stopped has the status `error` and an `interrupted` error text; one that had already finished keeps its result, without the [resource list](/guide/concepts#resources) when the interrupt cut short the read of the state that follows it. The CLI reports the result within the report timeout:
+When `plan`, `apply` or `drift` gets `SIGINT` or `SIGTERM`, it sends a single interrupt to the running `terraform`, `tofu` or [hook](/configuration/workflows#hooks), so it can stop and release the state lock, and ignores any later signal. A tool that has not exited when the interrupt timeout runs out is killed. On Windows, which has no interrupt to send, the CLI kills the tool at once, so a cancelled job there can leave the state lock held. A plan, apply or drift check that the interrupt stopped has the status `error` and an `interrupted` error text; one that had already finished keeps its result, without the [resource list](/guide/concepts#resources) when the interrupt cut short the read of the state that follows it. The CLI reports the result within the report timeout:
 
 | | In GitHub Actions | Elsewhere |
 | --- | --- | --- |
