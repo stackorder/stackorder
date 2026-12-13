@@ -109,11 +109,20 @@ type ApplyConfig struct {
 	AllowedTeams           []string  `json:"allowed_teams,omitempty" yaml:"allowed_teams"`
 	FourEyes               bool      `json:"four_eyes,omitempty" yaml:"four_eyes"`
 	FromPlan               *bool     `json:"from_plan,omitempty" yaml:"from_plan"`
-	MaxParallel            int       `json:"max_parallel" yaml:"max_parallel"`
+	// RequireCurrentBase refuses an apply when the default branch has
+	// commits the planned head lacks that change a stack being applied.
+	RequireCurrentBase *bool `json:"require_current_base,omitempty" yaml:"require_current_base"`
+	MaxParallel        int   `json:"max_parallel" yaml:"max_parallel"`
 }
 
 // FromPlanEnabled returns FromPlan with its default of true.
 func (a ApplyConfig) FromPlanEnabled() bool { return a.FromPlan == nil || *a.FromPlan }
+
+// RequireCurrentBaseEnabled returns RequireCurrentBase with its default of
+// true.
+func (a ApplyConfig) RequireCurrentBaseEnabled() bool {
+	return a.RequireCurrentBase == nil || *a.RequireCurrentBase
+}
 
 // PropagateConfig controls how changes ripple through the graph.
 type PropagateConfig struct {
