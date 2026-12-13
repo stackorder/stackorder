@@ -1,0 +1,4 @@
+<!-- stackorder:drift-removed -->
+`stacks/legacy/dns` in `acme/infra` was removed from the default branch at [`0a1b2c3`](https://github.com/acme/infra/commit/0a1b2c3d4e5f60718293a4b5c6d7e8f901234567), so Stackorder no longer checks it for drift and closes this issue.
+
+If the stack returns to the default branch, drift checks resume and a new issue is opened when drift is found.
