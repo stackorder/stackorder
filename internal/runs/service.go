@@ -41,6 +41,7 @@ const (
 	JobPrune             = "prune"
 	JobStaleLocks        = "stale_locks"
 	JobSyncInstallations = "sync_installations"
+	JobCloseDriftIssue   = "close_drift_issue"
 )
 
 const (

@@ -82,6 +82,7 @@ var jobKinds = []string{
 	runs.JobPrune,
 	runs.JobStaleLocks,
 	runs.JobSyncInstallations,
+	runs.JobCloseDriftIssue,
 }
 
 func (s *Server) register(svc runService) {

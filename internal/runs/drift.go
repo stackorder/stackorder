@@ -11,6 +11,7 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
 )
@@ -201,6 +202,94 @@ func (s *Service) syncDriftIssue(ctx context.Context, repo store.Repo, stack sto
 			return fmt.Errorf("runs: comment on drift issue #%d: %w", n, err)
 		}
 		return nil
+	}
+	return nil
+}
+
+func (s *Service) stacksRemoved(ctx context.Context, repo store.Repo, sha string, removed []uuid.UUID) {
+	if len(removed) == 0 {
+		return
+	}
+	s.refreshDriftGauge(ctx)
+	for _, id := range removed {
+		job := CloseDriftIssueJob{RepoID: repo.ID, StackID: id.String(), SHA: sha}
+		err := s.later(ctx, JobCloseDriftIssue, job, "drift-removed:"+id.String()+":"+sha,
+			func(ctx context.Context) error { return s.CloseRemovedDriftIssue(ctx, job) })
+		if err != nil {
+			s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack_id", id.String(), "error", err)
+		}
+	}
+}
+
+// CloseRemovedDriftIssue closes the drift issue Stackorder opened for a
+// stack that commit job.SHA removed from the default branch, commenting
+// why. It acts only while the stack is still removed, the newest drift
+// observation that names an issue found drift, and that issue is still
+// open, so an issue a person closed, or one a clean drift check already
+// closed, is left alone. drift.open_issue is not consulted, because the
+// issue was opened by Stackorder. A GitHub refusal, such as a missing
+// Issues permission, is logged rather than retried.
+func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssueJob) error {
+	id, err := uuid.Parse(job.StackID)
+	if err != nil {
+		return principal.Wrap(principal.ErrInvalid, "close drift issue of stack %q: %v", job.StackID, err)
+	}
+	repo, err := s.st.GetRepo(ctx, job.RepoID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return storeErr(err, "repository %d", job.RepoID)
+	}
+	if repo.Suspended {
+		return nil
+	}
+	stack, err := s.st.GetStack(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return storeErr(err, "stack %s", job.StackID)
+	}
+	if stack.RepoID != repo.ID || stack.RemovedAt == nil {
+		return nil
+	}
+	d, err := s.st.LatestDriftIssue(ctx, stack.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return storeErr(err, "drift issue of %s", stack.Key)
+	}
+	if !d.Drifted {
+		return nil
+	}
+	err = s.closeDriftIssue(ctx, repo, stack, d.IssueNumber, job.SHA)
+	if permanentGitHubError(err) {
+		s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack", stack.Key, "issue", d.IssueNumber, "error", err)
+		return nil
+	}
+	return err
+}
+
+func (s *Service) closeDriftIssue(ctx context.Context, repo store.Repo, stack store.Stack, number int, sha string) error {
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return err
+	}
+	is, err := c.GetIssue(ctx, repo.FullName, number)
+	if err != nil {
+		return fmt.Errorf("runs: drift issue #%d of %s: %w", number, repo.FullName, err)
+	}
+	if is.State != gh.IssueOpen || is.PullRequest != nil {
+		return nil
+	}
+	body := report.DriftRemovedComment(repo.FullName, stack.Key, sha, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
+	if _, err := c.UpsertStickyComment(ctx, repo.FullName, number, report.DriftRemovedMarker, body); err != nil {
+		return fmt.Errorf("runs: comment on drift issue #%d: %w", number, err)
+	}
+	if _, err := c.UpdateIssue(ctx, repo.FullName, number, gh.IssueParams{State: gh.IssueClosed}); err != nil {
+		return fmt.Errorf("runs: close drift issue #%d: %w", number, err)
 	}
 	return nil
 }

@@ -1,0 +1,224 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/runs"
+	"github.com/stackorder/stackorder/internal/store"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
+)
+
+const legacy = "stacks/prod/legacy"
+
+func driftIssueConfig() *v1.RepoConfig {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *", OpenIssue: true}
+	return cfg
+}
+
+func (e *env) defaultGraphWithLegacy() store.Stack {
+	e.t.Helper()
+	g := testGraph(mainSHA)
+	g.Stacks = append(g.Stacks, v1.Stack{Key: legacy, Path: legacy, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: legacy + ".tfstate"}})
+	id, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(e.t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(e.t, err)
+	return e.stack(legacy)
+}
+
+func (e *env) startDriftCheck(st store.Stack) ghfake.Dispatch {
+	e.t.Helper()
+	e.clock.Advance(time.Hour)
+	require.NoError(e.t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	ds := e.gh.Dispatches()
+	require.NotEmpty(e.t, ds)
+	return ds[len(ds)-1]
+}
+
+func (e *env) reportDrift(d ghfake.Dispatch, key string, drifted bool) {
+	e.t.Helper()
+	res := v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}}
+	if drifted {
+		res = v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, ExitCode: 2, HasChanges: true, Summary: &v1.PlanSummary{Changes: 1, Changed: []string{"aws_route53_record.old"}}}
+	}
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], key, res)
+	require.NoError(e.t, err)
+}
+
+func (e *env) openDriftIssue(st store.Stack) int {
+	e.t.Helper()
+	e.reportDrift(e.startDriftCheck(st), st.Key, true)
+	issues := e.gh.Issues(repoName)
+	require.Len(e.t, issues, 1)
+	require.Equal(e.t, gh.IssueOpen, issues[0].State)
+	return issues[0].Number
+}
+
+func (e *env) pushWithoutLegacy() {
+	e.t.Helper()
+	e.gh.SetRef(repoName, "heads/main", newHeadSHA)
+	resp, err := e.svc.RecordDefaultGraph(e.ctx, e.pushJob("main", newHeadSHA), repoName, v1.RecordGraphRequest{Graph: testGraph(newHeadSHA)})
+	require.NoError(e.t, err)
+	require.True(e.t, resp.Recorded)
+}
+
+func (e *env) closeDriftIssueJobs() []queuedJob {
+	e.t.Helper()
+	var out []queuedJob
+	for _, j := range e.queue.take() {
+		if j.Kind == runs.JobCloseDriftIssue {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+func (e *env) issue(number int) gh.Issue {
+	e.t.Helper()
+	for _, is := range e.gh.Issues(repoName) {
+		if is.Number == number {
+			return is
+		}
+	}
+	e.t.Fatalf("no issue #%d", number)
+	return gh.Issue{}
+}
+
+func TestMergeRemovingADriftedStackClosesItsIssue(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	_, drifted, _ := e.m.snapshot()
+	require.Equal(t, 1, drifted)
+
+	off := baseConfig()
+	off.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e.setConfig(off)
+	e.planned(7, headSHA)
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+	require.NotNil(t, e.stack(legacy).RemovedAt)
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State, "the issue is closed although open_issue was turned off since")
+	cs := e.gh.Comments(repoName, num)
+	require.Len(t, cs, 1)
+	assert.Contains(t, cs[0].Body, "`"+legacy+"` in `"+repoName+"` was removed from the default branch at [`5555555`](https://github.com/acme/infra/commit/"+mergeSHA+")")
+	_, drifted, _ = e.m.snapshot()
+	assert.Zero(t, drifted, "the gauge drops the removed stack without waiting for another drift result")
+}
+
+func TestPushRemovingADriftedStackQueuesItsIssueClose(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1, "one close job per newly removed stack")
+	assert.Equal(t, "drift-removed:"+gone.ID.String()+":"+newHeadSHA, jobs[0].Dedupe)
+	var job runs.CloseDriftIssueJob
+	require.NoError(t, json.Unmarshal(jobs[0].Payload, &job))
+	assert.Equal(t, runs.CloseDriftIssueJob{RepoID: repoID, StackID: gone.ID.String(), SHA: newHeadSHA}, job)
+	_, drifted, _ := e.m.snapshot()
+	assert.Zero(t, drifted, "the gauge is refreshed when the graph is recorded")
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "GitHub is called from the job, not the request")
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	require.Len(t, e.gh.Comments(repoName, num), 1)
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload), "a repeated job is harmless")
+	assert.Len(t, e.gh.Comments(repoName, num), 1, "a closed issue is not commented on again")
+
+	e.pushWithoutLegacy()
+	assert.Empty(t, e.closeDriftIssueJobs(), "a stack that stays removed is not queued again")
+}
+
+func TestRemovedStackCloseLeavesAnIssueAPersonClosed(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	c, err := e.app.Client(e.ctx, instID)
+	require.NoError(t, err)
+	_, err = c.UpdateIssue(e.ctx, repoName, num, gh.IssueParams{State: gh.IssueClosed})
+	require.NoError(t, err)
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Empty(t, e.gh.Comments(repoName, num), "an issue already closed is not touched")
+}
+
+func TestRemovedStackCloseSkipsAStackBackOnTheDefaultBranch(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+	back := testGraph(mergeSHA)
+	back.Stacks = append(back.Stacks, v1.Stack{Key: legacy, Path: legacy})
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	resp, err := e.svc.RecordDefaultGraph(e.ctx, e.pushJob("main", mergeSHA), repoName, v1.RecordGraphRequest{Graph: back})
+	require.NoError(t, err)
+	require.True(t, resp.Recorded)
+	require.Nil(t, e.stack(legacy).RemovedAt)
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "drift checks resume for a stack back on the default branch")
+	assert.Empty(t, e.gh.Comments(repoName, num))
+}
+
+func TestRemovedStackCloseRetriesWithoutRepeatingTheComment(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+
+	e.gh.ApplyThenFailNext("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", http.StatusBadGateway, 1)
+	require.Error(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload), "a transient failure is retried by the queue")
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State)
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	assert.Len(t, e.gh.Comments(repoName, num), 1, "the retry finds the comment the failed attempt posted")
+}
+
+func TestRemovedStackCloseGivesUpOnAGitHubRefusal(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+
+	e.gh.FailNext("GET /repos/{owner}/{repo}/issues/{issue_number}", http.StatusForbidden, 1)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload), "a refusal is logged, not retried")
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State)
+}

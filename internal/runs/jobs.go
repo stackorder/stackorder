@@ -22,6 +22,14 @@ type DriftJob struct {
 	StackID string `json:"stack_id"`
 }
 
+// CloseDriftIssueJob is the payload of JobCloseDriftIssue: close the drift
+// issue of StackID, which commit SHA removed from the default branch.
+type CloseDriftIssueJob struct {
+	RepoID  int64  `json:"repo_id"`
+	StackID string `json:"stack_id"`
+	SHA     string `json:"sha"`
+}
+
 // ScheduleDriftJob is the payload of JobScheduleDrift.
 type ScheduleDriftJob struct {
 	RepoID int64 `json:"repo_id"`
@@ -76,6 +84,12 @@ func (s *Service) HandleJob(ctx context.Context, kind string, payload json.RawMe
 			return err
 		}
 		return s.RunDriftStack(ctx, j.RepoID, j.StackID)
+	case JobCloseDriftIssue:
+		var j CloseDriftIssueJob
+		if err := decode(&j); err != nil {
+			return err
+		}
+		return s.CloseRemovedDriftIssue(ctx, j)
 	case JobScheduleDrift:
 		var j ScheduleDriftJob
 		if err := decode(&j); err != nil {
