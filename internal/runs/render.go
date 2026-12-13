@@ -22,6 +22,7 @@ type renderOpts struct {
 	resolve      *v1.ResolveResponse
 	resolveErr   error
 	supersededBy string
+	heldOnly     bool
 }
 
 func renderKey(run store.Run) string {
@@ -82,6 +83,11 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 			w.superseded(ctx, &run, o.supersededBy)
 		}
 		return w.errs, nil
+	}
+	if o.heldOnly {
+		if o.stacks, err = heldPlanStacks(ctx, tx, run, o.stacks); err != nil || len(o.stacks) == 0 {
+			return w.errs, err
+		}
 	}
 	opts, err := s.reportOptions(ctx, tx, repo, run.PRNumber)
 	if err != nil {
