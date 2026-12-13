@@ -154,6 +154,16 @@ func TestRunHookKillsAnInterruptedHookAfterTheInterruptTimeout(t *testing.T) {
 	assert.Less(t, time.Since(begin), 10*time.Second, "the hook ignoring its interrupt is killed after the interrupt timeout, not DefaultInterruptTimeout")
 }
 
+func TestRunHookWaitsPastTheInterruptTimeoutForTheOutputOfAHookThatExited(t *testing.T) {
+	root := t.TempDir()
+	writeHook(t, root, HookPrePlan, "(sleep 0.5; echo late) &\necho early\n", 0o755)
+	var stdout bytes.Buffer
+	ran, err := RunHook(execContext(t), root, HookPrePlan, nil, &stdout, nil, 50*time.Millisecond)
+	require.NoError(t, err, "the interrupt timeout applies only once the hook is interrupted")
+	assert.True(t, ran)
+	assert.Equal(t, "early\nlate\n", stdout.String())
+}
+
 func TestTailBufferKeepsBoundedTail(t *testing.T) {
 	b := &tailBuffer{max: 8}
 	for i := 0; i < 5; i++ {

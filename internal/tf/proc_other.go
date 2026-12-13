@@ -8,5 +8,11 @@ import (
 )
 
 func configureInterrupt(cmd *exec.Cmd, timeout time.Duration) {
-	cmd.WaitDelay = timeout
+	cmd.WaitDelay = max(timeout, DefaultInterruptTimeout)
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		// os/exec starts the WaitDelay timer of a cancelled command only after Cancel returns.
+		cmd.WaitDelay = timeout
+		return kill()
+	}
 }
