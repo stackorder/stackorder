@@ -925,10 +925,38 @@ func TestBareApplyKeepsAStackWithNothingToApplyThatNoApplyCovered(t *testing.T) 
 	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
 }
 
-func TestApplyCheckIgnoresAStackWithNothingToApply(t *testing.T) {
+func TestApplyCheckWaitsForAnApplyToRecordAStackWithNothingToApply(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
 	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		if a.Key != eks {
+			_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+			require.NoError(t, err)
+		}
+	}
+	e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
+	require.Equal(t, gh.ConclusionActionRequired, e.check(report.CheckApply).Conclusion)
+
+	_, err := e.svc.RecordResult(e.ctx, job.p, runID, eks, planResult(eks, headSHA, 0))
+	require.NoError(t, err)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "an empty plan is not a no-op result until an apply records it")
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+eks, check.Output.Title)
+
+	rest := e.applyThrough(7, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackSkipped, staging: v1.StackSkipped, eks: v1.StackNoop, apps: v1.StackSkipped}, stackStatuses(rest))
+	check = e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion)
+	assert.Equal(t, "Applied 4 stacks: 3 added, 0 changed, 0 destroyed", check.Output.Title)
+}
+
+func TestApplyCheckWaitsForAStackWithNothingToApplyThatTheGateRefuses(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	_, err := e.svc.RecordCheck(e.ctx, job.p, runID, eks, "policy", v1.CheckVerdict{Status: v1.CheckFail, Summary: "public bucket"})
+	require.NoError(t, err)
 	for _, a := range resp.Affected {
 		adds := 1
 		if a.Key == eks {
@@ -937,10 +965,14 @@ func TestApplyCheckIgnoresAStackWithNothingToApply(t *testing.T) {
 		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
 		require.NoError(t, err)
 	}
-	e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
+	subset := e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "check `policy` failed: public bucket")
+	assert.Equal(t, subset.ID, e.applyRun(7).ID, "the gate refuses the stack's apply")
 	check := e.check(report.CheckApply)
-	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "a propagated stack with an empty plan would be a no-op, so it needs no apply")
-	assert.Equal(t, "Applied 4 stacks: 3 added, 0 changed, 0 destroyed", check.Output.Title)
+	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "a stack the gate refuses is not credited as a no-op")
+	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+eks, check.Output.Title)
 }
 
 func TestApplyCheckCountsAFailedStackUntilItIsAppliedAgain(t *testing.T) {
@@ -987,29 +1019,9 @@ func TestApplyCheckWaitsForAStackWithoutASuccessfulPlan(t *testing.T) {
 			check := e.check(report.CheckApply)
 			assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion)
 			assert.True(t, strings.HasPrefix(check.Output.Title, "Applied 2 of 4 stacks; 2 not applied: "), check.Output.Title)
-			assert.Contains(t, check.Output.Title, eks, "a propagated stack counts as a no-op only once its plan succeeded empty")
+			assert.Contains(t, check.Output.Title, eks, "a stack without a successful plan is not applied")
 		})
 	}
-}
-
-func TestApplyCheckFollowsAPlanThatFinishesAfterTheApply(t *testing.T) {
-	e := newEnv(t, baseConfig())
-	e.openPull(7, headSHA)
-	job, runID, resp := e.startPlan(7, headSHA)
-	for _, a := range resp.Affected {
-		if a.Key != eks {
-			_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
-			require.NoError(t, err)
-		}
-	}
-	e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
-	require.Equal(t, gh.ConclusionActionRequired, e.check(report.CheckApply).Conclusion)
-
-	_, err := e.svc.RecordResult(e.ctx, job.p, runID, eks, planResult(eks, headSHA, 0))
-	require.NoError(t, err)
-	check := e.check(report.CheckApply)
-	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "the propagated stack's empty plan needs no apply")
-	assert.Equal(t, "Applied 4 stacks: 3 added, 0 changed, 0 destroyed", check.Output.Title)
 }
 
 func TestApplyCheckReopensWhenANoopStackIsReplannedWithChanges(t *testing.T) {

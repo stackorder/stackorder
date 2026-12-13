@@ -8,13 +8,12 @@ import (
 )
 
 type applyView struct {
-	runs    []store.Run
-	rows    []store.RunStack
-	covered map[string]bool
+	runs []store.Run
+	rows []store.RunStack
 }
 
 func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int64, pr int, sha string) (applyView, error) {
-	v := applyView{covered: map[string]bool{}}
+	var v applyView
 	f := store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModeApply, Limit: 500}
 	for {
 		page, next, err := db.ListRuns(ctx, f)
@@ -67,7 +66,6 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 	}
 	for _, key := range keys {
 		rs, ok := covered[key]
-		v.covered[key] = ok
 		if !ok {
 			rs = notYetApplied(meta[key])
 		}
@@ -85,16 +83,12 @@ func plannedNoop(rs store.RunStack) bool {
 }
 
 func notYetApplied(src store.RunStack) store.RunStack {
-	row := store.RunStack{
+	return store.RunStack{
 		StackID: src.StackID, Key: src.Key, Path: src.Path, Workspace: src.Workspace, Wave: src.Wave,
 		Mode: v1.ModeApply, Status: v1.StackSkipped, Reasons: src.Reasons, Environment: src.Environment,
 		Adds: src.Adds, Changes: src.Changes, Destroys: src.Destroys, Replaces: src.Replaces,
 		HasChanges: src.HasChanges, Summary: src.Summary, PlanOutput: src.PlanOutput, Via: src.Via,
 	}
-	if plannedNoop(src) {
-		row.Status = v1.StackNoop
-	}
-	return row
 }
 
 func (v applyView) v1Rows() []v1.RunStack {
@@ -119,7 +113,7 @@ func (v applyView) waves() (count, current int) {
 func (v applyView) unapplied() []string {
 	var out []string
 	for _, rs := range v.rows {
-		if !v.covered[rs.Key] || rs.Status != v1.StackApplied && rs.Status != v1.StackNoop {
+		if rs.Status != v1.StackApplied && rs.Status != v1.StackNoop {
 			out = append(out, rs.Key)
 		}
 	}
