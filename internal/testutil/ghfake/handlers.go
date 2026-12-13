@@ -63,6 +63,7 @@ func (s *Server) routes() {
 	s.handle("PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}", authToken, s.updateCheckRun)
 	s.handle("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", authToken, s.listCheckRuns)
 
+	s.handle("GET /repos/{owner}/{repo}/pulls", authToken, s.listPulls)
 	s.handle("GET /repos/{owner}/{repo}/pulls/{pull_number}", authToken, s.getPull)
 	s.handle("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", authToken, s.listReviews)
 	s.handle("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", authToken, s.listFiles)
@@ -92,6 +93,7 @@ func (s *Server) routes() {
 	s.handle("GET /repos/{owner}/{repo}/contents/{path...}", authToken, s.getContents)
 	s.handle("GET /repos/{owner}/{repo}/tags", authToken, s.listTags)
 	s.handle("GET /repos/{owner}/{repo}/git/ref/{ref...}", authToken, s.getRef)
+	s.handle("GET /repos/{owner}/{repo}/compare/{basehead}", authToken, s.compare)
 
 	s.handle("POST /login/oauth/access_token", authNone, s.oauthToken)
 	s.handle("GET /user", authUser, s.getUser)
@@ -655,6 +657,27 @@ func (s *Server) getPull(w http.ResponseWriter, r *http.Request, c *caller) {
 	if _, pr, ok := s.pullFor(w, r, c); ok {
 		writeJSON(w, http.StatusOK, pr)
 	}
+}
+
+func (s *Server) listPulls(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repoFor(w, r, c)
+	if !ok {
+		return
+	}
+	state, base := r.URL.Query().Get("state"), r.URL.Query().Get("base")
+	if state == "" {
+		state = gh.IssueOpen
+	}
+	out := []gh.PullRequest{}
+	for _, n := range slices.Sorted(maps.Keys(rs.pulls)) {
+		pr := rs.pulls[n]
+		if (state == "all" || pr.State == state) && (base == "" || pr.BaseRef == base) {
+			out = append(out, *pr)
+		}
+	}
+	writeJSON(w, http.StatusOK, pageOf(s, w, r, out))
 }
 
 func (s *Server) listReviews(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -1306,6 +1329,28 @@ func (s *Server) getRef(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ref": "refs/" + ref, "object": map[string]string{"type": "commit", "sha": sha}})
+}
+
+func (s *Server) compare(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repoFor(w, r, c)
+	if !ok {
+		return
+	}
+	basehead := r.PathValue("basehead")
+	if _, _, ok := strings.Cut(basehead, "..."); !ok {
+		writeError(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	cmp, ok := rs.compares[basehead]
+	if !ok {
+		cmp = gh.Comparison{Status: "behind"}
+	}
+	if cmp.Files == nil {
+		cmp.Files = []gh.ComparisonFile{}
+	}
+	writeJSON(w, http.StatusOK, cmp)
 }
 
 func (s *Server) oauthToken(w http.ResponseWriter, r *http.Request, _ *caller) {

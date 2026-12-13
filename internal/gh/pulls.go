@@ -3,6 +3,7 @@ package gh
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -195,4 +196,14 @@ func (c *Client) ListPullFiles(ctx context.Context, repo string, number int) ([]
 		}
 	}
 	return paths, nil
+}
+
+// ListOpenPulls returns the open pull requests whose base branch is base.
+func (c *Client) ListOpenPulls(ctx context.Context, repo, base string) ([]PullRequest, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	q := url.Values{"state": {IssueOpen}, "base": {base}}
+	return list[PullRequest](ctx, c, "/repos/{owner}/{repo}/pulls", rp+"/pulls", q, "", 0)
 }

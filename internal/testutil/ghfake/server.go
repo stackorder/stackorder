@@ -168,6 +168,7 @@ type repoState struct {
 	pulls         map[int]*gh.PullRequest
 	reviews       map[int][]gh.Review
 	files         map[int][]string
+	compares      map[string]gh.Comparison
 	comments      []*storedComment
 	collaborators map[string]string
 	contents      map[string]map[string][]byte
@@ -404,6 +405,7 @@ func (s *Server) ensureRepo(full string) *repoState {
 		pulls:         map[int]*gh.PullRequest{},
 		reviews:       map[int][]gh.Review{},
 		files:         map[int][]string{},
+		compares:      map[string]gh.Comparison{},
 		collaborators: map[string]string{},
 		contents:      map[string]map[string][]byte{},
 		refs:          map[string]string{},
@@ -488,6 +490,15 @@ func (s *Server) SetFiles(repo string, number int, paths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ensureRepo(repo).files[number] = slices.Clone(paths)
+}
+
+// SetComparison sets what comparing base with head returns. A comparison
+// that was not set lists no commits and no files.
+func (s *Server) SetComparison(repo, base, head string, c gh.Comparison) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c.Files = slices.Clone(c.Files)
+	s.ensureRepo(repo).compares[base+"..."+head] = c
 }
 
 // SetCollaboratorPermission sets a user's permission on a repository:
