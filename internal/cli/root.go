@@ -127,8 +127,13 @@ func failed(format string, args ...any) error {
 
 // Execute runs the command line in os.Args with the process's standard
 // streams. SIGINT and SIGTERM cancel the command's context, which forwards
-// a single interrupt to a running terraform or tofu so it can release its
-// state lock. Pass the result to ExitCode for the process exit code.
+// a single interrupt to a running terraform, tofu or hook so it can release
+// its state lock; later signals are ignored. A GitHub Actions runner sends
+// SIGINT to a cancelled job's step, SIGTERM 7.5 seconds later and kills it
+// after about 10 seconds, so there the tool is killed 5 seconds after the
+// interrupt and the result gets 3 seconds to reach the server, where outside
+// Actions they get 2 minutes and 30 seconds. Pass the result to ExitCode for
+// the process exit code.
 func Execute() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
