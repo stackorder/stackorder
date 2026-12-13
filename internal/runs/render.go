@@ -207,9 +207,7 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 	if err != nil || !ok {
 		return err
 	}
-	if plan.SHA != run.SHA {
-		opts.BaseMoved = nil
-	}
+	opts.BaseMoved = s.stickyBaseMoved(ctx, w, run, plan, opts.BaseMoved)
 	view, overtaken, err := stickyPlan(ctx, w.tx, plan)
 	if err != nil {
 		return err

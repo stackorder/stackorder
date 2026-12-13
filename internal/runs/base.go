@@ -147,8 +147,7 @@ func directReason(r v1.Reason) bool {
 
 func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullRequest, view planView, keys []string) ([]report.GateFailure, error) {
 	id, ok := view.graphID()
-	open := pull.State == gh.IssueOpen && !pull.Merged && pull.MergedAt == nil
-	if !ok || len(keys) == 0 || in.mergeSHA == "" && !open {
+	if !ok || len(keys) == 0 || in.mergeSHA == "" && !pullOpen(pull) {
 		return nil, nil
 	}
 	g, err := s.st.GetGraphByID(ctx, id)
@@ -167,6 +166,10 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 		return nil, err
 	}
 	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(in.repo, d, pull.HeadSHA)}}, nil
+}
+
+func pullOpen(pull *gh.PullRequest) bool {
+	return pull.State == gh.IssueOpen && !pull.Merged && pull.MergedAt == nil
 }
 
 func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.Run) *report.BaseMoved {
@@ -192,6 +195,24 @@ func (s *Service) planBaseMoved(ctx context.Context, w *checkWriter, run store.R
 		s.log.WarnContext(ctx, "compare a plan with the default branch", "run_id", run.ID, "error", err)
 	}
 	return nil
+}
+
+func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan store.Run, moved *report.BaseMoved) *report.BaseMoved {
+	if run.Mode == v1.ModePlan && run.SHA == plan.SHA {
+		return moved
+	}
+	cfg := repoConfig(w.repo)
+	if !cfg.Apply.RequireCurrentBaseEnabled() || cfg.Apply.Mode == v1.ApplyOnMerge {
+		return nil
+	}
+	pull, err := w.c.GetPull(ctx, w.repo.FullName, plan.PRNumber)
+	switch {
+	case err != nil:
+		s.log.WarnContext(ctx, "pull request of a plan", "run_id", plan.ID, "error", err)
+	case !pullOpen(pull) || pull.HeadSHA != plan.SHA:
+		return nil
+	}
+	return s.planBaseMoved(ctx, w, plan)
 }
 
 func (s *Service) flagOpenPlans(ctx context.Context, c *gh.Client, repoID int64, ev *gh.PushEvent) {
