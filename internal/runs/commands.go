@@ -485,7 +485,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			StackID: src.StackID, Mode: v1.ModeApply, Status: v1.StackSkipped, Reasons: src.Reasons, Via: src.Via,
 			Environment: env, PlanOutput: src.PlanOutput,
 			Summary: src.Summary, Adds: src.Adds, Changes: src.Changes, Destroys: src.Destroys, Replaces: src.Replaces,
-			HasChanges: src.HasChanges, PlanArtifact: src.PlanArtifact, PlanRunID: src.PlanRunID,
+			HasChanges: src.HasChanges, PlanArtifact: src.PlanArtifact, PlanRunID: src.PlanRunID, SourceRunID: &src.RunID,
 		}
 		if slices.Contains(req.keys, key) {
 			row.Wave = waves[key]
