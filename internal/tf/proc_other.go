@@ -16,3 +16,5 @@ func configureInterrupt(cmd *exec.Cmd, timeout time.Duration) {
 		return kill()
 	}
 }
+
+func killGroup(*exec.Cmd) {}

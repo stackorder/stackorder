@@ -5,8 +5,12 @@ package tf
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +156,37 @@ func TestRunHookKillsAnInterruptedHookAfterTheInterruptTimeout(t *testing.T) {
 	assert.True(t, ran)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Less(t, time.Since(begin), 10*time.Second, "the hook ignoring its interrupt is killed after the interrupt timeout, not DefaultInterruptTimeout")
+}
+
+func TestRunHookKillsTheChildOfAnInterruptedHook(t *testing.T) {
+	root := t.TempDir()
+	childPID := filepath.Join(t.TempDir(), "child.pid")
+	writeHook(t, root, HookPrePlan, "sh -c 'echo $$ > \"$CHILD_PID.tmp\"; mv \"$CHILD_PID.tmp\" \"$CHILD_PID\"; exec sleep 30'\n", 0o755)
+	ctx, cancel := context.WithCancel(execContext(t))
+	defer cancel()
+	pid := make(chan int, 1)
+	go func() {
+		for ctx.Err() == nil {
+			if b, err := os.ReadFile(childPID); err == nil {
+				n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+				if err == nil {
+					pid <- n
+				}
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"CHILD_PID": childPID}, nil, nil, 200*time.Millisecond)
+	assert.True(t, ran)
+	require.ErrorIs(t, err, context.Canceled)
+	child := <-pid
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	assert.Eventually(t, func() bool {
+		return errors.Is(syscall.Kill(child, 0), syscall.ESRCH)
+	}, 5*time.Second, 20*time.Millisecond, "the hook's sleep outlived the interrupted hook")
 }
 
 func TestRunHookWaitsPastTheInterruptTimeoutForTheOutputOfAHookThatExited(t *testing.T) {
