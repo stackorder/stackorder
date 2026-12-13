@@ -94,7 +94,10 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 	if err := s.loadStack(); err != nil {
 		return failed("%w", err)
 	}
-	var recorded *v1.PlanSummary
+	var (
+		recorded *v1.PlanSummary
+		upstream []string
+	)
 	sha := gh.SHA
 	if o.local {
 		if err := s.startLocalRun(ctx); err != nil {
@@ -105,10 +108,10 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 		if err != nil {
 			return err
 		}
-		recorded, sha = row.Summary, run.SHA
+		recorded, upstream, sha = row.Summary, row.ReplanAfter, run.SHA
 	}
 	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}}
-	oc.err = s.apply(ctx, sha, o.planFile, o.local, recorded, oc)
+	oc.err = s.apply(ctx, sha, o.planFile, o.local, recorded, upstream, oc)
 	switch {
 	case oc.err != nil:
 		s.fail(&oc.res, oc.err)
@@ -209,7 +212,7 @@ func (s *session) startLocalRun(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, recorded *v1.PlanSummary, oc *applyOutcome) error {
+func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, recorded *v1.PlanSummary, upstream []string, oc *applyOutcome) error {
 	oc.res.Artifact = s.artifact(sha)
 	if err := s.detectTool(ctx); err != nil {
 		return err
@@ -233,8 +236,22 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		return err
 	}
 	saved := !fresh && fileExists(oc.planFile)
-	var p *tfjson.Plan
+	var (
+		p       *tfjson.Plan
+		changes bool
+	)
 	switch {
+	case len(upstream) > 0 && !fresh:
+		if p, err = s.replanAfterUpstream(ctx, r, oc, jsonFile, saved, upstream); err != nil {
+			return err
+		}
+		jsonFile = planJSONPath(oc.planFile)
+		if changes = !tf.NoChanges(p); !changes {
+			summary := tf.Summarize(p)
+			oc.res.Summary = &summary
+			s.a.log.Info("the new plan changes nothing, so nothing is applied", "stack", s.key)
+			return nil
+		}
 	case saved && s.st.cfg.Apply.FromPlanEnabled():
 		if p, err = s.writePlanJSON(ctx, r, oc.planFile, jsonFile); err != nil {
 			return err
@@ -251,7 +268,7 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		}
 	}
 	summary := tf.Summarize(p)
-	oc.res.Summary, oc.res.HasChanges = &summary, !summary.Empty()
+	oc.res.Summary, oc.res.HasChanges = &summary, changes || !summary.Empty()
 	if err := s.runHook(ctx, tf.HookPreApply, oc.planFile, jsonFile); err != nil {
 		return err
 	}
@@ -291,6 +308,43 @@ func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile s
 		return nil, refused("the new plan of %s does not match the plan recorded in run %s (%s); refusing to apply", s.key, s.runID, addressDiff(want, got))
 	}
 	return p, nil
+}
+
+func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *applyOutcome, jsonFile string, saved bool, upstream []string) (*tfjson.Plan, error) {
+	var reviewed *tfjson.Plan
+	if saved {
+		var err error
+		if reviewed, err = s.writePlanJSON(ctx, r, oc.planFile, jsonFile); err != nil {
+			return nil, err
+		}
+	}
+	varFiles, err := s.varFiles()
+	if err != nil {
+		return nil, err
+	}
+	after := strings.Join(upstream, ", ")
+	s.a.warn(fmt.Sprintf("%s planned changes to outputs and applied earlier in run %s, so %s is planned again; the new plan is applied only if it is empty or makes the same changes as the reviewed plan", after, s.runID, s.key))
+	newFile := strings.TrimSuffix(oc.planFile, filepath.Ext(oc.planFile)) + ".replanned.tfplan"
+	if _, err := r.Plan(ctx, tf.PlanOptions{Out: newFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {
+		return nil, err
+	}
+	p, err := s.writePlanJSON(ctx, r, newFile, planJSONPath(newFile))
+	if err != nil {
+		return nil, err
+	}
+	if tf.NoChanges(p) || (reviewed != nil && tf.SameChanges(reviewed, p)) {
+		oc.planFile = newFile
+		return p, nil
+	}
+	summary := tf.Summarize(p)
+	oc.res.Summary, oc.res.HasChanges, oc.res.ReplanRefused = &summary, true, true
+	if oc.res.PlanText, oc.res.Truncated, err = s.planText(ctx, r, newFile); err != nil {
+		s.a.warn(fmt.Sprintf("reading the text of the new plan of %s: %v", s.key, err))
+	}
+	if reviewed == nil {
+		return nil, refused("the plan of %s was made before %s applied in run %s and changed outputs, and the reviewed plan file is not available to compare the new plan with; review the new plan and apply again; refusing to apply", s.key, after, s.runID)
+	}
+	return nil, refused("the plan of %s changed after %s applied in run %s and changed outputs; review the new plan and apply again; refusing to apply", s.key, after, s.runID)
 }
 
 func addressDiff(want, got []string) string {

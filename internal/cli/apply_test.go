@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/tf"
 )
 
 func applyRun(sha string, status v1.RunStatus, row v1.RunStack) v1.Run {
@@ -278,6 +280,130 @@ func TestApplyReplansAMissingPlan(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestApplyReplansAfterUpstreamOutputs(t *testing.T) {
+	tests := []struct {
+		name      string
+		saved     bool
+		fromPlan  string
+		newPlan   string
+		wantCmds  []string
+		wantError string
+	}{
+		{name: "same changes", saved: true, newPlan: "plan_changes.json",
+			wantCmds: []string{"version", "init", "show", "plan", "show", "apply", "show"}},
+		{name: "same changes with from_plan disabled", saved: true, fromPlan: "false", newPlan: "plan_changes.json",
+			wantCmds: []string{"version", "init", "show", "plan", "show", "apply", "show"}},
+		{name: "empty new plan", saved: true, newPlan: "plan_noop.json",
+			wantCmds: []string{"version", "init", "show", "plan", "show"}},
+		{name: "empty new plan without the saved plan", newPlan: "plan_noop.json",
+			wantCmds: []string{"version", "init", "plan", "show"}},
+		{name: "a new plan that only forgets", saved: true, newPlan: "plan_forget.json",
+			wantCmds:  []string{"version", "init", "show", "plan", "show", "show"},
+			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied"},
+		{name: "different changes", saved: true, newPlan: "plan_other.json",
+			wantCmds:  []string{"version", "init", "show", "plan", "show", "show"},
+			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied in run run-1 and changed outputs; review the new plan and apply again"},
+		{name: "different changes with from_plan disabled", saved: true, fromPlan: "false", newPlan: "plan_other.json",
+			wantCmds:  []string{"version", "init", "show", "plan", "show", "show"},
+			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied"},
+		{name: "same addresses, other values", saved: true, newPlan: "plan_changes_other_values.json",
+			wantCmds:  []string{"version", "init", "show", "plan", "show", "show"},
+			wantError: "the plan of stacks/app changed after stacks/net, stacks/vpc applied"},
+		{name: "saved plan missing", newPlan: "plan_changes.json",
+			wantCmds:  []string{"version", "init", "plan", "show", "show"},
+			wantError: "the reviewed plan file is not available to compare the new plan with"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, fs := newApplyHarness(t)
+			dir := filepath.Dir(h.tf.ShowJSON)
+			h.tf.NewPlanJSON = filepath.Join(dir, tt.newPlan)
+			row := plannedRow()
+			row.Reasons = []v1.Reason{v1.ReasonDependent}
+			row.ReplanAfter = []string{"stacks/net", "stacks/vpc"}
+			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+			if tt.fromPlan != "" {
+				writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\napply:\n  from_plan: "+tt.fromPlan+"\n")
+			}
+			var reviewed string
+			if tt.saved {
+				reviewed = h.savedPlan(h.sha)
+			}
+
+			r := h.run("apply", "--stack", "stacks/app")
+
+			assert.Equal(t, tt.wantCmds, h.tfCommands())
+			if tt.saved {
+				data, err := os.ReadFile(reviewed)
+				require.NoError(t, err)
+				assert.Equal(t, "saved plan", string(data), "the reviewed plan file is kept")
+			}
+			assert.Contains(t, r.stderr, "::warning::stacks/net, stacks/vpc planned changes to outputs and applied earlier in run run-1, so stacks/app is planned again")
+			got := fs.lastResult().Result
+			newPlan, err := os.ReadFile(h.tf.NewPlanJSON)
+			require.NoError(t, err)
+			p, err := tf.ParsePlanJSON(newPlan)
+			require.NoError(t, err)
+			want := tf.Summarize(p)
+			require.NotNil(t, got.Summary)
+			assert.Equal(t, want, *got.Summary, "the result carries the new plan's summary")
+			if tt.wantError == "" {
+				require.Equal(t, 0, r.code, r.stderr)
+				assert.Equal(t, v1.ResultSuccess, got.Status)
+				assert.Equal(t, !want.Empty(), got.HasChanges)
+				assert.Empty(t, got.PlanText)
+				assert.False(t, got.ReplanRefused)
+				if slices.Contains(tt.wantCmds, "apply") {
+					assert.Equal(t, []string{"apply", "-input=false", "-no-color", replanned(h)}, h.tfCall("apply").args, "the new plan is applied")
+				}
+				return
+			}
+			require.Equal(t, ExitRefused, r.code, r.stderr)
+			assert.Equal(t, v1.ResultFailure, got.Status)
+			assert.Equal(t, ExitRefused, got.ExitCode)
+			assert.True(t, got.ReplanRefused)
+			assert.True(t, got.HasChanges)
+			assert.Contains(t, got.ErrorText, tt.wantError)
+			assert.Contains(t, r.stderr, tt.wantError)
+			assert.Contains(t, got.PlanText, "aws_s3_bucket.logs will be created", "the new plan's text is reported for review")
+			assert.NotContains(t, got.PlanText, "hunter2hunter2")
+		})
+	}
+}
+
+func replanned(h *harness) string {
+	return filepath.Join(h.root, ".stackorder", "plans", v1.PlanArtifactName("stacks/app", h.sha)+".replanned.tfplan")
+}
+
+func TestApplyRefusalAfterUpstreamOutputsKeepsTheGivenPlanFile(t *testing.T) {
+	h, fs := newApplyHarness(t)
+	h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), "plan_other.json")
+	row := plannedRow()
+	row.ReplanAfter = []string{"stacks/vpc"}
+	fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+	given := writeFile(t, filepath.Join(t.TempDir(), "reviewed.tfplan"), "saved plan")
+
+	r := h.run("apply", "--stack", "stacks/app", "--plan-file", given)
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	data, err := os.ReadFile(given)
+	require.NoError(t, err)
+	assert.Equal(t, "saved plan", string(data))
+
+	r = h.run("apply", "--stack", "stacks/app", "--plan-file", given)
+	require.Equal(t, ExitRefused, r.code, "a second apply compares the new plan with the reviewed one again: %s", r.stderr)
+}
+
+func TestApplyWithoutUpstreamOutputsAppliesTheSavedPlan(t *testing.T) {
+	h, fs := newApplyHarness(t)
+	h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), "plan_other.json")
+	h.savedPlan(h.sha)
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+	assert.Equal(t, []string{"version", "init", "show", "apply", "show"}, h.tfCommands())
+	assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
+}
 
 func TestApplyFromPlanDisabledIgnoresTheDownloadedPlan(t *testing.T) {
 	tests := []struct {

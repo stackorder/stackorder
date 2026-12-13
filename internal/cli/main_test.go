@@ -142,6 +142,9 @@ case "$1" in
     for a in "$@"; do
       if [ "$a" = -json ]; then src=$FAKE_SHOW_JSON; fi
     done
+    if [ "$src" = "$FAKE_SHOW_JSON" ] && [ -n "$FAKE_NEW_PLAN_JSON" ] && [ "$(cat "$last")" = "fake plan" ]; then
+      src=$FAKE_NEW_PLAN_JSON
+    fi
     if [ ! -r "$src" ]; then
       echo "fake terraform: cannot read $src" >&2
       exit 97
@@ -189,6 +192,7 @@ func (c fakeTFConfig) shellEnv() string {
 		{"FAKE_PLAN_EXIT", strconv.Itoa(c.PlanExit)},
 		{"FAKE_PLAN_OUTPUT", c.PlanOutput},
 		{"FAKE_SHOW_JSON", c.ShowJSON},
+		{"FAKE_NEW_PLAN_JSON", c.NewPlanJSON},
 		{"FAKE_SHOW_TEXT", c.ShowText},
 		{"FAKE_SHOW_EXIT", strconv.Itoa(c.ShowExit)},
 		{"FAKE_STATE_JSON", c.StateJSON},
@@ -214,6 +218,7 @@ type fakeTFConfig struct {
 	PlanExit      int             `json:"plan_exit"`
 	PlanOutput    string          `json:"plan_output"`
 	ShowJSON      string          `json:"show_json"`
+	NewPlanJSON   string          `json:"new_plan_json,omitempty"`
 	ShowText      string          `json:"show_text"`
 	ShowExit      int             `json:"show_exit"`
 	StateJSON     string          `json:"state_json,omitempty"`
