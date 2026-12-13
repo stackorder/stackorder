@@ -273,7 +273,7 @@ func (s *Service) planPullOpen(ctx context.Context, w *checkWriter, run store.Ru
 		s.log.WarnContext(ctx, "pull request of a plan", "run_id", run.ID, "error", err)
 		return true
 	}
-	return pullOpen(pull)
+	return pullOpen(pull) && pull.HeadSHA == run.SHA
 }
 
 func (s *Service) stickyBaseMoved(ctx context.Context, w *checkWriter, run, plan store.Run, moved *report.BaseMoved) *report.BaseMoved {
