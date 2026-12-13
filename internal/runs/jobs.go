@@ -23,11 +23,14 @@ type DriftJob struct {
 }
 
 // CloseDriftIssueJob is the payload of JobCloseDriftIssue: close the drift
-// issue of StackID, which commit SHA removed from the default branch.
+// issue of StackID, which commit SHA removed from the default branch at
+// RemovedAt. SHA is empty when the job comes from a drift result that
+// found the stack removed after syncing its issue.
 type CloseDriftIssueJob struct {
-	RepoID  int64  `json:"repo_id"`
-	StackID string `json:"stack_id"`
-	SHA     string `json:"sha"`
+	RepoID    int64     `json:"repo_id"`
+	StackID   string    `json:"stack_id"`
+	SHA       string    `json:"sha"`
+	RemovedAt time.Time `json:"removed_at"`
 }
 
 // ScheduleDriftJob is the payload of JobScheduleDrift.

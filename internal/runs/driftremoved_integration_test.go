@@ -68,8 +68,13 @@ func (e *env) openDriftIssue(st store.Stack) int {
 
 func (e *env) pushWithoutLegacy() {
 	e.t.Helper()
-	e.gh.SetRef(repoName, "heads/main", newHeadSHA)
-	resp, err := e.svc.RecordDefaultGraph(e.ctx, e.pushJob("main", newHeadSHA), repoName, v1.RecordGraphRequest{Graph: testGraph(newHeadSHA)})
+	e.removeLegacyAt(newHeadSHA)
+}
+
+func (e *env) removeLegacyAt(sha string) {
+	e.t.Helper()
+	e.gh.SetRef(repoName, "heads/main", sha)
+	resp, err := e.svc.RecordDefaultGraph(e.ctx, e.pushJob("main", sha), repoName, v1.RecordGraphRequest{Graph: testGraph(sha)})
 	require.NoError(e.t, err)
 	require.True(e.t, resp.Recorded)
 }
@@ -147,6 +152,8 @@ func TestPushRemovingADriftedStackQueuesItsIssueClose(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("drift-removed:%s:%s:%d", gone.ID, newHeadSHA, removedAt.UnixMicro()), jobs[0].Dedupe)
 	var job runs.CloseDriftIssueJob
 	require.NoError(t, json.Unmarshal(jobs[0].Payload, &job))
+	assert.True(t, removedAt.Equal(job.RemovedAt), "the job names the removal it was queued for")
+	job.RemovedAt = time.Time{}
 	assert.Equal(t, runs.CloseDriftIssueJob{RepoID: repoID, StackID: gone.ID.String(), SHA: newHeadSHA}, job)
 	_, drifted, _ := e.m.snapshot()
 	assert.Zero(t, drifted, "the gauge is refreshed when the graph is recorded")
@@ -228,6 +235,32 @@ func TestStackRemovedAgainByTheSameCommitQueuesAnotherClose(t *testing.T) {
 	assert.NotEqual(t, jobs[0].Dedupe, again[0].Dedupe)
 	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, again[0].Payload))
 	assert.Equal(t, gh.IssueClosed, e.issue(second).State)
+}
+
+func TestRemovedStackCloseSkipsAJobOfAnEarlierRemoval(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	earlier := e.closeDriftIssueJobs()
+	require.Len(t, earlier, 1)
+	e.restoreLegacy()
+	const laterSHA = "6666666666666666666666666666666666666666"
+	e.removeLegacyAt(laterSHA)
+	later := e.closeDriftIssueJobs()
+	require.Len(t, later, 1)
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, earlier[0].Payload))
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "a job queued for an earlier removal does not act on a later one")
+	assert.Empty(t, e.gh.Comments(repoName, num))
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, later[0].Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	cs := e.gh.Comments(repoName, num)
+	require.Len(t, cs, 1)
+	assert.Contains(t, cs[0].Body, laterSHA, "the comment names the commit of the removal in force")
 }
 
 func TestLateDriftResultOfARemovedStackOpensNoIssue(t *testing.T) {
