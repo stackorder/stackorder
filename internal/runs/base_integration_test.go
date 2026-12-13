@@ -241,3 +241,22 @@ func TestReopeningAPullRequestComparesItsPlanAgain(t *testing.T) {
 	assert.Equal(t, "Out of date: main changed 1 planned stack", c.Output.Title)
 	assert.Contains(t, e.sticky(7), "**Out of date with `main`.**")
 }
+
+func TestReopeningAPullRequestWithoutRequireCurrentBaseClearsAnOutOfDatePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	nat := gh.ComparisonFile{Filename: "stacks/prod/vpc/nat.tf", Status: "added", SHA: "n1"}
+	e.pushMovedDefault(defaultConfig, nat)
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion)
+	pull := gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, HeadRef: "feature", BaseSHA: baseSHA, User: gh.User{Login: author}}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("closed", repoName, pull)))
+
+	off := gh.ComparisonFile{Filename: "stackorder.yaml", Status: "modified", SHA: "c2"}
+	e.pushDefaultFrom(movedSHA, laterSHA, defaultConfig+"apply:\n  require_current_base: false\n", []gh.ComparisonFile{off}, []gh.ComparisonFile{nat, off})
+	require.Equal(t, gh.ConclusionFailure, e.planCheckOf(headSHA).Conclusion, "a closed pull request is not listed")
+
+	pull.State = gh.IssueOpen
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("reopened", repoName, pull)))
+	assert.Equal(t, gh.ConclusionSuccess, e.planCheckOf(headSHA).Conclusion)
+	assert.NotContains(t, e.sticky(7), "Out of date")
+}

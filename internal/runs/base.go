@@ -353,7 +353,7 @@ func (s *Service) flagPlansBehind(ctx context.Context, c *gh.Client, repo store.
 }
 
 func (s *Service) reevaluatePlan(ctx context.Context, repo store.Repo, pr *gh.PullRequest) error {
-	if !repoConfig(repo).Apply.RequireCurrentBaseEnabled() || pr.BaseRef != repo.DefaultBranch {
+	if pr.BaseRef != repo.DefaultBranch {
 		return nil
 	}
 	view, ok, err := completedPlan(ctx, s.st, repo, pr.Number, pr.HeadSHA)
