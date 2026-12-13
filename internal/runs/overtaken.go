@@ -89,21 +89,26 @@ func overtakenReport(m map[string]store.StackApply) []report.Overtaken {
 }
 
 func overtakenFailures(keys []string, overtaken map[string]store.StackApply, merged bool) []report.GateFailure {
-	byRun := map[uuid.UUID][]string{}
-	var order []uuid.UUID
+	type applyAt struct {
+		run uuid.UUID
+		at  time.Time
+	}
+	byApply := map[applyAt][]string{}
+	var order []applyAt
 	for _, key := range keys {
 		a, ok := overtaken[key]
 		if !ok {
 			continue
 		}
-		if _, seen := byRun[a.RunID]; !seen {
-			order = append(order, a.RunID)
+		k := applyAt{a.RunID, a.FinishedAt.UTC().Truncate(time.Minute)}
+		if _, seen := byApply[k]; !seen {
+			order = append(order, k)
 		}
-		byRun[a.RunID] = append(byRun[a.RunID], key)
+		byApply[k] = append(byApply[k], key)
 	}
 	out := make([]report.GateFailure, 0, len(order))
-	for _, id := range order {
-		stacks := byRun[id]
+	for _, k := range order {
+		stacks := byApply[k]
 		a := overtaken[stacks[0]]
 		by := "a manual run"
 		if a.PRNumber > 0 {
