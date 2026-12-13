@@ -22,6 +22,7 @@ type fakeTFConfig struct {
 	PlanExit      int             `json:"plan_exit"`
 	PlanOutput    string          `json:"plan_output"`
 	ShowJSON      string          `json:"show_json"`
+	NewPlanJSON   string          `json:"new_plan_json,omitempty"`
 	ShowText      string          `json:"show_text"`
 	ShowExit      int             `json:"show_exit"`
 	StateJSON     string          `json:"state_json,omitempty"`
@@ -131,6 +132,9 @@ func run(cfgPath string, args []string) int {
 		src := cfg.ShowText
 		if slices.Contains(args, "-json") {
 			src = cfg.ShowJSON
+			if content, _ := os.ReadFile(f); cfg.NewPlanJSON != "" && string(content) == "fake plan" {
+				src = cfg.NewPlanJSON
+			}
 		}
 		out, err := os.ReadFile(src)
 		if err != nil {

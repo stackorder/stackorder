@@ -337,3 +337,53 @@ func TestApplyReadsTheStateAfterThePostApplyHook(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyAfterUpstreamOutputsRunsHooksOnlyWhenItApplies(t *testing.T) {
+	tests := []struct {
+		name     string
+		newPlan  string
+		wantCmds []string
+	}{
+		{name: "empty new plan", newPlan: "plan_noop.json", wantCmds: []string{"version", "init", "show", "plan", "show"}},
+		{name: "same changes", newPlan: "plan_changes.json", wantCmds: []string{"version", "init", "show", "plan", "show", "pre-apply", "apply", "post-apply", "show"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, fs := newApplyHarness(t)
+			h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), tt.newPlan)
+			row := plannedRow()
+			row.ReplanAfter = []string{"stacks/vpc"}
+			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+			h.savedPlan(h.sha)
+			for _, n := range []string{"pre-apply", "post-apply"} {
+				writeFile(t, filepath.Join(h.root, ".stackorder", "hooks", n+".sh"), orderHook)
+				require.NoError(t, os.Chmod(filepath.Join(h.root, ".stackorder", "hooks", n+".sh"), 0o755)) //nolint:gosec
+			}
+			t.Setenv("ORDER_LOG", h.tf.Log)
+			r := h.run("apply", "--stack", "stacks/app")
+			require.Equal(t, 0, r.code, r.stderr)
+			assert.Equal(t, tt.wantCmds, h.tfCommands())
+			assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
+		})
+	}
+}
+
+func TestApplyAfterUpstreamOutputsHookExitingThreeIsNoRefusedReplan(t *testing.T) {
+	h, fs := newApplyHarness(t)
+	h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), "plan_changes.json")
+	row := plannedRow()
+	row.ReplanAfter = []string{"stacks/vpc"}
+	fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+	h.savedPlan(h.sha)
+	hook := filepath.Join(h.root, ".stackorder", "hooks", "post-apply.sh")
+	writeFile(t, hook, orderHook)
+	require.NoError(t, os.Chmod(hook, 0o755)) //nolint:gosec
+	t.Setenv("ORDER_LOG", h.tf.Log)
+	t.Setenv("HOOK_EXIT", "3")
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.NotEqual(t, 0, r.code, r.stderr)
+	got := fs.lastResult().Result
+	assert.Equal(t, ExitRefused, got.ExitCode, "the hook's exit code is reported as it is")
+	assert.False(t, got.ReplanRefused, "the new plan matched and was applied")
+}
