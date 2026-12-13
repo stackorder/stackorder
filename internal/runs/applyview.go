@@ -54,7 +54,7 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 			if !ok {
 				continue
 			}
-			if _, ok := covered[rs.Key]; !ok && covers(r, rs) {
+			if _, ok := covered[rs.Key]; !ok && covers(r, rs) && (rs.Status != v1.StackNoop || len(plan.runs) == 0 || plannedNoop(src)) {
 				rs.Wave = src.Wave
 				covered[rs.Key] = rs
 			}
