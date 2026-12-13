@@ -952,9 +952,10 @@ queues it. A refusal after an `on_merge` merge dispatched nothing, so
 instead of a re-plan, which a merged pull request cannot have, it leads
 with every stack the apply would not mark `noop`, by wave, and the
 `stackorder apply --local --stack <stack>` manual run to apply each from
-the default branch. Commands in a refusal never carry a stack key that is
-long or holds characters outside letters, digits and `._/:-`; the re-plan
-falls back to a bare `stackorder plan`.
+the default branch. The re-plan command of a refusal, a plan check or the
+sticky comment (`report.ReplanCommand`) names no stack key when one holds
+characters outside letters, digits and `._/:-` or the command would pass
+400 bytes; it falls back to a bare `stackorder plan`.
 Comment commands are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.

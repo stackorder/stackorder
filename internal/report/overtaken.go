@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -61,16 +62,33 @@ func overtakenLine(x Overtaken, repo string, o Options) string {
 	return line
 }
 
+const maxReplanCommand = 400
+
 // ReplanCommand returns the comment command that plans the stacks of keys
-// again, and whether it names them. A key the command parser would not
-// read back as one key gives the bare command, which plans every stack
-// again.
+// again, and whether it names them. A key outside letters, digits and
+// `._/:-`, or a command longer than 400 bytes, gives the bare command,
+// which plans every stack again.
 func ReplanCommand(keys []string) (string, bool) {
-	named := command.Command{Verb: command.Plan, Stacks: keys}
-	if !named.RoundTrips() {
+	cmd := command.Command{Verb: command.Plan, Stacks: keys}.String()
+	if len(cmd) > maxReplanCommand || slices.ContainsFunc(keys, func(k string) bool { return !plainKey(k) }) {
 		return command.Command{Verb: command.Plan}.String(), false
 	}
-	return named.String(), true
+	return cmd, true
+}
+
+func plainKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for _, r := range key {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("._/:-", r):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func replanCommand(keys []string) string {
