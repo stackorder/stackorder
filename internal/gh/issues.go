@@ -195,6 +195,20 @@ func (c *Client) CreateIssue(ctx context.Context, repo string, p IssueParams) (*
 	return &is, nil
 }
 
+// GetIssue returns one issue or pull request by number; a pull request
+// has PullRequest set.
+func (c *Client) GetIssue(ctx context.Context, repo string, number int) (*Issue, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	var is Issue
+	if err := c.get(ctx, "/repos/{owner}/{repo}/issues/{issue_number}", rp+"/issues/"+itoa(number), &is); err != nil {
+		return nil, err
+	}
+	return &is, nil
+}
+
 // UpdateIssue changes the set fields of an issue, including its state.
 func (c *Client) UpdateIssue(ctx context.Context, repo string, number int, p IssueParams) (*Issue, error) {
 	rp, err := repoPath(repo)
