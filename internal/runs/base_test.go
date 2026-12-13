@@ -161,4 +161,6 @@ func TestBaseChangeReasons(t *testing.T) {
 		mergeBehindReason(repo, baseChange{tip: tip, commits: 1, complete: true}, merge))
 	assert.Equal(t, "the default branch `main` (at 1111111) has 2 commits that the merge commit 5555555 does not contain, and they change more than 299 files, so they may change these stacks; the merge commit was not applied, so apply the default branch with a manual run",
 		mergeBehindReason(repo, baseChange{tip: tip, commits: 2}, merge))
+	assert.Equal(t, "the merge commit 5555555 is no longer on the default branch `main` (at 1111111), which was rewritten after the merge; the merge commit was not applied, so apply the default branch with a manual run",
+		mergeOffBranchReason(repo, baseChange{tip: tip, missing: 1, complete: true}, merge))
 }

@@ -1447,6 +1447,42 @@ func TestApplyOnMergeRefusesAMergeCommitALaterMergeMovedPast(t *testing.T) {
 	assert.Contains(t, body, "**Layer 3, current base** (`stacks/prod/vpc`): the default branch `main` (at 6666666) has 1 commit that the merge commit 5555555 does not contain, and they change these stacks, so applying the merge commit would undo them; the merge commit was not applied, so apply the default branch with a manual run")
 }
 
+func TestApplyOnMergeRefusesAMergeCommitTheDefaultBranchNoLongerHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cmp  gh.Comparison
+	}{
+		{name: "reset to an earlier commit", cmp: gh.Comparison{Status: "behind", BehindBy: 2}},
+		{name: "replaced by a divergent history", cmp: gh.Comparison{Status: "diverged", AheadBy: 1, BehindBy: 1, Files: []gh.ComparisonFile{
+			{Filename: "docs/index.md", Status: "modified", SHA: "d1"},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baseConfig()
+			cfg.Apply.Mode = v1.ApplyOnMerge
+			e := newEnv(t, cfg)
+			e.planned(7, headSHA)
+			e.gh.SetRef(repoName, "heads/main", movedSHA)
+			e.gh.SetComparison(repoName, mergeSHA, movedSHA, tc.cmp)
+			merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+				Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+			})
+			merged.Sender = gh.User{Login: applier}
+			require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+			assert.Empty(t, e.gh.Dispatches())
+			assert.Empty(t, e.locks())
+			applyRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+			require.NoError(t, err)
+			assert.Empty(t, applyRuns)
+			body := e.lastComment(7)
+			assert.Contains(t, body, "**`stackorder apply (on merge)` was refused.** Nothing was dispatched.")
+			assert.Contains(t, body, "**Layer 3, current base** (")
+			assert.Contains(t, body, "the merge commit 5555555 is no longer on the default branch `main` (at 6666666), which was rewritten after the merge; the merge commit was not applied")
+		})
+	}
+}
+
 func TestApplyOnMergeReadsAMergeCommitTheEventLacks(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.Mode = v1.ApplyOnMerge

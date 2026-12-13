@@ -25,6 +25,7 @@ type baseChange struct {
 	tip      string
 	commits  int
 	shas     []string
+	missing  int
 	stacks   []string
 	complete bool
 }
@@ -90,7 +91,7 @@ func (s *Service) behindBase(ctx context.Context, c *gh.Client, repo store.Repo,
 	if err != nil {
 		return baseChange{}, err
 	}
-	out := baseChange{tip: tip, commits: cmp.AheadBy, shas: commitSHAs(cmp), complete: cmp.Complete()}
+	out := baseChange{tip: tip, commits: cmp.AheadBy, shas: commitSHAs(cmp), missing: cmp.BehindBy, complete: cmp.Complete()}
 	switch {
 	case cmp.AheadBy == 0:
 	case !out.complete:
@@ -219,8 +220,14 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 
 func (s *Service) behindFailures(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, commit string, keys []string, merged bool) ([]report.GateFailure, error) {
 	d, err := s.behindBase(ctx, c, repo, g, commit, keys)
-	if err != nil || !d.moved() {
+	if err != nil {
 		return nil, err
+	}
+	if merged && d.missing > 0 {
+		return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: slices.Clone(keys), Reason: mergeOffBranchReason(repo, d, commit)}}, nil
+	}
+	if !d.moved() {
+		return nil, nil
 	}
 	reason := behindReason(repo, d, commit)
 	if merged {
@@ -416,6 +423,11 @@ func mergeBehindReason(repo store.Repo, d baseChange, merge string) string {
 		lead += ", so applying the merge commit would undo them"
 	}
 	return lead + "; the merge commit was not applied, so apply the default branch with a manual run"
+}
+
+func mergeOffBranchReason(repo store.Repo, d baseChange, merge string) string {
+	return fmt.Sprintf("the merge commit %s is no longer on the default branch `%s` (at %s), which was rewritten after the merge; the merge commit was not applied, so apply the default branch with a manual run",
+		shortSHA(merge), repo.DefaultBranch, shortSHA(d.tip))
 }
 
 func commitList(repo store.Repo, d baseChange, from string) string {
