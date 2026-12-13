@@ -938,9 +938,11 @@ and adopts it before giving up. The run comment and sticky comment are found
 again by their marker, a drift issue by its title and a fork notice by its
 check-run name before a create; the stale-lock reminder records its dedup
 audit row, and a resolved drift issue is closed, before the comment is posted,
-so a lost response to either cannot post it twice. A workflow dispatch left
-unsent is resent once by Reconcile, and run binding refuses a surplus workflow
-run (see Waves and dispatch).
+so a lost response to either cannot post it twice. The drift issue of a
+removed stack is commented on first, as a marked comment kept unique like the
+sticky comment, and closed after, so a retry neither loses nor repeats it. A
+workflow dispatch left unsent is resent once by Reconcile, and run binding
+refuses a surplus workflow run (see Waves and dispatch).
 
 ## Waves and dispatch
 
@@ -1323,7 +1325,8 @@ over `STACKORDER_SCHEDULER_CATCH_UP` (`1h` by default, at most `168h`),
 keeping the latest fire per window; dedupe keys are
 `reconcile:<minute>`, `prune:<hour>`, `stale_locks:<day>`,
 `schedule_drift:<repo>:<fire unix>`, `drift:<stack>:<hour>`,
-`dispatch_wave:<run>:<wave>`, `sync_installations:<fire unix>` and
+`dispatch_wave:<run>:<wave>`, `drift-removed:<stack>:<commit>`,
+`sync_installations:<fire unix>` and
 `sync_installations:start:<minute unix>`. `store.UpsertRepo` takes a
 transaction-level advisory lock on the lowercased full name so two workers
 recording the same new repository do not race the unique index.
@@ -1338,6 +1341,14 @@ and the new one does not, and clearing `removed_at` on a stack the new one
 lists, so the stack lists and `/v1/overview`, which filter on
 `removed_at IS NULL`, follow the default branch; a stack never on the
 default branch, such as one an open pull request proposes, is left alone.
+It returns the ids of the stacks it newly stamped removed. Once the
+transaction commits, the runs service refreshes the drifted-stacks gauge
+and enqueues one `close_drift_issue` job per such stack; the job reads the
+newest drift row that names an issue (`store.LatestDriftIssue`) and, while
+the stack is still removed, that row found drift and GitHub reports the
+issue open, comments and closes it whatever `drift.open_issue` now says.
+A drift result for a stack already removed is recorded but never opens,
+updates or closes an issue.
 Saving a non-default graph (`store.SaveGraph`, from any plan run) never
 clears `removed_at`, so a stack deleted from the default branch stays
 removed even while an open pull request's plan still lists it; this holds

@@ -19,12 +19,12 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_stack_finished_total` | counter | `mode`, `status` | Stacks reaching a terminal status within a run: `applied`, `planned` for plan runs, `failed`, `blocked`, `noop`, `unconfirmed`, `unknown`, `skipped` |
 | `stackorder_stack_duration_seconds` | histogram | `mode` | Duration of each stack's plan, apply or drift job, from the row's start and finish times or the CLI's reported `duration_ms`; buckets from 5 s to 2 h |
 | `stackorder_dispatches_total` | counter | `mode`, `result` | `workflow_dispatch` calls to `stackorder-run.yml`; `result` is `ok` or `error` |
-| `stackorder_drifted_stacks` | gauge | | Stacks whose latest drift check found drift |
+| `stackorder_drifted_stacks` | gauge | | Stacks still on the default branch whose latest drift check found drift |
 | `stackorder_locks_held` | gauge | | Orchestration locks held |
 | `stackorder_pending_object_deletions` | gauge | | Plan objects waiting to be removed from the [artifact bucket](/reference/server-configuration#artifact-bucket) after the last prune; stays above zero when the server's role lacks `s3:DeleteObject` |
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |
 
-`stackorder_drifted_stacks`, `stackorder_locks_held` and `stackorder_pending_object_deletions` are read from the database by the instance that records a drift result, takes or releases a lock, or last ran the prune job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
+`stackorder_drifted_stacks`, `stackorder_locks_held` and `stackorder_pending_object_deletions` are read from the database by the instance that records a drift result, records a default-branch graph that removes a stack, takes or releases a lock, or last ran the prune job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
 
 ### Artifact store {#artifacts}
 
@@ -49,7 +49,7 @@ The server writes a stack's full plan text and plan JSON to the bucket and reads
 | `stackorder_queue_depth` | gauge | `queue` | Due rows no worker has claimed yet, for `events` and `jobs`; refreshed once a minute |
 | `stackorder_scheduler_leader` | gauge | | `1` while this instance holds the scheduler's advisory lock |
 
-A failed event or job is retried after 1 min, 5 min, 30 min and 2 h, and becomes a dead letter after 5 attempts. Job kinds are `dispatch_wave`, `drift_stack`, `schedule_drift`, `cross_repo_plan`, `reconcile`, `prune`, `stale_locks` and `sync_installations`.
+A failed event or job is retried after 1 min, 5 min, 30 min and 2 h, and becomes a dead letter after 5 attempts. Job kinds are `dispatch_wave`, `drift_stack`, `schedule_drift`, `close_drift_issue`, `cross_repo_plan`, `reconcile`, `prune`, `stale_locks` and `sync_installations`.
 
 ### GitHub API {#github}
 
