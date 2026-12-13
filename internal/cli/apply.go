@@ -91,6 +91,7 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 	if err != nil {
 		return err
 	}
+	defer s.close()
 	if err := s.loadStack(); err != nil {
 		return failed("%w", err)
 	}

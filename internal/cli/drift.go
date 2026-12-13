@@ -43,6 +43,7 @@ func (a *app) runDrift(ctx context.Context, o driftOptions) error {
 	if err != nil {
 		return err
 	}
+	defer s.close()
 	res := v1.StackResult{Mode: v1.ModeDrift}
 	driftErr := s.drift(ctx, &res)
 	if driftErr != nil {

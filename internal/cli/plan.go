@@ -51,6 +51,7 @@ func (a *app) runPlan(ctx context.Context, o planOptions) error {
 	if err != nil {
 		return err
 	}
+	defer s.close()
 	oc := &planOutcome{res: v1.StackResult{Mode: v1.ModePlan}}
 	oc.err = s.plan(ctx, o.out, oc)
 	if oc.err != nil {

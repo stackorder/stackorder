@@ -35,7 +35,11 @@ const (
 	resultMargin   = 64 * 1024
 )
 
-var reportTimeout = 30 * time.Second
+var (
+	reportTimeout           = 30 * time.Second
+	actionsInterruptTimeout = 5 * time.Second
+	actionsReportTimeout    = 3 * time.Second
+)
 
 var plainVersion = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
 
@@ -225,6 +229,7 @@ type session struct {
 	masks    []*maskWriter
 	flushers []func() error
 	start    time.Time
+	unwatch  func() bool
 
 	tool        v1.Tool
 	bin         string
@@ -265,8 +270,35 @@ func (a *app) newSession(ctx context.Context, key, runID string, mode v1.RunMode
 		s.out, s.errOut = out, errOut
 		s.masks = []*maskWriter{out, errOut}
 		s.flushers = []func() error{out.Flush, errOut.Flush}
+		s.unwatch = context.AfterFunc(ctx, func() { a.annotate("warning", interruptWarning(mode, key)) })
 	}
 	return s, nil
+}
+
+func interruptWarning(mode v1.RunMode, key string) string {
+	return fmt.Sprintf("stackorder %s of %s was interrupted, so the running terraform, tofu or hook was asked to stop and release the state lock. "+
+		"If the runner kills the job before it exits, the state lock of %s may still be held: check it before the next run, "+
+		"as described under \"Cancelled job left the state lock\" in the Stackorder troubleshooting docs.", mode, key, key)
+}
+
+func (s *session) close() {
+	if s.unwatch != nil {
+		s.unwatch()
+	}
+}
+
+func (s *session) interruptTimeout() time.Duration {
+	if s.gh.CI {
+		return actionsInterruptTimeout
+	}
+	return 0
+}
+
+func (s *session) reportTimeout() time.Duration {
+	if s.gh.CI {
+		return actionsReportTimeout
+	}
+	return reportTimeout
 }
 
 func (s *session) flush() {
@@ -396,7 +428,7 @@ func (s *session) runner() *tf.Runner {
 	for _, k := range slices.Sorted(maps.Keys(env)) {
 		vars = append(vars, k+"="+env[k])
 	}
-	return &tf.Runner{Bin: s.bin, Dir: s.st.dir, Env: vars, Stdout: s.out, Stderr: s.errOut, Workspace: s.st.workspace}
+	return &tf.Runner{Bin: s.bin, Dir: s.st.dir, Env: vars, Stdout: s.out, Stderr: s.errOut, Workspace: s.st.workspace, InterruptTimeout: s.interruptTimeout()}
 }
 
 func (s *session) init(ctx context.Context, r *tf.Runner) error {
@@ -425,7 +457,7 @@ func (s *session) runHook(ctx context.Context, name, planFile, planJSON string) 
 	env := s.stackEnv()
 	env[tf.HookEnvPlanFile] = planFile
 	env[tf.HookEnvPlanJSON] = planJSON
-	ran, err := tf.RunHook(ctx, s.root, name, env, s.out, s.errOut)
+	ran, err := tf.RunHook(ctx, s.root, name, env, s.out, s.errOut, s.interruptTimeout())
 	if ran {
 		s.a.log.Info("ran hook", "hook", name, "stack", s.key)
 	}
@@ -552,11 +584,11 @@ func (s *session) post(ctx context.Context, res *v1.StackResult) error {
 	if err != nil {
 		return err
 	}
-	err = postResult(ctx, cl, s.runID, s.key, *res)
+	err = postResult(ctx, cl, s.reportTimeout(), s.runID, s.key, *res)
 	if apiErr, ok := resourcesRefused(err); ok && res.Resources != nil {
 		s.a.warn(fmt.Sprintf("the server refused the %s result of %s with its resource list (%d %s), so it is reported again without the list", res.Mode, s.key, apiErr.Status, apiErr.Code))
 		res.Resources = nil
-		err = postResult(ctx, cl, s.runID, s.key, *res)
+		err = postResult(ctx, cl, s.reportTimeout(), s.runID, s.key, *res)
 	}
 	if err != nil {
 		return fmt.Errorf("reporting the %s result of %s to run %s: %w", res.Mode, s.key, s.runID, err)
@@ -564,10 +596,10 @@ func (s *session) post(ctx context.Context, res *v1.StackResult) error {
 	return nil
 }
 
-func postResult(ctx context.Context, cl *client.Client, runID, key string, res v1.StackResult) error {
+func postResult(ctx context.Context, cl *client.Client, timeout time.Duration, runID, key string, res v1.StackResult) error {
 	if ctx.Err() != nil {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), reportTimeout)
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 	}
 	_, err := cl.PostResult(ctx, runID, key, res)
