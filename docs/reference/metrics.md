@@ -29,7 +29,7 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 
 ### Artifact store {#artifacts}
 
-These appear only when `STACKORDER_ARTIFACT_BUCKET` is set; see [Server configuration](/reference/server-configuration#artifact-bucket).
+These appear only when `STACKORDER_ARTIFACT_BUCKET` is set, and then from start-up, at `0` for every `operation` and `result`; see [Server configuration](/reference/server-configuration#artifact-bucket).
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -68,7 +68,21 @@ A failed event or job is retried after 1 min, 5 min, 30 min and 2 h, and becomes
 | `stackorder_http_request_duration_seconds` | histogram | `route`, `method` | Request latency, with the Prometheus default buckets |
 | `stackorder_build_info` | gauge | `version`, `commit` | Always `1`; the labels carry the build |
 
-The Go runtime and process collectors of `prometheus/client_golang` are registered too, as `go_*` and `process_*`. Labelled metrics, including `github_rate_limit_remaining`, appear only once a value has been observed for a label set.
+The Go runtime and process collectors of `prometheus/client_golang` are registered too, as `go_*` and `process_*`.
+
+### Series exported at zero {#zero}
+
+Counters whose label values form a closed set are exported at `0` from start-up, so the first failure on a freshly started instance is a step from `0` to `1` that `increase()` and `rate()` see:
+
+- `stackorder_dispatches_total` for each `mode` (`plan`, `apply`, `drift`) and `result`.
+- `stackorder_stack_finished_total` for each `mode` and each terminal stack status listed [above](#runs).
+- `stackorder_runs_created_total` for each `trigger` and `mode`, and `stackorder_runs_total` with `status="failed"` for each `trigger` and `mode`.
+- `stackorder_commands_total` for each `verb` and `accepted`.
+- `stackorder_events_processed_total` with `result` `ok`, `error` and `dead`, and `stackorder_events_dead_total`, for each event kind the server has a handler for, and `stackorder_events_processed_total{kind="other",result="ignored"}`.
+- `stackorder_jobs_processed_total` with `result` `ok`, `error` and `dead` for each [job kind](#queue).
+- `stackorder_artifact_operations_total` for each `operation` and `result`, when the [artifact bucket](#artifacts) is set.
+
+Every other labelled series, including the other `stackorder_runs_total` statuses, `stackorder_webhook_received_total`, `stackorder_drift_checks_skipped_total`, the GitHub API and HTTP metrics, `github_rate_limit_remaining` and the histograms, appears only once a value has been observed for its label set, as their label values come from outside the server or are not a closed set.
 
 ## Scraping {#scraping}
 
@@ -111,6 +125,8 @@ groups:
         expr: max(stackorder_scheduler_leader) < 1
         for: 10m
 ```
+
+The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including straight after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.
 
 `StackorderGitHubRateLimitLow` matches `installation!=""` so that a v0.5.0 replica still running during a rolling upgrade, which exports the gauge unlabelled and at `0` while idle, does not group under an empty `installation` and trip the alert; once every replica is on v0.6.0 or later the matcher is a no-op.
 

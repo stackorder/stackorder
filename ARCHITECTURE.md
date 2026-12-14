@@ -1268,7 +1268,12 @@ for the App JWT), `scheduler_leader`,
 `http_requests_total{route,method,status}`, `http_request_duration_seconds`,
 `build_info{version,commit}`. Label values outside a known set are counted
 as `other`, except `installation`, which is recorded verbatim and so is
-unbounded.
+unbounded. Counters with a closed label set are exported at `0` from start-up
+so `increase()` sees the first failure: `metrics.New` creates the dispatch,
+stack-finished, run-created, failed-run and command series, `worker.Pool`
+creates the processing series of each event and job kind it registers a
+handler for, and the server creates the artifact series only when a bucket is
+set.
 
 ## Server configuration
 
