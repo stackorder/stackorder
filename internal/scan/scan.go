@@ -255,8 +255,9 @@ type scanner struct {
 // stacks.discover or listed in stacks.include, of a local module or of a
 // modules.paths directory, or a backend_config file. The scan parses every
 // such file first and then returns one error matching ErrParse that lists
-// every syntax error. Directories that stacks.exclude matches, and the files
-// a stack's tool does not load, are not parsed.
+// every syntax error. The files a stack's tool does not load do not fail the
+// scan. stacks.exclude only keeps a directory from being a stack: a local
+// module or a modules.paths directory that it matches is still parsed.
 func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
