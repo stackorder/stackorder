@@ -357,7 +357,23 @@ func runInterruptible(ctx context.Context, cmd *exec.Cmd, timeout time.Duration)
 		return cmd.Run()
 	}
 	configureInterrupt(cmd, timeout)
-	err := cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var err error
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		select {
+		case err = <-done:
+		case <-time.After(timeout):
+			// os/exec stops watching ctx once the process exits, while Wait may still drain inherited output.
+			killGroup(cmd)
+			err = <-done
+		}
+	}
 	if ctx.Err() != nil {
 		killGroup(cmd)
 	}
