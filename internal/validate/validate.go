@@ -40,7 +40,9 @@ var skippedDirs = map[string]bool{".git": true, ".terraform": true, "node_module
 // stackorder.yaml and every .stackorder.yaml file, collecting every error
 // rather than stopping at the first, and, when the files all parse, scans the
 // repository and validates the graph, collecting the scanner's warnings and
-// the graph's structural errors and cycles. The report lists every
+// the graph's structural errors and cycles. A syntax error in a Terraform or
+// OpenTofu file the scanner reads is an error diagnostic with its file, line
+// and column, and leaves no graph to validate. The report lists every
 // diagnostic, sorted and deduplicated. Run itself errors only when the
 // repository cannot be read.
 func Run(ctx context.Context, root string, opts Options) (*v1.ValidationReport, error) {
@@ -63,6 +65,13 @@ func Run(ctx context.Context, root string, opts Options) (*v1.ValidationReport, 
 
 func validateGraph(ctx context.Context, root string, opts Options) []v1.Diagnostic {
 	g, err := scan.Scan(ctx, root, scan.Options{Repo: opts.Repo, SHA: opts.SHA, GitHubURL: opts.GitHubURL, Logger: opts.Logger})
+	if parseErrs := scan.ParseErrors(err); len(parseErrs) > 0 {
+		diags := make([]v1.Diagnostic, 0, len(parseErrs))
+		for _, pe := range parseErrs {
+			diags = append(diags, v1.Diagnostic{Severity: v1.SeverityError, File: pe.File, Line: pe.Line, Column: pe.Column, Message: pe.Summary})
+		}
+		return diags
+	}
 	if err != nil {
 		return []v1.Diagnostic{{Severity: v1.SeverityError, Message: cleanMessage(strings.TrimPrefix(err.Error(), fmt.Sprintf("scan %s: ", root)))}}
 	}

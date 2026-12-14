@@ -142,6 +142,22 @@ func TestCycleIsAnError(t *testing.T) {
 	assert.Contains(t, d.Message, "stacks/b")
 }
 
+func TestTerraformSyntaxErrorsAreErrors(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "stackorder.yaml", "version: 1\n")
+	write(t, dir, "stacks/vpc/main.tf", backend)
+	write(t, dir, "stacks/app/backend.tf", "locals {\n"+backend)
+	write(t, dir, "modules/net/main.tf", "variable \"x\" {\n  type = \n}\n")
+	write(t, dir, "stacks/app/.stackorder.yaml", "depends_on:\n  - stacks/ghost\n")
+
+	report := run(t, dir)
+	assert.False(t, report.Valid)
+	assert.Equal(t, []v1.Diagnostic{
+		{Severity: v1.SeverityError, File: "modules/net/main.tf", Line: 2, Column: 10, Message: "Invalid expression"},
+		{Severity: v1.SeverityError, File: "stacks/app/backend.tf", Line: 1, Column: 8, Message: "Unclosed configuration block"},
+	}, report.Diagnostics, "a syntax error leaves no graph, so the scanner's warnings are not reported")
+}
+
 func TestScannerWarning(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "stackorder.yaml", "version: 1\n")
