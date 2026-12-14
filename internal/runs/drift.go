@@ -189,11 +189,15 @@ func (s *Service) recordDriftResult(ctx context.Context, repo store.Repo, run st
 // skipLockedDrift marks skipped the pending stacks of an unsent drift
 // dispatch that hold a lock, so a retried send never puts a drift job in
 // the concurrency group of a stack an apply may be waiting in, and returns
-// the stacks still to send. A dispatch left with none is completed.
+// the stacks still to send. A stack an earlier attempt skipped is never
+// sent, and a dispatch left with no stack to send is completed.
 func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run store.Run, d store.Dispatch, carried []store.RunStack) ([]store.RunStack, error) {
 	var send []store.RunStack
 	skipped := v1.StackSkipped
 	for _, rs := range carried {
+		if rs.Status == v1.StackSkipped {
+			continue
+		}
 		if rs.Status != v1.StackPending {
 			send = append(send, rs)
 			continue
@@ -211,7 +215,13 @@ func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run stor
 		})
 		switch {
 		case errors.Is(err, store.ErrConflict):
-			send = append(send, rs)
+			cur, err := s.st.GetRunStack(ctx, run.ID, rs.StackID)
+			if err != nil {
+				return nil, storeErr(err, "drift of %s", rs.Key)
+			}
+			if cur.Status != v1.StackSkipped {
+				send = append(send, cur)
+			}
 			continue
 		case err != nil:
 			return nil, storeErr(err, "skip drift of %s", rs.Key)
