@@ -21,6 +21,7 @@ func TestSummaryLine(t *testing.T) {
 		{name: "empty", in: &v1.PlanSummary{}, want: "no changes"},
 		{name: "counts", in: &v1.PlanSummary{Adds: 1, Changes: 2, Destroys: 3, Replaces: 4}, want: "1 to add, 2 to change, 3 to destroy, 4 to replace"},
 		{name: "imports, moves and outputs", in: &v1.PlanSummary{Imports: 2, Moves: 1, OutputChanges: 3}, want: "0 to add, 0 to change, 0 to destroy, 0 to replace, 2 to import, 1 moved, 3 output changes"},
+		{name: "forgets only", in: &v1.PlanSummary{Forgets: 2}, want: "0 to add, 0 to change, 0 to destroy, 0 to replace, 2 to forget"},
 		{name: "outputs only", in: &v1.PlanSummary{OutputChanges: 1}, want: "0 to add, 0 to change, 0 to destroy, 0 to replace, 1 output changes"},
 	}
 	for _, tt := range tests {
@@ -54,6 +55,11 @@ func TestStackMarkdown(t *testing.T) {
 		assert.NotContains(t, md, "null_resource.r[50]")
 		assert.Contains(t, md, "<details><summary>Destroyed (1)</summary>\n\n- `aws_s3_bucket.old`\n")
 		assert.NotContains(t, md, "Changed")
+	})
+	t.Run("success lists forgotten addresses", func(t *testing.T) {
+		md := stackMarkdown(v1.ModePlan, "stacks/app", &v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Forgets: 1, Forgotten: []string{"aws_cloudwatch_log_group.old"}}}, "")
+		assert.Contains(t, md, "**0 to add, 0 to change, 0 to destroy, 0 to replace, 1 to forget**\n")
+		assert.Contains(t, md, "<details><summary>Forgotten (1)</summary>\n\n- `aws_cloudwatch_log_group.old`\n")
 	})
 	t.Run("failure quotes the error", func(t *testing.T) {
 		md := stackMarkdown(v1.ModeApply, "stacks/app", &v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, ErrorText: "Error: ```boom```"}, "")
