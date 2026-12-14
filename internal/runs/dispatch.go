@@ -156,6 +156,15 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	var sent []uuid.UUID
 	var sendErr error
 	for _, p := range pending {
+		if run.Mode == v1.ModeDrift {
+			if p.rows, err = s.skipLockedDrift(ctx, repo, run, p.d, p.rows); err != nil {
+				sendErr = cmp.Or(sendErr, err)
+				continue
+			}
+			if len(p.rows) == 0 {
+				continue
+			}
+		}
 		if err := s.send(ctx, repo, run, p.d, p.rows, nodes, cfg); err != nil {
 			if permanentGitHubError(err) {
 				return s.failDispatch(ctx, repo, run, err)
