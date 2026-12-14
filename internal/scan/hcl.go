@@ -365,7 +365,7 @@ func (r *hclReader) readS3Backend(block *hcl.Block) *v1.Backend {
 
 func (r *hclReader) overlayBackendFile(rel string, src []byte, be *v1.Backend) {
 	file, ok := r.parse(rel, src)
-	if !ok {
+	if !ok || be == nil {
 		return
 	}
 	content, _, diags := file.Body.PartialContent(s3Schema)
