@@ -247,6 +247,9 @@ func TestApplyReplansAMissingPlan(t *testing.T) {
 		{name: "no recorded summary", showJSON: "plan_changes.json", wantCode: ExitRefused, wantError: "recorded no plan summary"},
 		{name: "from_plan disabled", showJSON: "plan_changes.json", recorded: ptr(changesSummary()), fromPlan: "false", saved: true, wantCode: 0, wantApplied: true},
 		{name: "empty plans match", showJSON: "plan_noop.json", recorded: &v1.PlanSummary{}, wantCode: 0, wantApplied: true},
+		{name: "same forgets", showJSON: "plan_forget.json", recorded: &v1.PlanSummary{Forgets: 1, Forgotten: []string{"aws_s3_bucket.logs"}}, wantCode: 0, wantApplied: true},
+		{name: "a forget the recorded plan lacks", showJSON: "plan_forget.json", recorded: &v1.PlanSummary{}, wantCode: ExitRefused, wantError: "not in the recorded plan: aws_s3_bucket.logs"},
+		{name: "a recorded forget the new plan lacks", showJSON: "plan_noop.json", recorded: &v1.PlanSummary{Forgets: 1, Forgotten: []string{"aws_s3_bucket.logs"}}, wantCode: ExitRefused, wantError: "missing from the new plan: aws_s3_bucket.logs"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -269,6 +272,9 @@ func TestApplyReplansAMissingPlan(t *testing.T) {
 			got := fs.lastResult().Result
 			if tt.wantApplied {
 				assert.Equal(t, v1.ResultSuccess, got.Status)
+				require.NotNil(t, got.Summary)
+				assert.Equal(t, tt.showJSON != "plan_noop.json", got.HasChanges)
+				assert.Equal(t, tt.showJSON != "plan_noop.json", !got.Summary.Empty())
 				return
 			}
 			assert.Equal(t, v1.ResultFailure, got.Status)
