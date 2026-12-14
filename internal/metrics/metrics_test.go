@@ -58,6 +58,9 @@ func touchAll(r *metrics.Registry) {
 	r.ObserveRequest(http.MethodPost, "/repos/{owner}/{repo}/check-runs", http.StatusCreated, 80*time.Millisecond)
 	r.ObserveRateLimit("42", 4999, time.Unix(1_800_000_000, 0))
 	r.HTTPMiddleware("GET /v1/me")(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/me", nil))
+	r.InitEventKind("push")
+	r.InitJobKind("reconcile")
+	r.InitArtifactStore()
 }
 
 func TestRegistryExportsEveryMetric(t *testing.T) {
@@ -108,6 +111,72 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 	problems, err := testutil.GatherAndLint(first.Registry(), want...)
 	require.NoError(t, err)
 	assert.Empty(t, problems)
+}
+
+func TestFreshRegistryExportsClosedLabelSetsAtZero(t *testing.T) {
+	modes := []string{"plan", "apply", "drift"}
+	triggers := []string{"pull_request", "comment", "push", "schedule", "rerequest", "manual"}
+	want := map[string]bool{`stackorder_events_processed_total{kind="other",result="ignored"}`: true}
+	for _, mode := range modes {
+		for _, result := range []string{"ok", "error"} {
+			want[`stackorder_dispatches_total{mode="`+mode+`",result="`+result+`"}`] = true
+		}
+		for _, status := range []string{"applied", "planned", "failed", "blocked", "noop", "unconfirmed", "unknown", "skipped"} {
+			want[`stackorder_stack_finished_total{mode="`+mode+`",status="`+status+`"}`] = true
+		}
+		for _, trigger := range triggers {
+			want[`stackorder_runs_created_total{mode="`+mode+`",trigger="`+trigger+`"}`] = true
+			want[`stackorder_runs_total{mode="`+mode+`",status="failed",trigger="`+trigger+`"}`] = true
+		}
+	}
+	for _, verb := range []string{"plan", "apply", "unlock", "help", "other"} {
+		for _, accepted := range []string{"true", "false"} {
+			want[`stackorder_commands_total{accepted="`+accepted+`",verb="`+verb+`"}`] = true
+		}
+	}
+
+	got := map[string]bool{}
+	for series, value := range metricstest.Scrape(t, metrics.New()) {
+		if !strings.HasPrefix(series, metrics.Namespace+"_") || !strings.Contains(series, "_total{") {
+			continue
+		}
+		assert.Zero(t, value, series)
+		got[series] = true
+	}
+	assert.Equal(t, want, got, "a fresh registry exports exactly the closed label sets, and no artifact series without a bucket")
+}
+
+func TestInitKindsAndArtifactStoreExportZero(t *testing.T) {
+	r := metrics.New()
+	r.EventProcessed("push", metrics.ResultOK)
+	r.InitEventKind("push")
+	r.InitJobKind("prune")
+	r.InitArtifactStore()
+
+	samples := metricstest.Scrape(t, r)
+	want := map[string]float64{
+		`stackorder_events_processed_total{kind="push",result="ok"}`:             1,
+		`stackorder_events_processed_total{kind="push",result="error"}`:          0,
+		`stackorder_events_processed_total{kind="push",result="dead"}`:           0,
+		`stackorder_events_dead_total{kind="push"}`:                              0,
+		`stackorder_jobs_processed_total{kind="prune",result="ok"}`:              0,
+		`stackorder_jobs_processed_total{kind="prune",result="error"}`:           0,
+		`stackorder_jobs_processed_total{kind="prune",result="dead"}`:            0,
+		`stackorder_artifact_operations_total{operation="write",result="ok"}`:    0,
+		`stackorder_artifact_operations_total{operation="write",result="error"}`: 0,
+		`stackorder_artifact_operations_total{operation="read",result="ok"}`:     0,
+		`stackorder_artifact_operations_total{operation="read",result="error"}`:  0,
+	}
+	for series, value := range want {
+		got, ok := samples[series]
+		if assert.True(t, ok, "no sample %s", series) {
+			assert.InDelta(t, value, got, 0, series)
+		}
+	}
+	_, ignored := samples[`stackorder_events_processed_total{kind="push",result="ignored"}`]
+	assert.False(t, ignored, "a handled kind is never ignored, so it gets no ignored series")
+	_, ignored = samples[`stackorder_jobs_processed_total{kind="prune",result="ignored"}`]
+	assert.False(t, ignored)
 }
 
 func TestRecording(t *testing.T) {
