@@ -219,6 +219,27 @@ func TestPlanFailures(t *testing.T) {
 	}
 }
 
+func TestPlanFailureMasksVarFileSnippet(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	h.tf.PlanExit = 1
+	h.tf.FailOutput = "Invalid value for input variable\n\n" +
+		"  on secrets.auto.tfvars.json line 1:\n" +
+		"   1: {\"api_key\":\"k-9f8e7d6c5b4a\",\"subnets\":\"subnet-1\"}\n\n" +
+		"The given value is not suitable for var.subnets."
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, ExitFailure, r.code, r.stderr)
+	got := fs.lastResult().Result
+	assert.Contains(t, got.ErrorText, "  on secrets.auto.tfvars.json line 1:\n   1: ***\n")
+	assert.Contains(t, got.ErrorText, "The given value is not suitable for var.subnets.")
+	assert.NotContains(t, got.ErrorText, "k-9f8e7d6c5b4a")
+	assert.Contains(t, h.stepSummary(), "   1: ***")
+	assert.NotContains(t, h.stepSummary(), "k-9f8e7d6c5b4a")
+	assert.Contains(t, r.stderr, "::add-mask::{\"api_key\":\"k-9f8e7d6c5b4a\",\"subnets\":\"subnet-1\"}\n   1: ***\n")
+	assert.Equal(t, 1, strings.Count(r.stderr, "k-9f8e7d6c5b4a"), r.stderr)
+}
+
 func TestPlanServerAnswers(t *testing.T) {
 	tests := []struct {
 		name   string

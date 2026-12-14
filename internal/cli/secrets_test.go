@@ -159,6 +159,57 @@ func TestMaskWriter(t *testing.T) {
 			want:   "::add-mask::\\nMHcCAQEE\\n\npem = \"-----BEGIN EC PRIVATE KEY-----***-----END EC PRIVATE KEY-----\"\nafter\n",
 		},
 		{
+			name: "var file snippet",
+			writes: []string{
+				"Error: Invalid value for input variable\n\n",
+				"  on secrets.auto.tfvars.json line 1:\n",
+				"   1: {\"api_key\":\"k-9f8e7d6c5b4a\",\"subnets\":\"subnet-1\"}\n",
+				"\nThe given value is not suitable.\n",
+				"   1: {\"api_key\":\"k-9f8e7d6c5b4a\"}\n",
+			},
+			want: "Error: Invalid value for input variable\n\n" +
+				"  on secrets.auto.tfvars.json line 1:\n" +
+				"::add-mask::{\"api_key\":\"k-9f8e7d6c5b4a\",\"subnets\":\"subnet-1\"}\n" +
+				"   1: ***\n" +
+				"\nThe given value is not suitable.\n" +
+				"   1: {\"api_key\":\"k-9f8e7d6c5b4a\"}\n",
+		},
+		{
+			name: "multi line hcl snippet",
+			writes: []string{
+				"  on prod.tfvars line 2, in api_key:\n",
+				"   2: api_key = \"k-9f8e7d6c5b4a\n   3: db_token = \"tok-123456\"\n",
+				"   4: \n",
+				"No closing marker was found for the string.\n",
+			},
+			want: "  on prod.tfvars line 2, in api_key:\n" +
+				"::add-mask::api_key = \"k-9f8e7d6c5b4a\n   2: ***\n" +
+				"::add-mask::tok-123456\n::add-mask::db_token = \"tok-123456\"\n   3: ***\n" +
+				"   4: \n" +
+				"No closing marker was found for the string.\n",
+		},
+		{
+			name: "bordered var file snippet",
+			writes: []string{
+				"│   on secrets.tfvars line 1:\n",
+				"│    1: webhook_url = \"https://hooks.acme.example/T0/B0/abcdef\"\n",
+				"│ \n",
+			},
+			want: "│   on secrets.tfvars line 1:\n" +
+				"::add-mask::webhook_url = \"https://hooks.acme.example/T0/B0/abcdef\"\n" +
+				"│    1: ***\n" +
+				"│ \n",
+		},
+		{
+			name: "configuration snippet kept",
+			writes: []string{
+				"  on main.tf line 9, in variable \"subnets\":\n",
+				"   9: variable \"subnets\" {\n",
+			},
+			want: "  on main.tf line 9, in variable \"subnets\":\n" +
+				"   9: variable \"subnets\" {\n",
+		},
+		{
 			name:   "partial last line is flushed",
 			writes: []string{"done, secret = \"abcdefgh\""},
 			want:   "::add-mask::abcdefgh\ndone, secret = \"***\"",
