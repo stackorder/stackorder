@@ -122,6 +122,33 @@ func TestDispatchByKind(t *testing.T) {
 	assert.InDelta(t, 1, samples[`stackorder_jobs_processed_total{kind="mystery",result="ignored"}`], 0)
 }
 
+func TestRegisteringAHandlerExportsItsKindAtZero(t *testing.T) {
+	m := metrics.New()
+	p := worker.New(&fakeQueue{}, worker.Options{Metrics: m})
+	p.OnEvent("pull_request", func(context.Context, store.Event) error { return nil })
+	p.OnJob(jobDispatchWave, func(context.Context, store.Job) error { return nil })
+
+	samples := metricstest.Scrape(t, m)
+	for _, series := range []string{
+		`stackorder_events_processed_total{kind="pull_request",result="error"}`,
+		`stackorder_events_processed_total{kind="pull_request",result="dead"}`,
+		`stackorder_events_dead_total{kind="pull_request"}`,
+		`stackorder_jobs_processed_total{kind="dispatch_wave",result="error"}`,
+		`stackorder_jobs_processed_total{kind="dispatch_wave",result="dead"}`,
+	} {
+		value, ok := samples[series]
+		if assert.True(t, ok, "no sample %s", series) {
+			assert.Zero(t, value, series)
+		}
+	}
+
+	bare := worker.New(&fakeQueue{}, worker.Options{})
+	require.NotPanics(t, func() {
+		bare.OnEvent("push", func(context.Context, store.Event) error { return nil })
+		bare.OnJob(jobReconcile, func(context.Context, store.Job) error { return nil })
+	})
+}
+
 func TestRetryWithBackoff(t *testing.T) {
 	q := &fakeQueue{}
 	var attempts []int
