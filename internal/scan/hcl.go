@@ -178,6 +178,11 @@ func (r *hclReader) readModuleArguments(dir string, names []string) map[string]m
 	out := map[string]moduleArguments{}
 	r.eachBlock(dir, names, moduleSchema, func(block *hcl.Block, override bool) {
 		attrs, _ := block.Body.JustAttributes()
+		for name, attr := range attrs {
+			if name != "source" && name != "version" {
+				r.templateSyntax(attr.Expr)
+			}
+		}
 		call, ok := out[block.Labels[0]]
 		if !ok || !override {
 			call = moduleArguments{loc: location(block.DefRange), args: hcl.Attributes{}}
@@ -269,6 +274,33 @@ func (r *hclReader) syntaxErrors(rel string, diags hcl.Diagnostics) {
 		}
 		r.fail(e)
 	}
+}
+
+// templateSyntax reports the template syntax errors of a JSON expression, which ParseJSON leaves until the expression is evaluated.
+func (r *hclReader) templateSyntax(expr hcl.Expression) {
+	if _, ok := expr.(hclsyntax.Expression); ok {
+		return
+	}
+	if items, diags := hcl.ExprList(expr); !diags.HasErrors() {
+		for _, item := range items {
+			r.templateSyntax(item)
+		}
+		return
+	}
+	if pairs, diags := hcl.ExprMap(expr); !diags.HasErrors() {
+		for _, pair := range pairs {
+			r.templateSyntax(pair.Key)
+			r.templateSyntax(pair.Value)
+		}
+		return
+	}
+	var src string
+	if gohcl.DecodeExpression(expr, nil, &src).HasErrors() {
+		return
+	}
+	rng := expr.Range()
+	_, diags := hclsyntax.ParseTemplate([]byte(src), rng.Filename, hcl.Pos{Line: rng.Start.Line, Column: rng.Start.Column + 1, Byte: rng.Start.Byte + 1})
+	r.syntaxErrors(rng.Filename, diags)
 }
 
 func (r *hclReader) diagnostics(diags hcl.Diagnostics) {
@@ -416,6 +448,9 @@ func (r *hclReader) readRemoteState(block *hcl.Block) remoteState {
 	rs := remoteState{name: block.Labels[1], loc: location(block.DefRange)}
 	content, _, diags := block.Body.PartialContent(remoteStateSchema)
 	r.diagnostics(diags)
+	for _, attr := range content.Attributes {
+		r.templateSyntax(attr.Expr)
+	}
 	fail := func(rng hcl.Range, format string, args ...any) remoteState {
 		rs.loc, rs.problem = location(rng), fmt.Sprintf(format, args...)
 		return rs
@@ -501,6 +536,7 @@ func (r *hclReader) readOutputRead(block *hcl.Block, override bool, out *dirConf
 	if !ok {
 		return
 	}
+	r.templateSyntax(attr.Expr)
 	read := outputRead{name: block.Labels[1], kind: block.Type, loc: location(attr.Range), expr: attr.Expr}
 	read.stack, read.literal = literalString(attr.Expr)
 	if override {
