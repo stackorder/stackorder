@@ -1163,22 +1163,22 @@ func TestResolveResponseJSON(t *testing.T) {
 
 func TestResolveWatchPaths(t *testing.T) {
 	const (
-		kycProd    = "infra/kyc:production"
-		kycStaging = "infra/kyc:staging"
+		apiProd    = "infra/api:production"
+		apiStaging = "infra/api:staging"
 		webProd    = "infra/web:production"
 		shared     = "infra/state.s3.tfbackend"
 	)
 	cfg := config.Default()
 	cfg.Environments = map[string]string{"infra/": "infra-{{ .Instance }}"}
 	g := newGraph().
-		stack(v1.Stack{Key: kycProd, Path: "infra/kyc", Instance: "production", WatchPaths: []string{shared, "vars/production.tfvars", "infra/kyc/sub/kyc.tfvars"}}).
-		stack(v1.Stack{Key: "infra/kyc/sub", Path: "infra/kyc/sub"}).
-		stack(v1.Stack{Key: kycStaging, Path: "infra/kyc", Instance: "staging", WatchPaths: []string{shared, "vars/staging.tfvars"}}).
+		stack(v1.Stack{Key: apiProd, Path: "infra/api", Instance: "production", WatchPaths: []string{shared, "vars/production.tfvars", "infra/api/sub/api.tfvars"}}).
+		stack(v1.Stack{Key: "infra/api/sub", Path: "infra/api/sub"}).
+		stack(v1.Stack{Key: apiStaging, Path: "infra/api", Instance: "staging", WatchPaths: []string{shared, "vars/staging.tfvars"}}).
 		stack(v1.Stack{Key: webProd, Path: "infra/web", Instance: "production"}).
 		stack(v1.Stack{Key: "acme/net//infra/tgw:production", Path: "infra/tgw", Instance: "production", Repo: "acme/net", External: true, WatchPaths: []string{"vars/external.tfvars"}}).
 		local("modules/m").
-		uses(kycProd, localKey("modules/m")).
-		dep(webProd, kycProd).
+		uses(apiProd, localKey("modules/m")).
+		dep(webProd, apiProd).
 		build()
 	tests := []struct {
 		name         string
@@ -1190,31 +1190,31 @@ func TestResolveWatchPaths(t *testing.T) {
 			name:  "a shared backend config file affects every instance watching it",
 			paths: []string{shared},
 			wantReasons: map[string][]v1.Reason{
-				kycProd:    reasons(v1.ReasonWatchPath),
-				kycStaging: reasons(v1.ReasonWatchPath),
+				apiProd:    reasons(v1.ReasonWatchPath),
+				apiStaging: reasons(v1.ReasonWatchPath),
 				webProd:    reasons(v1.ReasonDependent),
 			},
 		},
 		{
 			name:        "a var file affects only the instance watching it",
 			paths:       []string{"./vars/staging.tfvars"},
-			wantReasons: map[string][]v1.Reason{kycStaging: reasons(v1.ReasonWatchPath)},
+			wantReasons: map[string][]v1.Reason{apiStaging: reasons(v1.ReasonWatchPath)},
 		},
 		{
 			name:  "watch_path is ordered after changed and before module",
-			paths: []string{"modules/m/main.tf", "vars/production.tfvars", "infra/kyc/main.tf"},
+			paths: []string{"modules/m/main.tf", "vars/production.tfvars", "infra/api/main.tf"},
 			wantReasons: map[string][]v1.Reason{
-				kycProd:    reasons(v1.ReasonChanged, v1.ReasonWatchPath, v1.ReasonModule),
-				kycStaging: reasons(v1.ReasonChanged),
+				apiProd:    reasons(v1.ReasonChanged, v1.ReasonWatchPath, v1.ReasonModule),
+				apiStaging: reasons(v1.ReasonChanged),
 				webProd:    reasons(v1.ReasonDependent),
 			},
 		},
 		{
 			name:  "a file owned by a nested stack affects the enclosing stack watching it",
-			paths: []string{"infra/kyc/sub/kyc.tfvars"},
+			paths: []string{"infra/api/sub/api.tfvars"},
 			wantReasons: map[string][]v1.Reason{
-				"infra/kyc/sub": reasons(v1.ReasonChanged),
-				kycProd:         reasons(v1.ReasonWatchPath),
+				"infra/api/sub": reasons(v1.ReasonChanged),
+				apiProd:         reasons(v1.ReasonWatchPath),
 				webProd:         reasons(v1.ReasonDependent),
 			},
 		},

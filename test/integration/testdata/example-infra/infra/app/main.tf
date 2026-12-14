@@ -16,7 +16,7 @@ variable "role" {
   }
 }
 
-resource "terraform_data" "kyc" {
+resource "terraform_data" "app" {
   input = {
     environment   = var.environment
     instance_size = var.instance_size
@@ -31,9 +31,9 @@ resource "terraform_data" "kyc" {
 }
 
 output "environment" {
-  value = terraform_data.kyc.output.environment
+  value = terraform_data.app.output.environment
 }
 
 output "instance_size" {
-  value = terraform_data.kyc.output.instance_size
+  value = terraform_data.app.output.instance_size
 }

@@ -11,10 +11,10 @@ import (
 
 func TestAllowedTeams(t *testing.T) {
 	cfg := defaulted(v1.RepoConfig{Apply: v1.ApplyConfig{AllowedTeams: []string{"platform"}}})
-	kyc := &v1.StackConfig{
-		Apply: &v1.StackApplyConfig{AllowedTeams: []string{"kyc"}},
+	api := &v1.StackConfig{
+		Apply: &v1.StackApplyConfig{AllowedTeams: []string{"api"}},
 		Instances: v1.Instances{
-			"production": {Apply: &v1.StackApplyConfig{AllowedTeams: []string{"kyc-prod"}}},
+			"production": {Apply: &v1.StackApplyConfig{AllowedTeams: []string{"api-prod"}}},
 			"staging":    {},
 		},
 	}
@@ -23,7 +23,7 @@ func TestAllowedTeams(t *testing.T) {
 		"staging":    {Environment: `{{ if eq .Instance "production" }}{{ .Nope }}{{ end }}`},
 	}}
 	defaults := map[string]*v1.StackConfig{
-		"infra/kyc":        kyc,
+		"infra/api":        api,
 		"infra/vpc":        {PlanOutput: v1.PlanOutputSummary, Apply: &v1.StackApplyConfig{AllowedTeams: []string{"network"}}},
 		"infra/app":        broken,
 		"stacks/prod/apps": {Workspace: "blue", Apply: &v1.StackApplyConfig{AllowedTeams: []string{"apps"}}},
@@ -33,9 +33,9 @@ func TestAllowedTeams(t *testing.T) {
 		want    []string
 		wantErr string
 	}{
-		{key: "infra/kyc:production", want: []string{"kyc-prod"}},
-		{key: "infra/kyc:staging", want: []string{"kyc"}},
-		{key: "infra/kyc:new", want: []string{"kyc"}},
+		{key: "infra/api:production", want: []string{"api-prod"}},
+		{key: "infra/api:staging", want: []string{"api"}},
+		{key: "infra/api:new", want: []string{"api"}},
 		{key: "infra/vpc", want: []string{"network"}},
 		{key: "infra/vpc:production", want: []string{"network"}},
 		{key: "infra/net", want: []string{"platform"}},
@@ -60,7 +60,7 @@ func TestAllowedTeams(t *testing.T) {
 func TestSummaryOnDefaultBranch(t *testing.T) {
 	full := defaulted(v1.RepoConfig{PlanOutput: v1.PlanOutputFull})
 	defaults := map[string]*v1.StackConfig{
-		"infra/kyc": {Instances: v1.Instances{"production": {PlanOutput: v1.PlanOutputSummary}, "staging": {}}},
+		"infra/api": {Instances: v1.Instances{"production": {PlanOutput: v1.PlanOutputSummary}, "staging": {}}},
 		"infra/vpc": {PlanOutput: v1.PlanOutputSummary},
 		"infra/app": {Environment: "{{ .Nope }}"},
 		"infra/net": {PlanOutput: v1.PlanOutputFull},
@@ -72,8 +72,8 @@ func TestSummaryOnDefaultBranch(t *testing.T) {
 		want    bool
 		wantErr bool
 	}{
-		{name: "an instance override", cfg: full, stack: v1.AffectedStack{Key: "infra/kyc:production", Path: "infra/kyc", Instance: "production"}, want: true},
-		{name: "a sibling instance keeps full", cfg: full, stack: v1.AffectedStack{Key: "infra/kyc:staging", Path: "infra/kyc", Instance: "staging"}},
+		{name: "an instance override", cfg: full, stack: v1.AffectedStack{Key: "infra/api:production", Path: "infra/api", Instance: "production"}, want: true},
+		{name: "a sibling instance keeps full", cfg: full, stack: v1.AffectedStack{Key: "infra/api:staging", Path: "infra/api", Instance: "staging"}},
 		{name: "the stack file", cfg: full, stack: v1.AffectedStack{Key: "infra/vpc", Path: "infra/vpc"}, want: true},
 		{name: "the stack file without a path", cfg: full, stack: v1.AffectedStack{Key: "infra/vpc"}, want: true},
 		{name: "an instance the default branch does not know keeps its directory's file", cfg: full, stack: v1.AffectedStack{Key: "infra/vpc:new", Path: "infra/vpc", Instance: "new"}, want: true},

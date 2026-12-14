@@ -497,8 +497,8 @@ func TestMatrixEntries(t *testing.T) {
 	rows := []store.RunStack{
 		{Key: "stacks/prod/vpc", Path: "stacks/prod/vpc", Wave: 1, Environment: "production", PlanRunID: 42, PlanArtifact: "art", PlanOutput: "summary"},
 		{Key: "stacks/prod/apps:blue", Path: "stacks/prod/apps", Workspace: "blue", Environment: ""},
-		{Key: "infra/kyc:production", Path: "infra/kyc", Environment: "production"},
-		{Key: "infra/kyc:staging"},
+		{Key: "infra/api:production", Path: "infra/api", Environment: "production"},
+		{Key: "infra/api:staging"},
 		{Key: "infra/app:production", Path: "infra/app"},
 		{Key: "infra/app:staging", Path: "infra/app"},
 	}
@@ -519,9 +519,9 @@ func TestMatrixEntries(t *testing.T) {
 			ToolVersion: "1.9.0", PlanOutput: "summary", SHA: "abc", PlanRunID: 42, Artifact: "art"},
 		{Stack: "stacks/prod/apps", Key: "stacks/prod/apps:blue", Instance: "blue", Workspace: "blue", Environment: v1.DefaultEnvironment,
 			Tool: v1.ToolTerraform, ToolVersion: "1.8.0", PlanOutput: "full", SHA: "abc"},
-		{Stack: "infra/kyc", Key: "infra/kyc:production", Instance: "production", Environment: "production",
+		{Stack: "infra/api", Key: "infra/api:production", Instance: "production", Environment: "production",
 			Tool: v1.ToolTofu, ToolVersion: "1.8.0", PlanOutput: "full", SHA: "abc"},
-		{Stack: "infra/kyc", Key: "infra/kyc:staging", Instance: "staging", Environment: v1.DefaultEnvironment,
+		{Stack: "infra/api", Key: "infra/api:staging", Instance: "staging", Environment: v1.DefaultEnvironment,
 			Tool: v1.ToolTofu, ToolVersion: "1.8.0", PlanOutput: "full", SHA: "abc"},
 		{Stack: "infra/app", Key: "infra/app:production", Instance: "production", Environment: v1.DefaultEnvironment,
 			Tool: v1.ToolTofu, ToolVersion: "1.8.0", PlanOutput: "summary", SHA: "abc"},

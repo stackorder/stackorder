@@ -30,8 +30,8 @@ func instanceStack(key string, backend *v1.Backend, cfg *v1.StackConfig, watch .
 }
 
 func instancesGraph() *v1.Graph {
-	kyc := &v1.StackConfig{
-		BackendConfig: []string{"key=kyc/{{ .Instance }}.tfstate"},
+	api := &v1.StackConfig{
+		BackendConfig: []string{"key=api/{{ .Instance }}.tfstate"},
 		VarFiles:      []string{"../../vars/common.tfvars", "missing.tfvars"},
 	}
 	dup := &v1.StackConfig{
@@ -40,7 +40,7 @@ func instancesGraph() *v1.Graph {
 	}
 	web := &v1.StackConfig{
 		BackendConfig: []string{"key=web/{{ .Instance }}.tfstate"},
-		DependsOn:     []string{"infra/kyc", "infra/single", "infra/dup", "acme/network//infra/tgw:{{ .Instance }}"},
+		DependsOn:     []string{"infra/api", "infra/single", "infra/dup", "acme/network//infra/tgw:{{ .Instance }}"},
 	}
 	return &v1.Graph{
 		Repo: fixtureRepo,
@@ -48,10 +48,10 @@ func instancesGraph() *v1.Graph {
 		Stacks: []v1.Stack{
 			{Key: "acme/network//infra/tgw:production", Path: "infra/tgw", Instance: "production", Repo: "acme/network", External: true},
 			{Key: "acme/network//infra/tgw:staging", Path: "infra/tgw", Instance: "staging", Repo: "acme/network", External: true},
+			instanceStack("infra/api:production", instanceState("api/production.tfstate"), api, "vars/common.tfvars"),
+			instanceStack("infra/api:staging", instanceState("api/staging.tfstate"), api, "vars/common.tfvars"),
 			instanceStack("infra/dup:blue", instanceState("dup.tfstate"), dup),
 			instanceStack("infra/dup:green", instanceState("dup.tfstate"), dup),
-			instanceStack("infra/kyc:production", instanceState("kyc/production.tfstate"), kyc, "vars/common.tfvars"),
-			instanceStack("infra/kyc:staging", instanceState("kyc/staging.tfstate"), kyc, "vars/common.tfvars"),
 			instanceStack("infra/reader", instanceState("reader.tfstate"), nil),
 			instanceStack("infra/single:main", instanceState("single.tfstate"), &v1.StackConfig{Instances: v1.Instances{"main": {}}}),
 			instanceStack("infra/web:production", instanceState("web/production.tfstate"), web),
@@ -59,20 +59,20 @@ func instancesGraph() *v1.Graph {
 		},
 		Modules: []v1.Module{},
 		Edges: []v1.Edge{
-			readsState("infra/reader", "infra/kyc:production", "acme-state", "kyc/production.tfstate"),
+			readsState("infra/reader", "infra/api:production", "acme-state", "api/production.tfstate"),
 			dependsOn("infra/web:production", "acme/network//infra/tgw:production"),
+			dependsOn("infra/web:production", "infra/api:production"),
 			dependsOn("infra/web:production", "infra/dup"),
-			dependsOn("infra/web:production", "infra/kyc:production"),
 			dependsOn("infra/web:production", "infra/single:main"),
 			dependsOn("infra/web:staging", "acme/network//infra/tgw:staging"),
+			dependsOn("infra/web:staging", "infra/api:staging"),
 			dependsOn("infra/web:staging", "infra/dup"),
-			dependsOn("infra/web:staging", "infra/kyc:staging"),
 			dependsOn("infra/web:staging", "infra/single:main"),
 		},
 		Warnings: []string{
+			"infra/api:production: var file infra/api/missing.tfvars does not exist",
+			"infra/api:staging: var file infra/api/missing.tfvars does not exist",
 			`infra/dup/workspaces/red.tfvars.json: names instance "red", which infra/dup/.stackorder.yaml does not declare; the file is not used`,
-			"infra/kyc:production: var file infra/kyc/missing.tfvars does not exist",
-			"infra/kyc:staging: var file infra/kyc/missing.tfvars does not exist",
 			"infra/web:production: depends_on infra/dup: no such stack in this repository",
 			"infra/web:staging: depends_on infra/dup: no such stack in this repository",
 			"stacks infra/dup:blue, infra/dup:green share the state object s3://acme-state/dup.tfstate",

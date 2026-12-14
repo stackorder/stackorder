@@ -48,7 +48,7 @@ func TestApplyEnvironment(t *testing.T) {
 		},
 		{
 			name: "an instance without a default-branch stack file runs under its own name",
-			src:  store.RunStack{Key: "stacks/dev/kyc:production", Path: "stacks/dev/kyc", Environment: "dev"},
+			src:  store.RunStack{Key: "stacks/dev/api:production", Path: "stacks/dev/api", Environment: "dev"},
 			want: "production",
 		},
 		{

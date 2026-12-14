@@ -22,7 +22,7 @@ variable "role" {
   }
 }
 
-resource "terraform_data" "registry" {
+resource "terraform_data" "monitoring" {
   input = {
     environment   = var.environment
     instance_size = var.instance_size
@@ -37,9 +37,9 @@ resource "terraform_data" "registry" {
 }
 
 output "environment" {
-  value = terraform_data.registry.output.environment
+  value = terraform_data.monitoring.output.environment
 }
 
 output "instance_size" {
-  value = terraform_data.registry.output.instance_size
+  value = terraform_data.monitoring.output.instance_size
 }

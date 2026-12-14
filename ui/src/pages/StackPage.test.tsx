@@ -273,18 +273,18 @@ describe('StackPage', () => {
     const instance: StackDetail = {
       id: ids.stack,
       repo: 'acme/infra',
-      key: 'infra/kyc:production',
-      path: 'infra/kyc',
+      key: 'infra/app:production',
+      path: 'infra/app',
       instance: 'production',
       workspace: 'prod',
-      environment: 'kyc-production',
+      environment: 'app-production',
       backend: { type: 's3', bucket: 'acme-tfstate', region: 'eu-west-1' },
     };
     renderWithApp(page, { url, handler: (c) => (c.path === `/v1/stacks/${ids.stack}` ? json(instance) : undefined) });
-    expect(await screen.findByRole('heading', { level: 1, name: 'infra/kyc:production' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'infra/app:production' })).toBeInTheDocument();
     expect(screen.getByText('Instance').nextElementSibling).toHaveTextContent('production');
     expect(screen.getByText('Workspace').nextElementSibling).toHaveTextContent('prod');
-    expect(screen.getByText('kyc-production')).toBeInTheDocument();
+    expect(screen.getByText('app-production')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 's3://acme-tfstate' })).toHaveAttribute(
       'href',
       'https://s3.console.aws.amazon.com/s3/buckets/acme-tfstate?region=eu-west-1',
@@ -295,15 +295,15 @@ describe('StackPage', () => {
     const instance: StackDetail = {
       id: ids.stack,
       repo: 'acme/infra',
-      key: 'infra/kyc:staging',
-      path: 'infra/kyc',
+      key: 'infra/app:staging',
+      path: 'infra/app',
       instance: 'staging',
-      backend: { type: 's3', bucket: 'acme-tfstate', key: 'kyc/staging.tfstate', region: 'eu-west-1' },
+      backend: { type: 's3', bucket: 'acme-tfstate', key: 'app/staging.tfstate', region: 'eu-west-1' },
     };
     renderWithApp(page, { url, handler: (c) => (c.path === `/v1/stacks/${ids.stack}` ? json(instance) : undefined) });
-    expect(await screen.findByRole('link', { name: 's3://acme-tfstate/kyc/staging.tfstate' })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: 's3://acme-tfstate/app/staging.tfstate' })).toHaveAttribute(
       'href',
-      'https://s3.console.aws.amazon.com/s3/object/acme-tfstate?region=eu-west-1&bucketType=general&prefix=kyc%2Fstaging.tfstate',
+      'https://s3.console.aws.amazon.com/s3/object/acme-tfstate?region=eu-west-1&bucketType=general&prefix=app%2Fstaging.tfstate',
     );
     expect(screen.getByText('Instance').nextElementSibling).toHaveTextContent('staging');
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();

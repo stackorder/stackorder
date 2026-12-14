@@ -48,8 +48,8 @@ func TestDriftIssueKey(t *testing.T) {
 		stack v1.StackDetail
 		want  string
 	}{
-		{"the key wins", v1.StackDetail{Key: "infra/kyc:production", Path: "infra/kyc", Instance: "staging"}, "infra/kyc:production"},
-		{"the instance, not the workspace", v1.StackDetail{Path: "infra/kyc", Instance: "production", Workspace: "prod"}, "infra/kyc:production"},
+		{"the key wins", v1.StackDetail{Key: "infra/api:production", Path: "infra/api", Instance: "staging"}, "infra/api:production"},
+		{"the instance, not the workspace", v1.StackDetail{Path: "infra/api", Instance: "production", Workspace: "prod"}, "infra/api:production"},
 		{"a legacy workspace", v1.StackDetail{Path: "stacks/dev/app", Workspace: "green"}, "stacks/dev/app:green"},
 		{"the default workspace is none", v1.StackDetail{Path: "stacks/dev/app", Workspace: "default"}, "stacks/dev/app"},
 	}

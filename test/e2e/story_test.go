@@ -44,10 +44,10 @@ const (
 	prodQueue    = "stacks/prod/queue"
 	stagingQueue = "stacks/staging/queue"
 
-	kycProduction  = "infra/kyc:production"
-	kycStaging     = "infra/kyc:staging"
-	registryShared = "infra/registry:shared"
-	sharedBackend  = "infra/state.s3.tfbackend"
+	appProduction    = "infra/app:production"
+	appStaging       = "infra/app:staging"
+	monitoringShared = "infra/monitoring:shared"
+	sharedBackend    = "infra/state.s3.tfbackend"
 
 	plaintextSecret = "e2e-plaintext-hunter2"
 	stickyMarker    = "<!-- stackorder:sticky -->"
@@ -63,14 +63,14 @@ var stateKeys = map[string]string{
 	stagingApps: "staging/apps.tfstate",
 	legacyDNS:   "legacy/dns.tfstate",
 
-	kycProduction:  "kyc/production.tfstate",
-	kycStaging:     "kyc/staging.tfstate",
-	registryShared: "registry/shared.tfstate",
+	appProduction:    "app/production.tfstate",
+	appStaging:       "app/staging.tfstate",
+	monitoringShared: "monitoring/shared.tfstate",
 }
 
-var instanceStacks = []string{kycProduction, kycStaging, registryShared}
+var instanceStacks = []string{appProduction, appStaging, monitoringShared}
 
-var instanceNames = map[string]string{kycProduction: "production", kycStaging: "staging", registryShared: "shared"}
+var instanceNames = map[string]string{appProduction: "production", appStaging: "staging", monitoringShared: "shared"}
 
 const roleHook = `#!/usr/bin/env bash
 echo "stackorder-e2e ${0##*/}: role=${TF_VAR_role-} instance=${STACKORDER_INSTANCE-}"
@@ -995,15 +995,15 @@ func (s *story) workspaceStack(t *testing.T) {
 }
 
 func (s *story) instances(t *testing.T) {
-	head := s.repo.commit(t, "kyc-size", s.main, "feat(kyc): describe the instance size",
-		replaceIn("infra/kyc/main.tf", "variable \"instance_size\" {\n  type = string\n}",
+	head := s.repo.commit(t, "app-size", s.main, "feat(app): describe the instance size",
+		replaceIn("infra/app/main.tf", "variable \"instance_size\" {\n  type = string\n}",
 			"variable \"instance_size\" {\n  type        = string\n  description = \"Instance size of the environment.\"\n}"),
 		writeScript(".stackorder/hooks/pre-plan.sh", roleHook),
 		writeScript(".stackorder/hooks/pre-apply.sh", roleHook))
-	pr := s.openAndPlan(t, 7, "kyc-size", s.main, head, "feat(kyc): describe the instance size")
+	pr := s.openAndPlan(t, 7, "app-size", s.main, head, "feat(app): describe the instance size")
 	require.ElementsMatch(t, instanceStacks, pr.affected)
-	assert.Equal(t, [][]string{{kycProduction, kycStaging}, {registryShared}}, sortedWaves(pr.waves),
-		"a change to infra/kyc affects both of its instances, and infra/registry:shared depends on one of them")
+	assert.Equal(t, [][]string{{appProduction, appStaging}, {monitoringShared}}, sortedWaves(pr.waves),
+		"a change to infra/app affects both of its instances, and infra/monitoring:shared depends on one of them")
 
 	type planned struct {
 		stack, instance, workspace, environment string
@@ -1015,11 +1015,11 @@ func (s *story) instances(t *testing.T) {
 		assert.Equal(t, head, e.SHA, "%s plans the head commit", e.Key)
 	}
 	assert.Equal(t, map[string]planned{
-		kycProduction:  {"infra/kyc", "production", "", "production", 0},
-		kycStaging:     {"infra/kyc", "staging", "", "staging", 0},
-		registryShared: {"infra/registry", "shared", "", "shared", 1},
+		appProduction:    {"infra/app", "production", "", "production", 0},
+		appStaging:       {"infra/app", "staging", "", "staging", 0},
+		monitoringShared: {"infra/monitoring", "shared", "", "shared", 1},
 	}, entries, "each matrix entry carries its instance and the GitHub environment of that instance")
-	assert.Equal(t, v1.PlanArtifactName(kycProduction, head), pr.plans[kycProduction].outputs["artifact"])
+	assert.Equal(t, v1.PlanArtifactName(appProduction, head), pr.plans[appProduction].outputs["artifact"])
 	for _, key := range instanceStacks {
 		assert.Equal(t, "true", pr.plans[key].outputs["has-changes"], "%s has no state yet", key)
 		assert.Equal(t, "false", pr.plans[key].outputs["unconfirmed"], "the server confirmed the plan of %s", key)
@@ -1028,17 +1028,17 @@ func (s *story) instances(t *testing.T) {
 
 	plan := s.runJSON(t, pr.runID)
 	require.Equal(t, v1.RunPlanned, plan.Status)
-	for _, key := range []string{kycProduction, kycStaging} {
+	for _, key := range []string{appProduction, appStaging} {
 		rs := runStack(t, plan, key)
 		assert.Equal(t, []v1.Reason{v1.ReasonChanged}, rs.Reasons, key)
 		assert.Equal(t, v1.PlanArtifactName(key, head), rs.PlanArtifact, key)
 		require.NotNil(t, rs.Summary, key)
-		assert.Equal(t, []string{"terraform_data.kyc"}, rs.Summary.Added, key)
+		assert.Equal(t, []string{"terraform_data.app"}, rs.Summary.Added, key)
 	}
-	registry := runStack(t, plan, registryShared)
-	assert.Equal(t, []v1.Reason{v1.ReasonDependent}, registry.Reasons)
-	require.NotNil(t, registry.Summary)
-	assert.Equal(t, []string{"terraform_data.registry"}, registry.Summary.Added)
+	monitoring := runStack(t, plan, monitoringShared)
+	assert.Equal(t, []v1.Reason{v1.ReasonDependent}, monitoring.Reasons)
+	require.NotNil(t, monitoring.Summary)
+	assert.Equal(t, []string{"terraform_data.monitoring"}, monitoring.Summary.Added)
 
 	s.approve(t, pr)
 	before := len(s.applyDispatches())
@@ -1066,15 +1066,15 @@ func (s *story) instances(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, []dispatched{
-		{0, "0", "production", []string{kycProduction}},
-		{0, "0", "staging", []string{kycStaging}},
-		{1, "1", "shared", []string{registryShared}},
+		{0, "0", "production", []string{appProduction}},
+		{0, "0", "staging", []string{appStaging}},
+		{1, "1", "shared", []string{monitoringShared}},
 	}, got, "one apply dispatch per wave and environment, the instances of one directory apart")
 
 	run := s.runJSON(t, runID)
 	assert.Equal(t, v1.RunApplied, run.Status)
 	assert.Equal(t, map[string]v1.StackStatus{
-		kycProduction: v1.StackApplied, kycStaging: v1.StackApplied, registryShared: v1.StackApplied,
+		appProduction: v1.StackApplied, appStaging: v1.StackApplied, monitoringShared: v1.StackApplied,
 	}, statuses(run))
 	for _, key := range instanceStacks {
 		assert.Equal(t, gh.ConclusionSuccess, s.checkRun(t, "stackorder/apply: "+key, pr.head).Conclusion, key)
@@ -1087,9 +1087,9 @@ func (s *story) instances(t *testing.T) {
 		s.serials[key] = st.Serial
 	}
 	assert.Equal(t, map[string][2]any{
-		kycProduction:  {"production", "large"},
-		kycStaging:     {"staging", "small"},
-		registryShared: {"shared", "medium"},
+		appProduction:    {"production", "large"},
+		appStaging:       {"staging", "small"},
+		monitoringShared: {"shared", "medium"},
 	}, outputs, "each instance applied with its own env and var file into its own state object")
 
 	locks := s.locks(t)
@@ -1117,12 +1117,12 @@ func (s *story) instances(t *testing.T) {
 		known[key] = r
 	}
 	assert.Equal(t, map[string]registered{
-		kycProduction:  {"infra/kyc", "production", "production", stateKeys[kycProduction]},
-		kycStaging:     {"infra/kyc", "staging", "staging", stateKeys[kycStaging]},
-		registryShared: {"infra/registry", "shared", "shared", stateKeys[registryShared]},
+		appProduction:    {"infra/app", "production", "production", stateKeys[appProduction]},
+		appStaging:       {"infra/app", "staging", "staging", stateKeys[appStaging]},
+		monitoringShared: {"infra/monitoring", "shared", "shared", stateKeys[monitoringShared]},
 	}, known, "the server lists every instance as a stack of its own")
 
-	for i, key := range []string{kycStaging, registryShared} {
+	for i, key := range []string{appStaging, monitoringShared} {
 		job, drift := s.driftCheck(t, key, 3+i)
 		assert.Equal(t, 0, job.result.code, "the drift check of %s finds its var file, env and state object: %s", key, job.result)
 		assert.Equal(t, "false", job.result.outputs["drifted"], key)
@@ -1141,9 +1141,9 @@ func (s *story) instances(t *testing.T) {
 func (s *story) sharedCheckout(t *testing.T) {
 	ws := s.repo.checkout(t, s.main)
 	local := map[string]string{cli.EnvServerURL: ""}
-	for _, key := range []string{kycProduction, kycStaging, registryShared, kycProduction} {
-		if key == kycStaging {
-			writeFile("infra/kyc/.terraform/environment", "blue")(t, ws)
+	for _, key := range []string{appProduction, appStaging, monitoringShared, appProduction} {
+		if key == appStaging {
+			writeFile("infra/app/.terraform/environment", "blue")(t, ws)
 		}
 		res := s.rn.exec(t, ws, local, "plan", "--stack", key)
 		require.Equal(t, 0, res.code, "plan of %s in a checkout another instance initialised: %s", key, res)
@@ -1162,14 +1162,14 @@ func (s *story) watchPath(t *testing.T) {
 		appendFile(sharedBackend, "# Read by every stack under infra/.\n"))
 	pr := s.openAndPlan(t, 8, "shared-backend", s.main, head, "chore(infra): say who reads the shared backend config")
 	require.ElementsMatch(t, instanceStacks, pr.affected, "a change to a file outside every stack directory affects the stacks that read it")
-	assert.Equal(t, [][]string{{kycProduction, kycStaging}, {registryShared}}, sortedWaves(pr.waves))
+	assert.Equal(t, [][]string{{appProduction, appStaging}, {monitoringShared}}, sortedWaves(pr.waves))
 
 	run := s.runJSON(t, pr.runID)
 	require.Equal(t, v1.RunPlanned, run.Status)
-	for _, key := range []string{kycProduction, kycStaging} {
+	for _, key := range []string{appProduction, appStaging} {
 		assert.Equal(t, []v1.Reason{v1.ReasonWatchPath}, runStack(t, run, key).Reasons, key)
 	}
-	assert.Equal(t, []v1.Reason{v1.ReasonWatchPath, v1.ReasonDependent}, runStack(t, run, registryShared).Reasons)
+	assert.Equal(t, []v1.Reason{v1.ReasonWatchPath, v1.ReasonDependent}, runStack(t, run, monitoringShared).Reasons)
 	for _, key := range instanceStacks {
 		assert.Equal(t, "false", pr.plans[key].outputs["has-changes"], "%s plans clean against the state #7 applied", key)
 		assert.Equal(t, v1.PlanArtifactName(key, head), pr.plans[key].outputs["artifact"], key)
@@ -1271,10 +1271,10 @@ func (s *story) resources(t *testing.T) {
 	legacy := lists[legacyDNS]
 	assert.Equal(t, s.manualRuns[legacyDNS], legacy.RunID, "%s still has the list of its bootstrap apply --local", legacyDNS)
 	assert.Equal(t, v1.ModeApply, legacy.Mode)
-	for _, key := range []string{stagingApps, prodEKS, kycStaging, registryShared} {
+	for _, key := range []string{stagingApps, prodEKS, appStaging, monitoringShared} {
 		assert.Equal(t, v1.ModeDrift, lists[key].Mode, "the drift check of %s reported the latest list", key)
 	}
-	for _, key := range []string{prodVPC, kycProduction, sandboxBlue, prodQueue} {
+	for _, key := range []string{prodVPC, appProduction, sandboxBlue, prodQueue} {
 		assert.Equal(t, v1.ModeApply, lists[key].Mode, "the last apply of %s reported the latest list", key)
 	}
 
