@@ -40,9 +40,7 @@ func (s *scanner) effectiveBackend(key string, base *v1.Backend, entries []strin
 		}
 		files = append(files, file)
 		s.recordInput(file, src)
-		if be != nil {
-			s.hcl.overlayBackendFile(file, src, be)
-		}
+		s.hcl.overlayBackendFile(file, src, be)
 	}
 	return be, files, nil
 }

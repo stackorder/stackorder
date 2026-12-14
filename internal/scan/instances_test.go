@@ -394,6 +394,16 @@ func TestScanBackendConfigFileErrors(t *testing.T) {
 			contains: []string{"cfg/bad.tfbackend:2: "},
 			target:   ErrParse,
 		},
+		{
+			name: "file that does not parse for an included directory without a backend",
+			files: map[string]string{
+				"stackorder.yaml":   "version: 1\nstacks:\n  include: [x]\nbackend_config: [cfg/bad.tfbackend]\n",
+				"cfg/bad.tfbackend": "bucket = \"b\"\nkey = \"a.tfstate\n",
+				"x/main.tf":         "resource \"null_resource\" \"x\" {}\n",
+			},
+			contains: []string{"cfg/bad.tfbackend:2: "},
+			target:   ErrParse,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
