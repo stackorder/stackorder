@@ -424,7 +424,12 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   Their syntax errors are collected as `scan.ParseError`s, not warnings, and
   once every file is read `Scan` returns them, sorted, in one error matching
   `scan.ErrParse`, because a block lost to a syntax error can drop a stack
-  or an edge. The diagnostics of a file that parses, such as a block with
+  or an edge. `ParseJSON` leaves the template inside a JSON string unparsed,
+  so the scanner parses the templates of the JSON attributes it reads that
+  Terraform evaluates (`stackorder_outputs.stack`, the
+  `terraform_remote_state` attributes and module arguments other than
+  `source` and `version`) and collects their syntax errors the same way.
+  The diagnostics of a file that parses, such as a block with
   missing labels, stay warnings. `validate` turns each `ParseError` into an
   error diagnostic with its file, line and column.
 - The scanner globs `from_var_files` in each stack directory, computes the
