@@ -17,8 +17,46 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/testutil/metricstest"
 	"github.com/stackorder/stackorder/internal/testutil/pgtest"
 )
+
+func TestComposeExportsFailureSeriesAtZero(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("AWS_CONFIG_FILE", missing)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
+	t.Setenv("AWS_PROFILE", "")
+	for _, bucket := range []string{"", "acme-stackorder-artifacts"} {
+		t.Run("bucket "+bucket, func(t *testing.T) {
+			vars := []string{EnvDatabaseURL, pgtest.DSN(t)}
+			if bucket != "" {
+				vars = append(vars, EnvArtifactBucket, bucket)
+			}
+			cfg, err := LoadConfig(envOf(with(appEnv(t), vars...)))
+			require.NoError(t, err)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			s, err := New(t.Context(), cfg, WithListener(ln), WithLogger(slog.New(slog.DiscardHandler)))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, s.Close()) })
+
+			samples := metricstest.Scrape(t, s.metrics)
+			for _, series := range []string{
+				`stackorder_dispatches_total{mode="apply",result="error"}`,
+				`stackorder_events_dead_total{kind="pull_request"}`,
+				`stackorder_events_processed_total{kind="workflow_job",result="dead"}`,
+				`stackorder_jobs_processed_total{kind="dispatch_wave",result="dead"}`,
+			} {
+				value, ok := samples[series]
+				if assert.True(t, ok, "no sample %s", series) {
+					assert.Zero(t, value, series)
+				}
+			}
+			_, artifacts := samples[`stackorder_artifact_operations_total{operation="write",result="error"}`]
+			assert.Equal(t, bucket != "", artifacts, "artifact series appear only with a bucket")
+		})
+	}
+}
 
 func TestComposeWiresTheStateReaderOnlyWithBuckets(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
