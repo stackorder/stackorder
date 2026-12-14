@@ -92,6 +92,7 @@ type Metrics interface {
 	StackFinished(mode v1.RunMode, status v1.StackStatus, d time.Duration)
 	Dispatched(mode v1.RunMode, ok bool)
 	SetDriftedStacks(n int)
+	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
 	CommandReceived(verb string, accepted bool)
@@ -115,6 +116,9 @@ func (NopMetrics) Dispatched(v1.RunMode, bool) {}
 
 // SetDriftedStacks implements Metrics.
 func (NopMetrics) SetDriftedStacks(int) {}
+
+// DriftCheckSkipped implements Metrics.
+func (NopMetrics) DriftCheckSkipped(string) {}
 
 // SetLocksHeld implements Metrics.
 func (NopMetrics) SetLocksHeld(int) {}

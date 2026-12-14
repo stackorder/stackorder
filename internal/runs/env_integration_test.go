@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -83,6 +84,7 @@ type recMetrics struct {
 	stacks         map[v1.StackStatus]int
 	dispatched     map[bool]int
 	drifted        int
+	driftSkipped   map[string]int
 	locks          int
 	pending        int
 	commands       map[string]int
@@ -90,7 +92,7 @@ type recMetrics struct {
 }
 
 func newRecMetrics() *recMetrics {
-	return &recMetrics{stacks: map[v1.StackStatus]int{}, dispatched: map[bool]int{}, commands: map[string]int{}, artifactWrites: map[bool]int{}}
+	return &recMetrics{stacks: map[v1.StackStatus]int{}, dispatched: map[bool]int{}, driftSkipped: map[string]int{}, commands: map[string]int{}, artifactWrites: map[bool]int{}}
 }
 
 func (m *recMetrics) RunStatusChanged(s v1.RunStatus, t v1.Trigger, mode v1.RunMode) {
@@ -127,6 +129,18 @@ func (m *recMetrics) SetDriftedStacks(n int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.drifted = n
+}
+
+func (m *recMetrics) DriftCheckSkipped(reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.driftSkipped[reason]++
+}
+
+func (m *recMetrics) driftChecksSkipped() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.driftSkipped)
 }
 
 func (m *recMetrics) SetLocksHeld(n int) {

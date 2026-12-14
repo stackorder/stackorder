@@ -66,6 +66,7 @@ type Registry struct {
 	stackDuration    *prometheus.HistogramVec
 	dispatches       *prometheus.CounterVec
 	driftedStacks    prometheus.Gauge
+	driftSkipped     *prometheus.CounterVec
 	locksHeld        prometheus.Gauge
 	pendingDeletions prometheus.Gauge
 	commands         *prometheus.CounterVec
@@ -121,6 +122,10 @@ func New() *Registry {
 			Namespace: Namespace, Name: "drifted_stacks",
 			Help: "Stacks whose latest drift check found drift.",
 		}),
+		driftSkipped: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: Namespace, Name: "drift_checks_skipped_total",
+			Help: "Drift checks not dispatched, or drift results not recorded, because Stackorder applied the stack, by reason.",
+		}, []string{"reason"}),
 		locksHeld: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: Namespace, Name: "locks_held",
 			Help: "Orchestration locks currently held.",
@@ -200,7 +205,7 @@ func New() *Registry {
 	r.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.locksHeld, r.pendingDeletions, r.commands,
+		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.commands,
 		r.webhookReceived, r.webhookDuplicates, r.webhookLag,
 		r.eventsProcessed, r.eventsDead, r.jobsProcessed, r.queueDepth, r.schedulerLeader,
 		r.artifactOps,

@@ -59,6 +59,15 @@ func (r *Registry) SetDriftedStacks(n int) {
 	r.driftedStacks.Set(float64(n))
 }
 
+// DriftCheckSkipped counts one drift check skipped, or one drift result
+// not recorded, for reason.
+func (r *Registry) DriftCheckSkipped(reason string) {
+	if r == nil {
+		return
+	}
+	r.driftSkipped.WithLabelValues(reason).Inc()
+}
+
 // SetLocksHeld sets the number of orchestration locks held.
 func (r *Registry) SetLocksHeld(n int) {
 	if r == nil {
