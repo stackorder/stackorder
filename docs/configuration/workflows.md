@@ -168,7 +168,7 @@ A lock file created by `init` on a workstation has `h1:` checksums for that plat
 
 AWS credentials come from the OIDC role. A provider that needs another credential, such as a Cloudflare API token, gets it from the `env` secret of the reusable workflows. The [`env` key](./instances#env) of `stackorder.yaml` is not the place: its values are literal and committed to the repository.
 
-The `env` input and the `env` secret take the syntax of `$GITHUB_ENV`: one `KEY=VALUE` per line, or a multi-line value such as a PEM key between `KEY<<DELIMITER` and a line holding only `DELIMITER`. Put values that are not secret, such as an account id or `TF_LOG`, in the input and credentials in the secret.
+The `env` input and the `env` secret take the syntax of `$GITHUB_ENV`: one `KEY=VALUE` per line, or a multi-line value such as a PEM key between `KEY<<DELIMITER` and a line holding only `DELIMITER`. Put values that are not secret, such as an account id or `TF_LOG`, in the input and credentials in the secret. `TF_LOG` output goes to the job log in full, however verbose; the CLI keeps only the last MiB of what a command prints, from which a failure's error text is taken.
 
 ```yaml
     with:
