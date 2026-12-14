@@ -10,10 +10,12 @@ type tailBuffer struct {
 	max     int
 	buf     []byte
 	midLine bool
+	written int
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	n := len(p)
+	t.written += n
 	if n >= t.max {
 		switch {
 		case n > t.max:
@@ -34,18 +36,22 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// String returns the tail from its first whole line once output was dropped, or nothing if it holds none.
+// String returns the tail from its first whole line once output was dropped, with the snippet lines that lead it masked, or nothing if it holds none.
 func (t *tailBuffer) String() string {
 	b, midLine := t.buf, t.midLine
 	if len(b) > t.max {
 		midLine = b[len(b)-t.max-1] != '\n'
 		b = b[len(b)-t.max:]
 	}
-	if !midLine {
+	if t.written == len(b) {
 		return string(b)
 	}
-	if i := bytes.IndexByte(b, '\n'); i >= 0 {
-		return string(b[i+1:])
+	if midLine {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			return ""
+		}
+		b = b[i+1:]
 	}
-	return ""
+	return maskSnippetLines(string(b), SnippetMasker{quoting: true})
 }

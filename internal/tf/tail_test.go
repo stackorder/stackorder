@@ -30,6 +30,10 @@ func TestTailBuffer(t *testing.T) {
 		{name: "drops a cut line with no newline after small writes", max: 8, writes: []string{"abcd", "abcd", "abcd", "abcd", "abcd"}, want: ""},
 		{name: "drops a cut secret with no newline", max: 8, writes: []string{"token=s3cr3t-value", "x"}, want: ""},
 		{name: "drops a partial UTF-8 sequence", max: 4, writes: []string{"x│ab"}, want: ""},
+		{name: "masks a leading snippet line once its reference is dropped", max: 24, writes: []string{"  on a.tfvars line 1:\n", "   1: k = \"v-1234\"\n", "Done\n"}, want: "   1: ***\nDone\n"},
+		{name: "masks leading bordered snippet lines", max: 37, writes: []string{"xxxx\n│    2: k = \"v\"\n│    3: s\n│ \n"}, want: "│    2: ***\n│    3: ***\n│ \n"},
+		{name: "keeps numbered lines past the leading snippet", max: 20, writes: []string{"pad\n", "   1: a\nx\n   2: b\n"}, want: "   1: ***\nx\n   2: b\n"},
+		{name: "keeps leading numbered lines when nothing was dropped", max: 32, writes: []string{"   1: k = \"v-1234\"\n"}, want: "   1: k = \"v-1234\"\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
