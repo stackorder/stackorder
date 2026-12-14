@@ -94,6 +94,7 @@ type scanner struct {
 
 	dirs     map[string][]string
 	dirOrder []string
+	dirLinks map[string]string
 	linked   map[string][]string
 
 	stacks   map[string]*stackInfo
@@ -175,7 +176,10 @@ type scanner struct {
 // backend_config or var file, and of a linked file the walk reads in the
 // stack's directory or in a local module the stack reaches, is a watch path
 // too unless the stack's own directory owns it. A module source through a
-// linked directory is keyed by the target directory.
+// linked directory is keyed by the target directory. A link to a directory
+// is never a stack: one listed in stacks.include is a warning, as is one
+// matching stacks.discover whose target declares an s3 backend but is not a
+// stack.
 //
 // A same-repository depends_on or ignore_inferred entry without an instance
 // suffix that names a directory with instances resolves to the instance of
@@ -230,6 +234,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		cfg:      cfg,
 		log:      opts.Logger,
 		dirs:     map[string][]string{},
+		dirLinks: map[string]string{},
 		linked:   map[string][]string{},
 		stacks:   map[string]*stackInfo{},
 		external: map[string]v1.Stack{},
@@ -335,6 +340,14 @@ func (s *scanner) walk(ctx context.Context) error {
 			return nil
 		}
 		link := d.Type()&fs.ModeSymlink != 0
+		if link {
+			if info, err := s.fsys.Stat(filepath.FromSlash(rel)); err == nil && info.IsDir() {
+				if target, ok := s.resolve(rel); ok {
+					s.dirLinks[rel] = target
+				}
+				return nil
+			}
+		}
 		name := d.Name()
 		tf := configExt(name) != ""
 		if !tf && name != config.StackFile && name != config.RootFile && !isInputFile(name) {
@@ -476,6 +489,11 @@ func (s *scanner) discoverStacks() error {
 	included := map[string]bool{}
 	for _, inc := range s.cfg.Stacks.Include {
 		dir := config.NormalizePath(inc)
+		if target, ok := s.dirLinks[dir]; ok {
+			included[dir] = true
+			s.warn("stacks.include: %s: symbolic link to %s; links to directories are not followed, list the target instead", inc, displayDir(target))
+			continue
+		}
 		if _, ok := s.dirs[dir]; !ok {
 			s.warn("stacks.include: %s: directory not found", inc)
 			continue
@@ -530,7 +548,33 @@ func (s *scanner) discoverStacks() error {
 			return err
 		}
 	}
+	s.warnLinkedStacks(excludes, included)
 	return nil
+}
+
+func (s *scanner) warnLinkedStacks(excludes []string, included map[string]bool) {
+	stackDirs := map[string]bool{}
+	for _, info := range s.stacks {
+		stackDirs[info.stack.Path] = true
+	}
+	for _, link := range slices.Sorted(maps.Keys(s.dirLinks)) {
+		target := s.dirLinks[link]
+		if included[link] || matchAny(excludes, link) || s.underModulePaths(link) || !matchAny(s.cfg.Stacks.Discover, link) ||
+			stackDirs[target] || !s.declaresS3(target, v1.ToolTerraform, v1.ToolTofu) {
+			continue
+		}
+		s.warn("%s: symbolic link to %s; links to directories are not followed, list the target in stacks.include", link, displayDir(target))
+	}
+}
+
+func (s *scanner) declaresS3(dir string, tools ...v1.Tool) bool {
+	quiet := &hclReader{fsys: s.fsys, parser: hclparse.NewParser(), warn: func(string, ...any) {}}
+	for _, tool := range tools {
+		if quiet.readDir(dir, selectFiles(s.dirs[dir], tool)).backendType == backendS3 {
+			return true
+		}
+	}
+	return false
 }
 
 // An invalid .stackorder.yaml may name either tool, so its directory is a stack if either finds an s3 backend.
@@ -539,8 +583,7 @@ func (s *scanner) otherToolDeclaresS3(dir string, tool v1.Tool) bool {
 	if tool == v1.ToolTofu {
 		other = v1.ToolTerraform
 	}
-	quiet := &hclReader{fsys: s.fsys, parser: hclparse.NewParser(), warn: func(string, ...any) {}}
-	return quiet.readDir(dir, selectFiles(s.dirs[dir], other)).backendType == backendS3
+	return s.declaresS3(dir, other)
 }
 
 func osPath(rel string) string {
