@@ -169,6 +169,10 @@ type scanner struct {
 // is owned by the deepest stack directory enclosing it, the rule the graph
 // uses for changed paths. A var file that does not exist is a warning.
 //
+// A symbolic link is resolved to its repository-relative target, and one
+// whose target leaves the checkout is not followed. A module source through
+// a linked directory is keyed by the target directory.
+//
 // A same-repository depends_on or ignore_inferred entry without an instance
 // suffix that names a directory with instances resolves to the instance of
 // the dependent's own name when the target has one, else to the target's
@@ -349,6 +353,25 @@ func (s *scanner) walk(ctx context.Context) error {
 		return fmt.Errorf("walk: %w", err)
 	}
 	return nil
+}
+
+func (s *scanner) resolve(rel string) (string, bool) {
+	abs, err := filepath.EvalSymlinks(filepath.Join(s.root, osPath(rel)))
+	if err != nil {
+		return "", false
+	}
+	r, err := filepath.Rel(s.root, abs)
+	if err != nil {
+		return "", false
+	}
+	if r == "." {
+		return "", true
+	}
+	target, err := repoFile(filepath.ToSlash(r))
+	if err != nil {
+		return "", false
+	}
+	return target, true
 }
 
 func (s *scanner) recordInput(rel string, content []byte) {
@@ -719,7 +742,7 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 	return mod
 }
 
-// walk does not descend into a symlinked directory, so a module reached through one is listed here.
+// walk skips .git, .terraform and node_modules, so a module in one is listed here.
 func (s *scanner) configFiles(dir string) []string {
 	if names, ok := s.dirs[dir]; ok {
 		return names
@@ -781,12 +804,15 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v
 		if dir == "." {
 			dir = ""
 		}
-		if dir == c.dir {
-			s.warn("%s: module %q: source %q is the calling directory itself; skipped", loc, call.Name, call.Source)
-			return caller{}, nil, false
-		}
 		if info, err := s.fsys.Stat(osPath(dir)); err != nil || !info.IsDir() {
 			s.warn("%s: module %q: source %q is not a directory; skipped", loc, call.Name, call.Source)
+			return caller{}, nil, false
+		}
+		if target, ok := s.resolve(dir); ok {
+			dir = target
+		}
+		if dir == c.dir {
+			s.warn("%s: module %q: source %q is the calling directory itself; skipped", loc, call.Name, call.Source)
 			return caller{}, nil, false
 		}
 		m.Path, m.Key = dir, s.localModuleKey(dir)

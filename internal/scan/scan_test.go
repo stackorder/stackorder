@@ -601,6 +601,50 @@ module "b_long" {
 				},
 			},
 		},
+		{
+			name: "a module source through a symlinked directory is the target directory",
+			files: map[string]string{
+				"modules/zone/main.tf": "",
+				"stacks/dns/main.tf":   s3Block("b", "dns.tfstate") + moduleBlock("zone", "./mods"),
+				"stacks/web/main.tf":   s3Block("b", "web.tfstate") + moduleBlock("self", "./self"),
+			},
+			links: map[string]string{"stacks/dns/mods": "../../modules/zone", "stacks/web/self": "."},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					defaultStack("stacks/dns", state("b", "dns.tfstate"), nil),
+					defaultStack("stacks/web", state("b", "web.tfstate"), nil),
+				},
+				Modules: []v1.Module{
+					{Key: fixtureRepo + "//modules/zone", Kind: v1.ModuleLocal, Path: "modules/zone", Source: "./mods"},
+				},
+				Edges: []v1.Edge{usesModule(v1.StackRef("stacks/dns"), fixtureRepo+"//modules/zone", "", "./mods")},
+				Warnings: []string{
+					`stacks/web/main.tf:7: module "self": source "./self" is the calling directory itself; skipped`,
+				},
+			},
+		},
+		{
+			name: "stackorder_outputs blocks of a module through a symlinked directory are read",
+			files: map[string]string{
+				"modules/lookup/main.tf": outputsBlock("data", "vpc", `"stacks/vpc"`),
+				"stacks/app/main.tf":     s3Block("b", "app.tfstate") + moduleBlock("lookup", "./lookup"),
+				"stacks/vpc/main.tf":     s3Block("b", "vpc.tfstate"),
+			},
+			links: map[string]string{"stacks/app/lookup": "../../modules/lookup"},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					defaultStack("stacks/app", state("b", "app.tfstate"), nil),
+					defaultStack("stacks/vpc", state("b", "vpc.tfstate"), nil),
+				},
+				Modules: []v1.Module{
+					{Key: fixtureRepo + "//modules/lookup", Kind: v1.ModuleLocal, Path: "modules/lookup", Source: "./lookup"},
+				},
+				Edges: []v1.Edge{
+					readsOutputs("stacks/app", "stacks/vpc"),
+					usesModule(v1.StackRef("stacks/app"), fixtureRepo+"//modules/lookup", "", "./lookup"),
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
