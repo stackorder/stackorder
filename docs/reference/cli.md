@@ -118,6 +118,8 @@ Global Flags:
 
 Loads `stackorder.yaml`, scans the `stacks.discover` paths and module directories, parses `module` sources, `terraform_remote_state` blocks and `stackorder_outputs` blocks, and lists the paths changed between the merge base of the base ref and `HEAD`. Only committed changes count.
 
+A Terraform or OpenTofu file that the scan reads and cannot parse fails the command before anything is resolved, with every [syntax error](/guide/concepts#stacks) as `file:line: summary`, so nothing is planned and, on a push to the default branch, no graph is recorded. [`graph`](#graph), [`affected`](#affected) and [`validate`](#validate) fail on the same files.
+
 The base is, in order: `--base`; the pull request's base SHA; the `before` commit of a push; the merge base of `origin/<default branch>` (or `origin/main` when the default branch is unknown) and `HEAD`. Without any of them the command fails with `no base to diff against; pass --base`.
 
 In Actions, with a server, it registers the run (`POST /v1/runs`), uploads the graph (`POST /v1/runs/{id}/graph`) and writes the server's answer. Without a server, or when the server is unreachable, it resolves locally with the same algorithm and marks the result `unconfirmed`. Any other server error fails the command.
@@ -402,12 +404,19 @@ Global Flags:
 
 Parses the root `stackorder.yaml` and every `.stackorder.yaml` file, then scans the repository and checks the graph, reporting everything [`graph`](#graph) and [`affected`](#affected) would reject — unsupported versions, unknown keys, invalid globs and patterns, and dependency cycles — and every warning a scan reports. It is the check to run in a pull request or a pre-commit hook before anything talks to the server; it needs no server and no credentials.
 
-Each problem is one diagnostic with a severity, a message, and, where the loader knows them, the file and the line. Errors are the problems that make the configuration invalid; warnings leave it usable. The command parses every configuration file before it stops, so one run reports the problems of several files at once. When a file does not parse it is not possible to build the graph, so the graph checks are skipped until the files parse.
+Each problem is one diagnostic with a severity, a message, and, where the loader knows them, the file and the line. Errors are the problems that make the configuration invalid; warnings leave it usable. The command parses every configuration file before it stops, so one run reports the problems of several files at once. When a `stackorder.yaml` or `.stackorder.yaml` file does not parse it is not possible to build the graph, so the graph checks are skipped until the files parse. A Terraform or OpenTofu file that the scan reads and cannot parse is an error with its file, line and column, one per syntax error, and the graph checks and the scan's warnings wait until it parses too.
 
 ```text
 stackorder.yaml:7: error: unknown field "paralel"
 stacks/prod/vpc/.stackorder.yaml: error: depends_on[0]: "/abs": stack path must be repository relative
 invalid: 2 errors, 0 warnings
+```
+
+A Terraform syntax error, such as a `locals {` left open above the `terraform` block, reads:
+
+```text
+stacks/prod/app/backend.tf:1:8: error: Unclosed configuration block
+invalid: 1 error, 0 warnings
 ```
 
 Once the files parse, the graph checks run, so a clean-parse repository reports its cycles and the scan's warnings instead:

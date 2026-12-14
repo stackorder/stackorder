@@ -418,6 +418,15 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   selection with OpenTofu files is loaded file by file through
   `tfconfig.LoadModuleFromFile`. A `.stackorder.yaml` that fails to parse
   is a scan error when either tool finds an `s3` backend in its directory.
+- Every configuration file the scanner reads, and every `backend_config`
+  file, goes through one `hclparse.Parser` first, including the files that
+  `tfconfig.LoadModuleFromFilesystem` parses again with its own parser.
+  Their syntax errors are collected as `scan.ParseError`s, not warnings, and
+  once every file is read `Scan` returns them, sorted, in one error matching
+  `scan.ErrParse`, because a block lost to a syntax error can drop a stack
+  or an edge. The diagnostics of a file that parses, such as a block with
+  missing labels, stay warnings. `validate` turns each `ParseError` into an
+  error diagnostic with its file, line and column.
 - The scanner globs `from_var_files` in each stack directory, computes the
   instance set and calls `addStack` once per instance.
 - The effective `v1.Backend` of an instance starts from the literals of the
