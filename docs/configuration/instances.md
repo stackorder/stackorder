@@ -293,7 +293,7 @@ A stack also reads files outside its directory: `backend_config` files and var f
 
 `git diff` lists a changed file under its own path, never under the links that point at it. The scanner therefore resolves every symbolic link whose target is inside the repository, and makes the target a watch path of each stack that reads the file through the link, unless the target is inside the stack's own directory:
 
-- a `.tf`, `.tf.json`, `.tofu`, `.tofu.json`, `.tfvars`, `.tfvars.json`, `.tfbackend` or `.stackorder.yaml` file that is a link in the stack's directory, or in a local module directory the stack reaches at any depth;
+- a `.tf`, `.tf.json`, `.tofu`, `.tofu.json`, `.tfvars`, `.tfvars.json`, `.tfbackend` or `.stackorder.yaml` file that is a link in the stack's directory, or in a local module directory the stack reaches at any depth, when the stack's tool reads it: Terraform skips `.tofu` and `.tofu.json` files, and OpenTofu skips a `.tf` or `.tf.json` file next to a `.tofu` or `.tofu.json` file of the same name;
 - a `backend_config` file or var file whose path is a link or passes through a link to a directory.
 
 The links on the way are watch paths too, and the target stays one when it no longer exists. With `stacks/network/providers.tf` and `stacks/dns/providers.tf` both linked to `shared/providers.tf`, a change to `shared/providers.tf`, or its deletion, plans both stacks; if `shared/providers.tf` is itself a link to `shared/aws.tf`, a change to either file plans them. A module `source` that passes through a link to a directory is keyed by the link's target, so a change to the target affects the stack as a module change, and the link is a watch path of the stack, so pointing it at another directory plans the stack too.
