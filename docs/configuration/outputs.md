@@ -175,7 +175,7 @@ The [example repository](https://github.com/stackorder/example-infra) has both s
 
 ## Ordering {#ordering}
 
-The scanner infers a `reads_state` edge from the consumer to the producer for each `data` or `ephemeral` `stackorder_outputs` block whose `stack` is a literal string, in a `.tf` or `.tf.json` file of the consumer's directory or of a [local module](#modules) the consumer calls, or, for a consumer whose `tool` is `tofu`, in a `.tofu` or `.tofu.json` file there. The edge orders applies and propagates change like any [`reads_state` edge](/guide/concepts#edges), and carries `source: stackorder_outputs`.
+The scanner infers a `reads_state` edge from the consumer to the producer for each `data` or `ephemeral` `stackorder_outputs` block whose `stack` is a literal string, in a file that the consumer's `tool` loads, in the consumer's directory or in a [local module](#modules) the consumer calls. For `terraform` these are the `.tf` and `.tf.json` files. For `tofu` they also include the `.tofu` and `.tofu.json` files, and a `.tofu` or `.tofu.json` file replaces the `.tf` or `.tf.json` file of the same base name, so the scanner does not read a block in `main.tf` when `main.tofu` sits next to it. The edge orders applies and propagates change like any [`reads_state` edge](/guide/concepts#edges), and carries `source: stackorder_outputs`.
 
 - A `path` or `path:instance` must equal a stack key of the repository exactly. A bare path of a directory with instances names no stack and only warns: name the instance.
 - `owner/repo//key` adds the producer to the graph as an external stack, as a cross-repository `depends_on` does. See [Cross-repo dependencies](./cross-repo).
@@ -184,7 +184,7 @@ The scanner infers a `reads_state` edge from the consumer to the producer for ea
 
 ### Blocks in modules {#modules}
 
-The scanner also reads the `stackorder_outputs` blocks of every local module a stack calls through a relative `source` inside the repository, and of the local modules those call in turn. Each block infers the edge from the stack under the rules above, the stack's `depends_on` and `ignore_inferred` included. A module that no stack calls infers nothing.
+The scanner also reads the `stackorder_outputs` blocks of every local module a stack calls through a relative `source` inside the repository, and of the local modules those call in turn. Each block infers the edge from the stack under the rules above, the stack's `depends_on` and `ignore_inferred` included. A module that no stack calls infers nothing. The scanner does not read the blocks of a module reached through a symlinked directory, so list the producers of such a module in the stack's [`depends_on`](./stack-yaml#depends-on).
 
 ```hcl
 # acme/infra: modules/vpc-lookup/main.tf
