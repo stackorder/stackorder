@@ -429,13 +429,14 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   the shared-state-object warning therefore work per instance, including
   two instances that render the same key.
 - `WatchPaths` holds the backend config files, the var files, and the
-  symbolic links and their targets that the stack's own directory does not own,
-  sorted and unique. `TreeHash` covers
-  `*.tf`, `*.tf.json`, `*.tofu` and `*.tofu.json` files whatever the tool,
-  `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files, and every
-  backend config file, var file and `from_var_files` match the scan read,
-  whatever its name. A changed path equal to a stack's watch path affects
-  that stack with reason `watch_path`.
+  symbolic links and their targets that the stack's own directory does not
+  own, sorted and unique. `TreeHash` covers `*.tf`, `*.tf.json`, `*.tofu`
+  and `*.tofu.json` files whatever the tool, `*.tfvars`, `*.tfvars.json`
+  and `*.tfbackend` files, every backend config file, var file and
+  `from_var_files` match the scan read, whatever its name, and the
+  destination of every symbolic link, so pointing a link elsewhere is never
+  a cache hit. A changed path equal to a stack's watch path affects that
+  stack with reason `watch_path`.
 - A rendered `depends_on` or `ignore_inferred` entry without a suffix that
   names a directory with instances resolves to the instance of the same
   name when the target has one, else to the target's only stack when it
