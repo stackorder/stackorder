@@ -72,7 +72,7 @@ The Go runtime and process collectors of `prometheus/client_golang` are register
 
 ### Series exported at zero {#zero}
 
-Counters whose label values form a closed set are exported at `0` from start-up, so the first failure on a freshly started instance is a step from `0` to `1` that `increase()` and `rate()` see:
+Counters whose label values form a closed set are exported at `0` from start-up, so the first failure on a freshly started instance is a step from `0` to `1` that `increase()` and `rate()` see once Prometheus has scraped the series at `0`. A failure before the instance's first scrape is still missed, because the first sample is already `1`:
 
 - `stackorder_dispatches_total` for each `mode` (`plan`, `apply`, `drift`) and `result`.
 - `stackorder_stack_finished_total` for each `mode` and each terminal stack status listed [above](#runs).
@@ -126,7 +126,7 @@ groups:
         for: 10m
 ```
 
-The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including straight after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.
+The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including soon after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. The rule needs a sample from before the failure in its window, so a failure before Prometheus first scrapes the new instance is missed. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.
 
 `StackorderGitHubRateLimitLow` matches `installation!=""` so that a v0.5.0 replica still running during a rolling upgrade, which exports the gauge unlabelled and at `0` while idle, does not group under an empty `installation` and trip the alert; once every replica is on v0.6.0 or later the matcher is a no-op.
 
