@@ -112,3 +112,31 @@ func TestPlansOvertakenBy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, got, "a failed apply overtakes nothing")
 }
+
+func TestAppliedSinceRun(t *testing.T) {
+	f := newAppliesFixture(t)
+	a, b := f.ids["stacks/a"], f.ids["stacks/b"]
+	drift := f.run(store.CreateRunParams{Mode: v1.ModeDrift, Trigger: v1.TriggerSchedule})
+	f.exec(`UPDATE runs SET created_at = $2 WHERE id = $1`, drift.ID, f.min(10))
+	f.apply(41, "stacks/a", v1.StackApplied, f.min(9))
+	f.apply(42, "stacks/a", v1.StackFailed, f.min(11))
+	f.apply(43, "stacks/a", v1.StackNoop, f.min(12))
+	f.apply(44, "stacks/b", v1.StackApplied, f.min(11))
+
+	got, err := f.s.AppliedSinceRun(f.ctx, a, drift.ID)
+	require.NoError(t, err)
+	assert.False(t, got, "an apply finished before the run, a failed apply and a noop do not count")
+
+	got, err = f.s.AppliedSinceRun(f.ctx, b, drift.ID)
+	require.NoError(t, err)
+	assert.True(t, got)
+
+	f.apply(0, "stacks/a", v1.StackApplied, f.min(13))
+	got, err = f.s.AppliedSinceRun(f.ctx, a, drift.ID)
+	require.NoError(t, err)
+	assert.True(t, got, "a manual apply counts")
+
+	got, err = f.s.AppliedSinceRun(f.ctx, a, uuid.New())
+	require.NoError(t, err)
+	assert.False(t, got, "an unknown run has no applies since it")
+}

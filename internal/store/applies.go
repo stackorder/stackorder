@@ -81,3 +81,16 @@ func (s *Store) PlansOvertakenBy(ctx context.Context, applyRunID, stackID uuid.U
 		ORDER BY p.pr_number, p.id`, applyRunID, stackID)
 	return out, wrap("plans overtaken by apply", err)
 }
+
+// AppliedSinceRun reports whether an apply of the stack, by any run,
+// finished successfully after the run runID was created.
+func (s *Store) AppliedSinceRun(ctx context.Context, stackID, runID uuid.UUID) (bool, error) {
+	var found bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM run_stacks rs, runs r
+			WHERE r.id = $2 AND rs.stack_id = $1 AND rs.mode = 'apply' AND rs.status = 'applied'
+			  AND rs.finished_at > r.created_at
+		)`, stackID, runID).Scan(&found)
+	return found, wrap("applied since run", err)
+}
