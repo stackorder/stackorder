@@ -192,7 +192,8 @@ func (s *Service) recordDriftResult(ctx context.Context, repo store.Repo, run st
 // so a drift job never joins the concurrency group of a stack an apply may
 // be waiting in, and returns the stacks still to send. A stack an earlier
 // attempt skipped is never sent, and a dispatch left with no stack to send
-// is completed.
+// is completed once its run has advanced, so Reconcile retries a run that
+// could not advance.
 func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run store.Run, d store.Dispatch, carried []store.RunStack) ([]store.RunStack, error) {
 	var send []store.RunStack
 	skipped := v1.StackSkipped
@@ -234,10 +235,13 @@ func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run stor
 	if len(send) > 0 {
 		return send, nil
 	}
+	if err := s.advance(ctx, run.ID); err != nil {
+		return nil, err
+	}
 	if _, err := s.st.CompleteDispatch(ctx, d.ID, driftSkipLocked); err != nil {
 		return nil, storeErr(err, "complete dispatch %s", d.ID)
 	}
-	return nil, s.advance(ctx, run.ID)
+	return nil, nil
 }
 
 func (s *Service) driftSkipped(ctx context.Context, repo store.Repo, key, reason string, attrs ...any) {
