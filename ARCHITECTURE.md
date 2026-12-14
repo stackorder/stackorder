@@ -556,6 +556,12 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   inherited value never disagrees with the CLI. Values of configured
   variables whose names match the secret pattern of `envSecrets` join the
   redaction set.
+- The redactor masks the numbered source lines under a diagnostic's
+  `on <file> line <n>:` reference when the file is not `.tf`, `.tf.json`,
+  `.tofu` or `.tofu.json`, since a var file or backend config file holds
+  values whatever their names. `tf.SnippetMasker` carries that state from
+  line to line, for `Redact` over whole text and for `maskWriter` over the
+  streamed log.
 
 ### Server
 
