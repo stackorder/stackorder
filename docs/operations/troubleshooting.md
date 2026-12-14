@@ -17,6 +17,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
 | `stackorder/resolve` failed | [Dependency cycle](#cycle) |
+| A comment refusing `stackorder plan` because GitHub lists only some of the pull request's files | [Too many changed files to plan](#plan-too-many-files) |
 | API errors `unauthorized` or `forbidden` in a job log | [OIDC rejected](#oidc) |
 | A `stackorder_outputs` read refused, such as `outputs_not_shared` or `state_location_unknown` | [Shared outputs refused](#shared-outputs) |
 | The server serves only `/setup` | [Server start-up](#server-start) |
@@ -176,6 +177,14 @@ The command is the first line whose first word is `stackorder` and second word a
 **Symptom.** `stackorder/resolve` failed, and its output spells out the stacks that form a cycle.
 
 **Fix.** Remove one `depends_on` entry in the cycle. If an inferred `reads_state` edge closes the cycle, suppress it with `ignore_inferred` in the reading stack's `.stackorder.yaml`. Check locally with `stackorder graph`.
+
+## Too many changed files to plan {#plan-too-many-files}
+
+**Symptom.** A bare `stackorder plan` comment, or a re-run of the `stackorder/plan` check, is refused with "This pull request changes 4210 files, but GitHub's API lists only 3000 of them".
+
+**Why.** When no stack of the head commit has been planned yet, for example because the workflow's plan failed before it planned any stack, the server works out the affected stacks from the files GitHub lists for the pull request. GitHub lists at most 3000, so for a larger pull request, such as a provider upgrade that rewrites every `.terraform.lock.hcl`, the server cannot tell which stacks it affects and refuses rather than plan a subset.
+
+**Fix.** Push a commit so the workflow plans the pull request: it reads the changes with git, which has no such limit. Or name the stacks to plan, such as `stackorder plan stacks/prod/vpc stacks/prod/eks`.
 
 ## Plans invalidated by a push {#head-sha}
 
