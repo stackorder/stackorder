@@ -453,24 +453,24 @@ const (
 func TestPlanWarnsWhenInitAddsLockFileChecksums(t *testing.T) {
 	platform := runtime.GOOS + "_" + runtime.GOARCH
 	tests := []struct {
-		name        string
-		committed   string
-		afterInit   string
-		tofu        bool
-		wantCommand string
+		name      string
+		committed string
+		afterInit string
+		tofu      bool
+		wantTool  string
 	}{
 		{
-			name:        "lock file without the runner's checksum",
-			committed:   darwinLock,
-			afterInit:   bothLock,
-			wantCommand: "`terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64",
+			name:      "lock file without the runner's checksum",
+			committed: darwinLock,
+			afterInit: bothLock,
+			wantTool:  "terraform",
 		},
 		{
-			name:        "opentofu names its own command",
-			committed:   darwinLock,
-			afterInit:   bothLock,
-			tofu:        true,
-			wantCommand: "`tofu providers lock -platform=linux_amd64",
+			name:      "opentofu names its own command",
+			committed: darwinLock,
+			afterInit: bothLock,
+			tofu:      true,
+			wantTool:  "tofu",
 		},
 		{name: "lock file that already covers the runner", committed: bothLock, afterInit: bothLock},
 		{name: "no lock file before init", afterInit: bothLock},
@@ -493,14 +493,13 @@ func TestPlanWarnsWhenInitAddsLockFileChecksums(t *testing.T) {
 			r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
 
 			require.Equal(t, 0, r.code, r.stderr)
-			if tt.wantCommand == "" {
+			if tt.wantTool == "" {
 				assert.NotContains(t, r.stderr, "::warning::")
 				return
 			}
 			assert.Equal(t, 1, strings.Count(r.stderr, "::warning::"), r.stderr)
 			assert.Contains(t, r.stderr, "::warning::stack stacks/app: .terraform.lock.hcl has no "+platform+" checksum for registry.terraform.io/hashicorp/aws, so init could not install them from the provider plugin cache")
-			assert.Contains(t, r.stderr, tt.wantCommand)
-			assert.Contains(t, r.stderr, "` in stacks/app and commit .terraform.lock.hcl")
+			assert.Contains(t, r.stderr, "Run `"+tt.wantTool+" providers lock -platform="+platform+"` in stacks/app and commit .terraform.lock.hcl")
 		})
 	}
 }
