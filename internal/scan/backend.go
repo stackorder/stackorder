@@ -110,7 +110,7 @@ func (s *scanner) watchCandidates(info *stackInfo) []string {
 }
 
 func (s *scanner) fileLinkPaths(dir string, tool v1.Tool) []string {
-	names := slices.Clone(s.dirs[dir])
+	names := slices.Clone(s.configFiles(dir))
 	for _, l := range s.fileLinks[dir] {
 		names = append(names, l.name)
 	}

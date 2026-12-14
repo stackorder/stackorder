@@ -669,6 +669,24 @@ module "b_long" {
 			},
 		},
 		{
+			name: "the target of a symlinked file in a module under a skipped directory is a watch path",
+			files: map[string]string{
+				"shared/providers.tf":    "provider \"aws\" {}\n",
+				"node_modules/m/main.tf": "",
+				"stacks/a/main.tf":       s3Block("b", "a.tfstate") + moduleBlock("m", "../../node_modules/m"),
+			},
+			links: map[string]string{"node_modules/m/providers.tf": "../../shared/providers.tf"},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					watching(defaultStack("stacks/a", state("b", "a.tfstate"), nil), "shared/providers.tf"),
+				},
+				Modules: []v1.Module{
+					{Key: fixtureRepo + "//node_modules/m", Kind: v1.ModuleLocal, Path: "node_modules/m", Source: "../../node_modules/m"},
+				},
+				Edges: []v1.Edge{usesModule(v1.StackRef("stacks/a"), fixtureRepo+"//node_modules/m", "", "../../node_modules/m")},
+			},
+		},
+		{
 			name: "every link a stack's reads pass through is a watch path",
 			files: map[string]string{
 				"shared/one.tf":     "provider \"aws\" {}\n",
