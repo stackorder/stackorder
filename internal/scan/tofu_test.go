@@ -256,6 +256,15 @@ func TestScanInvalidStackConfigWithOpenTofuBackend(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "s3 backend in a .tofu file shadowing a local backend",
+			files: map[string]string{
+				"stacks/a/main.tf":          "terraform {\n  backend \"local\" {}\n}\n",
+				"stacks/a/main.tofu":        s3Block("b", "a.tfstate"),
+				"stacks/a/.stackorder.yaml": "tool: tofuu\n",
+			},
+			wantErr: true,
+		},
+		{
 			name: "no backend",
 			files: map[string]string{
 				"stacks/a/main.tofu":        "",
