@@ -38,7 +38,7 @@ var redactions = []func(string) [][2]int{
 	matchSpans(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b`),
 	matchSpans(`\bgithub_pat_[A-Za-z0-9_]{30,}\b`),
 	matchSpans(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
-	valueSpans(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#@:"']*:([^\s/?#"']+)@`),
+	valueSpans(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#@:"]*:([^\s/?#"]+)@`),
 	assignmentSpans,
 	valueSpans(`\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN)=([^\s"']+)`),
 }

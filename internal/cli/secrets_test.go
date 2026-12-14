@@ -96,6 +96,7 @@ func TestRedactedValues(t *testing.T) {
 		{name: "adjacent masks merge", in: "correct-horsecorrect-horse!", want: []string{"correct-horsecorrect-horse"}},
 		{name: "access key", in: "key AKIAABCDEFGHIJKLMNOP used", want: []string{"AKIAABCDEFGHIJKLMNOP"}},
 		{name: "url password", in: `  + value = "postgres://app:hunter2@db/app"`, want: []string{"hunter2"}},
+		{name: "url password with apostrophe", in: `  + value = "postgres://app:hunt'er2@db/app"`, want: []string{"hunt'er2"}},
 		{name: "already masked text", in: "x *** y", want: nil},
 	}
 	for _, tt := range tests {
