@@ -221,9 +221,10 @@ policy from the default branch with the same pure functions.
   `v1.RunStack`, `v1.AffectedStack`, `v1.StackDetail` and `v1.MatrixEntry`
   carry `instance` next to `workspace`. `v1.Stack.WatchPaths` lists
   repository-relative files that the stack reads at `init` or `plan`
-  (backend config files, var files) and that its own directory does not
-  own under the deepest-directory rule, so a file inside a nested stack
-  directory is a watch path of the enclosing stack that reads it.
+  (backend config files, var files, the targets of symbolic links) and
+  that its own directory does not own under the deepest-directory rule, so
+  a file inside a nested stack directory is a watch path of the enclosing
+  stack that reads it.
 - Compatibility: an object whose `Instance` is empty but whose `Workspace`
   is set came from a CLI older than this contract; readers treat the
   workspace as the instance. Nothing derives `Workspace` from a key any
@@ -381,6 +382,18 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
 ### Scan and graph
 
 - `stacks.exclude` beats both `stacks.discover` and `stacks.include`.
+- Symbolic links: `filepath.WalkDir` does not follow them, and the scanner
+  reads through the `os.Root`, which refuses a link out of the checkout.
+  `scanner.resolve` names a link's repository-relative target with
+  `filepath.EvalSymlinks`. A local module `source` through a link to a
+  directory is keyed by the target directory. A link to a directory is
+  never a stack: one in `stacks.include` warns, and so does one matching
+  `stacks.discover` whose target declares an `s3` backend for either tool
+  and is not a stack. The target of a file link the walk reads, outside
+  the link's own directory, is recorded against the link's directory;
+  after `scanModules`, `setWatchPaths` adds the targets recorded against a
+  stack's directory and every local module directory it reaches with its
+  tool, and the resolved path of each backend config and var file.
 - The scanner reads the configuration files a directory's tool loads:
   `.tf` and `.tf.json` for `terraform`, and also `.tofu` and `.tofu.json`
   for `tofu`, where a `.tofu` or `.tofu.json` file replaces the `.tf` or
@@ -410,8 +423,9 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   ignored. A missing file is a scan error. Inferred `reads_state` edges and
   the shared-state-object warning therefore work per instance, including
   two instances that render the same key.
-- `WatchPaths` holds the backend config files and the var files that the
-  stack's own directory does not own, sorted and unique. `TreeHash` covers
+- `WatchPaths` holds the backend config files, the var files and the
+  symbolic link targets that the stack's own directory does not own,
+  sorted and unique. `TreeHash` covers
   `*.tf`, `*.tf.json`, `*.tofu` and `*.tofu.json` files whatever the tool,
   `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files, and every
   backend config file, var file and `from_var_files` match the scan read,
@@ -459,9 +473,9 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   also a stack directory does not repeat the warnings of that stack's own
   blocks. Registry and git module sources are not fetched, so a block inside
   one infers nothing and warns nothing, and the stack needs `depends_on`;
-  the blocks of a module reached through a symlinked directory are not
-  read either, and the stack needs `depends_on` too;
-  `terraform_remote_state` is read only in the stack's own directory.
+  a module reached through a symbolic link to a directory is read at the
+  link's target; `terraform_remote_state` is read only in the stack's own
+  directory.
 - A listed var file that does not exist is a scan warning; the CLI errors
   at plan.
 - Affected reasons, in order: `changed`, `watch_path`

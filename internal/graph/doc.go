@@ -23,9 +23,10 @@
 //     globs belongs to the deepest non-external stack directory enclosing it,
 //     so a change in a nested stack never affects the stack around it
 //     through its directory. Every instance of that directory is affected. A
-//     changed path equal to one of a stack's WatchPaths (a backend config or
-//     var file that its own directory does not own, such as one outside it
-//     or inside a nested stack) affects that stack too. Paths with a
+//     changed path equal to one of a stack's WatchPaths (a backend config
+//     file, var file or symbolic link target that its own directory does not
+//     own, such as one outside it or inside a nested stack) affects that
+//     stack too. Paths with a
 //     ".terraform" segment are ignored.
 //  2. Module-affected stacks. Each changed path also belongs to the deepest
 //     local module directory enclosing it; every stack that reaches such a
