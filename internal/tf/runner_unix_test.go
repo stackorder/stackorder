@@ -240,6 +240,24 @@ func TestRunnerBoundsCapturedOutput(t *testing.T) {
 	}
 }
 
+func TestRunnerMasksSnippetCutFromItsReference(t *testing.T) {
+	const secret = "postgres://app:hunter2@db/app"
+	stderr := "╷\n│ Error: Invalid multi-line string\n│ \n" +
+		"│   on long.tfvars line 1:\n" +
+		"│    1: api_key = \"k-9f8e7d6c5b4a\n" +
+		"│    2: padding = \"" + strings.Repeat("x", 1_200_000) + "\"\n" +
+		"│    3: dsn = \"" + secret + "\"\n" +
+		"│ \n│ Quoted strings may not be split over multiple lines.\n╵\n"
+	f := newFakeTF(t, "terraform")
+	r := f.runner("FAKE_TF_EXIT=1", f.stderrFile(stderr))
+	_, err := r.Plan(f.ctx(), PlanOptions{})
+	var exitErr *ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.NotContains(t, exitErr.Output, " line 1:", "the reference is dropped with the cut")
+	assert.True(t, strings.HasPrefix(exitErr.Output, "│    3: ***\n│ \n│ Quoted strings"), exitErr.Output)
+	assert.NotContains(t, exitErr.Output, secret)
+}
+
 func TestShowJSON(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "create.json"))
 	require.NoError(t, err)

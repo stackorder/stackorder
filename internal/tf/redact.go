@@ -72,7 +72,10 @@ func maskSnippets(text string) string {
 	if !strings.Contains(text, " line ") {
 		return text
 	}
-	var s SnippetMasker
+	return maskSnippetLines(text, SnippetMasker{})
+}
+
+func maskSnippetLines(text string, s SnippetMasker) string {
 	lines := strings.SplitAfter(text, "\n")
 	for i, line := range lines {
 		body, nl := strings.CutSuffix(line, "\n")
