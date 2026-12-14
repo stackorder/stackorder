@@ -21,6 +21,11 @@ func TestTailBuffer(t *testing.T) {
 		{name: "one write past the limit", max: 4, writes: []string{"0123456789"}, want: "6789"},
 		{name: "drops the partial first line", max: 12, writes: []string{"first line\n", "second\n", "third\n"}, want: "third\n"},
 		{name: "keeps a line cut at its start", max: 12, writes: []string{"aaaa\n", "Error: x\n", "y\n"}, want: "Error: x\ny\n"},
+		{name: "keeps a whole first line at the limit", max: 11, writes: []string{"trace\n", "Error: x\n", "y\n"}, want: "Error: x\ny\n"},
+		{name: "keeps a whole first line from one write", max: 11, writes: []string{"trace\nError: x\ny\n"}, want: "Error: x\ny\n"},
+		{name: "keeps a whole first line after a write of the limit", max: 4, writes: []string{"ab\n", "cde\n"}, want: "cde\n"},
+		{name: "keeps a whole first line after compacting", max: 4, writes: []string{"a\n", "b\n", "c\n", "d\n", "e\n"}, want: "d\ne\n"},
+		{name: "drops a partial first line after compacting", max: 4, writes: []string{"abc\n", "de\n", "fg\n"}, want: "fg\n"},
 		{name: "drops a partial UTF-8 sequence", max: 4, writes: []string{"x│ab"}, want: "ab"},
 	}
 	for _, tt := range tests {
