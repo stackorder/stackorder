@@ -98,8 +98,8 @@ func (s *scanner) setWatchPaths() {
 func (s *scanner) watchCandidates(info *stackInfo) []string {
 	files := slices.Clone(info.inputs)
 	for _, f := range info.inputs {
-		if target, ok := s.resolve(f); ok && target != f {
-			files = append(files, target)
+		if links, target, ok := s.followLinks(f); ok {
+			files = append(append(files, links...), target)
 		}
 	}
 	for _, dir := range s.readDirs(info.stack) {

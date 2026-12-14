@@ -669,6 +669,47 @@ module "b_long" {
 			},
 		},
 		{
+			name: "every link a stack's reads pass through is a watch path",
+			files: map[string]string{
+				"shared/one.tf":     "provider \"aws\" {}\n",
+				"lib/one/main.tf":   "",
+				"stacks/a/main.tf":  s3Block("b", "a.tfstate") + moduleBlock("lib", "../../lib/alias"),
+				"stacks/b/main.tf":  s3Block("b", "b.tfstate"),
+				"stacks/b/local.tf": "locals {}\n",
+			},
+			links: map[string]string{
+				"lib/alias":             "one",
+				"shared/alias.tf":       "one.tf",
+				"stacks/b/providers.tf": "../../shared/alias.tf",
+			},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					watching(defaultStack("stacks/a", state("b", "a.tfstate"), nil), "lib/alias"),
+					watching(defaultStack("stacks/b", state("b", "b.tfstate"), nil), "shared/alias.tf", "shared/one.tf"),
+				},
+				Modules: []v1.Module{
+					{Key: fixtureRepo + "//lib/one", Kind: v1.ModuleLocal, Path: "lib/one", Source: "../../lib/alias"},
+				},
+				Edges: []v1.Edge{usesModule(v1.StackRef("stacks/a"), fixtureRepo+"//lib/one", "", "../../lib/alias")},
+			},
+		},
+		{
+			name: "the target of a link whose file was deleted is a watch path",
+			files: map[string]string{
+				"stacks/a/main.tf": s3Block("b", "a.tfstate"),
+			},
+			links: map[string]string{"stacks/a/providers.tf": "../../shared/providers.tf"},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					watching(defaultStack("stacks/a", state("b", "a.tfstate"), nil), "shared/providers.tf"),
+				},
+				Warnings: []string{
+					"stacks/a/providers.tf: no such file or directory",
+					"stacks/a: Failed to read file",
+				},
+			},
+		},
+		{
 			name: "a module source through a symlinked directory is the target directory",
 			files: map[string]string{
 				"modules/zone/main.tf": "",
@@ -1221,6 +1262,8 @@ func TestChangeToASymlinkTargetAffectsTheStacksReadingIt(t *testing.T) {
 		"stacks/network/main.tf": s3Block("b", "network.tfstate") + moduleBlock("vpc", "../../modules/vpc"),
 		"stacks/dns/main.tf":     s3Block("b", "dns.tfstate") + moduleBlock("zone", "./mods"),
 		"stacks/other/main.tf":   s3Block("b", "other.tfstate"),
+		"lib/one/main.tf":        "",
+		"stacks/app/main.tf":     s3Block("b", "app.tfstate") + moduleBlock("lib", "../../lib/alias"),
 	} {
 		writeFile(t, root, rel, content)
 	}
@@ -1229,6 +1272,9 @@ func TestChangeToASymlinkTargetAffectsTheStacksReadingIt(t *testing.T) {
 		"stacks/dns/providers.tf":     "../../shared/providers.tf",
 		"stacks/dns/mods":             "../../modules/zone",
 		"modules/vpc/providers.tf":    "../../shared/module.tf",
+		"lib/alias":                   "one",
+		"stacks/app/providers.tf":     "../../shared/alias.tf",
+		"shared/alias.tf":             "deleted.tf",
 	} {
 		if err := os.Symlink(target, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 			t.Fatal(err)
@@ -1248,6 +1294,10 @@ func TestChangeToASymlinkTargetAffectsTheStacksReadingIt(t *testing.T) {
 		}},
 		{"shared/module.tf", map[string][]v1.Reason{"stacks/network": {v1.ReasonWatchPath}}},
 		{"modules/zone/main.tf", map[string][]v1.Reason{"stacks/dns": {v1.ReasonModule}}},
+		{"lib/alias", map[string][]v1.Reason{"stacks/app": {v1.ReasonWatchPath}}},
+		{"lib/one/main.tf", map[string][]v1.Reason{"stacks/app": {v1.ReasonModule}}},
+		{"shared/alias.tf", map[string][]v1.Reason{"stacks/app": {v1.ReasonWatchPath}}},
+		{"shared/deleted.tf", map[string][]v1.Reason{"stacks/app": {v1.ReasonWatchPath}}},
 	} {
 		t.Run(tt.changed, func(t *testing.T) {
 			res, err := graph.Resolve(g, graph.Input{ChangedPaths: []string{tt.changed}})
