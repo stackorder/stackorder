@@ -1062,7 +1062,9 @@ terminal and none failed. Locks are taken on all affected stacks before wave
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
 to the default branch head. `RunDriftStack` checks `store.GetLock` when the
 job runs and dispatches nothing for a locked stack, so a drift job never
-replaces an apply job waiting in the stack's concurrency group. A successful
+replaces an apply job waiting in the stack's concurrency group; `resend`
+applies the same check to a drift dispatch `Reconcile` retries, marking a
+locked stack `skipped` and completing the dispatch. A successful
 drift result skips `recordDrift`, leaving the drift row and issue as they
 were, while the stack is locked or when `store.AppliedSinceRun` finds an
 apply of the stack that finished `applied` after the drift run was created;
