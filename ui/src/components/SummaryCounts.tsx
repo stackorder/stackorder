@@ -7,6 +7,7 @@ export function describeSummary(s: PlanSummary): string {
   if (s.replaces > 0) parts.push(`${s.replaces} to replace`);
   if (s.imports) parts.push(`${s.imports} to import`);
   if (s.moves) parts.push(`${s.moves} to move`);
+  if (s.forgets) parts.push(`${s.forgets} to forget`);
   if (s.output_changes) parts.push(plural(s.output_changes, 'output change'));
   return parts.join(', ');
 }
@@ -33,6 +34,7 @@ export function SummaryCounts({ summary }: { summary: PlanSummary | undefined })
         {summary.replaces > 0 && <span class="count count--replace">±{summary.replaces}</span>}
         {summary.imports ? <span class="count count--other">{plural(summary.imports, 'import')}</span> : null}
         {summary.moves ? <span class="count count--other">{plural(summary.moves, 'move')}</span> : null}
+        {summary.forgets ? <span class="count count--other">{plural(summary.forgets, 'forget')}</span> : null}
         {summary.output_changes && summaryTotal(summary) === 0 ? (
           <span class="count count--other">{plural(summary.output_changes, 'output')}</span>
         ) : null}

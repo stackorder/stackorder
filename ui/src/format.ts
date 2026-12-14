@@ -99,7 +99,7 @@ export function stateUri(backend: Backend, workspace?: string): string {
 
 /** Total resource actions of a plan summary. */
 export function summaryTotal(s: PlanSummary): number {
-  return s.adds + s.changes + s.destroys + s.replaces + (s.imports ?? 0) + (s.moves ?? 0);
+  return s.adds + s.changes + s.destroys + s.replaces + (s.imports ?? 0) + (s.moves ?? 0) + (s.forgets ?? 0);
 }
 
 /** A module key without its @ref suffix, which is how the modules list is searched. */

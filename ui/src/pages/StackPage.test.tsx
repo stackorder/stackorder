@@ -397,8 +397,8 @@ describe('resource helpers', () => {
   });
 
   it('takes drifted addresses from every list of a drifted summary only', () => {
-    const summary = { adds: 1, changes: 1, destroys: 1, replaces: 1, added: ['a'], changed: ['c'], destroyed: ['d'], replaced: ['r'] };
-    expect([...driftedAddresses({ checked_at: '2026-09-28T06:05:44Z', drifted: true, summary })].sort()).toEqual(['a', 'c', 'd', 'r']);
+    const summary = { adds: 1, changes: 1, destroys: 1, replaces: 1, forgets: 1, added: ['a'], changed: ['c'], destroyed: ['d'], replaced: ['r'], forgotten: ['f'] };
+    expect([...driftedAddresses({ checked_at: '2026-09-28T06:05:44Z', drifted: true, summary })].sort()).toEqual(['a', 'c', 'd', 'f', 'r']);
     expect(driftedAddresses({ checked_at: '2026-09-28T06:05:44Z', drifted: false, summary }).size).toBe(0);
     expect(driftedAddresses({ checked_at: '2026-09-28T06:05:44Z', drifted: true }).size).toBe(0);
     expect(driftedAddresses(undefined).size).toBe(0);

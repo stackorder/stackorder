@@ -11,6 +11,7 @@ describe('describeSummary', () => {
     [{ adds: 3, changes: 1 }, '3 to add, 1 to change, 0 to destroy'],
     [{ destroys: 2, replaces: 1 }, '0 to add, 0 to change, 2 to destroy, 1 to replace'],
     [{ imports: 2, moves: 1 }, '0 to add, 0 to change, 0 to destroy, 2 to import, 1 to move'],
+    [{ forgets: 3 }, '0 to add, 0 to change, 0 to destroy, 3 to forget'],
     [{ output_changes: 1 }, '0 to add, 0 to change, 0 to destroy, 1 output change'],
     [{ output_changes: 3 }, '0 to add, 0 to change, 0 to destroy, 3 output changes'],
   ])('%j', (s, want) => {
@@ -37,6 +38,12 @@ describe('SummaryCounts', () => {
     render(<SummaryCounts summary={summary({ imports: 2, moves: 1 })} />);
     expect(screen.getByText('2 imports')).toBeInTheDocument();
     expect(screen.getByText('1 move')).toBeInTheDocument();
+  });
+
+  it('shows forgets and does not call a forget-only plan empty', () => {
+    render(<SummaryCounts summary={summary({ forgets: 2 })} />);
+    expect(screen.getByText('2 forgets')).toBeInTheDocument();
+    expect(screen.queryByText('No changes')).not.toBeInTheDocument();
   });
 
   it('says when a plan is empty', () => {

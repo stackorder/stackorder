@@ -42,6 +42,7 @@ function AddressList({ summary }: { summary: PlanSummary | undefined }) {
     ['Changed', summary.changed],
     ['Destroyed', summary.destroyed],
     ['Replaced', summary.replaced],
+    ['Forgotten', summary.forgotten],
   ];
   const present = groups.filter(([, list]) => list?.length);
   if (present.length === 0) return null;

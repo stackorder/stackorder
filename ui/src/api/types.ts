@@ -278,10 +278,12 @@ export interface PlanSummary {
   replaces: number;
   imports?: number;
   moves?: number;
+  forgets?: number;
   added?: string[];
   changed?: string[];
   destroyed?: string[];
   replaced?: string[];
+  forgotten?: string[];
   output_changes?: number;
 }
 

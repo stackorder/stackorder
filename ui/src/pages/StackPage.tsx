@@ -243,7 +243,7 @@ export function groupResources(items: readonly StackResource[]): ResourceGroup[]
 export function driftedAddresses(drift: DriftStatus | undefined): Set<string> {
   if (!drift?.drifted) return new Set();
   const s = drift.summary;
-  return new Set([...(s?.added ?? []), ...(s?.changed ?? []), ...(s?.replaced ?? []), ...(s?.destroyed ?? [])]);
+  return new Set([...(s?.added ?? []), ...(s?.changed ?? []), ...(s?.replaced ?? []), ...(s?.destroyed ?? []), ...(s?.forgotten ?? [])]);
 }
 
 /** How many resources of a list are drifted, tainted or deposed. */
