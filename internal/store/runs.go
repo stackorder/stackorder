@@ -270,6 +270,7 @@ type runRollup struct {
 	Replaces      int       `db:"replaces"`
 	Imports       int       `db:"imports"`
 	Moves         int       `db:"moves"`
+	Forgets       int       `db:"forgets"`
 	OutputChanges int       `db:"output_changes"`
 }
 
@@ -294,6 +295,7 @@ func (s *Store) RunsToV1(ctx context.Context, runs []Run) ([]v1.Run, error) {
 		       COALESCE(sum(rs.replaces), 0) AS replaces,
 		       COALESCE(sum((rs.summary->>'imports')::integer), 0) AS imports,
 		       COALESCE(sum((rs.summary->>'moves')::integer), 0) AS moves,
+		       COALESCE(sum((rs.summary->>'forgets')::integer), 0) AS forgets,
 		       COALESCE(sum((rs.summary->>'output_changes')::integer), 0) AS output_changes
 		FROM run_stacks rs JOIN stacks s ON s.id = rs.stack_id
 		WHERE rs.run_id = ANY($1::uuid[]) AND rs.status <> $2
@@ -316,7 +318,7 @@ func (s *Store) RunsToV1(ctx context.Context, runs []Run) ([]v1.Run, error) {
 		if ru.Summarized > 0 {
 			out[i].Summary = &v1.PlanSummary{
 				Adds: ru.Adds, Changes: ru.Changes, Destroys: ru.Destroys, Replaces: ru.Replaces,
-				Imports: ru.Imports, Moves: ru.Moves, OutputChanges: ru.OutputChanges,
+				Imports: ru.Imports, Moves: ru.Moves, Forgets: ru.Forgets, OutputChanges: ru.OutputChanges,
 			}
 		}
 	}
