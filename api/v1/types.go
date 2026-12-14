@@ -217,7 +217,7 @@ type Stack struct {
 	// not part of this graph's repository.
 	External bool `json:"external,omitempty"`
 	// WatchPaths lists repository relative files the stack reads at init
-	// or plan, the targets of symbolic links included, that its own
+	// or plan, symbolic links and their targets included, that its own
 	// directory does not own, sorted and unique.
 	WatchPaths []string `json:"watch_paths,omitempty"`
 }

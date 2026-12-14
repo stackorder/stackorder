@@ -172,11 +172,14 @@ type scanner struct {
 // uses for changed paths. A var file that does not exist is a warning.
 //
 // A symbolic link is resolved to its repository-relative target, and one
-// whose target leaves the checkout is not followed. The target of a linked
-// backend_config or var file, and of a linked file the walk reads in the
-// stack's directory or in a local module the stack reaches, is a watch path
-// too unless the stack's own directory owns it. A module source through a
-// linked directory is keyed by the target directory. A link to a directory
+// whose target leaves the checkout or is absolute is not followed. The
+// target of a linked backend_config or var file, and of a linked file the
+// walk considers in the stack's directory or in a local module the stack
+// reaches, is a watch path too unless the stack's own directory owns it,
+// even when the target does not exist, and so is every link passed on the
+// way, including the links in a local module source the stack reaches. A
+// module source through a linked directory is keyed by the target
+// directory. A link to a directory
 // is never a stack: one listed in stacks.include is a warning, as is one
 // matching stacks.discover whose target declares an s3 backend but is not a
 // stack.
@@ -342,7 +345,7 @@ func (s *scanner) walk(ctx context.Context) error {
 		link := d.Type()&fs.ModeSymlink != 0
 		if link {
 			if info, err := s.fsys.Stat(filepath.FromSlash(rel)); err == nil && info.IsDir() {
-				if target, ok := s.resolve(rel); ok {
+				if _, target, ok := s.followLinks(rel); ok {
 					s.dirLinks[rel] = target
 				}
 				return nil
@@ -353,23 +356,21 @@ func (s *scanner) walk(ctx context.Context) error {
 		if !tf && name != config.StackFile && name != config.RootFile && !isInputFile(name) {
 			return nil
 		}
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
+		if link {
+			s.trackFileLink(dir, rel)
+		}
 		content, err := s.fsys.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
 			s.warn("%s: %v", rel, pathError(err))
 			return nil
 		}
 		s.recordInput(rel, content)
-		dir := path.Dir(rel)
-		if dir == "." {
-			dir = ""
-		}
 		if tf {
 			s.dirs[dir] = append(s.dirs[dir], name)
-		}
-		if link {
-			if target, ok := s.resolve(rel); ok && path.Dir(target) != path.Dir(rel) {
-				s.linked[dir] = append(s.linked[dir], target)
-			}
 		}
 		return nil
 	})
@@ -379,23 +380,54 @@ func (s *scanner) walk(ctx context.Context) error {
 	return nil
 }
 
-func (s *scanner) resolve(rel string) (string, bool) {
-	abs, err := filepath.EvalSymlinks(filepath.Join(s.root, osPath(rel)))
-	if err != nil {
-		return "", false
+func (s *scanner) trackFileLink(dir, rel string) {
+	links, target, ok := s.followLinks(rel)
+	if !ok {
+		return
 	}
-	r, err := filepath.Rel(s.root, abs)
-	if err != nil {
-		return "", false
+	for _, p := range append(links, target) {
+		if path.Dir(p) != path.Dir(rel) {
+			s.linked[dir] = append(s.linked[dir], p)
+		}
 	}
-	if r == "." {
-		return "", true
+}
+
+const maxLinkHops = 255
+
+// followLinks returns the links that resolving rel passes through and the path it reaches, which need not exist.
+func (s *scanner) followLinks(rel string) ([]string, string, bool) {
+	var links, done []string
+	pending := strings.Split(rel, "/")
+	for len(pending) > 0 {
+		name := pending[0]
+		pending = pending[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(done) == 0 {
+				return nil, "", false
+			}
+			done = done[:len(done)-1]
+			continue
+		}
+		p := path.Join(path.Join(done...), name)
+		info, err := s.fsys.Lstat(osPath(p))
+		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+			done = append(done, name)
+			continue
+		}
+		if len(links) == maxLinkHops {
+			return nil, "", false
+		}
+		dest, err := s.fsys.Readlink(osPath(p))
+		if err != nil || filepath.IsAbs(dest) {
+			return nil, "", false
+		}
+		links = append(links, p)
+		pending = append(strings.Split(filepath.ToSlash(dest), "/"), pending...)
 	}
-	target, err := repoFile(filepath.ToSlash(r))
-	if err != nil {
-		return "", false
-	}
-	return target, true
+	return links, path.Join(done...), true
 }
 
 func (s *scanner) recordInput(rel string, content []byte) {
@@ -862,13 +894,15 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v
 			s.warn("%s: module %q: source %q is not a directory; skipped", loc, call.Name, call.Source)
 			return caller{}, nil, false
 		}
-		if target, ok := s.resolve(dir); ok {
+		links, target, ok := s.followLinks(dir)
+		if ok {
 			dir = target
 		}
 		if dir == c.dir {
 			s.warn("%s: module %q: source %q is the calling directory itself; skipped", loc, call.Name, call.Source)
 			return caller{}, nil, false
 		}
+		s.linked[c.dir] = append(s.linked[c.dir], links...)
 		m.Path, m.Key = dir, s.localModuleKey(dir)
 		next = caller{ref: v1.ModuleRef(m.Key), dir: dir, tool: c.tool}
 		from := dirKey{c.dir, c.tool}
