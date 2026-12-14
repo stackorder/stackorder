@@ -314,7 +314,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
-	s.hcl = &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: s.warn, fail: s.fail}
+	s.hcl = &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: s.warn, fail: s.fail, syntax: map[string][]ParseError{}}
 
 	if err := s.walk(ctx); err != nil {
 		return nil, fmt.Errorf("scan %s: %w", root, err)
@@ -961,6 +961,7 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 	defer func() { s.view = dirKey{} }()
 	s.trackSkippedDirLinks(k.dir)
 	names := selectFiles(s.configFiles(k.dir), k.tool)
+	s.hcl.checkTemplates(k.dir, names)
 	if slices.ContainsFunc(names, isTofuFile) {
 		return s.hcl.readModule(k.dir, names)
 	}

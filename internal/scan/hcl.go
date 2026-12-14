@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -262,6 +263,14 @@ func (r *hclReader) parseFiles(dir string, names []string) {
 	for _, name := range names {
 		r.parseFile(path.Join(dir, name))
 	}
+}
+
+func (r *hclReader) checkTemplates(dir string, names []string) {
+	quiet := *r
+	quiet.warn = func(string, ...any) {}
+	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !strings.HasSuffix(name, ".json") })
+	quiet.readDir(dir, names)
+	quiet.readModuleArguments(dir, names)
 }
 
 func (r *hclReader) readModule(dir string, names []string) *tfconfig.Module {

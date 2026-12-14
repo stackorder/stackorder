@@ -131,6 +131,28 @@ func TestScanFailsOnSyntaxErrors(t *testing.T) {
 			want: []string{"stacks/a/net.tf.json:1: Unclosed template interpolation sequence"},
 		},
 		{
+			name:  "a JSON template string in a modules.paths directory no stack calls",
+			files: map[string]string{"modules/unused/main.tf.json": `{"data": {"stackorder_outputs": {"p": {"stack": "${var.producer"}}}}`},
+			want:  []string{"modules/unused/main.tf.json:1: Unclosed template interpolation sequence"},
+		},
+		{
+			name: "a JSON template string in a module argument no stackorder_outputs block reads",
+			files: map[string]string{
+				"stacks/a/main.tf":     s3Block("b", "a.tfstate"),
+				"stacks/a/net.tf.json": `{"module": {"net": {"source": "../../modules/net", "zones": "${var.zones"}}}`,
+				"modules/net/main.tf":  "variable \"zones\" {}\n",
+			},
+			want: []string{"stacks/a/net.tf.json:1: Unclosed template interpolation sequence"},
+		},
+		{
+			name: "a JSON template string in a terraform_remote_state config of a module",
+			files: map[string]string{
+				"stacks/a/main.tf":        s3Block("b", "a.tfstate") + moduleBlock("net", "../../modules/net"),
+				"modules/net/vpc.tf.json": `{"data": {"terraform_remote_state": {"vpc": {"backend": "s3", "config": {"key": "${var.key"}}}}}`,
+			},
+			want: []string{"modules/net/vpc.tf.json:1: Unclosed template interpolation sequence"},
+		},
+		{
 			name: "a JSON template string that parses",
 			files: map[string]string{
 				"stacks/p/main.tf":       s3Block("b", "p.tfstate"),
@@ -202,6 +224,15 @@ func TestScanFailsOnSyntaxErrors(t *testing.T) {
 				"lib/unused/main.tf":        "locals {\n",
 			},
 			want: []string{"lib/unused/main.tf:1: Unclosed configuration block"},
+		},
+		{
+			name: "a JSON template string in a module's unused Terraform view is not read",
+			files: map[string]string{
+				"stacks/a/main.tf":          s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
+				"stacks/a/.stackorder.yaml": tofu,
+				"modules/m/main.tf.json":    `{"module": {"sub": {"source": "./sub", "zones": "${var.zones"}}}`,
+				"modules/m/main.tofu.json":  `{}`,
+			},
 		},
 		{
 			name: "a file a module's unused Terraform view parses first is reported for its OpenTofu view",
