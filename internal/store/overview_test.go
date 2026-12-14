@@ -143,7 +143,7 @@ func TestRunsToV1SumsUpStacks(t *testing.T) {
 	}
 	rows[0].Summary = &v1.PlanSummary{Adds: 2, Destroys: 1, Imports: 1}
 	rows[0].Adds, rows[0].Destroys = 2, 1
-	rows[1].Summary = &v1.PlanSummary{Changes: 3, Replaces: 1, OutputChanges: 2}
+	rows[1].Summary = &v1.PlanSummary{Changes: 3, Replaces: 1, Forgets: 2, OutputChanges: 2}
 	rows[1].Changes, rows[1].Replaces = 3, 1
 	require.NoError(t, f.s.UpsertRunStacks(f.ctx, planned.ID, rows))
 
@@ -163,7 +163,7 @@ func TestRunsToV1SumsUpStacks(t *testing.T) {
 	assert.Equal(t, 7, got[0].StackCount)
 	assert.Equal(t, []string{"stacks/g", "stacks/f", "stacks/e", "stacks/d", "stacks/c"}, got[0].StackKeys,
 		"keys are listed in wave order, up to the cap")
-	assert.Equal(t, &v1.PlanSummary{Adds: 2, Changes: 3, Destroys: 1, Replaces: 1, Imports: 1, OutputChanges: 2}, got[0].Summary)
+	assert.Equal(t, &v1.PlanSummary{Adds: 2, Changes: 3, Destroys: 1, Replaces: 1, Imports: 1, Forgets: 2, OutputChanges: 2}, got[0].Summary)
 
 	assert.Equal(t, 1, got[1].StackCount, "the stacks an apply skips are left out")
 	assert.Equal(t, []string{"stacks/a"}, got[1].StackKeys)
