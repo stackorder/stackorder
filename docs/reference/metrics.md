@@ -20,6 +20,7 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_stack_duration_seconds` | histogram | `mode` | Duration of each stack's plan, apply or drift job, from the row's start and finish times or the CLI's reported `duration_ms`; buckets from 5 s to 2 h |
 | `stackorder_dispatches_total` | counter | `mode`, `result` | `workflow_dispatch` calls to `stackorder-run.yml`; `result` is `ok` or `error` |
 | `stackorder_drifted_stacks` | gauge | | Stacks still on the default branch whose latest drift check found drift |
+| `stackorder_drift_checks_skipped_total` | counter | `reason` | [Drift checks](/configuration/drift#applied) not dispatched, or drift results not recorded as drift, because Stackorder applied the stack; `reason` is `locked` (the stack holds a lock) or `applied` (an apply of the stack succeeded after the drift run was created) |
 | `stackorder_locks_held` | gauge | | Orchestration locks held |
 | `stackorder_pending_object_deletions` | gauge | | Plan objects waiting to be removed from the [artifact bucket](/reference/server-configuration#artifact-bucket) after the last prune; stays above zero when the server's role lacks `s3:DeleteObject` |
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |

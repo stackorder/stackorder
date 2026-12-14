@@ -124,7 +124,7 @@ Stacks after predecessors whose plans change no outputs apply their saved plans 
 
 A stack lock is an orchestration lock in Postgres, separate from the S3 state lock. The server takes locks on all affected stacks before it dispatches wave 0. It releases them when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).
 
-Plans on a locked stack still run, with a warning on the check, and become [stale](#stale-plans) once the apply that holds the lock succeeds. A PR closed without merging after an apply keeps its locks and gets a warning comment, because the default branch no longer matches what is deployed, and a daily reminder at 08:00 UTC while its locks are more than a day old. A `stackorder unlock` comment (push permission required), the UI, or `stackorder unlock` with an API key releases them.
+Plans on a locked stack still run, with a warning on the check, and become [stale](#stale-plans) once the apply that holds the lock succeeds. Scheduled drift checks skip a locked stack, and a drift result whose run predates a successful apply of the stack is not recorded as drift; see [Stacks Stackorder applied](/configuration/drift#applied). A PR closed without merging after an apply keeps its locks and gets a warning comment, because the default branch no longer matches what is deployed, and a daily reminder at 08:00 UTC while its locks are more than a day old. A `stackorder unlock` comment (push permission required), the UI, or `stackorder unlock` with an API key releases them.
 
 ### Stale plans {#stale-plans}
 
