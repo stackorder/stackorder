@@ -90,7 +90,7 @@ It still cannot write state while its role grants only reads, nor assume the rol
 ## Secrets in plan output {#plan-secrets}
 
 - Terraform and OpenTofu already mask values marked `sensitive`.
-- The CLI redacts the text it sends to the server, the step summary or a fallback check: private keys, tokens, password assignments and the values of secret-named environment variables. In Actions it also registers those values with `::add-mask::`. See [CLI secrets](/reference/cli#secrets).
+- The CLI redacts the text it sends to the server, the step summary or a fallback check: private keys, tokens, password assignments, the values of secret-named environment variables and the var file lines that Terraform quotes under a diagnostic. In Actions it also registers those values with `::add-mask::`. See [CLI secrets](/reference/cli#secrets).
 - Plan text sent to the server is truncated at 256 KB.
 - The API returns that redacted text, from Postgres or from the [artifact bucket](/reference/server-configuration#artifact-bucket), only to people who can see the repository, to API keys and to the jobs of the run itself.
 - `plan_output: summary`, per repository or per stack, sends no plan text: only resource counts and the addresses of changes go to the server and the PR comment. Apply and drift jobs still send the server the stack's [resource list](#resource-lists).
