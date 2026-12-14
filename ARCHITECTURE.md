@@ -459,6 +459,8 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   also a stack directory does not repeat the warnings of that stack's own
   blocks. Registry and git module sources are not fetched, so a block inside
   one infers nothing and warns nothing, and the stack needs `depends_on`;
+  the blocks of a module reached through a symlinked directory are not
+  read either, and the stack needs `depends_on` too;
   `terraform_remote_state` is read only in the stack's own directory.
 - A listed var file that does not exist is a scan warning; the CLI errors
   at plan.
