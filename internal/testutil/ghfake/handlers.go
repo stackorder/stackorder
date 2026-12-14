@@ -654,8 +654,12 @@ func (s *Server) pullFor(w http.ResponseWriter, r *http.Request, c *caller) (*re
 func (s *Server) getPull(w http.ResponseWriter, r *http.Request, c *caller) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, pr, ok := s.pullFor(w, r, c); ok {
-		writeJSON(w, http.StatusOK, pr)
+	if rs, pr, ok := s.pullFor(w, r, c); ok {
+		out := *pr
+		if out.ChangedFiles == 0 {
+			out.ChangedFiles = len(rs.files[pr.Number])
+		}
+		writeJSON(w, http.StatusOK, out)
 	}
 }
 
@@ -700,7 +704,7 @@ func (s *Server) listFiles(w http.ResponseWriter, r *http.Request, c *caller) {
 		Status   string `json:"status"`
 	}
 	files := []file{}
-	for _, p := range rs.files[pr.Number] {
+	for _, p := range rs.files[pr.Number][:min(len(rs.files[pr.Number]), MaxPullFiles)] {
 		files = append(files, file{Filename: p, Status: "modified"})
 	}
 	writeJSON(w, http.StatusOK, pageOf(s, w, r, files))

@@ -485,7 +485,13 @@ func (s *Server) SetReviews(repo string, number int, reviews []gh.Review) {
 	rs.reviews[number] = out
 }
 
-// SetFiles replaces the changed paths of a pull request.
+// MaxPullFiles is the most files GitHub lists for a pull request; it stops
+// paginating after that many without an error.
+const MaxPullFiles = 3000
+
+// SetFiles replaces the changed paths of a pull request. The pull request
+// reports them as its changed_files unless SetPull set a count, and its file
+// listing stops at MaxPullFiles as GitHub's does.
 func (s *Server) SetFiles(repo string, number int, paths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
