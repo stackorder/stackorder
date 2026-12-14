@@ -712,6 +712,28 @@ module "b_long" {
 				},
 			},
 		},
+		{
+			name: "a symlinked stack directory is reported, not followed",
+			files: map[string]string{
+				"apps/acme-app/main.tf": s3Block("b", "app.tfstate"),
+				"apps/lib/main.tf":      "",
+				"stacks/a/main.tf":      s3Block("b", "a.tfstate"),
+			},
+			links: map[string]string{
+				"stacks/acme-app": "../apps/acme-app",
+				"stacks/lib":      "../apps/lib",
+				"stacks/alias":    "a",
+				"stacks/included": "../apps/acme-app",
+			},
+			config: &v1.RepoConfig{Stacks: v1.StacksConfig{Include: []string{"stacks/included"}}},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{defaultStack("stacks/a", state("b", "a.tfstate"), nil)},
+				Warnings: []string{
+					"stacks.include: stacks/included: symbolic link to apps/acme-app; links to directories are not followed, list the target instead",
+					"stacks/acme-app: symbolic link to apps/acme-app; links to directories are not followed, list the target in stacks.include",
+				},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
