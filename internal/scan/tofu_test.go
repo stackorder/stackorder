@@ -8,6 +8,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/graph"
 )
 
 func toolStack(key string, tool v1.Tool, backend *v1.Backend, cfg *v1.StackConfig) v1.Stack {
@@ -285,6 +286,68 @@ func TestScanInvalidStackConfigWithOpenTofuBackend(t *testing.T) {
 			}
 			if err != nil && !strings.Contains(err.Error(), "stacks/a/.stackorder.yaml") {
 				t.Errorf("error %q does not name the stack file", err)
+			}
+		})
+	}
+}
+
+func TestScanModuleSharedByBothTools(t *testing.T) {
+	files := map[string]string{
+		"stacks/a/main.tf":           s3Block("b", "a.tfstate") + moduleBlock("shared", "../../lib/shared"),
+		"stacks/b/main.tf":           s3Block("b", "b.tfstate") + moduleBlock("shared", "../../lib/shared"),
+		"stacks/b/.stackorder.yaml":  "tool: tofu\n",
+		"stacks/c/main.tf":           s3Block("b", "c.tfstate") + moduleBlock("solo", "../../modules/solo"),
+		"stacks/c/.stackorder.yaml":  "tool: tofu\n",
+		"lib/shared/main.tf":         moduleBlock("x", "../tf-only"),
+		"lib/shared/main.tofu":       moduleBlock("x", "../tofu-only"),
+		"lib/shared/common.tf":       moduleBlock("common", "../common"),
+		"lib/tf-only/main.tf":        "",
+		"lib/tofu-only/main.tf":      moduleBlock("deep", "../deep"),
+		"lib/deep/main.tf":           "",
+		"lib/common/main.tf":         "",
+		"modules/solo/main.tf":       moduleBlock("x", "../tf-child"),
+		"modules/solo/main.tofu":     moduleBlock("x", "../tofu-child"),
+		"modules/tf-child/main.tf":   "",
+		"modules/tofu-child/main.tf": "",
+	}
+	g := scanFiles(t, files, nil)
+	mod := func(dir string) string { return fixtureRepo + "//" + dir }
+	want := []v1.Edge{
+		usesModule(v1.ModuleRef(mod("lib/shared")), mod("lib/common"), "", "../common"),
+		usesModule(v1.ModuleRef(mod("lib/tofu-only")), mod("lib/deep"), "", "../deep"),
+		usesModule(v1.ModuleRef(mod("modules/solo")), mod("modules/tofu-child"), "", "../tofu-child"),
+		usesModule(v1.StackRef("stacks/a"), mod("lib/shared"), "", "../../lib/shared"),
+		usesModule(v1.StackRef("stacks/a"), mod("lib/tf-only"), "", "../tf-only"),
+		usesModule(v1.StackRef("stacks/b"), mod("lib/shared"), "", "../../lib/shared"),
+		usesModule(v1.StackRef("stacks/b"), mod("lib/tofu-only"), "", "../tofu-only"),
+		usesModule(v1.StackRef("stacks/c"), mod("modules/solo"), "", "../../modules/solo"),
+	}
+	if diff := cmp.Diff(want, g.Edges); diff != "" {
+		t.Errorf("edges mismatch (-want +got):\n%s", diff)
+	}
+	for _, tt := range []struct {
+		changed string
+		want    []string
+	}{
+		{"lib/tf-only/main.tf", []string{"stacks/a"}},
+		{"lib/tofu-only/main.tf", []string{"stacks/b"}},
+		{"lib/deep/main.tf", []string{"stacks/b"}},
+		{"lib/common/main.tf", []string{"stacks/a", "stacks/b"}},
+		{"lib/shared/main.tofu", []string{"stacks/a", "stacks/b"}},
+		{"modules/tf-child/main.tf", nil},
+		{"modules/tofu-child/main.tf", []string{"stacks/c"}},
+	} {
+		t.Run(tt.changed, func(t *testing.T) {
+			res, err := graph.Resolve(g, graph.Input{ChangedPaths: []string{tt.changed}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, a := range res.Affected {
+				got = append(got, a.Key)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("affected mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

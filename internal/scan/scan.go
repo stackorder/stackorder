@@ -119,7 +119,11 @@ type scanner struct {
 // A stack directory has the tool of its .stackorder.yaml or else the root's;
 // a module directory is read with the tool of each stack that reaches it,
 // and with the root's tool as a modules.paths directory, which is a module
-// node when it holds a file of either kind.
+// node when it holds a file of either kind. A module call that only one of
+// the tools stacks read a module with sees is a uses_module edge from each
+// stack of that tool reaching the module rather than from the module, and a
+// module that only stacks of the other tool reach gets no edge from its
+// reading with the root's tool.
 // Each stack directory yields one stack per instance. Module nodes are the directories under
 // modules.paths that hold configuration and every module source reachable
 // from a stack, following local sources transitively; local modules are keyed
@@ -601,21 +605,85 @@ func (s *scanner) scanModules(ctx context.Context) error {
 		s.modules[key] = &v1.Module{Key: key, Kind: v1.ModuleLocal, Path: dir}
 		queue = append(queue, caller{ref: v1.ModuleRef(key), dir: dir, tool: s.cfg.Tool})
 	}
+	children := map[dirKey][]dirKey{}
+	moduleEdges := map[dirKey][]v1.Edge{}
 	for len(queue) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		c := queue[0]
 		queue = queue[1:]
-		for _, call := range s.moduleCalls(dirKey{c.dir, c.tool}) {
-			next, ok := s.addModuleCall(c, call)
-			if k := (dirKey{next.dir, next.tool}); ok && !visited[k] {
-				visited[k] = true
-				queue = append(queue, next)
+		from := dirKey{c.dir, c.tool}
+		for _, call := range s.moduleCalls(from) {
+			next, e, ok := s.addModuleCall(c, call)
+			switch {
+			case e == nil:
+			case c.ref.Kind == v1.NodeStack:
+				s.addEdge(*e)
+			default:
+				moduleEdges[from] = append(moduleEdges[from], *e)
+			}
+			if k := (dirKey{next.dir, next.tool}); ok {
+				children[from] = append(children[from], k)
+				if !visited[k] {
+					visited[k] = true
+					queue = append(queue, next)
+				}
 			}
 		}
 	}
+	s.addModuleEdges(children, moduleEdges)
 	return nil
+}
+
+// An edge of a module that only one of the tools reading it sees is drawn from that tool's stacks instead.
+func (s *scanner) addModuleEdges(children map[dirKey][]dirKey, moduleEdges map[dirKey][]v1.Edge) {
+	users := map[dirKey][]v1.NodeRef{}
+	tools := map[string][]v1.Tool{}
+	for _, key := range s.sortedStackKeys() {
+		st := s.stacks[key].stack
+		queue, seen := []dirKey{{st.Path, st.Tool}}, map[dirKey]bool{}
+		for len(queue) > 0 {
+			k := queue[0]
+			queue = queue[1:]
+			for _, next := range children[k] {
+				if seen[next] {
+					continue
+				}
+				seen[next] = true
+				queue = append(queue, next)
+				users[next] = append(users[next], v1.StackRef(key))
+				if !slices.Contains(tools[next.dir], next.tool) {
+					tools[next.dir] = append(tools[next.dir], next.tool)
+				}
+			}
+		}
+	}
+	for k, edges := range moduleEdges {
+		read := tools[k.dir]
+		if len(users[k]) == 0 && len(read) > 0 {
+			continue
+		}
+		for _, e := range edges {
+			if len(read) < 2 || allToolsUse(k.dir, read, moduleEdges, e.To) {
+				s.addEdge(e)
+				continue
+			}
+			for _, user := range users[k] {
+				e.From = user
+				s.addEdge(e)
+			}
+		}
+	}
+}
+
+func allToolsUse(dir string, tools []v1.Tool, moduleEdges map[dirKey][]v1.Edge, to v1.NodeRef) bool {
+	for _, tool := range tools {
+		if !slices.ContainsFunc(moduleEdges[dirKey{dir, tool}], func(e v1.Edge) bool { return e.To == to }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
@@ -674,34 +742,34 @@ func (r rootFS) ReadDir(name string) ([]os.FileInfo, error) {
 	return infos, err
 }
 
-func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, bool) {
+func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v1.Edge, bool) {
 	loc := fmt.Sprintf("%s:%d", filepath.ToSlash(call.Pos.Filename), call.Pos.Line)
 	if strings.TrimSpace(call.Source) == "" {
 		s.warn("%s: module %q has no source; skipped", loc, call.Name)
-		return caller{}, false
+		return caller{}, nil, false
 	}
 	m, ok := parseModuleSource(call.Source, call.Version, s.ghHost)
 	if !ok {
 		s.warn("%s: module %q: unsupported source %q; skipped", loc, call.Name, call.Source)
-		return caller{}, false
+		return caller{}, nil, false
 	}
 	var next caller
 	if m.Kind == v1.ModuleLocal {
 		dir := path.Join(c.dir, m.Path)
 		if dir == ".." || strings.HasPrefix(dir, "../") {
 			s.warn("%s: module %q: source %q is outside the repository; skipped", loc, call.Name, call.Source)
-			return caller{}, false
+			return caller{}, nil, false
 		}
 		if dir == "." {
 			dir = ""
 		}
 		if dir == c.dir {
 			s.warn("%s: module %q: source %q is the calling directory itself; skipped", loc, call.Name, call.Source)
-			return caller{}, false
+			return caller{}, nil, false
 		}
 		if info, err := s.fsys.Stat(osPath(dir)); err != nil || !info.IsDir() {
 			s.warn("%s: module %q: source %q is not a directory; skipped", loc, call.Name, call.Source)
-			return caller{}, false
+			return caller{}, nil, false
 		}
 		m.Path, m.Key = dir, s.localModuleKey(dir)
 		next = caller{ref: v1.ModuleRef(m.Key), dir: dir, tool: c.tool}
@@ -722,13 +790,13 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, bo
 	case old.Source == "" || m.Source < old.Source:
 		old.Source = m.Source
 	}
-	s.addEdge(v1.Edge{
+	e := &v1.Edge{
 		From: c.ref,
 		To:   v1.ModuleRef(m.Key),
 		Type: v1.EdgeUsesModule,
 		Meta: map[string]string{"ref": m.Ref, "source": call.Source},
-	})
-	return next, m.Kind == v1.ModuleLocal
+	}
+	return next, e, m.Kind == v1.ModuleLocal
 }
 
 func (s *scanner) addEdge(e v1.Edge) {
