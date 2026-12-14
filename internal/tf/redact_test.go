@@ -134,6 +134,116 @@ func TestRedactLongestLiteralFirst(t *testing.T) {
 	assert.Equal(t, "x *** y", r.Redact("x password-long-secret y"))
 }
 
+func TestRedactVarFileSnippets(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "single line json var file",
+			in: "Error: Invalid value for input variable\n\n" +
+				"  on secrets.auto.tfvars.json line 1:\n" +
+				"   1: {\"api_key\":\"k-9f8e7d6c5b4a\",\"db_connection_string\":\"postgres://app:hunter2@db.acme.internal/app\",\"subnets\":\"subnet-1\"}\n\n" +
+				"The given value is not suitable for var.subnets declared at main.tf:9,1-19:\nlist of string required, but have string.\n",
+			want: "Error: Invalid value for input variable\n\n" +
+				"  on secrets.auto.tfvars.json line 1:\n" +
+				"   1: ***\n\n" +
+				"The given value is not suitable for var.subnets declared at main.tf:9,1-19:\nlist of string required, but have string.\n",
+		},
+		{
+			name: "multi line hcl snippet",
+			in: "Error: Unterminated template string\n\n" +
+				"  on prod.tfvars line 2, in api_key:\n" +
+				"   2: api_key = \"k-9f8e7d6c5b4a\n" +
+				"   3: dsn     = \"postgres://app:hunter2@db/app\"\n" +
+				"   4: \n\n" +
+				"No closing marker was found for the string.\n",
+			want: "Error: Unterminated template string\n\n" +
+				"  on prod.tfvars line 2, in api_key:\n" +
+				"   2: ***\n" +
+				"   3: ***\n" +
+				"   4: \n\n" +
+				"No closing marker was found for the string.\n",
+		},
+		{
+			name: "bordered diagnostic",
+			in: "╷\n│ Error: Invalid value for input variable\n│ \n" +
+				"│   on secrets.tfvars line 1:\n" +
+				"│    1: webhook_url = \"https://hooks.acme.example/T0/B0/abcdef\"\n" +
+				"│ \n│ The given value is not suitable.\n╵\n",
+			want: "╷\n│ Error: Invalid value for input variable\n│ \n" +
+				"│   on secrets.tfvars line 1:\n" +
+				"│    1: ***\n" +
+				"│ \n│ The given value is not suitable.\n╵\n",
+		},
+		{
+			name: "var file with any name",
+			in:   "  on ../vars/prod.json line 12:\n  12: {\"dsn\": \"postgres://u:p@h/d\"}\n",
+			want: "  on ../vars/prod.json line 12:\n  12: ***\n",
+		},
+		{
+			name: "backend config file",
+			in:   "  on backend.hcl line 3:\n   3: conn_str = \"postgres://u:p@h/d\"\n",
+			want: "  on backend.hcl line 3:\n   3: ***\n",
+		},
+		{
+			name: "crlf line endings",
+			in:   "  on a.tfvars line 1:\r\n   1: dsn = \"x://u:p@h\"\r\n",
+			want: "  on a.tfvars line 1:\r\n   1: ***\r\n",
+		},
+		{
+			name: "only the quoted snippet",
+			in:   "  on a.tfvars line 9:\n   9: k = \"v-123456\"\n    ├────────────────\n   10: not a snippet line\n",
+			want: "  on a.tfvars line 9:\n   9: ***\n    ├────────────────\n   10: not a snippet line\n",
+		},
+		{
+			name: "configuration snippet kept",
+			in:   "  on main.tf line 9, in variable \"subnets\":\n   9: variable \"subnets\" {\n",
+			want: "  on main.tf line 9, in variable \"subnets\":\n   9: variable \"subnets\" {\n",
+		},
+		{
+			name: "json and opentofu configuration kept",
+			in:   "  on main.tf.json line 2:\n   2: {\"a\": 1}\n  on main.tofu line 3:\n   3: locals {\n  on x.tofu.json line 4:\n   4: {}\n",
+			want: "  on main.tf.json line 2:\n   2: {\"a\": 1}\n  on main.tofu line 3:\n   3: locals {\n  on x.tofu.json line 4:\n   4: {}\n",
+		},
+		{
+			name: "var file after a configuration snippet",
+			in:   "  on main.tf line 1:\n   1: a = 1\n\n  on b.tfvars line 1:\n   1: b = \"x-1234\"\n",
+			want: "  on main.tf line 1:\n   1: a = 1\n\n  on b.tfvars line 1:\n   1: ***\n",
+		},
+		{
+			name: "numbered lines without a reference",
+			in:   "Plan:\n   1: k = \"v-123456\"\n",
+			want: "Plan:\n   1: k = \"v-123456\"\n",
+		},
+	}
+	r := NewRedactor(nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := r.Redact(tt.in)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, r.Redact(got), "Redact must be idempotent")
+		})
+	}
+}
+
+func TestSnippetMasker(t *testing.T) {
+	var s SnippetMasker
+	lines := []struct{ in, want, src string }{
+		{in: "  on secrets.tfvars line 1:", want: "  on secrets.tfvars line 1:"},
+		{in: "   1: api_key = \"k-9f8e7d6c5b4a\"", want: "   1: ***", src: `api_key = "k-9f8e7d6c5b4a"`},
+		{in: "   2: ***", want: "   2: ***"},
+		{in: "", want: ""},
+		{in: "   3: dsn = \"x\"", want: "   3: dsn = \"x\""},
+	}
+	for _, l := range lines {
+		got, src := s.Line(l.in)
+		assert.Equal(t, l.want, got, l.in)
+		assert.Equal(t, l.src, src, l.in)
+	}
+}
+
 func TestMaskCommands(t *testing.T) {
 	tests := []struct {
 		name    string
