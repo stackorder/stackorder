@@ -72,7 +72,7 @@ outputs:                          # who may read every stack's outputs through t
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `version` | integer | `1` | Schema version. Only `1` is supported. |
-| `tool` | `terraform` or `tofu` | `terraform` | The binary stacks run with. The CLI expects it on `PATH`. Overridable per stack. |
+| `tool` | `terraform` or `tofu` | `terraform` | The binary stacks run with. The CLI expects it on `PATH`. Overridable per stack. It also sets the files the scanner reads, as the tool loads them: `.tf` and `.tf.json` for `terraform`, and also `.tofu` and `.tofu.json` for `tofu`, where a `.tofu` or `.tofu.json` file replaces the `.tf` or `.tf.json` file of the same base name. A local module is read with the tool of each stack that calls it. |
 | `tool_version` | string | empty | The tool version for this repository's stacks. It travels in each stack's matrix entry, where the reusable workflows install it, and the CLI warns when the binary it runs reports another version. Overridable per stack. |
 | `environments` | map of key to environment name | `{}` | The GitHub environment each stack's applies run under. A key is a path prefix, `prefix:instance` or `:instance`; a value may be a template. See [Environment mapping](#environments). |
 | `backend_config` | list of strings | `[]` | `-backend-config` values for `init`, for every stack: `name=value`, or a file relative to the repository root. Templates. It overlays every stack's `backend` block, so set it here only when every discovered stack has a partial `backend "s3" {}` block; otherwise set it in the `.stackorder.yaml` of the stacks that need it. See [Where to put it](./instances#backend-config-scope). |
@@ -96,7 +96,7 @@ outputs:                          # who may read every stack's outputs through t
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `modules.paths` | list of directory globs | `["modules/**"]` | Directories that hold modules. They are never discovered as stacks, even with a `backend` block, and every one with Terraform files is a local module node in the graph. Changes propagate from any local module a stack uses, inside these paths or not. An empty list falls back to the default. |
+| `modules.paths` | list of directory globs | `["modules/**"]` | Directories that hold modules. They are never discovered as stacks, even with a `backend` block, and every one with `.tf`, `.tf.json`, `.tofu` or `.tofu.json` files is a local module node in the graph. Changes propagate from any local module a stack uses, inside these paths or not. An empty list falls back to the default. |
 
 ### `apply`
 

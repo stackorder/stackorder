@@ -175,7 +175,7 @@ The [example repository](https://github.com/stackorder/example-infra) has both s
 
 ## Ordering {#ordering}
 
-The scanner infers a `reads_state` edge from the consumer to the producer for each `data` or `ephemeral` `stackorder_outputs` block whose `stack` is a literal string, in a `.tf` or `.tf.json` file of the consumer's directory or of a [local module](#modules) the consumer calls. The edge orders applies and propagates change like any [`reads_state` edge](/guide/concepts#edges), and carries `source: stackorder_outputs`.
+The scanner infers a `reads_state` edge from the consumer to the producer for each `data` or `ephemeral` `stackorder_outputs` block whose `stack` is a literal string, in a `.tf` or `.tf.json` file of the consumer's directory or of a [local module](#modules) the consumer calls, or, for a consumer whose `tool` is `tofu`, in a `.tofu` or `.tofu.json` file there. The edge orders applies and propagates change like any [`reads_state` edge](/guide/concepts#edges), and carries `source: stackorder_outputs`.
 
 - A `path` or `path:instance` must equal a stack key of the repository exactly. A bare path of a directory with instances names no stack and only warns: name the instance.
 - `owner/repo//key` adds the producer to the graph as an external stack, as a cross-repository `depends_on` does. See [Cross-repo dependencies](./cross-repo).
