@@ -52,6 +52,9 @@ func summaryLine(s *v1.PlanSummary) string {
 	if s.Moves > 0 {
 		parts = append(parts, fmt.Sprintf("%d moved", s.Moves))
 	}
+	if s.Forgets > 0 {
+		parts = append(parts, fmt.Sprintf("%d to forget", s.Forgets))
+	}
 	if s.OutputChanges > 0 {
 		parts = append(parts, fmt.Sprintf("%d output changes", s.OutputChanges))
 	}
@@ -175,6 +178,7 @@ func stackMarkdown(mode v1.RunMode, key string, res *v1.StackResult, note string
 		writeAddressList(&b, "Changed", s.Changed)
 		writeAddressList(&b, "Destroyed", s.Destroyed)
 		writeAddressList(&b, "Replaced", s.Replaced)
+		writeAddressList(&b, "Forgotten", s.Forgotten)
 	}
 	return b.String()
 }
