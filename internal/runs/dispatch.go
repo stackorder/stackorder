@@ -313,6 +313,11 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	if len(carried) == 0 {
 		return nil
 	}
+	if run.Mode == v1.ModeDrift {
+		if carried, err = s.skipLockedDrift(ctx, repo, run, d, carried); err != nil || len(carried) == 0 {
+			return err
+		}
+	}
 	nodes, err := s.graphNodes(ctx, run)
 	if err != nil {
 		return err

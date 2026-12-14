@@ -97,7 +97,7 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 	}
 	lock, err := s.st.GetLock(ctx, stack.ID)
 	if err == nil {
-		s.driftSkipped(ctx, repo, stack, driftSkipLocked, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
+		s.driftSkipped(ctx, repo, stack.Key, driftSkipLocked, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
 		return nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
@@ -169,7 +169,7 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 func (s *Service) recordDriftResult(ctx context.Context, repo store.Repo, run store.Run, stack store.Stack, res v1.StackResult) error {
 	lock, err := s.st.GetLock(ctx, stack.ID)
 	if err == nil {
-		s.driftSkipped(ctx, repo, stack, driftSkipLocked, "run_id", run.ID, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
+		s.driftSkipped(ctx, repo, stack.Key, driftSkipLocked, "run_id", run.ID, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
 		return nil
 	}
 	if !errors.Is(err, store.ErrNotFound) {
@@ -180,16 +180,58 @@ func (s *Service) recordDriftResult(ctx context.Context, repo store.Repo, run st
 		return storeErr(err, "applies of %s", stack.Key)
 	}
 	if applied {
-		s.driftSkipped(ctx, repo, stack, driftSkipApplied, "run_id", run.ID)
+		s.driftSkipped(ctx, repo, stack.Key, driftSkipApplied, "run_id", run.ID)
 		return nil
 	}
 	return s.recordDrift(ctx, repo, run, stack, res)
 }
 
-func (s *Service) driftSkipped(ctx context.Context, repo store.Repo, stack store.Stack, reason string, attrs ...any) {
+// skipLockedDrift marks skipped the pending stacks of an unsent drift
+// dispatch that hold a lock, so a retried send never puts a drift job in
+// the concurrency group of a stack an apply may be waiting in, and returns
+// the stacks still to send. A dispatch left with none is completed.
+func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run store.Run, d store.Dispatch, carried []store.RunStack) ([]store.RunStack, error) {
+	var send []store.RunStack
+	skipped := v1.StackSkipped
+	for _, rs := range carried {
+		if rs.Status != v1.StackPending {
+			send = append(send, rs)
+			continue
+		}
+		lock, err := s.st.GetLock(ctx, rs.StackID)
+		if errors.Is(err, store.ErrNotFound) {
+			send = append(send, rs)
+			continue
+		}
+		if err != nil {
+			return nil, storeErr(err, "lock of %s", rs.Key)
+		}
+		_, err = s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
+			Status: &skipped, IfStatus: []v1.StackStatus{v1.StackPending},
+		})
+		switch {
+		case errors.Is(err, store.ErrConflict):
+			send = append(send, rs)
+			continue
+		case err != nil:
+			return nil, storeErr(err, "skip drift of %s", rs.Key)
+		}
+		s.m.StackFinished(run.Mode, v1.StackSkipped, 0)
+		s.driftSkipped(ctx, repo, rs.Key, driftSkipLocked, "run_id", run.ID, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
+	}
+	if len(send) > 0 {
+		return send, nil
+	}
+	if _, err := s.st.CompleteDispatch(ctx, d.ID, driftSkipLocked); err != nil {
+		return nil, storeErr(err, "complete dispatch %s", d.ID)
+	}
+	return nil, s.advance(ctx, run.ID)
+}
+
+func (s *Service) driftSkipped(ctx context.Context, repo store.Repo, key, reason string, attrs ...any) {
 	s.m.DriftCheckSkipped(reason)
 	s.log.InfoContext(ctx, "skip drift of a stack Stackorder applied",
-		append([]any{"repo", repo.FullName, "stack", stack.Key, "reason", reason}, attrs...)...)
+		append([]any{"repo", repo.FullName, "stack", key, "reason", reason}, attrs...)...)
 }
 
 func (s *Service) recordDrift(ctx context.Context, repo store.Repo, run store.Run, stack store.Stack, res v1.StackResult) error {

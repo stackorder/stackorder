@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -115,4 +116,36 @@ func TestDriftResultOfARunCreatedBeforeAStaleApplyIsRecorded(t *testing.T) {
 	assert.True(t, e.latestDrift(st).Drifted, "an apply finished before the drift run does not make its result stale")
 	assert.Empty(t, e.m.driftChecksSkipped())
 	assert.Len(t, e.gh.Issues(repoName), 1)
+}
+
+func TestFailedDriftDispatchIsNotRetriedWhileAnApplyLocksTheStack(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	st := e.stack(vpc)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	require.Error(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	require.Empty(t, e.gh.Dispatches())
+	runs, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeDrift})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	drift := runs[0]
+
+	e.applyBeforeMerge(7)
+	dispatched := len(e.gh.Dispatches())
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	for _, d := range e.gh.Dispatches()[dispatched:] {
+		assert.NotEqual(t, string(v1.ModeDrift), d.Inputs["mode"], "a retried drift dispatch never joins the concurrency group of a locked stack")
+	}
+	assert.Equal(t, map[string]int{"locked": 1}, e.m.driftChecksSkipped())
+	r := e.run(drift.ID.String())
+	assert.Equal(t, v1.RunPlanned, r.Status, "the skipped drift run completes")
+	assert.Equal(t, v1.StackSkipped, stackStatuses(r)[vpc])
+	ds, err := e.st.ListDispatches(e.ctx, drift.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.NotNil(t, ds[0].CompletedAt, "the skipped dispatch is not retried again")
+	_, err = e.st.LatestDrift(e.ctx, st.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	assert.Empty(t, e.gh.Issues(repoName))
 }
