@@ -23,12 +23,15 @@ const (
 const quotedValue = `"(?:[^"\\\n]|\\.)+"`
 
 var (
-	pemBegin   = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
-	pemEnd     = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
-	assignment = regexp.MustCompile(`(?i)(\b[A-Za-z0-9_.-]*(?:password|passwd|secret|token)"?\s*[:=]\s*)` + quotedValue + `(\s*->\s*)?(` + quotedValue + `)?`)
+	pemBegin    = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+	pemEnd      = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----`)
+	assignment  = regexp.MustCompile(`(?i)(\b[A-Za-z0-9_.-]*(?:password|passwd|secret|token)"?\s*[:=]\s*)` + quotedValue + `(\s*->\s*)?(` + quotedValue + `)?`)
+	snippetRef  = regexp.MustCompile(`^│?\s+on (.+?) line [0-9]+(?:, in .+)?:$`)
+	snippetLine = regexp.MustCompile(`^(│?\s*[0-9]+:)(.*)$`)
 )
 
 var redactions = []func(string) string{
+	maskSnippets,
 	maskPEM,
 	replaceAll(`\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*`, Mask),
 	replaceAll(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`, Mask),
@@ -63,6 +66,62 @@ func maskPEM(text string) string {
 		b.WriteString(rest[end[0]:end[1]])
 		text = rest[end[1]:]
 	}
+}
+
+func maskSnippets(text string) string {
+	if !strings.Contains(text, " line ") {
+		return text
+	}
+	var s SnippetMasker
+	lines := strings.SplitAfter(text, "\n")
+	for i, line := range lines {
+		body, nl := strings.CutSuffix(line, "\n")
+		masked, _ := s.Line(body)
+		if nl {
+			masked += "\n"
+		}
+		lines[i] = masked
+	}
+	return strings.Join(lines, "")
+}
+
+// SnippetMasker masks, one line at a time, the source lines a Terraform or
+// OpenTofu diagnostic quotes from any file other than a .tf, .tf.json, .tofu
+// or .tofu.json configuration file, such as a var file or a backend config
+// file. The zero value is ready to use.
+type SnippetMasker struct {
+	quoting bool
+}
+
+// Line returns line, which carries no newline, with the source text of a
+// quoted snippet line replaced by Mask, and the source text it replaced.
+func (s *SnippetMasker) Line(line string) (string, string) {
+	body, cr := strings.CutSuffix(line, "\r")
+	if s.quoting {
+		if m := snippetLine.FindStringSubmatch(body); m != nil {
+			src := strings.TrimSpace(m[2])
+			if src == "" || src == Mask {
+				return line, ""
+			}
+			out := m[1] + " " + Mask
+			if cr {
+				out += "\r"
+			}
+			return out, src
+		}
+	}
+	m := snippetRef.FindStringSubmatch(body)
+	s.quoting = m != nil && !configFile(m[1])
+	return line, ""
+}
+
+func configFile(name string) bool {
+	for _, ext := range []string{".tf", ".tf.json", ".tofu", ".tofu.json"} {
+		if strings.HasSuffix(name, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func maskAssignments(text string) string {
@@ -123,9 +182,10 @@ func NewRedactor(extra []string) *Redactor {
 // Redact returns text with AWS access key ids, AWS secret keys in key=value
 // and JSON contexts, GitHub and Slack tokens, private key PEM blocks, JWTs,
 // quoted values assigned to keys ending in password, passwd, secret or token
-// in JSON and HCL, the same keys in upper case KEY=value form, and every
-// extra literal replaced by Mask. A PEM block with no END line is masked to
-// the end of the text.
+// in JSON and HCL, the same keys in upper case KEY=value form, the source
+// lines a diagnostic quotes from a file that is not configuration (see
+// SnippetMasker), and every extra literal replaced by Mask. A PEM block with
+// no END line is masked to the end of the text.
 func (r *Redactor) Redact(text string) string {
 	if r != nil && r.literals != nil {
 		text = r.literals.Replace(text)
