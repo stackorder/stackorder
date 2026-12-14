@@ -51,17 +51,20 @@ func (e *ParseError) Error() string {
 
 // ParseErrors returns the ParseErrors that err wraps, in order.
 func ParseErrors(err error) []*ParseError {
-	switch e := err.(type) {
-	case *ParseError:
-		return []*ParseError{e}
-	case interface{ Unwrap() []error }:
-		var out []*ParseError
-		for _, inner := range e.Unwrap() {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := joined.Unwrap()
+		out := make([]*ParseError, 0, len(errs))
+		for _, inner := range errs {
 			out = append(out, ParseErrors(inner)...)
 		}
 		return out
-	case interface{ Unwrap() error }:
-		return ParseErrors(e.Unwrap())
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return ParseErrors(inner)
+	}
+	var pe *ParseError
+	if errors.As(err, &pe) {
+		return []*ParseError{pe}
 	}
 	return nil
 }
