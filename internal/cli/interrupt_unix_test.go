@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -126,6 +127,32 @@ func TestCancelledTerraformInActionsIsKilledAndReportedWithinTheReportTimeout(t 
 	assertInterruptedPlanResult(t, body, "plan interrupted")
 }
 
+func TestInterruptDuringTheResultPostKeepsTheResult(t *testing.T) {
+	shortActionsTimeouts(t)
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	require.NoError(t, os.WriteFile(h.tfCfg, []byte(h.tf.shellEnv()), 0o600))
+	arrived := fs.arrivalOfNext("result")
+	fs.delayNext("result", 200*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		select {
+		case <-arrived:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	var stdout, stderr bytes.Buffer
+	err := Run(ctx, []string{"plan", "--stack", "stacks/app", "--run-id", "run-1"}, &stdout, &stderr)
+	require.Error(t, ctx.Err(), "the job was not cancelled while its result was being posted")
+	require.NoError(t, err, stderr.String())
+	assert.NotContains(t, stderr.String(), "reporting the plan result")
+	assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
+}
+
 func TestFinishedJobDoesNotWarnOfAnInterrupt(t *testing.T) {
 	h := newHarness(t)
 	fs := newFakeServer(t)
@@ -141,6 +168,71 @@ func TestFinishedJobDoesNotWarnOfAnInterrupt(t *testing.T) {
 	assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
 	assert.NotContains(t, stderr.String(), "was interrupted")
 }
+
+func TestResultRetryAfterAnInterruptInActionsSharesTheReportTimeout(t *testing.T) {
+	report := actionsReportTimeout
+	actionsReportTimeout = time.Second
+	t.Cleanup(func() { actionsReportTimeout = report })
+	h, fs := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	h.tf.StateJSON = stateFixture(t)
+	require.NoError(t, os.WriteFile(h.tfCfg, []byte(h.tf.shellEnv()), 0o600))
+	arrived := fs.arrivalOfNext("result")
+	fs.rejectNext("result", http.StatusRequestEntityTooLarge, v1.Error{Code: "invalid"})
+	fs.delayNext("result", 800*time.Millisecond)
+	fs.delayNext("result", 2*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelled := make(chan time.Time, 1)
+	go func() {
+		select {
+		case <-arrived:
+			cancelled <- time.Now()
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	var stdout, stderr bytes.Buffer
+	err := Run(ctx, []string{"apply", "--stack", "stacks/app"}, &stdout, &stderr)
+	returned := time.Now()
+	require.Error(t, err, stderr.String())
+	assert.Contains(t, stderr.String(), "reported again without the list")
+	assert.Less(t, returned.Sub(<-cancelled), 1500*time.Millisecond, "the retry without the resource list got a report window of its own")
+}
+
+func TestInterruptDuringTheResultPostOutsideActionsStopsIt(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	fs.runID = "run-local"
+	sha := initGit(t, h.root)
+	gitRun(t, h.root, "remote", "add", "origin", "git@github.com:acme/infra.git")
+	t.Setenv(EnvServerURL, fs.url())
+	t.Setenv(EnvAPIKey, "sk_live_key")
+	h.savedPlan(sha)
+	require.NoError(t, os.WriteFile(h.tfCfg, []byte(h.tf.shellEnv()), 0o600))
+	arrived := fs.arrivalOfNext("result")
+	fs.delayNext("result", 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelled := make(chan time.Time, 1)
+	go func() {
+		select {
+		case <-arrived:
+			cancelled <- time.Now()
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	var stdout, stderr bytes.Buffer
+	err := Run(ctx, []string{"--repo-root", h.root, "apply", "--stack", "stacks/app", "--local"}, &stdout, &stderr)
+	returned := time.Now()
+	require.Len(t, cancelled, 1, "the apply posted no result: %s", stderr.String())
+	require.Error(t, err)
+	assert.Less(t, returned.Sub(<-cancelled), 2*time.Second, "a local interrupt did not stop the result post in flight")
+}
+
 func TestSignalInActionsInterruptsTerraformOnceAndReportsTheResult(t *testing.T) {
 	h := newHarness(t)
 	fs := newFakeServer(t)

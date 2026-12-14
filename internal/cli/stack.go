@@ -303,13 +303,6 @@ func (s *session) interruptTimeout() time.Duration {
 	return 0
 }
 
-func (s *session) reportTimeout() time.Duration {
-	if s.gh.CI {
-		return actionsReportTimeout
-	}
-	return reportTimeout
-}
-
 func (s *session) flush() {
 	for _, f := range s.flushers {
 		_ = f()
@@ -593,11 +586,17 @@ func (s *session) post(ctx context.Context, res *v1.StackResult) error {
 	if err != nil {
 		return err
 	}
-	err = postResult(ctx, cl, s.reportTimeout(), s.runID, s.key, *res)
+	rctx, cancel := s.reportContext(ctx)
+	defer func() { cancel() }()
+	_, err = cl.PostResult(rctx, s.runID, s.key, *res)
 	if apiErr, ok := resourcesRefused(err); ok && res.Resources != nil {
 		s.a.warn(fmt.Sprintf("the server refused the %s result of %s with its resource list (%d %s), so it is reported again without the list", res.Mode, s.key, apiErr.Status, apiErr.Code))
 		res.Resources = nil
-		err = postResult(ctx, cl, s.reportTimeout(), s.runID, s.key, *res)
+		if !s.gh.CI {
+			cancel()
+			rctx, cancel = s.reportContext(ctx)
+		}
+		_, err = cl.PostResult(rctx, s.runID, s.key, *res)
 	}
 	if err != nil {
 		return fmt.Errorf("reporting the %s result of %s to run %s: %w", res.Mode, s.key, s.runID, err)
@@ -605,14 +604,20 @@ func (s *session) post(ctx context.Context, res *v1.StackResult) error {
 	return nil
 }
 
-func postResult(ctx context.Context, cl *client.Client, timeout time.Duration, runID, key string, res v1.StackResult) error {
-	if ctx.Err() != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), timeout)
-		defer cancel()
+func (s *session) reportContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if !s.gh.CI {
+		if ctx.Err() == nil {
+			return ctx, func() {}
+		}
+		return context.WithTimeout(context.WithoutCancel(ctx), reportTimeout)
 	}
-	_, err := cl.PostResult(ctx, runID, key, res)
-	return err
+	timeout := actionsReportTimeout
+	rctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(timeout, cancel) })
+	return rctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func resourcesRefused(err error) (*client.Error, bool) {

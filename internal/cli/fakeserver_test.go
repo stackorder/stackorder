@@ -59,6 +59,7 @@ type fakeServer struct {
 	bodies    map[string][][]byte
 	rejects   map[string][]rejection
 	delays    map[string][]time.Duration
+	arrivals  map[string]chan struct{}
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -74,6 +75,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		bodies:   map[string][][]byte{},
 		rejects:  map[string][]rejection{},
 		delays:   map[string][]time.Duration{},
+		arrivals: map[string]chan struct{}{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/runs", f.route("create", func(r *http.Request) (any, error) {
@@ -137,6 +139,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 			return
 		}
 		f.mu.Lock()
+		f.arrive("check-runs")
 		f.checkRuns = append(f.checkRuns, req)
 		status := f.fail["check-runs"]
 		f.mu.Unlock()
@@ -155,12 +158,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 func (f *fakeServer) route(name string, fn func(*http.Request) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		if pending := f.delays[name]; len(pending) > 0 {
-			f.delays[name] = pending[1:]
-			f.mu.Unlock()
-			time.Sleep(pending[0])
-			f.mu.Lock()
-		}
+		f.arrive(name)
 		defer f.mu.Unlock()
 		f.hits[name]++
 		f.auth[name] = append(f.auth[name], r.Header.Get("Authorization"))
@@ -196,6 +194,19 @@ func (f *fakeServer) route(name string, fn func(*http.Request) (any, error)) htt
 	}
 }
 
+func (f *fakeServer) arrive(name string) {
+	if arrived, ok := f.arrivals[name]; ok {
+		delete(f.arrivals, name)
+		close(arrived)
+	}
+	if pending := f.delays[name]; len(pending) > 0 {
+		f.delays[name] = pending[1:]
+		f.mu.Unlock()
+		time.Sleep(pending[0])
+		f.mu.Lock()
+	}
+}
+
 func (f *fakeServer) rejectNext(route string, status int, body v1.Error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -206,6 +217,14 @@ func (f *fakeServer) delayNext(route string, d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.delays[route] = append(f.delays[route], d)
+}
+
+func (f *fakeServer) arrivalOfNext(route string) <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	arrived := make(chan struct{})
+	f.arrivals[route] = arrived
+	return arrived
 }
 
 func (f *fakeServer) requestBodies(route string) [][]byte {
