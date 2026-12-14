@@ -23,6 +23,7 @@ func TestReadDir(t *testing.T) {
 		names    []string
 		want     dirConfig
 		warnings []string
+		syntax   []string
 	}{
 		{
 			name: "s3 backend with literal attributes",
@@ -328,15 +329,15 @@ data "stackorder_outputs" "new" {
 			}},
 		},
 		{
-			name:     "syntax errors become warnings",
-			files:    map[string]string{"broken.tf": "terraform {\n  backend \"s3\" {\n"},
-			want:     dirConfig{backendType: "s3", backendLoc: "stack/broken.tf:2", backend: &v1.Backend{Type: "s3"}},
-			warnings: []string{"stack/broken.tf:2: Unclosed configuration block"},
+			name:   "syntax errors are failures, not warnings",
+			files:  map[string]string{"broken.tf": "terraform {\n  backend \"s3\" {\n"},
+			want:   dirConfig{backendType: "s3", backendLoc: "stack/broken.tf:2", backend: &v1.Backend{Type: "s3"}},
+			syntax: []string{"stack/broken.tf:2: Unclosed configuration block"},
 		},
 		{
-			name:  "invalid json becomes a warning",
+			name:  "invalid json is a failure, not a warning",
 			files: map[string]string{"broken.tf.json": "{\"terraform\": "},
-			warnings: []string{
+			syntax: []string{
 				"stack/broken.tf.json:1: Missing value",
 				"stack/broken.tf.json:1: Unclosed object",
 				"stack/broken.tf.json:1: Root value must be object",
@@ -364,7 +365,7 @@ data "stackorder_outputs" "new" {
 				}
 			}
 			slices.Sort(names)
-			var warnings []string
+			var warnings, syntax []string
 			fsys, err := os.OpenRoot(root)
 			if err != nil {
 				t.Fatal(err)
@@ -376,6 +377,8 @@ data "stackorder_outputs" "new" {
 			})
 			r := &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: func(format string, args ...any) {
 				warnings = append(warnings, fmt.Sprintf(format, args...))
+			}, fail: func(e ParseError) {
+				syntax = append(syntax, e.Error())
 			}}
 			got := r.readDir("stack", names)
 			opts := cmp.Options{cmp.AllowUnexported(dirConfig{}, remoteState{}, outputRead{}), cmpopts.IgnoreFields(outputRead{}, "expr")}
@@ -384,6 +387,9 @@ data "stackorder_outputs" "new" {
 			}
 			if diff := cmp.Diff(tt.warnings, warnings); diff != "" {
 				t.Errorf("warnings mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tt.syntax, syntax); diff != "" {
+				t.Errorf("syntax errors mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
