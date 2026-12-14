@@ -248,14 +248,14 @@ type scanner struct {
 //
 // Problems that leave the graph usable, such as a non-literal backend
 // attribute or an unsupported module source, are reported in Graph.Warnings;
-// an unreadable tree or an invalid configuration file is an error. A syntax
-// error in a file the scan parses, a configuration file of a directory
-// matching stacks.discover or listed in stacks.include, of a local module or
-// of a modules.paths directory, or a backend_config file, may hide the blocks
-// that make a stack or an edge, so it is an error matching ErrParse too. The
-// scan reads every file first, so the error lists every syntax error.
-// Directories that stacks.exclude matches, and the files a stack's tool does
-// not load, are not parsed.
+// an unreadable tree or an invalid configuration file is an error. So is a
+// syntax error, which may hide the blocks that make a stack or an edge, in a
+// file the scan parses: a configuration file of a directory matching
+// stacks.discover or listed in stacks.include, of a local module or of a
+// modules.paths directory, or a backend_config file. The scan parses every
+// such file first and then returns one error matching ErrParse that lists
+// every syntax error. Directories that stacks.exclude matches, and the files
+// a stack's tool does not load, are not parsed.
 func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
