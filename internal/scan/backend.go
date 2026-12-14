@@ -85,7 +85,7 @@ func (s *scanner) setWatchPaths() {
 	}
 	for _, info := range s.stacks {
 		var out []string
-		for _, f := range info.inputs {
+		for _, f := range s.watchCandidates(info) {
 			if owner(dirs, f) != info.stack.Path {
 				out = append(out, f)
 			}
@@ -93,6 +93,33 @@ func (s *scanner) setWatchPaths() {
 		slices.Sort(out)
 		info.stack.WatchPaths = slices.Compact(out)
 	}
+}
+
+func (s *scanner) watchCandidates(info *stackInfo) []string {
+	files := slices.Clone(info.inputs)
+	for _, f := range info.inputs {
+		if target, ok := s.resolve(f); ok && target != f {
+			files = append(files, target)
+		}
+	}
+	for _, dir := range s.readDirs(info.stack) {
+		files = append(files, s.linked[dir]...)
+	}
+	return files
+}
+
+func (s *scanner) readDirs(st v1.Stack) []string {
+	dirs := []string{st.Path}
+	seen := map[string]bool{st.Path: true}
+	for i := 0; i < len(dirs); i++ {
+		for _, call := range s.localCalls[dirKey{dirs[i], st.Tool}] {
+			if !seen[call.dir] {
+				seen[call.dir] = true
+				dirs = append(dirs, call.dir)
+			}
+		}
+	}
+	return dirs
 }
 
 func owner(dirs map[string]bool, file string) string {

@@ -94,6 +94,7 @@ type scanner struct {
 
 	dirs     map[string][]string
 	dirOrder []string
+	linked   map[string][]string
 
 	stacks   map[string]*stackInfo
 	external map[string]v1.Stack
@@ -170,8 +171,11 @@ type scanner struct {
 // uses for changed paths. A var file that does not exist is a warning.
 //
 // A symbolic link is resolved to its repository-relative target, and one
-// whose target leaves the checkout is not followed. A module source through
-// a linked directory is keyed by the target directory.
+// whose target leaves the checkout is not followed. The target of a linked
+// backend_config or var file, and of a linked file the walk reads in the
+// stack's directory or in a local module the stack reaches, is a watch path
+// too unless the stack's own directory owns it. A module source through a
+// linked directory is keyed by the target directory.
 //
 // A same-repository depends_on or ignore_inferred entry without an instance
 // suffix that names a directory with instances resolves to the instance of
@@ -226,6 +230,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		cfg:      cfg,
 		log:      opts.Logger,
 		dirs:     map[string][]string{},
+		linked:   map[string][]string{},
 		stacks:   map[string]*stackInfo{},
 		external: map[string]v1.Stack{},
 		modules:  map[string]*v1.Module{},
@@ -249,10 +254,10 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	if err := s.discoverStacks(); err != nil {
 		return nil, fmt.Errorf("scan %s: %w", root, err)
 	}
-	s.setWatchPaths()
 	if err := s.scanModules(ctx); err != nil {
 		return nil, fmt.Errorf("scan %s: %w", root, err)
 	}
+	s.setWatchPaths()
 	explicit := s.addDependsOn()
 	s.inferRemoteState(explicit)
 	s.inferOutputs(explicit)
@@ -329,6 +334,7 @@ func (s *scanner) walk(ctx context.Context) error {
 			s.dirOrder = append(s.dirOrder, rel)
 			return nil
 		}
+		link := d.Type()&fs.ModeSymlink != 0
 		name := d.Name()
 		tf := configExt(name) != ""
 		if !tf && name != config.StackFile && name != config.RootFile && !isInputFile(name) {
@@ -340,12 +346,17 @@ func (s *scanner) walk(ctx context.Context) error {
 			return nil
 		}
 		s.recordInput(rel, content)
+		dir := path.Dir(rel)
+		if dir == "." {
+			dir = ""
+		}
 		if tf {
-			dir := path.Dir(rel)
-			if dir == "." {
-				dir = ""
-			}
 			s.dirs[dir] = append(s.dirs[dir], name)
+		}
+		if link {
+			if target, ok := s.resolve(rel); ok && path.Dir(target) != path.Dir(rel) {
+				s.linked[dir] = append(s.linked[dir], target)
+			}
 		}
 		return nil
 	})
