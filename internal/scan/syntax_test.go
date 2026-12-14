@@ -171,6 +171,35 @@ func TestScanFailsOnSyntaxErrors(t *testing.T) {
 			},
 		},
 		{
+			name: "a .tf file that a .tofu file replaces in a module only tofu stacks call is not read",
+			files: map[string]string{
+				"stacks/a/main.tf":          s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
+				"stacks/a/.stackorder.yaml": tofu,
+				"modules/m/main.tf":         "module \"sub\" {\n",
+				"modules/m/main.tofu":       moduleBlock("sub", "./sub"),
+				"modules/m/sub/main.tf":     "locals {\n",
+				"modules/m/sub/main.tofu":   "",
+			},
+		},
+		{
+			name: "a file a module's unused Terraform view parses first is reported for its OpenTofu view",
+			files: map[string]string{
+				"stacks/a/main.tf":          s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
+				"stacks/a/.stackorder.yaml": tofu,
+				"modules/m/main.tf":         "",
+				"modules/m/zones.tf":        "locals {\n",
+			},
+			want: []string{"modules/m/zones.tf:1: Unclosed configuration block"},
+		},
+		{
+			name: "an excluded modules.paths directory is read",
+			files: map[string]string{
+				"modules/template/main.tf": "resource \"x\" \"y\" {\n",
+			},
+			config: &v1.RepoConfig{Stacks: v1.StacksConfig{Exclude: []string{"modules/template"}}},
+			want:   []string{"modules/template/main.tf:1: Unclosed configuration block"},
+		},
+		{
 			name: "a .tf file that a .tofu file replaces is not read",
 			files: map[string]string{
 				"stacks/a/main.tf":          "terraform {\n",
