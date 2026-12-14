@@ -213,7 +213,7 @@ func VarFileWarnings(root *v1.RepoConfig, stackPath string, stack *v1.StackConfi
 	var out []string
 	for _, f := range usableMatches(root, matchedVarFiles) {
 		file := path.Join(NormalizePath(stackPath), f)
-		if autoLoaded(f) {
+		if AutoLoaded(f) {
 			out = append(out, fmt.Sprintf("%s: Terraform auto-loads it for every instance of the stack; stacks.instances.from_var_files should not match it", file))
 		}
 		if stack == nil || len(stack.Instances) == 0 {
@@ -228,7 +228,10 @@ func VarFileWarnings(root *v1.RepoConfig, stackPath string, stack *v1.StackConfi
 	return out
 }
 
-func autoLoaded(file string) bool {
+// AutoLoaded reports whether Terraform loads the stack relative var file
+// without a -var-file flag: terraform.tfvars, terraform.tfvars.json,
+// *.auto.tfvars and *.auto.tfvars.json in the stack directory itself.
+func AutoLoaded(file string) bool {
 	if strings.Contains(file, "/") {
 		return false
 	}

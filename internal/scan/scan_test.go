@@ -669,6 +669,33 @@ module "b_long" {
 			},
 		},
 		{
+			name: "the target of a symlinked var file is a watch path only when the stack loads it",
+			files: map[string]string{
+				"shared/common.tfvars":   "x = 1\n",
+				"shared/dev.auto.tfvars": "x = 2\n",
+				"shared/unused.tfvars":   "x = 3\n",
+				"shared/s3.tfbackend":    "key = \"a\"\n",
+				"modules/m/main.tf":      "",
+				"stacks/a/main.tf":       s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
+			},
+			links: map[string]string{
+				"stacks/a/terraform.tfvars":  "../../shared/common.tfvars",
+				"stacks/a/dev.auto.tfvars":   "../../shared/dev.auto.tfvars",
+				"stacks/a/unused.tfvars":     "../../shared/unused.tfvars",
+				"stacks/a/s3.tfbackend":      "../../shared/s3.tfbackend",
+				"modules/m/terraform.tfvars": "../../shared/unused.tfvars",
+			},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					watching(defaultStack("stacks/a", state("b", "a.tfstate"), nil), "shared/common.tfvars", "shared/dev.auto.tfvars"),
+				},
+				Modules: []v1.Module{
+					{Key: fixtureRepo + "//modules/m", Kind: v1.ModuleLocal, Path: "modules/m", Source: "../../modules/m"},
+				},
+				Edges: []v1.Edge{usesModule(v1.StackRef("stacks/a"), fixtureRepo+"//modules/m", "", "../../modules/m")},
+			},
+		},
+		{
 			name: "the target of a symlinked file in a module under a skipped directory is a watch path",
 			files: map[string]string{
 				"shared/providers.tf":    "provider \"aws\" {}\n",

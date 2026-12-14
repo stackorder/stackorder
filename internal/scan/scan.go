@@ -175,17 +175,16 @@ type scanner struct {
 //
 // A symbolic link is resolved to its repository-relative target, and one
 // whose target leaves the checkout or is absolute is not followed. The
-// target of a linked backend_config or var file, and of a linked file the
-// walk considers in the stack's directory or in a local module the stack
-// reaches, unless it is a configuration file the stack's tool skips, is a
-// watch path too unless the stack's own directory owns it,
-// even when the target does not exist, and so is every link passed on the
-// way, including the links in a local module source the stack reaches. A
-// module source through a linked directory is keyed by the target
-// directory. A link to a directory
-// is never a stack: one listed in stacks.include is a warning, as is one
-// matching stacks.discover whose target declares an s3 backend but is not a
-// stack.
+// target of a linked backend_config or var file, of a linked configuration
+// file the stack's tool reads in the stack's directory or in a local module
+// the stack reaches, and of a linked .stackorder.yaml or auto-loaded var
+// file in the stack's directory, is a watch path too unless the stack's own
+// directory owns it, even when the target does not exist, and so is every
+// link passed on the way, including the links in a local module source the
+// stack reaches. A module source through a linked directory is keyed by the
+// target directory. A link to a directory is never a stack: one listed in
+// stacks.include is a warning, as is one matching stacks.discover whose
+// target declares an s3 backend but is not a stack.
 //
 // A same-repository depends_on or ignore_inferred entry without an instance
 // suffix that names a directory with instances resolves to the instance of
