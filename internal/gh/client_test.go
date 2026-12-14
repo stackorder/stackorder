@@ -3,6 +3,7 @@ package gh_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,7 +50,7 @@ func TestInvalidRepositoryNameEveryMethod(t *testing.T) {
 		"ListCheckRuns":  func() error { _, err := c.ListCheckRunsForRef(ctx, bad, "x", ""); return err },
 		"GetPull":        func() error { _, err := c.GetPull(ctx, bad, 1); return err },
 		"ListReviews":    func() error { _, err := c.ListReviews(ctx, bad, 1); return err },
-		"ListPullFiles":  func() error { _, err := c.ListPullFiles(ctx, bad, 1); return err },
+		"ListPullFiles":  func() error { _, _, err := c.ListPullFiles(ctx, bad, 1); return err },
 		"ListOpenPulls":  func() error { _, err := c.ListOpenPulls(ctx, bad, "main"); return err },
 		"Compare":        func() error { _, err := c.CompareCommits(ctx, bad, "a", "b"); return err },
 		"ListComments":   func() error { _, err := c.ListIssueComments(ctx, bad, 1); return err },
@@ -365,9 +366,10 @@ func TestListPullFiles(t *testing.T) {
 	fake, c := setup(t)
 	fake.SetPull(repo, gh.PullRequest{Number: 5})
 	fake.SetFiles(repo, 5, []string{"stacks/prod/vpc/main.tf", "modules/vpc/variables.tf", "stacks/prod/vpc/main.tf"})
-	got, err := c.ListPullFiles(context.Background(), repo, 5)
+	got, listed, err := c.ListPullFiles(context.Background(), repo, 5)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"stacks/prod/vpc/main.tf", "modules/vpc/variables.tf"}, got)
+	assert.Equal(t, 3, listed)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"filename":"stacks/new/main.tf","previous_filename":"stacks/old/main.tf","status":"renamed"},{"filename":"README.md","status":"modified"}]`))
@@ -375,12 +377,33 @@ func TestListPullFiles(t *testing.T) {
 	defer srv.Close()
 	tc, err := gh.NewTokenClient(gh.Config{BaseURL: srv.URL}, "tok")
 	require.NoError(t, err)
-	renamed, err := tc.ListPullFiles(context.Background(), repo, 1)
+	renamed, listed, err := tc.ListPullFiles(context.Background(), repo, 1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"stacks/new/main.tf", "stacks/old/main.tf", "README.md"}, renamed)
+	assert.Equal(t, 2, listed, "a rename is one listed file")
 
-	_, err = c.ListPullFiles(context.Background(), repo, 404)
+	_, _, err = c.ListPullFiles(context.Background(), repo, 404)
 	require.ErrorIs(t, err, gh.ErrNotFound)
+}
+
+func TestListPullFilesPastGitHubCap(t *testing.T) {
+	fake, c := setup(t)
+	fake.SetPull(repo, gh.PullRequest{Number: 5})
+	paths := make([]string, ghfake.MaxPullFiles+210)
+	for i := range paths {
+		paths[i] = fmt.Sprintf("stacks/s%04d/.terraform.lock.hcl", i)
+	}
+	fake.SetFiles(repo, 5, paths)
+
+	pull, err := c.GetPull(context.Background(), repo, 5)
+	require.NoError(t, err)
+	assert.Equal(t, len(paths), pull.ChangedFiles)
+	got, listed, err := c.ListPullFiles(context.Background(), repo, 5)
+	require.NoError(t, err)
+	assert.Equal(t, ghfake.MaxPullFiles, listed, "GitHub stops listing at its cap without an error")
+	assert.Equal(t, paths[:ghfake.MaxPullFiles], got)
+	assert.Less(t, listed, pull.ChangedFiles, "the short listing is detectable")
+	assert.Equal(t, 30, countRequests(fake, "GET /repos/{owner}/{repo}/pulls/{pull_number}/files"))
 }
 
 func TestListOpenPulls(t *testing.T) {

@@ -237,11 +237,20 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 		req.keys = view.keys()
 	}
 	if len(req.keys) == 0 {
-		if req.changed, err = c.ListPullFiles(ctx, repo.FullName, pr); err != nil {
+		var listed int
+		if req.changed, listed, err = c.ListPullFiles(ctx, repo.FullName, pr); err != nil {
 			return store.Run{}, "", fmt.Errorf("runs: files of %s#%d: %w", repo.FullName, pr, err)
+		}
+		if listed < pull.ChangedFiles {
+			return store.Run{}, truncatedFilesRefusal(pull.ChangedFiles, listed), nil
 		}
 	}
 	return s.startServerPlan(ctx, req)
+}
+
+func truncatedFilesRefusal(changed, listed int) string {
+	return fmt.Sprintf("This pull request changes %d files, but GitHub's API lists only %d of them, so the server cannot work out which stacks it affects. "+
+		"Push a commit to plan it in the workflow, which reads the changes with git, or name the stacks to plan: `stackorder plan <key>…`.", changed, listed)
 }
 
 func (s *Service) headGraph(ctx context.Context, repo store.Repo, view planView, sha string) (*v1.Graph, uuid.UUID, error) {

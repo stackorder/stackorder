@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/runs"
 	"github.com/stackorder/stackorder/internal/store"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
 )
 
 func TestPlanFlow(t *testing.T) {
@@ -706,6 +708,35 @@ func TestArtifactWriteFailureFallsBackAndIsCounted(t *testing.T) {
 	ok, failed := e.m.artifactWriteCounts()
 	assert.Zero(t, ok)
 	assert.Equal(t, 1, failed, "the failed plan text write is counted once")
+}
+
+func TestBarePlanPastFileListingCap(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	e.startPlan(7, headSHA, "README.md")
+	paths := make([]string, 0, ghfake.MaxPullFiles+1)
+	for i := range ghfake.MaxPullFiles {
+		paths = append(paths, fmt.Sprintf("docs/page%04d.md", i))
+	}
+	paths = append(paths, "modules/vpc/main.tf")
+	e.gh.SetFiles(repoName, 7, paths)
+	dispatched := len(e.gh.Dispatches())
+
+	e.comment(7, applier, "stackorder plan")
+	want := "**`stackorder plan` was refused.** This pull request changes 3001 files, but GitHub's API lists only 3000 of them, so the server cannot work out which stacks it affects. " +
+		"Push a commit to plan it in the workflow, which reads the changes with git, or name the stacks to plan: `stackorder plan <key>…`.\n"
+	assert.Equal(t, want, e.lastComment(7), "a truncated listing is refused, not resolved to an affected set")
+	assert.Len(t, e.gh.Dispatches(), dispatched)
+	rows := e.audit("command")
+	require.Len(t, rows, 1)
+	assert.Equal(t, false, rows[0].Details["accepted"])
+	assert.Contains(t, rows[0].Details["reason"], "lists only 3000 of them")
+
+	e.gh.SetFiles(repoName, 7, paths[ghfake.MaxPullFiles-1:])
+	e.comment(7, applier, "stackorder plan")
+	ds := e.dispatchesFrom(dispatched)
+	require.Len(t, ds, 1, "a listing within the cap is planned as before")
+	assert.Contains(t, entryKeys(entries(t, ds[0])), vpc)
 }
 
 func TestNothingAffected(t *testing.T) {
