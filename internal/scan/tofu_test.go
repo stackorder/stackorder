@@ -376,8 +376,8 @@ func TestScanOpenTofuModuleThroughSymlinkedDirectory(t *testing.T) {
 	}
 	mod := func(dir string) string { return fixtureRepo + "//" + dir }
 	want := []v1.Edge{
-		usesModule(v1.ModuleRef(mod("lib/alias")), mod("lib/tofu-child"), "", "../tofu-child"),
-		usesModule(v1.StackRef("stacks/a"), mod("lib/alias"), "", "../../lib/alias"),
+		usesModule(v1.ModuleRef(mod("lib/real")), mod("lib/tofu-child"), "", "../tofu-child"),
+		usesModule(v1.StackRef("stacks/a"), mod("lib/real"), "", "../../lib/alias"),
 	}
 	if diff := cmp.Diff(want, g.Edges); diff != "" {
 		t.Errorf("edges mismatch (-want +got):\n%s", diff)
