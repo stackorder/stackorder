@@ -95,7 +95,7 @@ func (a *app) neutralCheck(ctx context.Context, gh *Context, name, title, summar
 		a.annotate("warning", msg)
 		return
 	}
-	if err := createNeutralCheck(context.WithoutCancel(ctx), gh, name, title, summary); err != nil {
+	if err := createNeutralCheck(ctx, gh, name, title, summary); err != nil {
 		msg := fmt.Sprintf("the neutral %q check was not created: %v", name, err)
 		a.log.Warn(msg)
 		a.annotate("warning", msg)

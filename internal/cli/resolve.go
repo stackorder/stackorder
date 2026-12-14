@@ -110,7 +110,7 @@ func (a *app) runResolve(ctx context.Context, o resolveOptions) error {
 	if resp.Unconfirmed && gh.CI {
 		note = "Unconfirmed: " + reason + ". The affected set was computed locally; plans run, applies are refused until the server confirms a plan of this commit."
 		a.warn("the resolution is unconfirmed: " + reason)
-		a.neutralCheck(ctx, gh, "stackorder/resolve", resolveTitle(resp), resolveMarkdown(resp, note))
+		a.neutralCheck(context.WithoutCancel(ctx), gh, "stackorder/resolve", resolveTitle(resp), resolveMarkdown(resp, note))
 	}
 	for _, w := range resp.Warnings {
 		a.warn(w)
@@ -258,7 +258,7 @@ func (a *app) cycleError(resp *v1.ResolveResponse) error {
 func (a *app) resolveFork(ctx context.Context, gh *Context) error {
 	a.annotate("notice", forkNote)
 	a.log.Info("fork pull request; nothing is planned")
-	a.neutralCheck(ctx, gh, "stackorder/resolve", "Fork pull request: not planned", forkNote)
+	a.neutralCheck(context.WithoutCancel(ctx), gh, "stackorder/resolve", "Fork pull request: not planned", forkNote)
 	resp := &v1.ResolveResponse{
 		Affected:    []v1.AffectedStack{},
 		Waves:       [][]string{},

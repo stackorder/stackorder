@@ -91,6 +91,7 @@ func TestCancelledHookInActionsIsKilledAndReported(t *testing.T) {
 	h := newHarness(t)
 	fs := newFakeServer(t)
 	h.ci(fs, "pull_request", prPayload())
+	fs.failWith("result", http.StatusServiceUnavailable, "unavailable")
 	hook := filepath.Join(h.root, ".stackorder", "hooks", "pre-plan.sh")
 	require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o750))
 	require.NoError(t, os.WriteFile(hook, []byte(stubbornHook), 0o755)) //nolint:gosec
@@ -102,6 +103,7 @@ func TestCancelledHookInActionsIsKilledAndReported(t *testing.T) {
 	bodies := fs.requestBodies("result")
 	require.NotEmpty(t, bodies, "the interrupted plan reported no result")
 	assertInterruptedPlanResult(t, bodies[0], "hook pre-plan interrupted")
+	assert.Empty(t, fs.neutralChecks(), "an interrupted plan must not spend the runner's window on the fallback check")
 }
 
 func TestCancelledTerraformInActionsIsKilledAndReportedWithinTheReportTimeout(t *testing.T) {
@@ -199,6 +201,33 @@ func TestResultRetryAfterAnInterruptInActionsSharesTheReportTimeout(t *testing.T
 	require.Error(t, err, stderr.String())
 	assert.Contains(t, stderr.String(), "reported again without the list")
 	assert.Less(t, returned.Sub(<-cancelled), 1500*time.Millisecond, "the retry without the resource list got a report window of its own")
+}
+
+func TestInterruptDuringTheFallbackCheckStopsIt(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	t.Setenv(EnvServerURL, deadURL(t))
+	require.NoError(t, os.WriteFile(h.tfCfg, []byte(h.tf.shellEnv()), 0o600))
+	arrived := fs.arrivalOfNext("check-runs")
+	fs.delayNext("check-runs", 3*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelled := make(chan time.Time, 1)
+	go func() {
+		select {
+		case <-arrived:
+			cancelled <- time.Now()
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	var stdout, stderr bytes.Buffer
+	_ = Run(ctx, []string{"plan", "--stack", "stacks/app", "--run-id", "run-1"}, &stdout, &stderr)
+	returned := time.Now()
+	require.Len(t, cancelled, 1, "the plan created no fallback check: %s", stderr.String())
+	assert.Less(t, returned.Sub(<-cancelled), time.Second, "the fallback check outlived the interrupt")
 }
 
 func TestInterruptDuringTheResultPostOutsideActionsStopsIt(t *testing.T) {

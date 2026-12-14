@@ -123,7 +123,9 @@ func (s *session) finishPlan(ctx context.Context, oc *planOutcome) error {
 		if oc.res.Status != v1.ResultSuccess {
 			title = "Unconfirmed: plan " + string(oc.res.Status)
 		}
-		s.a.neutralCheck(ctx, s.gh, "stackorder/plan: "+s.key, title, stackMarkdown(v1.ModePlan, s.key, &oc.res, note))
+		if ctx.Err() == nil {
+			s.a.neutralCheck(ctx, s.gh, "stackorder/plan: "+s.key, title, stackMarkdown(v1.ModePlan, s.key, &oc.res, note))
+		}
 	}
 	summary := "null"
 	if oc.res.Summary != nil {
