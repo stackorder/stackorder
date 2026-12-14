@@ -31,7 +31,6 @@ var (
 )
 
 var redactions = []func(string) string{
-	maskSnippets,
 	maskPEM,
 	replaceAll(`\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*`, Mask),
 	replaceAll(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`, Mask),
@@ -190,6 +189,7 @@ func NewRedactor(extra []string) *Redactor {
 // SnippetMasker), and every extra literal replaced by Mask. A PEM block with
 // no END line is masked to the end of the text.
 func (r *Redactor) Redact(text string) string {
+	text = maskSnippets(text)
 	if r != nil && r.literals != nil {
 		text = r.literals.Replace(text)
 	}
