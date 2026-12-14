@@ -146,7 +146,8 @@ type scanner struct {
 	modules  map[string]*v1.Module
 	edges    map[edgeID]*v1.Edge
 	warnings map[string]bool
-	failures map[ParseError]bool
+	failures map[ParseError][]dirKey
+	view     dirKey
 	loaded   map[dirKey]*tfconfig.Module
 	hashes   map[string]string
 
@@ -301,7 +302,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		modules:   map[string]*v1.Module{},
 		edges:     map[edgeID]*v1.Edge{},
 		warnings:  map[string]bool{},
-		failures:  map[ParseError]bool{},
+		failures:  map[ParseError][]dirKey{},
 		loaded:    map[dirKey]*tfconfig.Module{},
 		hashes:    map[string]string{},
 
@@ -380,10 +381,13 @@ func (s *scanner) warn(format string, args ...any) {
 }
 
 func (s *scanner) fail(e ParseError) {
-	if !s.failures[e] {
+	views, seen := s.failures[e]
+	if !seen {
 		s.log.Debug("scan syntax error", "error", e.Error())
 	}
-	s.failures[e] = true
+	if !slices.Contains(views, s.view) {
+		s.failures[e] = append(views, s.view)
+	}
 }
 
 func (s *scanner) parseError() error {
@@ -839,12 +843,13 @@ func (s *scanner) scanModules(ctx context.Context) error {
 			}
 		}
 	}
-	s.addModuleEdges(children, moduleEdges)
+	users, tools := s.moduleUsers(children)
+	s.addModuleEdges(users, tools, moduleEdges)
+	s.discardUnusedViewFailures(users, tools)
 	return nil
 }
 
-// An edge of a module that only one of the tools reading it sees is drawn from that tool's stacks instead.
-func (s *scanner) addModuleEdges(children map[dirKey][]dirKey, moduleEdges map[dirKey][]v1.Edge) {
+func (s *scanner) moduleUsers(children map[dirKey][]dirKey) (map[dirKey][]v1.NodeRef, map[string][]v1.Tool) {
 	users := map[dirKey][]v1.NodeRef{}
 	tools := map[string][]v1.Tool{}
 	for _, key := range s.sortedStackKeys() {
@@ -866,9 +871,19 @@ func (s *scanner) addModuleEdges(children map[dirKey][]dirKey, moduleEdges map[d
 			}
 		}
 	}
+	return users, tools
+}
+
+// A modules.paths directory is scanned with the root tool, a view no stack loads when only the other tool's stacks call it.
+func unusedView(k dirKey, users map[dirKey][]v1.NodeRef, tools map[string][]v1.Tool) bool {
+	return len(users[k]) == 0 && len(tools[k.dir]) > 0
+}
+
+// An edge of a module that only one of the tools reading it sees is drawn from that tool's stacks instead.
+func (s *scanner) addModuleEdges(users map[dirKey][]v1.NodeRef, tools map[string][]v1.Tool, moduleEdges map[dirKey][]v1.Edge) {
 	for k, edges := range moduleEdges {
 		read := tools[k.dir]
-		if len(users[k]) == 0 && len(read) > 0 {
+		if unusedView(k, users, tools) {
 			continue
 		}
 		for _, e := range edges {
@@ -880,6 +895,17 @@ func (s *scanner) addModuleEdges(children map[dirKey][]dirKey, moduleEdges map[d
 				e.From = user
 				s.addEdge(e)
 			}
+		}
+	}
+}
+
+func (s *scanner) discardUnusedViewFailures(users map[dirKey][]v1.NodeRef, tools map[string][]v1.Tool) {
+	for e, views := range s.failures {
+		views = slices.DeleteFunc(views, func(k dirKey) bool { return k != (dirKey{}) && unusedView(k, users, tools) })
+		if len(views) == 0 {
+			delete(s.failures, e)
+		} else {
+			s.failures[e] = views
 		}
 	}
 }
@@ -909,6 +935,8 @@ func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
 
 // tfconfig lists only .tf and .tf.json files, so a selection with OpenTofu files is loaded file by file.
 func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
+	s.view = k
+	defer func() { s.view = dirKey{} }()
 	s.trackSkippedDirLinks(k.dir)
 	names := selectFiles(s.configFiles(k.dir), k.tool)
 	if slices.ContainsFunc(names, isTofuFile) {

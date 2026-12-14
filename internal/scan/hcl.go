@@ -144,6 +144,7 @@ type hclReader struct {
 	parser *hclparse.Parser
 	warn   func(format string, args ...any)
 	fail   func(ParseError)
+	syntax map[string][]ParseError
 }
 
 func (r *hclReader) readDir(dir string, names []string) dirConfig {
@@ -230,6 +231,11 @@ func (r *hclReader) parseFile(rel string) (*hcl.File, bool) {
 		r.warn("%s: %v", rel, pathError(err))
 		return nil, false
 	}
+	return r.parse(rel, src)
+}
+
+// parse reports a file's syntax errors on every call, as the parser returns a file it has parsed before without them.
+func (r *hclReader) parse(rel string, src []byte) (*hcl.File, bool) {
 	var (
 		file  *hcl.File
 		diags hcl.Diagnostics
@@ -239,7 +245,13 @@ func (r *hclReader) parseFile(rel string) (*hcl.File, bool) {
 	} else {
 		file, diags = r.parser.ParseHCL(src, rel)
 	}
-	r.syntaxErrors(rel, diags)
+	if _, seen := r.syntax[rel]; !seen {
+		if r.syntax == nil {
+			r.syntax = map[string][]ParseError{}
+		}
+		r.syntax[rel] = parseErrors(rel, diags)
+	}
+	r.report(r.syntax[rel])
 	if file == nil || file.Body == nil {
 		return nil, false
 	}
@@ -263,15 +275,26 @@ func (r *hclReader) readModule(dir string, names []string) *tfconfig.Module {
 	return mod
 }
 
-func (r *hclReader) syntaxErrors(rel string, diags hcl.Diagnostics) {
+func parseErrors(rel string, diags hcl.Diagnostics) []ParseError {
+	var out []ParseError
 	for _, d := range diags {
-		if d.Severity != hcl.DiagError || r.fail == nil {
+		if d.Severity != hcl.DiagError {
 			continue
 		}
 		e := ParseError{File: rel, Summary: d.Summary}
 		if d.Subject != nil {
 			e.Line, e.Column = d.Subject.Start.Line, d.Subject.Start.Column
 		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (r *hclReader) report(errs []ParseError) {
+	if r.fail == nil {
+		return
+	}
+	for _, e := range errs {
 		r.fail(e)
 	}
 }
@@ -300,7 +323,7 @@ func (r *hclReader) templateSyntax(expr hcl.Expression) {
 	}
 	rng := expr.Range()
 	_, diags := hclsyntax.ParseTemplate([]byte(src), rng.Filename, hcl.Pos{Line: rng.Start.Line, Column: rng.Start.Column + 1, Byte: rng.Start.Byte + 1})
-	r.syntaxErrors(rng.Filename, diags)
+	r.report(parseErrors(rng.Filename, diags))
 }
 
 func (r *hclReader) diagnostics(diags hcl.Diagnostics) {
@@ -341,17 +364,8 @@ func (r *hclReader) readS3Backend(block *hcl.Block) *v1.Backend {
 }
 
 func (r *hclReader) overlayBackendFile(rel string, src []byte, be *v1.Backend) {
-	var (
-		file  *hcl.File
-		diags hcl.Diagnostics
-	)
-	if strings.HasSuffix(rel, ".json") {
-		file, diags = r.parser.ParseJSON(src, rel)
-	} else {
-		file, diags = r.parser.ParseHCL(src, rel)
-	}
-	r.syntaxErrors(rel, diags)
-	if file == nil || file.Body == nil {
+	file, ok := r.parse(rel, src)
+	if !ok {
 		return
 	}
 	content, _, diags := file.Body.PartialContent(s3Schema)
