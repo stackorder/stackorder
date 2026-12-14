@@ -429,11 +429,12 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   `modules.paths` directory that only the other tool's stacks call, are
   discarded with its edges, and so are those of the modules that only such
   a view calls. `ParseJSON` leaves the template inside a JSON
-  string unparsed, so the scanner parses the templates of the JSON
-  attributes it reads that
-  Terraform evaluates (`stackorder_outputs.stack`, the
+  string unparsed, so in every JSON configuration file it reads the
+  scanner parses the templates of `stackorder_outputs.stack`, the
   `terraform_remote_state` attributes and module arguments other than
-  `source` and `version`) and collects their syntax errors the same way.
+  `source` and `version`, whether or not a stack uses the value, and
+  collects their syntax errors the same way, under the view that loaded
+  the file.
   The diagnostics of a file that parses, such as a block with
   missing labels, stay warnings. `validate` turns each `ParseError` into an
   error diagnostic with its file, line and column.
