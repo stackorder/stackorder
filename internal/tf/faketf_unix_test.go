@@ -24,6 +24,7 @@ trap 'kill "$sleeper" 2>/dev/null; printf "interrupted\n" >&2; exit 130' INT
   printf -- '--\n'
 } >> "$FAKE_TF_LOG"
 if [ -n "$FAKE_TF_STDOUT" ]; then cat "$FAKE_TF_STDOUT"; fi
+if [ -n "$FAKE_TF_STDERR_FILE" ]; then cat "$FAKE_TF_STDERR_FILE" >&2; fi
 if [ -n "$FAKE_TF_STDERR" ]; then printf '%s\n' "$FAKE_TF_STDERR" >&2; fi
 if [ -n "$FAKE_TF_SIGNAL" ]; then kill -s "$FAKE_TF_SIGNAL" $$; fi
 if [ -n "$FAKE_TF_SLEEP" ]; then
@@ -134,6 +135,13 @@ func (f *fakeTF) stdoutFile(content string) string {
 	p := filepath.Join(f.t.TempDir(), "stdout")
 	require.NoError(f.t, os.WriteFile(p, []byte(content), 0o600))
 	return "FAKE_TF_STDOUT=" + p
+}
+
+func (f *fakeTF) stderrFile(content string) string {
+	f.t.Helper()
+	p := filepath.Join(f.t.TempDir(), "stderr")
+	require.NoError(f.t, os.WriteFile(p, []byte(content), 0o600))
+	return "FAKE_TF_STDERR_FILE=" + p
 }
 
 func (f *fakeTF) calls() []invocation {

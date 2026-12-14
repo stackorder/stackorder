@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,6 +195,47 @@ func TestPlanExitCodes(t *testing.T) {
 			assert.Equal(t, "terraform plan", exitErr.Command)
 			assert.Equal(t, res.Output, exitErr.Output)
 			assert.EqualError(t, err, tt.wantErrorMsg)
+		})
+	}
+}
+
+func TestRunnerBoundsCapturedOutput(t *testing.T) {
+	const traceLine = "2026-12-14T10:00:00.000Z [TRACE] provider.terraform-provider-aws: │ Received request\n"
+	const diagnostic = "╷\n│ Error: creating S3 Bucket (acme-logs): BucketAlreadyExists\n╵"
+	trace := strings.Repeat(traceLine, (4<<20)/len(traceLine))
+	commands := []struct {
+		name string
+		run  func(ctx context.Context, r *Runner) error
+	}{
+		{
+			name: "apply",
+			run: func(ctx context.Context, r *Runner) error {
+				_, err := r.Apply(ctx, "plan.tfplan", ApplyOptions{})
+				return err
+			},
+		},
+		{
+			name: "show",
+			run: func(ctx context.Context, r *Runner) error {
+				_, err := r.ShowStateJSONRaw(ctx)
+				return err
+			},
+		},
+	}
+	for _, tt := range commands {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeTF(t, "terraform")
+			var stdout, stderr bytes.Buffer
+			r := f.runner("FAKE_TF_EXIT=1", f.stderrFile(trace), "FAKE_TF_STDERR="+diagnostic)
+			r.Stdout, r.Stderr = &stdout, &stderr
+			err := tt.run(f.ctx(), r)
+			var exitErr *ExitError
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, trace+diagnostic+"\n", stderr.String(), "the log receives every byte")
+			assert.LessOrEqual(t, len(exitErr.Output), maxCapturedOutput)
+			assert.True(t, strings.HasPrefix(exitErr.Output, traceLine), "the kept output starts at a whole line")
+			assert.True(t, strings.HasSuffix(exitErr.Output, traceLine+diagnostic+"\n"))
+			assert.Contains(t, err.Error(), "Error: creating S3 Bucket (acme-logs): BucketAlreadyExists")
 		})
 	}
 }

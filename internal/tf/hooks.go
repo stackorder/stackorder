@@ -16,10 +16,6 @@ import (
 	"time"
 )
 
-// maxHookOutput bounds the hook output captured for an ExitError, keeping the
-// tail so a failing hook's last diagnostic reaches the result error text.
-const maxHookOutput = 1 << 20
-
 const (
 	// HooksDir is the repository relative directory holding hook scripts.
 	HooksDir = ".stackorder/hooks"
@@ -118,7 +114,7 @@ func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, 
 		cmd.Env = append(cmd.Env, k+"="+env[k])
 	}
 	var mu sync.Mutex
-	captured := &tailBuffer{max: maxHookOutput}
+	captured := &tailBuffer{max: maxCapturedOutput}
 	cmd.Stdout = &lockedWriter{mu: &mu, w: io.MultiWriter(captured, orDiscard(stdout))}
 	cmd.Stderr = &lockedWriter{mu: &mu, w: io.MultiWriter(captured, orDiscard(stderr))}
 	err = runInterruptible(ctx, cmd, interruptTimeout)
@@ -134,25 +130,3 @@ func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, 
 	}
 	return true, nil
 }
-
-// tailBuffer keeps the last max bytes written to it, so a long-running hook's
-// final diagnostic survives while its memory stays bounded.
-type tailBuffer struct {
-	max int
-	buf []byte
-}
-
-func (t *tailBuffer) Write(p []byte) (int, error) {
-	n := len(p)
-	if t.max > 0 && len(p) >= t.max {
-		t.buf = append(t.buf[:0], p[len(p)-t.max:]...)
-		return n, nil
-	}
-	t.buf = append(t.buf, p...)
-	if t.max > 0 && len(t.buf) > t.max {
-		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.max:]...)
-	}
-	return n, nil
-}
-
-func (t *tailBuffer) String() string { return string(t.buf) }

@@ -1,0 +1,52 @@
+package tf
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTailBuffer(t *testing.T) {
+	tests := []struct {
+		name   string
+		max    int
+		writes []string
+		want   string
+	}{
+		{name: "under the limit", max: 16, writes: []string{"plan\n", "apply\n"}, want: "plan\napply\n"},
+		{name: "exactly the limit", max: 8, writes: []string{"abc\n", "def\n"}, want: "abc\ndef\n"},
+		{name: "small writes past the limit", max: 8, writes: []string{"abcd", "abcd", "abcd", "abcd", "abcd"}, want: "abcdabcd"},
+		{name: "one write past the limit", max: 4, writes: []string{"0123456789"}, want: "6789"},
+		{name: "drops the partial first line", max: 12, writes: []string{"first line\n", "second\n", "third\n"}, want: "third\n"},
+		{name: "keeps a line cut at its start", max: 12, writes: []string{"aaaa\n", "Error: x\n", "y\n"}, want: "Error: x\ny\n"},
+		{name: "drops a partial UTF-8 sequence", max: 4, writes: []string{"x│ab"}, want: "ab"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &tailBuffer{max: tt.max}
+			for _, w := range tt.writes {
+				n, err := b.Write([]byte(w))
+				require.NoError(t, err)
+				assert.Equal(t, len(w), n)
+				assert.LessOrEqual(t, len(b.buf), 2*tt.max)
+			}
+			assert.Equal(t, tt.want, b.String())
+		})
+	}
+}
+
+func TestTailBufferStaysBoundedOverManyWrites(t *testing.T) {
+	b := &tailBuffer{max: 1 << 10}
+	line := []byte(strings.Repeat("x", 99) + "\n")
+	for range 100_000 {
+		_, _ = b.Write(line)
+		require.LessOrEqual(t, cap(b.buf), 4<<10)
+	}
+	_, _ = b.Write([]byte("Error: last\n"))
+	got := b.String()
+	assert.LessOrEqual(t, len(got), 1<<10)
+	assert.True(t, strings.HasSuffix(got, "\nError: last\n"))
+	assert.True(t, strings.HasPrefix(got, strings.Repeat("x", 99)+"\n"))
+}
