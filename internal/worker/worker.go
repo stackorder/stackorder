@@ -204,6 +204,7 @@ func (p *Pool) OnEvent(kind string, h EventHandler) {
 	if h == nil {
 		panic("worker: nil event handler for " + kind)
 	}
+	p.metrics.InitEventKind(kind)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.events[kind] = h
@@ -215,6 +216,7 @@ func (p *Pool) OnJob(kind string, h JobHandler) {
 	if h == nil {
 		panic("worker: nil job handler for " + kind)
 	}
+	p.metrics.InitJobKind(kind)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.jobs[kind] = h
