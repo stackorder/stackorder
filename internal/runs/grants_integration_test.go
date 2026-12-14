@@ -296,6 +296,7 @@ func TestResultDoesNotRecordAnUngrantedStateObject(t *testing.T) {
 		applyID, _ := reports[0].report(t, e, granted)
 		e.requireStateObject(vpc, granted, applyID)
 		e.clock.Advance(time.Hour)
+		e.unlock(vpc)
 		driftID, _ := reports[1].report(t, e, elsewhere)
 		e.requireClearedStateObject(vpc, driftID)
 

@@ -19,6 +19,11 @@ import (
 
 const hourSlot = "2006010215"
 
+const (
+	driftSkipLocked  = "locked"
+	driftSkipApplied = "applied"
+)
+
 // ScheduleDrift fans a repository's drift check out into one JobDrift per
 // stack of its current graph, spread evenly across the next hour. The
 // dedupe key carries the hour, so scheduling twice in an hour enqueues
@@ -67,7 +72,10 @@ func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(
 }
 
 // RunDriftStack dispatches a drift check of one stack on the head of the
-// default branch, reusing the drift run it already created this hour.
+// default branch, reusing the drift run it already created this hour. A
+// locked stack is skipped: what is deployed may come from an apply the
+// default branch does not have yet, and a drift job queued behind the
+// stack's apply job in the same concurrency group would replace it.
 func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID string) error {
 	id, err := uuid.Parse(stackID)
 	if err != nil {
@@ -86,6 +94,14 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 	}
 	if stack.RepoID != repoID || stack.RemovedAt != nil {
 		return nil
+	}
+	lock, err := s.st.GetLock(ctx, stack.ID)
+	if err == nil {
+		s.driftSkipped(ctx, repo, stack, driftSkipLocked, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
+		return nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return storeErr(err, "lock of %s", stack.Key)
 	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
@@ -143,6 +159,37 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 		s.m.RunCreated(run.Trigger, run.Mode)
 	}
 	return s.dispatchWave(ctx, run.ID, 0)
+}
+
+// recordDriftResult records a successful drift result as drift unless the
+// stack is locked or an apply of it finished after the drift run was
+// created, as the plan may then compare the default branch with what an
+// apply deployed rather than with drift. A skipped result leaves the
+// stack's drift observation and drift issue as they were.
+func (s *Service) recordDriftResult(ctx context.Context, repo store.Repo, run store.Run, stack store.Stack, res v1.StackResult) error {
+	lock, err := s.st.GetLock(ctx, stack.ID)
+	if err == nil {
+		s.driftSkipped(ctx, repo, stack, driftSkipLocked, "run_id", run.ID, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
+		return nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return storeErr(err, "lock of %s", stack.Key)
+	}
+	applied, err := s.st.AppliedSinceRun(ctx, stack.ID, run.ID)
+	if err != nil {
+		return storeErr(err, "applies of %s", stack.Key)
+	}
+	if applied {
+		s.driftSkipped(ctx, repo, stack, driftSkipApplied, "run_id", run.ID)
+		return nil
+	}
+	return s.recordDrift(ctx, repo, run, stack, res)
+}
+
+func (s *Service) driftSkipped(ctx context.Context, repo store.Repo, stack store.Stack, reason string, attrs ...any) {
+	s.m.DriftCheckSkipped(reason)
+	s.log.InfoContext(ctx, "skip drift of a stack Stackorder applied",
+		append([]any{"repo", repo.FullName, "stack", stack.Key, "reason", reason}, attrs...)...)
 }
 
 func (s *Service) recordDrift(ctx context.Context, repo store.Repo, run store.Run, stack store.Stack, res v1.StackResult) error {
