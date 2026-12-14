@@ -98,12 +98,13 @@ func redactedValues(orig, red string) []string {
 }
 
 type maskWriter struct {
-	mu    sync.Mutex
-	w     io.Writer
-	r     *tf.Redactor
-	seen  map[string]bool
-	buf   []byte
-	inPEM bool
+	mu      sync.Mutex
+	w       io.Writer
+	r       *tf.Redactor
+	seen    map[string]bool
+	buf     []byte
+	inPEM   bool
+	snippet tf.SnippetMasker
 }
 
 func newMaskWriter(w io.Writer, r *tf.Redactor, known []string) *maskWriter {
@@ -156,6 +157,10 @@ func (m *maskWriter) writeLine(line string) error {
 	eol := ""
 	if found {
 		eol = "\n"
+	}
+	text, source := m.snippet.Line(text)
+	if source != "" {
+		return m.emit(append(redactedValues(source, m.r.Redact(source)), source), text+eol)
 	}
 	var secrets []string
 	if m.inPEM {
