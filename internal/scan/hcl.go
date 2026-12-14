@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/hcl/v2/gohcl"
 	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/hashicorp/terraform-config-inspect/tfconfig"
 	"github.com/zclconf/go-cty/cty"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -189,11 +190,11 @@ func (r *hclReader) readModuleArguments(dir string, names []string) map[string]m
 func (r *hclReader) eachBlock(dir string, names []string, schema *hcl.BodySchema, fn func(block *hcl.Block, override bool)) {
 	primaries, overrides := splitOverrides(names)
 	for i, name := range append(primaries, overrides...) {
-		body, ok := r.parseFile(path.Join(dir, name))
+		file, ok := r.parseFile(path.Join(dir, name))
 		if !ok {
 			continue
 		}
-		content, _, diags := body.PartialContent(schema)
+		content, _, diags := file.Body.PartialContent(schema)
 		r.diagnostics(diags)
 		for _, block := range content.Blocks {
 			fn(block, i >= len(primaries))
@@ -207,7 +208,7 @@ func isOutputsBlock(block *hcl.Block) bool {
 
 func splitOverrides(names []string) (primaries, overrides []string) {
 	for _, name := range names {
-		base := strings.TrimSuffix(strings.TrimSuffix(name, ".json"), ".tf")
+		base := strings.TrimSuffix(name, configExt(name))
 		if base == "override" || strings.HasSuffix(base, "_override") {
 			overrides = append(overrides, name)
 		} else {
@@ -217,7 +218,7 @@ func splitOverrides(names []string) (primaries, overrides []string) {
 	return primaries, overrides
 }
 
-func (r *hclReader) parseFile(rel string) (hcl.Body, bool) {
+func (r *hclReader) parseFile(rel string) (*hcl.File, bool) {
 	src, err := r.fsys.ReadFile(filepath.FromSlash(rel))
 	if err != nil {
 		r.warn("%s: %v", rel, pathError(err))
@@ -236,7 +237,18 @@ func (r *hclReader) parseFile(rel string) (hcl.Body, bool) {
 	if file == nil || file.Body == nil {
 		return nil, false
 	}
-	return file.Body, true
+	return file, true
+}
+
+func (r *hclReader) readModule(dir string, names []string) *tfconfig.Module {
+	mod := tfconfig.NewModule(osPath(dir))
+	primaries, overrides := splitOverrides(names)
+	for _, name := range append(primaries, overrides...) {
+		if file, ok := r.parseFile(path.Join(dir, name)); ok {
+			r.diagnostics(tfconfig.LoadModuleFromFile(file, mod))
+		}
+	}
+	return mod
 }
 
 func (r *hclReader) diagnostics(diags hcl.Diagnostics) {

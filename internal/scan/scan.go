@@ -66,8 +66,15 @@ type edgeID struct {
 }
 
 type caller struct {
-	ref v1.NodeRef
-	dir string
+	ref  v1.NodeRef
+	dir  string
+	tool v1.Tool
+}
+
+// A module directory is read once per tool of the stacks that reach it.
+type dirKey struct {
+	dir  string
+	tool v1.Tool
 }
 
 type localCall struct {
@@ -93,19 +100,26 @@ type scanner struct {
 	modules  map[string]*v1.Module
 	edges    map[edgeID]*v1.Edge
 	warnings map[string]bool
-	loaded   map[string]*tfconfig.Module
+	loaded   map[dirKey]*tfconfig.Module
 	hashes   map[string]string
 
-	localCalls  map[string][]localCall
-	moduleReads map[string][]outputRead
-	callArgs    map[string]map[string]moduleArguments
+	localCalls  map[dirKey][]localCall
+	moduleReads map[dirKey][]outputRead
+	callArgs    map[dirKey]map[string]moduleArguments
 }
 
 // Scan walks the checkout at root and builds its dependency graph.
 //
 // Stacks are the directories matching stacks.discover, outside
-// modules.paths, whose .tf or .tf.json files declare an s3 backend, plus every
+// modules.paths, whose configuration files declare an s3 backend, plus every
 // stacks.include directory, less the directories matching stacks.exclude.
+// A directory's configuration files are those its tool loads: .tf and
+// .tf.json for terraform, and also .tofu and .tofu.json for tofu, a .tofu or
+// .tofu.json file replacing the .tf or .tf.json file of the same base name.
+// A stack directory has the tool of its .stackorder.yaml or else the root's;
+// a module directory is read with the tool of each stack that reaches it,
+// and with the root's tool as a modules.paths directory, which is a module
+// node when it holds a file of either kind.
 // Each stack directory yields one stack per instance. Module nodes are the directories under
 // modules.paths that hold configuration and every module source reachable
 // from a stack, following local sources transitively; local modules are keyed
@@ -157,8 +171,9 @@ type scanner struct {
 // only stack.
 //
 // TreeHash is the hex SHA-256 over the sorted lines
-// "path\x00hex(sha256(content))\n" of every *.tf, *.tf.json, *.tfvars,
-// *.tfvars.json, *.tfbackend, stackorder.yaml and .stackorder.yaml file
+// "path\x00hex(sha256(content))\n" of every *.tf, *.tf.json, *.tofu,
+// *.tofu.json, *.tfvars, *.tfvars.json, *.tfbackend, stackorder.yaml and
+// .stackorder.yaml file, whatever the tool,
 // outside .git, .terraform and node_modules, and of every other file the
 // scan read to build the graph: backend_config files, var files and
 // from_var_files matches of any name. A file that matched from_var_files
@@ -208,12 +223,12 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		modules:  map[string]*v1.Module{},
 		edges:    map[edgeID]*v1.Edge{},
 		warnings: map[string]bool{},
-		loaded:   map[string]*tfconfig.Module{},
+		loaded:   map[dirKey]*tfconfig.Module{},
 		hashes:   map[string]string{},
 
-		localCalls:  map[string][]localCall{},
-		moduleReads: map[string][]outputRead{},
-		callArgs:    map[string]map[string]moduleArguments{},
+		localCalls:  map[dirKey][]localCall{},
+		moduleReads: map[dirKey][]outputRead{},
+		callArgs:    map[dirKey]map[string]moduleArguments{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -307,7 +322,7 @@ func (s *scanner) walk(ctx context.Context) error {
 			return nil
 		}
 		name := d.Name()
-		tf := isTerraformFile(name)
+		tf := configExt(name) != ""
 		if !tf && name != config.StackFile && name != config.RootFile && !isInputFile(name) {
 			return nil
 		}
@@ -361,11 +376,44 @@ func isInputFile(name string) bool {
 	return strings.HasSuffix(name, ".tfvars") || strings.HasSuffix(name, ".tfvars.json") || strings.HasSuffix(name, ".tfbackend")
 }
 
-func isTerraformFile(name string) bool {
+const (
+	tfExt       = ".tf"
+	tfJSONExt   = ".tf.json"
+	tofuExt     = ".tofu"
+	tofuJSONExt = ".tofu.json"
+)
+
+func configExt(name string) string {
 	if strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") {
-		return false
+		return ""
 	}
-	return strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json")
+	for _, ext := range []string{tfJSONExt, tofuJSONExt, tfExt, tofuExt} {
+		if strings.HasSuffix(name, ext) {
+			return ext
+		}
+	}
+	return ""
+}
+
+func isTofuFile(name string) bool {
+	ext := configExt(name)
+	return ext == tofuExt || ext == tofuJSONExt
+}
+
+// OpenTofu loads a .tofu or .tofu.json file in place of the .tf or .tf.json file of the same base name.
+func selectFiles(names []string, tool v1.Tool) []string {
+	selected := make([]string, 0, len(names))
+	for _, name := range names {
+		ext := configExt(name)
+		switch {
+		case tool != v1.ToolTofu && (ext == tofuExt || ext == tofuJSONExt):
+		case tool == v1.ToolTofu && (ext == tfExt || ext == tfJSONExt) &&
+			slices.Contains(names, strings.TrimSuffix(name, ext)+strings.Replace(ext, tfExt, tofuExt, 1)):
+		default:
+			selected = append(selected, name)
+		}
+	}
+	return selected
 }
 
 func (s *scanner) underModulePaths(dir string) bool {
@@ -410,13 +458,18 @@ func (s *scanner) discoverStacks() error {
 		if !included[dir] && (len(s.dirs[dir]) == 0 || s.underModulePaths(dir) || !matchAny(s.cfg.Stacks.Discover, dir)) {
 			continue
 		}
-		dc := s.hcl.readDir(dir, s.dirs[dir])
 		if dir == "" {
-			if included[dir] || dc.backendType == backendS3 {
+			if included[dir] || s.hcl.readDir(dir, selectFiles(s.dirs[dir], s.cfg.Tool)).backendType == backendS3 {
 				s.warn(".: the repository root cannot be a stack; move its configuration into a directory")
 			}
 			continue
 		}
+		stackCfg, hasCfg, cfgErr := s.loadStackConfig(dir)
+		tool := s.cfg.Tool
+		if cfgErr == nil {
+			tool = cmp.Or(stackCfg.Tool, tool)
+		}
+		dc := s.hcl.readDir(dir, selectFiles(s.dirs[dir], tool))
 		switch {
 		case dc.backendType == backendS3:
 		case included[dir]:
@@ -424,6 +477,7 @@ func (s *scanner) discoverStacks() error {
 		case dc.backendType != "":
 			s.warn("%s: backend %q is not s3; not a stack", displayDir(dir), dc.backendType)
 			continue
+		case cfgErr != nil && s.otherToolDeclaresS3(dir, tool):
 		default:
 			continue
 		}
@@ -431,11 +485,24 @@ func (s *scanner) discoverStacks() error {
 			s.warn("%s: the directory name contains ':', so it cannot be a stack key; not a stack", dir)
 			continue
 		}
-		if err := s.addStack(dir, dc); err != nil {
+		if cfgErr != nil {
+			return fmt.Errorf("%s: %w", path.Join(dir, config.StackFile), cfgErr)
+		}
+		if err := s.addStack(dir, dc, stackCfg, hasCfg); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// An invalid .stackorder.yaml may name either tool, so its directory is a stack if either finds an s3 backend.
+func (s *scanner) otherToolDeclaresS3(dir string, tool v1.Tool) bool {
+	other := v1.ToolTofu
+	if tool == v1.ToolTofu {
+		other = v1.ToolTerraform
+	}
+	quiet := &hclReader{fsys: s.fsys, parser: hclparse.NewParser(), warn: func(string, ...any) {}}
+	return quiet.readDir(dir, selectFiles(s.dirs[dir], other)).backendType == backendS3
 }
 
 func osPath(rel string) string {
@@ -452,11 +519,7 @@ func displayDir(dir string) string {
 	return dir
 }
 
-func (s *scanner) addStack(dir string, dc dirConfig) error {
-	stackCfg, ok, err := s.loadStackConfig(dir)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path.Join(dir, config.StackFile), err)
-	}
+func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, ok bool) error {
 	matched, err := config.MatchVarFiles(s.cfg, filepath.Join(s.root, osPath(dir)))
 	if err != nil {
 		return fmt.Errorf("%s: %w", displayDir(dir), err)
@@ -525,17 +588,18 @@ func (s *scanner) localModuleKey(dir string) string {
 func (s *scanner) scanModules(ctx context.Context) error {
 	var queue []caller
 	for _, key := range s.sortedStackKeys() {
-		queue = append(queue, caller{ref: v1.StackRef(key), dir: s.stacks[key].stack.Path})
+		st := s.stacks[key].stack
+		queue = append(queue, caller{ref: v1.StackRef(key), dir: st.Path, tool: st.Tool})
 	}
-	visited := map[string]bool{}
+	visited := map[dirKey]bool{}
 	for _, dir := range s.dirOrder {
 		if len(s.dirs[dir]) == 0 || !s.underModulePaths(dir) {
 			continue
 		}
-		visited[dir] = true
+		visited[dirKey{dir, s.cfg.Tool}] = true
 		key := s.localModuleKey(dir)
 		s.modules[key] = &v1.Module{Key: key, Kind: v1.ModuleLocal, Path: dir}
-		queue = append(queue, caller{ref: v1.ModuleRef(key), dir: dir})
+		queue = append(queue, caller{ref: v1.ModuleRef(key), dir: dir, tool: s.cfg.Tool})
 	}
 	for len(queue) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -543,9 +607,10 @@ func (s *scanner) scanModules(ctx context.Context) error {
 		}
 		c := queue[0]
 		queue = queue[1:]
-		for _, call := range s.moduleCalls(c.dir) {
-			if next, ok := s.addModuleCall(c, call); ok && !visited[next.dir] {
-				visited[next.dir] = true
+		for _, call := range s.moduleCalls(dirKey{c.dir, c.tool}) {
+			next, ok := s.addModuleCall(c, call)
+			if k := (dirKey{next.dir, next.tool}); ok && !visited[k] {
+				visited[k] = true
 				queue = append(queue, next)
 			}
 		}
@@ -553,22 +618,11 @@ func (s *scanner) scanModules(ctx context.Context) error {
 	return nil
 }
 
-func (s *scanner) moduleCalls(dir string) []*tfconfig.ModuleCall {
-	mod, ok := s.loaded[dir]
+func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
+	mod, ok := s.loaded[k]
 	if !ok {
-		var diags tfconfig.Diagnostics
-		mod, diags = tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys}, osPath(dir))
-		for _, d := range diags {
-			if d.Severity != tfconfig.DiagError {
-				continue
-			}
-			if d.Pos != nil {
-				s.warn("%s:%d: %s", filepath.ToSlash(d.Pos.Filename), d.Pos.Line, d.Summary)
-			} else {
-				s.warn("%s: %s", displayDir(dir), d.Summary)
-			}
-		}
-		s.loaded[dir] = mod
+		mod = s.loadModule(k)
+		s.loaded[k] = mod
 	}
 	calls := make([]*tfconfig.ModuleCall, 0, len(mod.ModuleCalls))
 	for _, c := range mod.ModuleCalls {
@@ -576,6 +630,25 @@ func (s *scanner) moduleCalls(dir string) []*tfconfig.ModuleCall {
 	}
 	slices.SortFunc(calls, func(a, b *tfconfig.ModuleCall) int { return cmp.Compare(a.Name, b.Name) })
 	return calls
+}
+
+// tfconfig lists only .tf and .tf.json files, so a selection with OpenTofu files is loaded file by file.
+func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
+	if names := selectFiles(s.dirs[k.dir], k.tool); slices.ContainsFunc(names, isTofuFile) {
+		return s.hcl.readModule(k.dir, names)
+	}
+	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys}, osPath(k.dir))
+	for _, d := range diags {
+		if d.Severity != tfconfig.DiagError {
+			continue
+		}
+		if d.Pos != nil {
+			s.warn("%s:%d: %s", filepath.ToSlash(d.Pos.Filename), d.Pos.Line, d.Summary)
+		} else {
+			s.warn("%s: %s", displayDir(k.dir), d.Summary)
+		}
+	}
+	return mod
 }
 
 type rootFS struct{ root *os.Root }
@@ -631,9 +704,10 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, bo
 			return caller{}, false
 		}
 		m.Path, m.Key = dir, s.localModuleKey(dir)
-		next = caller{ref: v1.ModuleRef(m.Key), dir: dir}
-		if lc := (localCall{name: call.Name, dir: dir}); !slices.Contains(s.localCalls[c.dir], lc) {
-			s.localCalls[c.dir] = append(s.localCalls[c.dir], lc)
+		next = caller{ref: v1.ModuleRef(m.Key), dir: dir, tool: c.tool}
+		from := dirKey{c.dir, c.tool}
+		if lc := (localCall{name: call.Name, dir: dir}); !slices.Contains(s.localCalls[from], lc) {
+			s.localCalls[from] = append(s.localCalls[from], lc)
 		}
 	}
 	old, ok := s.modules[m.Key]
@@ -890,18 +964,18 @@ func (s *scanner) inferOutputs(explicit map[string]map[string]bool) {
 }
 
 func (s *scanner) moduleOutputReads(key string, stackDirs map[string][]string) []outputRead {
-	own := s.stacks[key].stack.Path
+	own, tool := s.stacks[key].stack.Path, s.stacks[key].stack.Tool
 	queue, seen := []string{own}, map[string]bool{own: true}
 	var reads []outputRead
 	for len(queue) > 0 {
 		from := queue[0]
 		queue = queue[1:]
-		for _, call := range s.localCalls[from] {
+		for _, call := range s.localCalls[dirKey{from, tool}] {
 			if call.dir == own {
 				continue
 			}
-			for _, read := range s.outputReadsIn(call.dir) {
-				reads = append(reads, s.resolveModuleRead(read, from, call, stackDirs))
+			for _, read := range s.outputReadsIn(dirKey{call.dir, tool}) {
+				reads = append(reads, s.resolveModuleRead(read, dirKey{from, tool}, call, stackDirs))
 			}
 			if !seen[call.dir] {
 				seen[call.dir] = true
@@ -912,20 +986,20 @@ func (s *scanner) moduleOutputReads(key string, stackDirs map[string][]string) [
 	return reads
 }
 
-func (s *scanner) outputReadsIn(dir string) []outputRead {
-	reads, ok := s.moduleReads[dir]
+func (s *scanner) outputReadsIn(k dirKey) []outputRead {
+	reads, ok := s.moduleReads[k]
 	if !ok {
-		reads = s.hcl.readModuleOutputReads(dir, s.dirs[dir])
-		s.moduleReads[dir] = reads
+		reads = s.hcl.readModuleOutputReads(k.dir, selectFiles(s.dirs[k.dir], k.tool))
+		s.moduleReads[k] = reads
 	}
 	return reads
 }
 
-func (s *scanner) resolveModuleRead(read outputRead, from string, call localCall, stackDirs map[string][]string) outputRead {
+func (s *scanner) resolveModuleRead(read outputRead, from dirKey, call localCall, stackDirs map[string][]string) outputRead {
 	if !read.literal {
 		args, ok := s.callArgs[from]
 		if !ok {
-			args = s.hcl.readModuleArguments(from, s.dirs[from])
+			args = s.hcl.readModuleArguments(from.dir, selectFiles(s.dirs[from.dir], from.tool))
 			s.callArgs[from] = args
 		}
 		if resolved, ok := read.resolve(args[call.name]); ok {
