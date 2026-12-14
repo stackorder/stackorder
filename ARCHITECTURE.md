@@ -381,6 +381,20 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
 ### Scan and graph
 
 - `stacks.exclude` beats both `stacks.discover` and `stacks.include`.
+- The scanner reads the configuration files a directory's tool loads:
+  `.tf` and `.tf.json` for `terraform`, and also `.tofu` and `.tofu.json`
+  for `tofu`, where a `.tofu` or `.tofu.json` file replaces the `.tf` or
+  `.tf.json` file of the same base name and `override.tofu` and
+  `*_override.tofu` are override files. A stack directory takes the tool
+  of its `.stackorder.yaml`, else the root's. A local module directory is
+  read once per tool of the stacks that reach it, so a module shared by a
+  `terraform` and a `tofu` stack gives each the calls, `stackorder_outputs`
+  blocks and module arguments its tool sees; a `modules.paths` directory is
+  read with the root's tool and is a module node when it holds a file of
+  either kind. `tfconfig` lists only `.tf` and `.tf.json` files, so a
+  selection with OpenTofu files is loaded file by file through
+  `tfconfig.LoadModuleFromFile`. A `.stackorder.yaml` that fails to parse
+  is a scan error when either tool finds an `s3` backend in its directory.
 - The scanner globs `from_var_files` in each stack directory, computes the
   instance set and calls `addStack` once per instance.
 - The effective `v1.Backend` of an instance starts from the literals of the
@@ -393,6 +407,7 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   two instances that render the same key.
 - `WatchPaths` holds the backend config files and the var files that the
   stack's own directory does not own, sorted and unique. `TreeHash` covers
+  `*.tf`, `*.tf.json`, `*.tofu` and `*.tofu.json` files whatever the tool,
   `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files, and every
   backend config file, var file and `from_var_files` match the scan read,
   whatever its name. A changed path equal to a stack's watch path affects
@@ -413,10 +428,10 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   reading. A cross-repository `ignore_inferred` entry that no
   `stackorder_outputs` block of the stack or of its local modules reads is
   a warning.
-- A `data` or `ephemeral` `stackorder_outputs` block, in `.tf` or `.tf.json`,
-  infers a `reads_state` edge from each instance of its stack when its
-  `stack` attribute is a literal string; override files replace a block's
-  `stack`. A `path` or `path:instance`, or the same qualified with this
+- A `data` or `ephemeral` `stackorder_outputs` block, in a configuration
+  file the stack's tool loads, infers a `reads_state` edge from each
+  instance of its stack when its `stack` attribute is a literal string;
+  override files replace a block's `stack`. A `path` or `path:instance`, or the same qualified with this
   repository, must equal a stack key exactly; an `owner/repo//key` of
   another repository, in canonical form with an `owner/repo` of GitHub's
   name characters, becomes an external stack. A non-literal `stack` warns

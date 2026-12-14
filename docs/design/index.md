@@ -301,7 +301,7 @@ A changed path belongs only to the deepest enclosing stack directory; paths unde
 **Storage.** Graphs are stored per repo and SHA (`graphs`, `stacks`, `modules`, `edges` with an `inferred` flag and a `meta` JSON column). The resolve job sends a tree hash of the paths it scanned, so a re-run on the same tree is a cache hit and posts nothing. A 300-stack monorepo with 2,000 edges is well under a megabyte per graph.
 
 ::: info Implementation note
-The resolve job always uploads its graph. When the tree hash, a SHA-256 over the repository's `.tf`, `.tf.json`, `.tfvars`, `.tfvars.json`, `.tfbackend`, `stackorder.yaml` and `.stackorder.yaml` files, equals that of a stored graph of the repository, the server reuses the stored graph, stores nothing new and answers with `cached: true`. See [`POST /v1/runs/{id}/graph`](/reference/api#upload-graph).
+The resolve job always uploads its graph. When the tree hash, a SHA-256 over the repository's `.tf`, `.tf.json`, `.tofu`, `.tofu.json`, `.tfvars`, `.tfvars.json`, `.tfbackend`, `stackorder.yaml` and `.stackorder.yaml` files, equals that of a stored graph of the repository, the server reuses the stored graph, stores nothing new and answers with `cached: true`. See [`POST /v1/runs/{id}/graph`](/reference/api#upload-graph).
 :::
 
 ## The server
