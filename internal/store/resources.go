@@ -196,9 +196,10 @@ func (c ResourceChange) ToV1() v1.ResourceChange {
 // did, derived from the summaries of the stack's applied rows, which are
 // never pruned. Rows of an apply that was skipped, a no-op, failed or
 // unconfirmed never count, nor do imports and moves, which summaries do
-// not list. When a run both destroyed an address and created, updated or
-// replaced it, the latter wins; when the newest change destroyed it, the
-// address has no entry, since what changed it since is unknown.
+// not list. When a run both destroyed or forgot an address and created,
+// updated or replaced it, the latter wins; when the newest change destroyed
+// or forgot it, the address has no entry, since what changed it since is
+// unknown.
 func (s *Store) StackResourceChanges(ctx context.Context, stackID uuid.UUID, addresses []string) ([]ResourceChange, error) {
 	if len(addresses) == 0 {
 		return nil, nil
@@ -213,12 +214,13 @@ func (s *Store) StackResourceChanges(ctx context.Context, stackID uuid.UUID, add
 				UNION ALL SELECT x, 'update', 1 FROM jsonb_array_elements_text(rs.summary->'changed') x
 				UNION ALL SELECT x, 'replace', 2 FROM jsonb_array_elements_text(rs.summary->'replaced') x
 				UNION ALL SELECT x, 'destroy', 3 FROM jsonb_array_elements_text(rs.summary->'destroyed') x
+				UNION ALL SELECT x, 'forget', 4 FROM jsonb_array_elements_text(rs.summary->'forgotten') x
 			) a (address, action, ord)
 			WHERE rs.stack_id = $1 AND rs.mode = 'apply' AND rs.status = 'applied'
 			  AND a.address = ANY($2::text[])
 			ORDER BY a.address, r.created_at DESC, r.id DESC, a.ord
 		) latest
-		WHERE action <> 'destroy'
+		WHERE action NOT IN ('destroy', 'forget')
 		ORDER BY address`, stackID, addresses)
 	return out, wrap("stack resource changes", err)
 }
