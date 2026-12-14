@@ -4,10 +4,10 @@ terraform {
   }
 }
 
-data "terraform_remote_state" "kyc" {
+data "terraform_remote_state" "api" {
   backend = "s3"
   config = {
     bucket = "acme-state"
-    key    = "kyc/production.tfstate"
+    key    = "api/production.tfstate"
   }
 }

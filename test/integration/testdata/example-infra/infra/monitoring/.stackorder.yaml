@@ -1,6 +1,6 @@
 instances: [shared]
 depends_on:
-  - "infra/kyc:production"
+  - "infra/app:production"
 backend_config:
   - infra/state.s3.tfbackend
   - 'key={{ trimPrefix "infra/" .Path }}/{{ .Instance }}.tfstate'

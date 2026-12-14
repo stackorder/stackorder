@@ -153,8 +153,8 @@ func (s *story) sharedOutputs(t *testing.T) {
 	assert.Equal(t, want, values, "the server serves the names, values, types and sensitive flags %s output -json shows", s.tool)
 	assert.Equal(t, withheld, served.Withheld, "sensitive outputs are withheld by name")
 
-	unknown := refusal(t, s.fetchOutputs(t, kycProduction, s.cp.apiKey, nil), http.StatusConflict)
-	assert.Equal(t, v1.ErrCodeStateLocationUnknown, unknown.Code, "%s has had no apply or drift job yet", kycProduction)
+	unknown := refusal(t, s.fetchOutputs(t, appProduction, s.cp.apiKey, nil), http.StatusConflict)
+	assert.Equal(t, v1.ErrCodeStateLocationUnknown, unknown.Code, "%s has had no apply or drift job yet", appProduction)
 
 	pr := s.runnerReads(t, want)
 	s.outputsAudit(t, pr, want, withheld)
@@ -272,7 +272,7 @@ func (s *story) outputsAudit(t *testing.T, pr *pullRequest, want map[string]tool
 	assert.ElementsMatch(t, []outputsRow{
 		{"apikey:e2e", actionRead, prodVPC, prodEKS, s.manualRuns[prodEKS], ""},
 		{"apikey:e2e", actionRead, prodVPC, "", "", ""},
-		{"apikey:e2e", actionRefused, kycProduction, "", "", v1.ErrCodeStateLocationUnknown},
+		{"apikey:e2e", actionRefused, appProduction, "", "", v1.ErrCodeStateLocationUnknown},
 		{author, actionRead, prodVPC, prodEKS, pr.runID, ""},
 		{author, actionRefused, prodVPC, prodApps, pr.runID, v1.ErrCodeOutputsNotShared},
 		{author, actionRead, prodVPC, prodEKS, pr.runID, ""},

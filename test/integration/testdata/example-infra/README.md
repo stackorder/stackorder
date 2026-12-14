@@ -70,9 +70,9 @@ stacks/
   legacy/dns/                   reads prod/vpc.tfstate, edge suppressed with ignore_inferred
 infra/
   state.s3.tfbackend            shared partial backend config: bucket, region, use_lockfile
-  kyc/                          partial S3 backend; one instance per workspaces/*.tfvars.json
+  app/                          partial S3 backend; one instance per workspaces/*.tfvars.json
     workspaces/                 production.tfvars.json, staging.tfvars.json
-  registry/                     one declared instance, shared; depends_on infra/kyc:production
+  monitoring/                   one declared instance, shared; depends_on infra/app:production
 Makefile                        fmt, validate, test, graph
 ```
 
@@ -86,18 +86,18 @@ flowchart LR
     prod_apps["stacks/prod/apps"]
     prod_eks["stacks/prod/eks"]
     prod_vpc["stacks/prod/vpc"]
-    kyc_production["infra/kyc:production"]
+    app_production["infra/app:production"]
   end
   subgraph staging["environment: staging"]
     staging_apps["stacks/staging/apps"]
     staging_vpc["stacks/staging/vpc"]
-    kyc_staging["infra/kyc:staging"]
+    app_staging["infra/app:staging"]
   end
   subgraph fallback["environment: default"]
     legacy_dns["stacks/legacy/dns"]
   end
   subgraph shared["environment: shared"]
-    registry_shared["infra/registry:shared"]
+    monitoring_shared["infra/monitoring:shared"]
   end
   subgraph modules["local modules"]
     mod_vpc{{"modules/vpc"}}
@@ -106,7 +106,7 @@ flowchart LR
   end
 
   staging_apps -->|depends_on| staging_vpc
-  registry_shared -->|depends_on| kyc_production
+  monitoring_shared -->|depends_on| app_production
   prod_apps -.->|reads_state, inferred| prod_vpc
   prod_eks -.->|reads_state, inferred| prod_vpc
   legacy_dns -.-x|reads_state, suppressed| prod_vpc
@@ -133,8 +133,8 @@ Things worth noticing:
 - `stacks/legacy/dns` reads the same state as `stacks/prod/apps`, but lists `stacks/prod/vpc` under `ignore_inferred`, so the edge is dropped and the scan reports a warning saying so.
 - `modules/eks` calls `../common`, so a change to `modules/common` reaches `stacks/prod/eks` through two `uses_module` edges.
 - `stacks/legacy/` matches no prefix in `environments`, so that stack runs under the GitHub environment `default`.
-- `infra/kyc:production` and `infra/kyc:staging` are two stacks from one directory. Neither `environments` prefix matches `infra/`, so each runs under the GitHub environment of its own instance name, which happens to match the `production` and `staging` environments of the `stacks/` stacks.
-- `infra/registry:shared` depends on one instance only. A change to `infra/kyc` still reaches it, because a change to a directory affects every instance of that directory.
+- `infra/app:production` and `infra/app:staging` are two stacks from one directory. Neither `environments` prefix matches `infra/`, so each runs under the GitHub environment of its own instance name, which happens to match the `production` and `staging` environments of the `stacks/` stacks.
+- `infra/monitoring:shared` depends on one instance only. A change to `infra/app` still reaches it, because a change to a directory affects every instance of that directory.
 
 ## What a change affects
 
@@ -168,27 +168,27 @@ Nothing depends on `stacks/prod/eks`. `stacks/prod/vpc` is one of its dependenci
 
 A change to `modules/common` gives the same result, through `modules/eks`.
 
-### Change `infra/kyc`
+### Change `infra/app`
 
-A change anywhere under `infra/kyc`, including one of its var files, affects every instance of the directory.
+A change anywhere under `infra/app`, including one of its var files, affects every instance of the directory.
 
 | Wave | Stack | Environment | Reason |
 | --- | --- | --- | --- |
-| 0 | `infra/kyc:production` | production | `changed` |
-| 0 | `infra/kyc:staging` | staging | `changed` |
-| 1 | `infra/registry:shared` | shared | `dependent`: depends on `infra/kyc:production` |
+| 0 | `infra/app:production` | production | `changed` |
+| 0 | `infra/app:staging` | staging | `changed` |
+| 1 | `infra/monitoring:shared` | shared | `dependent`: depends on `infra/app:production` |
 
-The two instances share a directory but nothing else: each has its own lock, plan artifact (`stackorder-plan-infra-kyc-production-<hash>-<sha>` and `stackorder-plan-infra-kyc-staging-<hash>-<sha>`), check run and state object. An apply is three dispatches: wave 0 for production and for staging, then wave 1 for shared. None of the `stacks/` stacks is affected.
+The two instances share a directory but nothing else: each has its own lock, plan artifact (`stackorder-plan-infra-app-production-<hash>-<sha>` and `stackorder-plan-infra-app-staging-<hash>-<sha>`), check run and state object. An apply is three dispatches: wave 0 for production and for staging, then wave 1 for shared. None of the `stacks/` stacks is affected.
 
 ### Change `infra/state.s3.tfbackend`
 
 | Wave | Stack | Environment | Reason |
 | --- | --- | --- | --- |
-| 0 | `infra/kyc:production` | production | `watch_path`: reads `infra/state.s3.tfbackend` |
-| 0 | `infra/kyc:staging` | staging | `watch_path`: reads `infra/state.s3.tfbackend` |
-| 1 | `infra/registry:shared` | shared | `watch_path`: reads `infra/state.s3.tfbackend`; `dependent`: depends on `infra/kyc:production` |
+| 0 | `infra/app:production` | production | `watch_path`: reads `infra/state.s3.tfbackend` |
+| 0 | `infra/app:staging` | staging | `watch_path`: reads `infra/state.s3.tfbackend` |
+| 1 | `infra/monitoring:shared` | shared | `watch_path`: reads `infra/state.s3.tfbackend`; `dependent`: depends on `infra/app:production` |
 
-The file lies outside every stack directory, so it belongs to no stack; it affects the stacks that list it in `backend_config`. `infra/registry:shared` is affected directly but still applies in wave 1, after `infra/kyc:production`, because waves follow `depends_on` edges.
+The file lies outside every stack directory, so it belongs to no stack; it affects the stacks that list it in `backend_config`. `infra/monitoring:shared` is affected directly but still applies in wave 1, after `infra/app:production`, because waves follow `depends_on` edges.
 
 ### Docs-only change
 
@@ -204,22 +204,22 @@ Editing `README.md`, a stack's `README.md` or any other Markdown file affects no
 
 | Stack | Instance from | Var files | State key | GitHub environment |
 | --- | --- | --- | --- | --- |
-| `infra/kyc:production` | `workspaces/production.tfvars.json` | `workspaces/production.tfvars.json` | `kyc/production.tfstate` | `production` |
-| `infra/kyc:staging` | `workspaces/staging.tfvars.json` | `workspaces/staging.tfvars.json` | `kyc/staging.tfstate` | `staging` |
-| `infra/registry:shared` | `instances: [shared]` | none | `registry/shared.tfstate` | `shared` |
+| `infra/app:production` | `workspaces/production.tfvars.json` | `workspaces/production.tfvars.json` | `app/production.tfstate` | `production` |
+| `infra/app:staging` | `workspaces/staging.tfvars.json` | `workspaces/staging.tfvars.json` | `app/staging.tfstate` | `staging` |
+| `infra/monitoring:shared` | `instances: [shared]` | none | `monitoring/shared.tfstate` | `shared` |
 
 The configuration keys it exercises:
 
 - `stacks.instances.from_var_files: "workspaces/*.tfvars.json"` in `stackorder.yaml` names one instance per matched file, after the file's base name up to its first `.`, and passes that file to `plan` as `-var-file`. The `stacks/` stacks have no `workspaces/` directory, so they keep their suffix-less keys.
-- `instances: [shared]` in `infra/registry/.stackorder.yaml` declares the instance set outright and takes precedence over `from_var_files`.
+- `instances: [shared]` in `infra/monitoring/.stackorder.yaml` declares the instance set outright and takes precedence over `from_var_files`.
 - `backend_config` in each `infra/` stack's `.stackorder.yaml` lists `infra/state.s3.tfbackend` (a file, relative to the repository root) and `key={{ trimPrefix "infra/" .Path }}/{{ .Instance }}.tfstate` (a rendered `name=value`). The CLI passes both to `init` as `-backend-config`, with `-reconfigure`, so two instances can share one checkout. It sits in the stack files rather than in `stackorder.yaml` because a root `backend_config` overlays the backend of every discovered stack, exactly like passing `-backend-config` to every `init`: here its `key` would replace the literal keys of the `stacks/` backends. Put it at the root only when every discovered stack takes its backend from it.
 - `env` in `stackorder.yaml` sets `TF_VAR_environment` to the instance name and `TF_VAR_role` to `plan` for plan and drift and `deploy` for apply. The `stacks/` stacks declare neither variable, so Terraform ignores both there.
-- `depends_on: ["infra/kyc:production"]` names one instance of another directory.
+- `depends_on: ["infra/app:production"]` names one instance of another directory.
 - The GitHub environment of an instance is its own name unless something maps it elsewhere; `environments` has no `infra/` key, so the instance names apply as they are.
 
 `role` is `ephemeral`. Terraform freezes the values of ordinary variables in a saved plan, but asks for ephemeral ones again when it applies that plan, so the apply runs with `TF_VAR_role=deploy` although the plan was made with `plan`. Its validation accepts only those two values, and a precondition on the `terraform_data` requires `deploy` while `terraform.applying` is true, so an apply that got the plan value fails before anything is created. A real stack would pass the variable to a provider's `assume_role` to choose a read-only or a deploy role.
 
-`infra/registry` validates that `environment` is `shared`, so its plan fails if `TF_VAR_environment` renders anything other than its instance name.
+`infra/monitoring` validates that `environment` is `shared`, so its plan fails if `TF_VAR_environment` renders anything other than its instance name.
 
 ## How the end-to-end tests use this repository
 
@@ -276,7 +276,7 @@ make test TF=tofu       # the same with OpenTofu
 
 ## Hooks
 
-The CLI runs `.stackorder/hooks/post-plan.sh` after each plan, in CI and locally, with `STACKORDER_STACK` (the stack key, for example `infra/kyc:production`), `STACKORDER_STACK_PATH` (the stack directory), `STACKORDER_INSTANCE` (the instance name, empty for the `stacks/` stacks), `STACKORDER_RUN_ID`, `STACKORDER_PLAN_JSON` and `STACKORDER_PLAN_FILE` set, plus the stack's `env` for the mode, such as `TF_VAR_environment` and `TF_VAR_role`. The example prints one line per stack:
+The CLI runs `.stackorder/hooks/post-plan.sh` after each plan, in CI and locally, with `STACKORDER_STACK` (the stack key, for example `infra/app:production`), `STACKORDER_STACK_PATH` (the stack directory), `STACKORDER_INSTANCE` (the instance name, empty for the `stacks/` stacks), `STACKORDER_RUN_ID`, `STACKORDER_PLAN_JSON` and `STACKORDER_PLAN_FILE` set, plus the stack's `env` for the mode, such as `TF_VAR_environment` and `TF_VAR_role`. The example prints one line per stack:
 
 ```text
 post-plan: stacks/prod/vpc: 4 resources in plan, 0 with changes

@@ -1,5 +1,5 @@
 backend_config:
-  - 'key=kyc/{{ .Instance }}.tfstate'
+  - 'key=api/{{ .Instance }}.tfstate'
 var_files:
   - ../../vars/common.tfvars
   - missing.tfvars

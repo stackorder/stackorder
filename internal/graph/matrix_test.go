@@ -91,12 +91,12 @@ func TestBuildMatrix(t *testing.T) {
 			name: "instances copied without a workspace",
 			sha:  "s",
 			affected: []v1.AffectedStack{
-				{Key: "infra/kyc:staging", Path: "infra/kyc", Instance: "staging", Environment: "infra-staging"},
-				{Key: "infra/kyc:production", Path: "infra/kyc", Instance: "production", Workspace: "prod", Environment: "infra-production"},
+				{Key: "infra/api:staging", Path: "infra/api", Instance: "staging", Environment: "infra-staging"},
+				{Key: "infra/api:production", Path: "infra/api", Instance: "production", Workspace: "prod", Environment: "infra-production"},
 			},
 			want: []v1.MatrixEntry{
-				{Stack: "infra/kyc", Key: "infra/kyc:production", Instance: "production", Workspace: "prod", Environment: "infra-production", SHA: "s"},
-				{Stack: "infra/kyc", Key: "infra/kyc:staging", Instance: "staging", Environment: "infra-staging", SHA: "s"},
+				{Stack: "infra/api", Key: "infra/api:production", Instance: "production", Workspace: "prod", Environment: "infra-production", SHA: "s"},
+				{Stack: "infra/api", Key: "infra/api:staging", Instance: "staging", Environment: "infra-staging", SHA: "s"},
 			},
 		},
 		{

@@ -99,12 +99,12 @@ stackorder graph
 level=WARN msg="stacks/legacy/dns: inferred reads_state edge to stacks/prod/vpc suppressed by ignore_inferred"
 9 stacks, 3 modules, 8 edges
 
-infra/kyc:production
+infra/app:production
 
-infra/kyc:staging
+infra/app:staging
 
-infra/registry:shared
-  depends_on   infra/kyc:production
+infra/monitoring:shared
+  depends_on   infra/app:production
 
 stacks/legacy/dns
 
@@ -134,7 +134,7 @@ stackorder/example-infra//modules/vpc (local module)
 warning: stacks/legacy/dns: inferred reads_state edge to stacks/prod/vpc suppressed by ignore_inferred
 ```
 
-Module keys start with `owner/repo`, taken from the `origin` remote. `stacks/prod/apps` has no `.stackorder.yaml`: its edge exists only because its `terraform_remote_state` block reads `prod/vpc.tfstate` in `stackorder-example-state`, the backend of `stacks/prod/vpc`. `stacks/prod/eks` has none either: its edge comes from a `stackorder_outputs` data source that names `stacks/prod/vpc`, so its plan reads the VPC's [shared outputs](/configuration/outputs) through the server rather than its state. `stacks/legacy/dns` reads the same state but suppresses the edge with `ignore_inferred`, which the scan logs as a warning on standard error and `graph` repeats after the graph. The `infra/` stacks are [instances](/configuration/instances): `infra/kyc` once per var file, `infra/registry` once as `shared`.
+Module keys start with `owner/repo`, taken from the `origin` remote. `stacks/prod/apps` has no `.stackorder.yaml`: its edge exists only because its `terraform_remote_state` block reads `prod/vpc.tfstate` in `stackorder-example-state`, the backend of `stacks/prod/vpc`. `stacks/prod/eks` has none either: its edge comes from a `stackorder_outputs` data source that names `stacks/prod/vpc`, so its plan reads the VPC's [shared outputs](/configuration/outputs) through the server rather than its state. `stacks/legacy/dns` reads the same state but suppresses the edge with `ignore_inferred`, which the scan logs as a warning on standard error and `graph` repeats after the graph. The `infra/` stacks are [instances](/configuration/instances): `infra/app` once per var file, `infra/monitoring` once as `shared`.
 
 ```sh
 stackorder graph --format dot | dot -Tsvg > graph.svg
@@ -272,13 +272,13 @@ To build the image from the checkout and run it under Compose, add `--build` to 
 | `stacks/prod/apps` | Reads `prod/vpc.tfstate`, an inferred `reads_state` edge |
 | `stacks/staging/apps` | `depends_on: [stacks/staging/vpc]` and `plan_output: summary` |
 | `stacks/legacy/dns` | Reads the same state, with `ignore_inferred`; matches no environment prefix, so it applies under `default` |
-| `infra/kyc` | Two [instances](/configuration/instances) from its var files, `infra/kyc:production` and `infra/kyc:staging`, each under the GitHub environment of its name |
-| `infra/registry` | One declared instance, `infra/registry:shared`, with `depends_on: ["infra/kyc:production"]` |
+| `infra/app` | Two [instances](/configuration/instances) from its var files, `infra/app:production` and `infra/app:staging`, each under the GitHub environment of its name |
+| `infra/monitoring` | One declared instance, `infra/monitoring:shared`, with `depends_on: ["infra/app:production"]` |
 | `infra/state.s3.tfbackend` | The bucket, region and locking of the `infra/` backends, passed to `init` with each instance's state key |
 | `.stackorder/hooks/post-plan.sh` | Prints the resource count from `STACKORDER_PLAN_JSON` |
 | `.github/workflows/stackorder-plan.yml`, `stackorder-run.yml` | The two wrappers. They skip themselves in `stackorder/example-infra` and read the repository variables below in a copy |
 
-Every stack has an S3 backend in `stackorder-example-state`, region `us-east-1`, with `use_lockfile = true`; the state key of a `stacks/` stack is its path without `stacks/`, such as `prod/vpc.tfstate`, and that of an `infra/` instance is its directory without `infra/` and its instance, such as `kyc/production.tfstate`.
+Every stack has an S3 backend in `stackorder-example-state`, region `us-east-1`, with `use_lockfile = true`; the state key of a `stacks/` stack is its path without `stacks/`, such as `prod/vpc.tfstate`, and that of an `infra/` instance is its directory without `infra/` and its instance, such as `app/production.tfstate`.
 
 ### Scenarios {#scenarios}
 
@@ -287,8 +287,8 @@ Every stack has an S3 backend in `stackorder-example-state`, region `us-east-1`,
 | `modules/vpc` | `stacks/prod/vpc`, `stacks/staging/vpc` (`module`) | `stacks/prod/apps` (`reads_state`), `stacks/prod/eks` (`reads_state`), `stacks/staging/apps` (`dependent`) |
 | `stacks/prod/eks` only | `stacks/prod/eks` (`changed`) | |
 | `modules/eks` or `modules/common` | `stacks/prod/eks` (`module`) | |
-| `infra/kyc` or one of its var files | `infra/kyc:production`, `infra/kyc:staging` (`changed`) | `infra/registry:shared` (`dependent`) |
-| `infra/state.s3.tfbackend` | `infra/kyc:production`, `infra/kyc:staging` (`watch_path`) | `infra/registry:shared` (`watch_path`, `dependent`) |
+| `infra/app` or one of its var files | `infra/app:production`, `infra/app:staging` (`changed`) | `infra/monitoring:shared` (`dependent`) |
+| `infra/state.s3.tfbackend` | `infra/app:production`, `infra/app:staging` (`watch_path`) | `infra/monitoring:shared` (`watch_path`, `dependent`) |
 | Any Markdown file, a `README` | nothing | |
 
 `stacks/legacy/dns` is never affected by `modules/vpc`, because its edge is suppressed. An apply of the first scenario is four dispatches: wave 0 for `production` and for `staging`, then wave 1 for each.

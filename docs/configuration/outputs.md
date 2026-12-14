@@ -55,7 +55,7 @@ A reader is a pattern over stack keys:
 - A pattern is a [doublestar](https://github.com/bmatcuk/doublestar) glob over the whole key. `*` does not cross `/`, and `**` crosses `/` only as a whole path segment, so `stacks/**:blue` matches only the `blue` instances one level under `stacks`; write `stacks/**/*:blue` for every level. `:` is an ordinary character.
 - An entry without `//` matches stacks of the producer's own repository only. `owner/repo//pattern` matches stacks of another repository covered by the same App installation. `owner/repo` is literal, never a pattern, and compares without regard to case. A stack of another installation never reads.
 - Spell a pattern as a stack key is spelled: no surrounding spaces, no `./`, `//`, `..` or trailing `/`, and no `:default` or empty instance. Validation names the spelling to write instead.
-- An entry may be a template, rendered for each instance of the producer, as `depends_on` entries are. `'infra/kyc:{{ .Instance }}'` in the `.stackorder.yaml` of `infra/network` lets `infra/kyc:production` read `infra/network:production`, and `infra/kyc:staging` read `infra/network:staging`.
+- An entry may be a template, rendered for each instance of the producer, as `depends_on` entries are. `'infra/app:{{ .Instance }}'` in the `.stackorder.yaml` of `infra/network` lets `infra/app:production` read `infra/network:production`, and `infra/app:staging` read `infra/network:staging`.
 - Readers name keys, not stacks. A renamed reader no longer matches, and a new stack that takes a listed key inherits the grant. The [audit log](#audit) records every read.
 
 ### Where to set it {#levels}
@@ -88,7 +88,7 @@ instances:
   staging: {}
   production:
     outputs:
-      readers: ["infra/kyc:production"]
+      readers: ["infra/app:production"]
 ```
 
 An `outputs` key with no value, a `readers` key with no value and an empty item in `readers` are errors, so that none of them can pass for unset or for no reader. Write `readers: []` to share with no stack.

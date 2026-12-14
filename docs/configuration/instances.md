@@ -80,7 +80,7 @@ An empty list or map, `instances: []` or `instances: {}`, declares nothing: the 
 The map form names the instances and overrides settings for some of them:
 
 ```yaml
-# infra/kyc/.stackorder.yaml
+# infra/app/.stackorder.yaml
 instances:
   staging: {}
   production:
@@ -224,7 +224,7 @@ That backend is what the graph records for the instance. Inferred [`reads_state`
 # stackorder.yaml
 var_files:
   - ../common.tfvars
-# infra/kyc/.stackorder.yaml
+# infra/app/.stackorder.yaml
 var_files:
   - "regions/{{ .Instance }}.tfvars"
 ```
@@ -308,9 +308,9 @@ The graph's tree hash covers `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files
 A `depends_on` entry may name an instance, and may use a template:
 
 ```yaml
-# infra/kyc/.stackorder.yaml
+# infra/app/.stackorder.yaml
 depends_on:
-  - infra/network                 # the same instance: infra/network:production for infra/kyc:production
+  - infra/network                 # the same instance: infra/network:production for infra/app:production
   - infra/dns:shared              # one named instance
   - "infra/iam:{{ .Instance }}"   # the same instance, and never falls back to the target's only stack
 ```
@@ -560,7 +560,7 @@ infra/
     workspaces/
       production.tfvars.json
       staging.tfvars.json
-  kyc/
+  app/
     .stackorder.yaml
     backend.tf
     main.tf
@@ -636,7 +636,7 @@ drift:
 instances: [shared]
 ```
 
-`infra/kyc/.stackorder.yaml` depends on the network of its own environment and restricts production applies:
+`infra/app/.stackorder.yaml` depends on the network of its own environment and restricts production applies:
 
 ```yaml
 depends_on:
@@ -654,8 +654,8 @@ The graph then holds five stacks:
 | --- | --- | --- |
 | `infra/network:production` | `network/production.tfstate` | `infra-production` |
 | `infra/network:staging` | `network/staging.tfstate` | `infra-staging` |
-| `infra/kyc:production` | `kyc/production.tfstate` | `infra-production` |
-| `infra/kyc:staging` | `kyc/staging.tfstate` | `infra-staging` |
+| `infra/app:production` | `app/production.tfstate` | `infra-production` |
+| `infra/app:staging` | `app/staging.tfstate` | `infra-staging` |
 | `infra/dns:shared` | `dns/shared.tfstate` | `infra-shared` |
 
 A pull request that edits `infra/network/main.tf` plans both network instances in wave 0 and both KYC instances in wave 1. One that edits `infra/state.s3.tfbackend` plans all five. Create the environments `infra-production`, `infra-staging` and `infra-shared` in the repository settings, and let the apply bootstrap role trust each of their subjects.

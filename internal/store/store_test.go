@@ -102,8 +102,8 @@ func TestRowConversions(t *testing.T) {
 		},
 		{
 			name: "stack instance",
-			got:  Stack{ID: testID, Repo: "acme/infra", Key: "infra/kyc:production", Path: "infra/kyc", Environment: "production"}.ToV1(),
-			want: v1.Stack{Key: "infra/kyc:production", Path: "infra/kyc", Instance: "production", Repo: "acme/infra", Environment: "production"},
+			got:  Stack{ID: testID, Repo: "acme/infra", Key: "infra/api:production", Path: "infra/api", Environment: "production"}.ToV1(),
+			want: v1.Stack{Key: "infra/api:production", Path: "infra/api", Instance: "production", Repo: "acme/infra", Environment: "production"},
 		},
 		{
 			name: "stack detail",
@@ -112,8 +112,8 @@ func TestRowConversions(t *testing.T) {
 		},
 		{
 			name: "stack detail of an instance keeps the workspace apart",
-			got:  Stack{ID: testID, Repo: "acme/infra", Key: "infra/kyc:production", Path: "infra/kyc", Workspace: "prod"}.Detail(),
-			want: v1.StackDetail{ID: testID.String(), Repo: "acme/infra", Key: "infra/kyc:production", Path: "infra/kyc", Instance: "production", Workspace: "prod"},
+			got:  Stack{ID: testID, Repo: "acme/infra", Key: "infra/api:production", Path: "infra/api", Workspace: "prod"}.Detail(),
+			want: v1.StackDetail{ID: testID.String(), Repo: "acme/infra", Key: "infra/api:production", Path: "infra/api", Instance: "production", Workspace: "prod"},
 		},
 		{
 			name: "lock",
@@ -169,10 +169,10 @@ func TestKeyInstance(t *testing.T) {
 	cases := []struct {
 		key, path, want string
 	}{
-		{key: "infra/kyc:production", path: "infra/kyc", want: "production"},
-		{key: "infra/kyc", path: "infra/kyc"},
-		{key: "infra/kyc:production", want: "production"},
-		{key: "infra/kyc"},
+		{key: "infra/api:production", path: "infra/api", want: "production"},
+		{key: "infra/api", path: "infra/api"},
+		{key: "infra/api:production", want: "production"},
+		{key: "infra/api"},
 		{key: "odd:dir", path: "odd:dir"},
 		{key: "odd:dir:blue", path: "odd:dir", want: "blue"},
 		{key: "acme/infra//stacks/vpc:blue", path: "stacks/vpc", want: "blue"},

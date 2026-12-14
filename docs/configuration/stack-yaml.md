@@ -26,7 +26,7 @@ A stack with instances:
 
 ```yaml
 backend_config:
-  - 'key=kyc/{{ .Instance }}.tfstate'
+  - 'key=app/{{ .Instance }}.tfstate'
 var_files:
   - "regions/{{ .Instance }}.tfvars"
 env:
@@ -71,7 +71,7 @@ An entry is a stack key, optionally qualified with a repository:
 
 Paths are repository relative. Leading `./` and trailing `/` are removed. An entry that is absolute, starts with `..`, or names a repository that is not `owner/repo` is rejected.
 
-An entry without a suffix that names a directory with instances resolves to the instance of the same name as the depending instance when the target has one, else to the target's only stack when it has exactly one. Otherwise it is kept as written, with a warning, like any unknown target. `infra/kyc:production` listing `infra/network` depends on `infra/network:production`. See [Dependencies between instances](./instances#depends-on).
+An entry without a suffix that names a directory with instances resolves to the instance of the same name as the depending instance when the target has one, else to the target's only stack when it has exactly one. Otherwise it is kept as written, with a warning, like any unknown target. `infra/app:production` listing `infra/network` depends on `infra/network:production`. See [Dependencies between instances](./instances#depends-on).
 
 A cross-repo entry is stored in the graph but cannot order a single-repository run. See [Cross-repo dependencies](./cross-repo).
 
@@ -93,7 +93,7 @@ For each stack, and for each instance of a stack with instances, the effective s
 | `outputs.readers` | The list of the most specific level that sets one, `[]` included: the instance's, else the stack's, else the root list. Unset everywhere, the outputs are not shared. |
 | `outputs.sensitive` | The instance's value, else the stack's, else the root value, else `withhold`. |
 
-A run that touches several stacks requires the commenter to satisfy **every** affected stack's `allowed_teams`. To apply a subset, name it: `stackorder apply stacks/staging/vpc`. For a directory with [instances](./instances), name each instance, as in `stackorder apply infra/kyc:production`: a bare directory path names no stack, and the apply is refused.
+A run that touches several stacks requires the commenter to satisfy **every** affected stack's `allowed_teams`. To apply a subset, name it: `stackorder apply stacks/staging/vpc`. For a directory with [instances](./instances), name each instance, as in `stackorder apply infra/app:production`: a bare directory path names no stack, and the apply is refused.
 
 ## Inferred edges {#inferred}
 

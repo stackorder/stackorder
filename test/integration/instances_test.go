@@ -18,32 +18,32 @@ import (
 )
 
 const (
-	kycDir         = "infra/kyc"
-	registryDir    = "infra/registry"
-	kycProduction  = "infra/kyc:production"
-	kycStaging     = "infra/kyc:staging"
-	registryShared = "infra/registry:shared"
-	stateBackend   = "infra/state.s3.tfbackend"
-	sandboxBlue    = "stacks/sandbox/blue:blue"
+	appDir           = "infra/app"
+	monitoringDir    = "infra/monitoring"
+	appProduction    = "infra/app:production"
+	appStaging       = "infra/app:staging"
+	monitoringShared = "infra/monitoring:shared"
+	stateBackend     = "infra/state.s3.tfbackend"
+	sandboxBlue      = "stacks/sandbox/blue:blue"
 )
 
-var infraKeys = []string{kycProduction, kycStaging, registryShared}
+var infraKeys = []string{appProduction, appStaging, monitoringShared}
 
-func withInstances(t *testing.T, kycPrefix string) fixtureOption {
+func withInstances(t *testing.T, appPrefix string) fixtureOption {
 	return withEdit(func(root string) {
-		for _, path := range []string{stateBackend, "infra/kyc/.stackorder.yaml", "infra/kyc/workspaces/production.tfvars.json", "infra/kyc/workspaces/staging.tfvars.json", "infra/registry/.stackorder.yaml"} {
+		for _, path := range []string{stateBackend, "infra/app/.stackorder.yaml", "infra/app/workspaces/production.tfvars.json", "infra/app/workspaces/staging.tfvars.json", "infra/monitoring/.stackorder.yaml"} {
 			require.FileExists(t, filepath.Join(root, filepath.FromSlash(path)), "the vendored example holds the infra/ instances")
 		}
-		if kycPrefix != "" {
-			editFile(t, root, "infra/kyc/.stackorder.yaml", func(s string) string { return kycPrefix + s })
+		if appPrefix != "" {
+			editFile(t, root, "infra/app/.stackorder.yaml", func(s string) string { return appPrefix + s })
 		}
 	})
 }
 
 func (f *fixture) instancePlans() {
-	f.setStack(kycDir, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(f.t, "kyc.json") })
-	f.setStack(kycStaging, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(f.t, "kyc-staging.json") })
-	f.setStack(registryDir, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(f.t, "registry.json") })
+	f.setStack(appDir, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(f.t, "app.json") })
+	f.setStack(appStaging, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(f.t, "app-staging.json") })
+	f.setStack(monitoringDir, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(f.t, "monitoring.json") })
 }
 
 func (f *fixture) branchEditing(branch, path, msg string, change func(string) string) string {
@@ -52,14 +52,14 @@ func (f *fixture) branchEditing(branch, path, msg string, change func(string) st
 	return f.co.edit(path, msg, change)
 }
 
-func (f *fixture) kycBranch() string {
-	return f.branchEditing("feature/kyc", "infra/kyc/main.tf", "feat(kyc): describe the instance size", describeInstanceSize(f.t))
+func (f *fixture) appBranch() string {
+	return f.branchEditing("feature/app", "infra/app/main.tf", "feat(app): describe the instance size", describeInstanceSize(f.t))
 }
 
 func describeInstanceSize(t *testing.T) func(string) string {
 	return func(s string) string {
 		const old = "variable \"instance_size\" {\n  type = string\n}"
-		require.Contains(t, s, old, "infra/kyc/main.tf declares instance_size")
+		require.Contains(t, s, old, "infra/app/main.tf declares instance_size")
 		return strings.Replace(s, old, "variable \"instance_size\" {\n  type        = string\n  description = \"Instance size of the environment.\"\n}", 1)
 	}
 }
@@ -76,20 +76,20 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 	e := shared(t)
 	f := newFixture(t, e, "instances-apply", withInstances(t, ""))
 	f.instancePlans()
-	head := f.kycBranch()
+	head := f.appBranch()
 	const pr = 50
-	ev := f.openPR(pr, head, "feature/kyc")
+	ev := f.openPR(pr, head, "feature/app")
 	p := f.plan(ev)
 
 	entries := matrixByKey(p.matrix)
-	require.ElementsMatch(t, infraKeys, keysOf(entries), "a change under infra/kyc affects both of its instances and the dependent registry")
+	require.ElementsMatch(t, infraKeys, keysOf(entries), "a change under infra/app affects both of its instances and the dependent monitoring stack")
 	for key, want := range map[string]struct {
 		stack, instance string
 		wave            int
 	}{
-		kycProduction:  {kycDir, "production", 0},
-		kycStaging:     {kycDir, "staging", 0},
-		registryShared: {registryDir, "shared", 1},
+		appProduction:    {appDir, "production", 0},
+		appStaging:       {appDir, "staging", 0},
+		monitoringShared: {monitoringDir, "shared", 1},
 	} {
 		entry := entries[key]
 		assert.Equal(t, want.stack, entry.Stack, key)
@@ -100,15 +100,15 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 
 	run := e.run(p.runID)
 	stacks := runStacks(run)
-	assert.Equal(t, []v1.Reason{v1.ReasonChanged}, stacks[kycProduction].Reasons)
-	assert.Equal(t, []v1.Reason{v1.ReasonChanged}, stacks[kycStaging].Reasons)
-	assert.Contains(t, stacks[registryShared].Reasons, v1.ReasonDependent)
+	assert.Equal(t, []v1.Reason{v1.ReasonChanged}, stacks[appProduction].Reasons)
+	assert.Equal(t, []v1.Reason{v1.ReasonChanged}, stacks[appStaging].Reasons)
+	assert.Contains(t, stacks[monitoringShared].Reasons, v1.ReasonDependent)
 	for _, key := range infraKeys {
 		assert.Equal(t, v1.StackPlanned, stacks[key].Status, key)
 		assert.Equal(t, strings.TrimSuffix(key, ":"+stacks[key].Instance), stacks[key].Path, key)
 	}
-	assert.Equal(t, "production", stacks[kycProduction].Instance)
-	assert.Equal(t, "shared", stacks[registryShared].Instance)
+	assert.Equal(t, "production", stacks[appProduction].Instance)
+	assert.Equal(t, "shared", stacks[monitoringShared].Instance)
 
 	var planChecks []string
 	for name := range f.checks(head) {
@@ -130,15 +130,15 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 	runID := all[0].Inputs["run_id"]
 	wave0 := f.waitDispatches(runID, 0, 2)
 	for i, want := range []struct{ key, instance, env string }{
-		{kycProduction, "production", "production"},
-		{kycStaging, "staging", "staging"},
+		{appProduction, "production", "production"},
+		{appStaging, "staging", "staging"},
 	} {
 		d := wave0[i]
 		assert.Equal(t, string(v1.ModeApply), d.Inputs["mode"])
 		got := dispatchEntries(t, d)
 		require.Len(t, got, 1, "wave 0 is dispatched once per environment")
 		assert.Equal(t, want.key, got[0].Key)
-		assert.Equal(t, kycDir, got[0].Stack)
+		assert.Equal(t, appDir, got[0].Stack)
 		assert.Equal(t, want.instance, got[0].Instance)
 		assert.Equal(t, want.env, got[0].Environment, "an unmapped instance runs under the GitHub environment of its name")
 		assert.Empty(t, got[0].Workspace)
@@ -158,7 +158,7 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 	for key, rs := range runStacks(applied) {
 		assert.Equal(t, strings.TrimPrefix(key, rs.Path+":"), rs.Instance, key)
 	}
-	assert.Equal(t, "staging", runStacks(applied)[kycStaging].Environment)
+	assert.Equal(t, "staging", runStacks(applied)[appStaging].Environment)
 
 	for _, d := range wave0 {
 		for key, res := range f.apply(d, nil) {
@@ -170,11 +170,11 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 	wave1 := f.waitDispatches(runID, 1, 1)
 	got := dispatchEntries(t, wave1[0])
 	require.Len(t, got, 1)
-	assert.Equal(t, registryShared, got[0].Key)
-	assert.Equal(t, registryDir, got[0].Stack)
+	assert.Equal(t, monitoringShared, got[0].Key)
+	assert.Equal(t, monitoringDir, got[0].Stack)
 	assert.Equal(t, "shared", got[0].Instance)
 	assert.Equal(t, "shared", got[0].Environment)
-	requireExit(t, 0, f.apply(wave1[0], nil)[registryShared])
+	requireExit(t, 0, f.apply(wave1[0], nil)[monitoringShared])
 	f.complete(wave1[0], "success")
 
 	done := e.waitRun(runID, v1.RunApplied)
@@ -183,13 +183,13 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 	}
 	assert.Len(t, f.dispatches(runID), 3, "production and staging in wave 0, shared in wave 1")
 
-	detail := f.stackDetail(kycProduction)
+	detail := f.stackDetail(appProduction)
 	assert.Equal(t, "production", detail.Instance)
-	assert.Equal(t, kycDir, detail.Path)
+	assert.Equal(t, appDir, detail.Path)
 	assert.Empty(t, detail.Workspace)
 	assert.Equal(t, "production", detail.Environment)
 	if assert.NotNil(t, detail.Backend) {
-		assert.Equal(t, "kyc/production.tfstate", detail.Backend.Key, "the rendered backend_config names the state object")
+		assert.Equal(t, "app/production.tfstate", detail.Backend.Key, "the rendered backend_config names the state object")
 		assert.Equal(t, "stackorder-example-state", detail.Backend.Bucket)
 	}
 	var list v1.Page[v1.StackDetail]
@@ -200,7 +200,7 @@ func TestStackInstancesPlanAndApply(t *testing.T) {
 			instances[st.Key] = st.Instance
 		}
 	}
-	assert.Equal(t, map[string]string{kycProduction: "production", kycStaging: "staging", registryShared: "shared"}, instances)
+	assert.Equal(t, map[string]string{appProduction: "production", appStaging: "staging", monitoringShared: "shared"}, instances)
 
 	t.Run("the CLI runs each instance with its own var file, env and backend", func(t *testing.T) {
 		assertInstanceCalls(t, f, p)
@@ -223,9 +223,9 @@ func assertInstanceCalls(t *testing.T, f *fixture, p *planned) {
 	for _, want := range []struct {
 		key, dir, instance, varFile string
 	}{
-		{kycProduction, kycDir, "production", "workspaces/production.tfvars.json"},
-		{kycStaging, kycDir, "staging", "workspaces/staging.tfvars.json"},
-		{registryShared, registryDir, "shared", ""},
+		{appProduction, appDir, "production", "workspaces/production.tfvars.json"},
+		{appStaging, appDir, "staging", "workspaces/staging.tfvars.json"},
+		{monitoringShared, monitoringDir, "shared", ""},
 	} {
 		inits := callsFor(t, f, want.key, "init")
 		if assert.NotEmpty(t, inits, "init calls of %s carry STACKORDER_STACK", want.key) {
@@ -254,25 +254,25 @@ func assertInstanceCalls(t *testing.T, f *fixture, p *planned) {
 			assert.Equal(t, want.instance, applies[0].Env["TF_VAR_environment"], want.key)
 		}
 	}
-	assert.Contains(t, p.plans[kycStaging].outputs["summary"], `"changes":1`,
-		"infra/kyc:staging answers with the behaviour keyed by its stack key")
-	assert.Contains(t, p.plans[kycProduction].outputs["summary"], `"adds":1`,
-		"infra/kyc:production falls back to the behaviour of its directory")
+	assert.Contains(t, p.plans[appStaging].outputs["summary"], `"changes":1`,
+		"infra/app:staging answers with the behaviour keyed by its stack key")
+	assert.Contains(t, p.plans[appProduction].outputs["summary"], `"adds":1`,
+		"infra/app:production falls back to the behaviour of its directory")
 }
 
 func TestStackInstanceAllowedTeams(t *testing.T) {
 	e := shared(t)
-	kycConfig := "instances:\n" +
+	appConfig := "instances:\n" +
 		"  production:\n" +
 		"    apply:\n" +
-		"      allowed_teams: [kyc-prod]\n" +
+		"      allowed_teams: [app-prod]\n" +
 		"  staging: {}\n"
-	f := newFixture(t, e, "instances-teams", withInstances(t, kycConfig))
-	e.GH.SetTeamMembership(acmeOrg, "kyc-prod", reviewer, gh.MembershipActive)
+	f := newFixture(t, e, "instances-teams", withInstances(t, appConfig))
+	e.GH.SetTeamMembership(acmeOrg, "app-prod", reviewer, gh.MembershipActive)
 	f.instancePlans()
-	head := f.kycBranch()
+	head := f.appBranch()
 	const pr = 51
-	ev := f.openPR(pr, head, "feature/kyc")
+	ev := f.openPR(pr, head, "feature/app")
 	p := f.plan(ev)
 	require.ElementsMatch(t, infraKeys, keysOf(matrixByKey(p.matrix)))
 	f.approve(pr, reviewer, head)
@@ -282,11 +282,11 @@ func TestStackInstanceAllowedTeams(t *testing.T) {
 	require.Len(t, replies, 1, "one reply to the command")
 	body := replies[0].Body
 	assert.True(t, strings.HasPrefix(body, "**`stackorder apply` was refused.** Nothing was dispatched."), body)
-	assert.Contains(t, body, "**Layer 1, authorization** (`infra/kyc:production`): carol is not an active member of `acme/kyc-prod`, which apply.allowed_teams requires")
+	assert.Contains(t, body, "**Layer 1, authorization** (`infra/app:production`): carol is not an active member of `acme/app-prod`, which apply.allowed_teams requires")
 	for line := range strings.Lines(body) {
 		if strings.Contains(line, "Layer 1") {
-			assert.NotContains(t, line, kycStaging, "the override of one instance does not bind its sibling")
-			assert.NotContains(t, line, registryShared)
+			assert.NotContains(t, line, appStaging, "the override of one instance does not bind its sibling")
+			assert.NotContains(t, line, monitoringShared)
 		}
 	}
 	assert.Equal(t, []string{gh.ReactionEyes}, e.GH.Reactions(cmd.ID))
@@ -298,7 +298,7 @@ func TestStackInstanceAllowedTeams(t *testing.T) {
 	all := f.dispatches("")
 	require.NotEmpty(t, all)
 	wave0 := f.waitDispatches(all[0].Inputs["run_id"], 0, 2)
-	assert.Equal(t, kycProduction, dispatchEntries(t, wave0[0])[0].Key)
+	assert.Equal(t, appProduction, dispatchEntries(t, wave0[0])[0].Key)
 	assert.Equal(t, infraKeys, keysOf(f.locks()))
 }
 
@@ -314,7 +314,7 @@ func TestStackInstancesWatchPath(t *testing.T) {
 
 	entries := matrixByKey(p.matrix)
 	require.ElementsMatch(t, infraKeys, keysOf(entries), "the shared backend config file affects every instance that reads it")
-	assert.Equal(t, 1, entries[registryShared].Wave, "the registry still applies after infra/kyc:production")
+	assert.Equal(t, 1, entries[monitoringShared].Wave, "monitoring still applies after infra/app:production")
 	stacks := runStacks(e.run(p.runID))
 	for _, key := range infraKeys {
 		assert.Contains(t, stacks[key].Reasons, v1.ReasonWatchPath, key)
@@ -332,17 +332,17 @@ func TestStackInstancesWatchPath(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, map[string]string{kycProduction: "us-east-2", kycStaging: "us-east-2", registryShared: "us-east-2"}, regions,
+	assert.Equal(t, map[string]string{appProduction: "us-east-2", appStaging: "us-east-2", monitoringShared: "us-east-2"}, regions,
 		"the graph of the pull request carries the changed backend config file, not a stored graph of the base")
 }
 
 func TestLegacyWorkspaceStackEnvironment(t *testing.T) {
 	e := shared(t)
 	f := newFixture(t, e, "instances-legacy", withInstances(t, ""), withConfig(func(c string) string {
-		return strings.Replace(c, "  \"stacks/staging/\": staging\n", "  \"stacks/staging/\": staging\n  \":staging\": kyc-staging\n", 1)
+		return strings.Replace(c, "  \"stacks/staging/\": staging\n", "  \"stacks/staging/\": staging\n  \":staging\": infra-staging\n", 1)
 	}))
 	f.instancePlans()
-	f.setStack(sandboxBlue, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(t, "kyc.json") })
+	f.setStack(sandboxBlue, func(b *faketf.Behavior) { b.PlanExit, b.ShowJSON = 2, fixturePath(t, "app.json") })
 	f.co.branch("feature/sandbox", f.co.base)
 	for path, content := range map[string]string{
 		"stacks/sandbox/blue/.stackorder.yaml": "workspace: blue\n",
@@ -351,7 +351,7 @@ func TestLegacyWorkspaceStackEnvironment(t *testing.T) {
 	} {
 		f.co.edit(path, "feat(sandbox): add "+path, func(string) string { return content })
 	}
-	head := f.co.edit("infra/kyc/main.tf", "feat(kyc): describe the instance size", describeInstanceSize(t))
+	head := f.co.edit("infra/app/main.tf", "feat(app): describe the instance size", describeInstanceSize(t))
 	const pr = 53
 	ev := f.openPR(pr, head, "feature/sandbox")
 	p := f.plan(ev)
@@ -362,8 +362,8 @@ func TestLegacyWorkspaceStackEnvironment(t *testing.T) {
 	assert.Equal(t, "blue", blue.Instance, "a legacy workspace stack is the one instance named after its workspace")
 	assert.Equal(t, "blue", blue.Workspace)
 	assert.Equal(t, "blue", blue.Environment, "without an environment key a legacy workspace stack is protected by the environment of its instance")
-	assert.Equal(t, "kyc-staging", entries[kycStaging].Environment, "an :instance key of environments maps that instance in any directory")
-	assert.Equal(t, "production", entries[kycProduction].Environment, "the :staging key does not bind the sibling instance")
+	assert.Equal(t, "infra-staging", entries[appStaging].Environment, "an :instance key of environments maps that instance in any directory")
+	assert.Equal(t, "production", entries[appProduction].Environment, "the :staging key does not bind the sibling instance")
 
 	f.approve(pr, reviewer, head)
 	cmd := f.comment(pr, applier, applyCommand)
@@ -377,7 +377,7 @@ func TestLegacyWorkspaceStackEnvironment(t *testing.T) {
 		require.Len(t, got, 1, "wave 0 is dispatched once per environment")
 		groups = append(groups, got[0].Environment+"="+got[0].Key)
 	}
-	assert.Equal(t, []string{"blue=" + sandboxBlue, "kyc-staging=" + kycStaging, "production=" + kycProduction}, groups)
+	assert.Equal(t, []string{"blue=" + sandboxBlue, "infra-staging=" + appStaging, "production=" + appProduction}, groups)
 
 	res := f.apply(wave0[0], nil)[sandboxBlue]
 	requireExit(t, 0, res)
