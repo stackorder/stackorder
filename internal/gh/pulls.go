@@ -80,6 +80,7 @@ type PullRequest struct {
 	User           User       `json:"user"`
 	Labels         Labels     `json:"labels"`
 	MergedAt       *time.Time `json:"merged_at,omitempty"`
+	ChangedFiles   int        `json:"changed_files,omitempty"`
 	HeadSHA        string     `json:"-"`
 	HeadRef        string     `json:"-"`
 	BaseSHA        string     `json:"-"`
@@ -170,12 +171,14 @@ func (c *Client) ListReviews(ctx context.Context, repo string, number int) ([]Re
 	return list[Review](ctx, c, "/repos/{owner}/{repo}/pulls/{pull_number}/reviews", rp+"/pulls/"+itoa(number)+"/reviews", nil, "", 0)
 }
 
-// ListPullFiles returns the paths a pull request changes. A renamed file
-// contributes both its new and its previous path.
-func (c *Client) ListPullFiles(ctx context.Context, repo string, number int) ([]string, error) {
+// ListPullFiles returns the paths a pull request changes and the number of
+// files GitHub listed. A renamed file contributes both its new and its
+// previous path. GitHub lists at most 3000 files, so a listed count below the
+// pull request's ChangedFiles means the paths are incomplete.
+func (c *Client) ListPullFiles(ctx context.Context, repo string, number int) ([]string, int, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	type file struct {
 		Filename         string `json:"filename"`
@@ -183,7 +186,7 @@ func (c *Client) ListPullFiles(ctx context.Context, repo string, number int) ([]
 	}
 	files, err := list[file](ctx, c, "/repos/{owner}/{repo}/pulls/{pull_number}/files", rp+"/pulls/"+itoa(number)+"/files", nil, "", 0)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	paths := make([]string, 0, len(files))
 	seen := map[string]bool{}
@@ -195,7 +198,7 @@ func (c *Client) ListPullFiles(ctx context.Context, repo string, number int) ([]
 			}
 		}
 	}
-	return paths, nil
+	return paths, len(files), nil
 }
 
 // ListOpenPulls returns the open pull requests whose base branch is base.
