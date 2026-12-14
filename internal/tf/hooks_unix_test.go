@@ -192,7 +192,7 @@ func TestRunHookKillsTheChildOfAnInterruptedHook(t *testing.T) {
 func TestRunHookWithTheDefaultTimeoutLeavesTheHelperOfAnInterruptedHookRunning(t *testing.T) {
 	root := t.TempDir()
 	helperPID := filepath.Join(t.TempDir(), "helper.pid")
-	writeHook(t, root, HookPrePlan, "sleep 30 >/dev/null 2>&1 &\necho $! > \"$HELPER_PID.tmp\"\nmv \"$HELPER_PID.tmp\" \"$HELPER_PID\"\ntrap 'exit 0' INT\nwhile :; do sleep 0.1; done\n", 0o755)
+	writeHook(t, root, HookPrePlan, "trap 'exit 0' INT\nsleep 30 >/dev/null 2>&1 &\necho $! > \"$HELPER_PID.tmp\"\nmv \"$HELPER_PID.tmp\" \"$HELPER_PID\"\nwhile :; do sleep 0.1; done\n", 0o755)
 	ctx, cancel := context.WithCancel(execContext(t))
 	defer cancel()
 	pid := make(chan int, 1)
