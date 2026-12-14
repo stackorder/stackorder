@@ -268,6 +268,8 @@ Each hook runs with `bash`, from the repository root, with the job's environment
 
 Commit hooks with the executable bit set (`git update-index --chmod=+x`): a hook file without it is an error, not a skipped hook. Their output goes to the job log, through the same redaction as Terraform's in Actions, and when a hook fails the tail of that output is also kept in the result's error text and the job step summary.
 
+A hook that writes secrets into a var file, by decrypting a committed file or reading a secret store, leaves them where Terraform quotes them: an error or a warning that points into the file prints its source lines. The CLI masks those lines in the job log, the error text and the step summary (see [Secrets](/reference/cli#secrets)), but the value is still in a file on the runner for the rest of the job. Where you can, pass such secrets instead as `TF_VAR_` variables through the [`env` secret](#env), with names that have a `TOKEN`, `SECRET`, `PASSWORD` or `API_KEY` component so that the CLI redacts their values wherever they appear, or as `ephemeral` variables, which keep them out of the plan and the state.
+
 Hooks are where OPA or conftest, Checkov or Infracost run.
 
 ### Named checks {#named-checks}
