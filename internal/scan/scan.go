@@ -201,8 +201,8 @@ type scanner struct {
 // from_var_files matches of any name. A file that matched from_var_files
 // but could not be read contributes its path with an empty digest. The
 // lines "path\x00->destination\n" of every symbolic link outside .git,
-// .terraform and node_modules follow, sorted by path, so pointing a link
-// elsewhere changes the hash.
+// .terraform and node_modules, and of every other link the scan resolved,
+// follow, sorted by path, so pointing a link elsewhere changes the hash.
 //
 // Problems that leave the graph usable, such as a non-literal backend
 // attribute or an unsupported module source, are reported in Graph.Warnings;
@@ -438,7 +438,11 @@ func (s *scanner) followLinks(rel string) ([]string, string, bool) {
 			return nil, "", false
 		}
 		dest, err := s.fsys.Readlink(osPath(p))
-		if err != nil || filepath.IsAbs(dest) {
+		if err != nil {
+			return nil, "", false
+		}
+		s.links[p] = filepath.ToSlash(dest)
+		if filepath.IsAbs(dest) {
 			return nil, "", false
 		}
 		links = append(links, p)
