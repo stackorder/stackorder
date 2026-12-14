@@ -1075,7 +1075,8 @@ the run stack, state object and resource list are recorded as usual.
 Dispatches are unique per (run, wave, environment, mode, chunk), where
 chunks split one (wave, environment) by `apply.max_parallel`; `sent_at`
 marks a dispatch GitHub accepted, and Reconcile resends unsent ones after
-60 s. An apply run (manual runs excepted) with no dispatch row two minutes
+60 s, unless a workflow run is already bound to one whose `sent_at` failed
+to record. An apply run (manual runs excepted) with no dispatch row two minutes
 after it was created, still `pending` or `applying` with stacks of its
 current wave `planned`, has that wave dispatched by Reconcile while it is
 the pull request's newest apply, a comment apply's pull request is still

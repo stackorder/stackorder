@@ -46,7 +46,7 @@ The manifest subscribes to these events. GitHub delivers `installation` and `ins
 | `workflow_job` | Recording a stack's job and moving the stack to `planning` or `applying` when the job starts. The server finds the stack in the job's name: `plan <key>` and `<mode> wave <n> <key>`, as the reusable workflows name their jobs, or GitHub's default matrix form, `<job> (<stack>, …)` |
 | `deployment_protection_rule` | Approving or rejecting deployments as a custom protection rule; not on Enterprise Server |
 
-Every minute the server also reconciles dispatches whose webhooks were lost: it resends dispatches GitHub never accepted, binds dispatches to workflow runs by their title, marks the stacks of a dispatch unbound for 30 minutes `unknown`, and closes dispatches whose workflow run completed without every stack reporting. The CLI's result call stays the source of truth.
+Every minute the server also reconciles dispatches whose webhooks were lost: it resends dispatches GitHub never accepted and no workflow run picked up, binds dispatches to workflow runs by their title, marks the stacks of a dispatch unbound for 30 minutes `unknown`, and closes dispatches whose workflow run completed without every stack reporting. The CLI's result call stays the source of truth.
 
 ## Install flow {#install-flow}
 

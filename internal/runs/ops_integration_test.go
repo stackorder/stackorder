@@ -918,3 +918,23 @@ func TestPrune(t *testing.T) {
 	}
 	require.ErrorIs(t, e.svc.HandleJob(e.ctx, "nope", nil), principal.ErrInvalid)
 }
+
+func TestReconcileNeverResendsADispatchBoundToItsWorkflowRun(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	sent := e.startDriftCheck(e.stack(vpc))
+	ds, err := e.st.ListDispatches(e.ctx, uuid.MustParse(sent.Inputs["run_id"]))
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	require.NoError(t, e.st.SetDispatchWorkflowRun(e.ctx, ds[0].ID, sent.RunID))
+	_, err = e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE id = $1`, ds[0].ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+	dispatched := len(e.gh.Dispatches())
+
+	e.clock.Set(ds[0].DispatchedAt.Add(2 * time.Minute))
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), dispatched, "a dispatch whose workflow run is bound already started its job")
+	d, err := e.st.GetDispatch(e.ctx, ds[0].ID)
+	require.NoError(t, err)
+	assert.Nil(t, d.CompletedAt, "its running workflow run keeps it open")
+}
