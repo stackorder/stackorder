@@ -435,6 +435,7 @@ func ownOutput(cmd *exec.Cmd) (*ownedOutput, error) {
 		out.writers = append(out.writers, pw)
 		*w = pw
 		out.copies = append(out.copies, func() error {
+			defer func() { _ = pr.Close() }()
 			_, err := io.Copy(dst, pr)
 			return err
 		})
