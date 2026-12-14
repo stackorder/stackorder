@@ -1,9 +1,6 @@
 package tf
 
-import (
-	"bytes"
-	"unicode/utf8"
-)
+import "bytes"
 
 // maxCapturedOutput bounds the output a command or hook keeps for its result.
 const maxCapturedOutput = 1 << 20
@@ -37,7 +34,7 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// String returns the tail, from its first whole line once earlier output was dropped.
+// String returns the tail from its first whole line once output was dropped, or nothing if it holds none.
 func (t *tailBuffer) String() string {
 	b, midLine := t.buf, t.midLine
 	if len(b) > t.max {
@@ -50,8 +47,5 @@ func (t *tailBuffer) String() string {
 	if i := bytes.IndexByte(b, '\n'); i >= 0 {
 		return string(b[i+1:])
 	}
-	for len(b) > 0 && !utf8.RuneStart(b[0]) {
-		b = b[1:]
-	}
-	return string(b)
+	return ""
 }
