@@ -150,6 +150,30 @@ func TestFailedDriftDispatchIsNotRetriedWhileAnApplyLocksTheStack(t *testing.T) 
 	assert.Empty(t, e.gh.Issues(repoName))
 }
 
+func TestDriftCheckIsNotSentWhenAnApplyLocksTheStackBeforeItsDispatch(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	st := e.stack(vpc)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/git/ref/{ref...}", func() { e.applyBeforeMerge(7) })
+
+	require.NoError(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	for _, d := range e.gh.Dispatches() {
+		assert.NotEqual(t, string(v1.ModeDrift), d.Inputs["mode"], "a drift job never joins the concurrency group of a stack locked before its dispatch")
+	}
+	assert.Equal(t, map[string]int{"locked": 1}, e.m.driftChecksSkipped())
+	runs, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeDrift})
+	require.NoError(t, err)
+	require.Len(t, runs, 1)
+	r := e.run(runs[0].ID.String())
+	assert.Equal(t, v1.RunPlanned, r.Status, "the skipped drift run completes")
+	assert.Equal(t, v1.StackSkipped, stackStatuses(r)[vpc])
+	ds, err := e.st.ListDispatches(e.ctx, runs[0].ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.NotNil(t, ds[0].CompletedAt)
+	assert.Empty(t, e.gh.Issues(repoName))
+}
+
 func TestRetriedDriftDispatchNeverSendsAStackAnEarlierAttemptSkipped(t *testing.T) {
 	e := newEnv(t, driftIssueConfig())
 	e.planned(7, headSHA)

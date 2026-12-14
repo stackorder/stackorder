@@ -73,9 +73,10 @@ func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(
 
 // RunDriftStack dispatches a drift check of one stack on the head of the
 // default branch, reusing the drift run it already created this hour. A
-// locked stack is skipped: what is deployed may come from an apply the
-// default branch does not have yet, and a drift job queued behind the
-// stack's apply job in the same concurrency group would replace it.
+// locked stack is skipped, here and again right before the dispatch is
+// sent: what is deployed may come from an apply the default branch does
+// not have yet, and a drift job queued behind the stack's apply job in
+// the same concurrency group would replace it.
 func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID string) error {
 	id, err := uuid.Parse(stackID)
 	if err != nil {
@@ -187,10 +188,11 @@ func (s *Service) recordDriftResult(ctx context.Context, repo store.Repo, run st
 }
 
 // skipLockedDrift marks skipped the pending stacks of an unsent drift
-// dispatch that hold a lock, so a retried send never puts a drift job in
-// the concurrency group of a stack an apply may be waiting in, and returns
-// the stacks still to send. A stack an earlier attempt skipped is never
-// sent, and a dispatch left with no stack to send is completed.
+// dispatch that hold a lock, right before the dispatch is sent or resent,
+// so a drift job never joins the concurrency group of a stack an apply may
+// be waiting in, and returns the stacks still to send. A stack an earlier
+// attempt skipped is never sent, and a dispatch left with no stack to send
+// is completed.
 func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run store.Run, d store.Dispatch, carried []store.RunStack) ([]store.RunStack, error) {
 	var send []store.RunStack
 	skipped := v1.StackSkipped
