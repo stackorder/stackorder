@@ -357,27 +357,118 @@ func runInterruptible(ctx context.Context, cmd *exec.Cmd, timeout time.Duration)
 		return cmd.Run()
 	}
 	configureInterrupt(cmd, timeout)
-	if err := cmd.Start(); err != nil {
+	out, err := ownOutput(cmd)
+	if err != nil {
 		return err
 	}
+	if err := cmd.Start(); err != nil {
+		out.abandon()
+		return err
+	}
+	out.copy()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	var err error
-	select {
-	case err = <-done:
-	case <-ctx.Done():
+	var waitErr error
+	exited, drained, expired := false, false, false
+	var deadline <-chan time.Time
+	interrupted := ctx.Done()
+	copied := out.done
+	for !exited || !drained {
 		select {
-		case err = <-done:
-		case <-time.After(timeout):
-			// os/exec stops watching ctx once the process exits, while Wait may still drain inherited output.
-			killGroup(cmd)
-			err = <-done
+		case waitErr = <-done:
+			exited = true
+			if deadline == nil && !expired {
+				deadline = time.After(max(timeout, DefaultInterruptTimeout))
+			}
+		case <-copied:
+			drained, copied = true, nil
+		case <-interrupted:
+			interrupted = nil
+			if !expired {
+				deadline = time.After(timeout)
+			}
+		case <-deadline:
+			deadline, expired = nil, true
+			if ctx.Err() != nil {
+				killGroup(cmd)
+			}
+			out.close()
+			if exited && waitErr == nil {
+				waitErr = exec.ErrWaitDelay
+			}
 		}
 	}
 	if ctx.Err() != nil {
 		killGroup(cmd)
 	}
-	return err
+	if waitErr == nil && !expired {
+		return out.err
+	}
+	return waitErr
+}
+
+// ownedOutput copies output through pipes that, unlike those of os/exec, can be closed while Wait drains them.
+type ownedOutput struct {
+	readers []*os.File
+	writers []*os.File
+	copies  []func() error
+	done    chan struct{}
+	err     error
+}
+
+func ownOutput(cmd *exec.Cmd) (*ownedOutput, error) {
+	out := &ownedOutput{done: make(chan struct{})}
+	for _, w := range []*io.Writer{&cmd.Stdout, &cmd.Stderr} {
+		dst := *w
+		if dst == nil {
+			continue
+		}
+		if _, ok := dst.(*os.File); ok {
+			continue
+		}
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			out.abandon()
+			return nil, err
+		}
+		out.readers = append(out.readers, pr)
+		out.writers = append(out.writers, pw)
+		*w = pw
+		out.copies = append(out.copies, func() error {
+			_, err := io.Copy(dst, pr)
+			return err
+		})
+	}
+	return out, nil
+}
+
+func (o *ownedOutput) copy() {
+	closeFiles(o.writers)
+	errs := make([]error, len(o.copies))
+	var wg sync.WaitGroup
+	for i, c := range o.copies {
+		wg.Go(func() { errs[i] = c() })
+	}
+	go func() {
+		wg.Wait()
+		o.err = errors.Join(errs...)
+		close(o.done)
+	}()
+}
+
+func (o *ownedOutput) close() {
+	closeFiles(o.readers)
+}
+
+func (o *ownedOutput) abandon() {
+	closeFiles(o.writers)
+	closeFiles(o.readers)
+}
+
+func closeFiles(files []*os.File) {
+	for _, f := range files {
+		_ = f.Close()
+	}
 }
 
 func (r *Runner) command(args []string) string {
