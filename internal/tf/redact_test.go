@@ -84,6 +84,9 @@ func TestRedact(t *testing.T) {
 		{name: "url password without user", in: "redis://:hunter2@cache.acme.internal", want: "redis://:***@cache.acme.internal"},
 		{name: "url password in env style value", in: "DATABASE_URL=postgresql://app:hunter2@db/app", want: "DATABASE_URL=postgresql://app:***@db/app"},
 		{name: "url password in json", in: `{"url":"mysql://root:hunter2@10.0.0.5:3306/app"}`, want: `{"url":"mysql://root:***@10.0.0.5:3306/app"}`},
+		{name: "url password with apostrophe", in: "postgres://app:hunt'er2@db.acme.internal/app", want: "postgres://app:***@db.acme.internal/app"},
+		{name: "url user with apostrophe", in: "postgres://o'brien:hunter2@db.acme.internal/app", want: "postgres://o'brien:***@db.acme.internal/app"},
+		{name: "url password in single quotes", in: "DATABASE_URL='postgres://app:hunter2@db/app'", want: "DATABASE_URL='postgres://app:***@db/app'"},
 		{name: "two url passwords on one line", in: "https://a:one1@x.example https://b:two2@y.example", want: "https://a:***@x.example https://b:***@y.example"},
 
 		{name: "resource address with secret", in: "  # module.secrets.aws_secretsmanager_secret.db will be created", want: "  # module.secrets.aws_secretsmanager_secret.db will be created"},
