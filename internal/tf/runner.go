@@ -99,7 +99,7 @@ type PlanResult struct {
 	ExitCode int
 	// HasChanges is true when the plan proposes changes.
 	HasChanges bool
-	// Output is stdout and stderr interleaved as produced.
+	// Output is the last MiB of stdout and stderr interleaved as produced.
 	Output string
 }
 
@@ -113,7 +113,7 @@ type ApplyOptions struct {
 
 // ApplyResult is the outcome of an apply that ran to completion or failed.
 type ApplyResult struct {
-	// Output is stdout and stderr interleaved as produced.
+	// Output is the last MiB of stdout and stderr interleaved as produced.
 	Output string
 	// ExitCode is the tool's exit code.
 	ExitCode int
@@ -125,8 +125,8 @@ type ExitError struct {
 	Command string
 	// ExitCode is the process exit code.
 	ExitCode int
-	// Output is the captured output: stdout and stderr interleaved for
-	// commands whose stdout is streamed, stderr alone otherwise.
+	// Output is the last MiB of the captured output: stdout and stderr
+	// interleaved for commands whose stdout is streamed, stderr alone otherwise.
 	Output string
 }
 
@@ -294,9 +294,9 @@ type runResult struct {
 
 func (r *Runner) stream(ctx context.Context, args, env []string) (*runResult, error) {
 	var mu sync.Mutex
-	var combined bytes.Buffer
-	stdout := &lockedWriter{mu: &mu, w: io.MultiWriter(&combined, orDiscard(r.Stdout))}
-	stderr := &lockedWriter{mu: &mu, w: io.MultiWriter(&combined, orDiscard(r.Stderr))}
+	combined := &tailBuffer{max: maxCapturedOutput}
+	stdout := &lockedWriter{mu: &mu, w: io.MultiWriter(combined, orDiscard(r.Stdout))}
+	stderr := &lockedWriter{mu: &mu, w: io.MultiWriter(combined, orDiscard(r.Stderr))}
 	code, err := r.run(ctx, args, env, stdout, stderr)
 	if code < 0 && err != nil {
 		return nil, err
@@ -312,8 +312,9 @@ func (r *Runner) stream(ctx context.Context, args, env []string) (*runResult, er
 }
 
 func (r *Runner) capture(ctx context.Context, args []string) ([]byte, error) {
-	var stdout, captured bytes.Buffer
-	stderr := io.MultiWriter(&captured, orDiscard(r.Stderr))
+	var stdout bytes.Buffer
+	captured := &tailBuffer{max: maxCapturedOutput}
+	stderr := io.MultiWriter(captured, orDiscard(r.Stderr))
 	code, err := r.run(ctx, args, nil, &stdout, stderr)
 	if err != nil {
 		return nil, err

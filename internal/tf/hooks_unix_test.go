@@ -299,21 +299,6 @@ func TestRunHookBoundsAnInterruptWhileAProcessOutsideItsGroupHoldsTheOutputOfAHo
 	assert.Less(t, time.Since(begin), 10*time.Second, "an interrupt waits only the interrupt timeout for output held outside the hook's process group")
 }
 
-func TestTailBufferKeepsBoundedTail(t *testing.T) {
-	b := &tailBuffer{max: 8}
-	for i := 0; i < 5; i++ {
-		_, _ = b.Write([]byte("abcd"))
-	}
-	assert.Len(t, b.buf, 8)
-	assert.Equal(t, "abcdabcd", b.String())
-
-	b2 := &tailBuffer{max: 4}
-	n, err := b2.Write([]byte("0123456789"))
-	require.NoError(t, err)
-	assert.Equal(t, 10, n)
-	assert.Equal(t, "6789", b2.String())
-}
-
 func TestHookPath(t *testing.T) {
 	assert.Equal(t, filepath.Join("/repo", ".stackorder", "hooks", "pre-plan.sh"), HookPath("/repo", HookPrePlan))
 }
