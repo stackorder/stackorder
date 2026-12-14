@@ -228,6 +228,14 @@ func TestRedactVarFileSnippets(t *testing.T) {
 	}
 }
 
+func TestRedactSnippetsBeforeLiterals(t *testing.T) {
+	r := NewRedactor([]string{"line", "secrets"})
+	in := "  on secrets.auto.tfvars.json line 1:\n   1: {\"api_key\":\"k-9f8e7d6c5b4a\"}\n"
+	got := r.Redact(in)
+	assert.Equal(t, "  on ***.auto.tfvars.json *** 1:\n   1: ***\n", got)
+	assert.Equal(t, got, r.Redact(got))
+}
+
 func TestSnippetMasker(t *testing.T) {
 	var s SnippetMasker
 	lines := []struct{ in, want, src string }{
