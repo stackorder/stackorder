@@ -102,6 +102,45 @@ func TestScanFailsOnSyntaxErrors(t *testing.T) {
 			},
 		},
 		{
+			name: "a JSON template string that hides a stackorder_outputs edge",
+			files: map[string]string{
+				"stacks/p/main.tf":       s3Block("b", "p.tfstate"),
+				"stacks/a/main.tf":       s3Block("b", "a.tfstate"),
+				"stacks/a/reads.tf.json": `{"data": {"stackorder_outputs": {"p": {"stack": "${var.producer"}}}}`,
+			},
+			want: []string{"stacks/a/reads.tf.json:1: Unclosed template interpolation sequence"},
+		},
+		{
+			name: "a JSON template string in a terraform_remote_state config",
+			files: map[string]string{
+				"stacks/vpc/main.tf":     s3Block("b", "vpc.tfstate"),
+				"stacks/app/main.tf":     s3Block("b", "app.tfstate"),
+				"stacks/app/vpc.tf.json": "{\"data\": {\"terraform_remote_state\": {\"vpc\": {\n  \"backend\": \"s3\",\n  \"config\": {\"bucket\": \"b\", \"key\": \"${\\\"vpc.tfstate\\\"\"}\n}}}}",
+			},
+			want: []string{"stacks/app/vpc.tf.json:3: Unclosed template interpolation sequence"},
+		},
+		{
+			name: "a JSON template string in a module argument that names a stack",
+			files: map[string]string{
+				"stacks/p/main.tf":       s3Block("b", "p.tfstate"),
+				"stacks/a/main.tf":       s3Block("b", "a.tfstate"),
+				"stacks/a/net.tf.json":   `{"module": {"net": {"source": "../../modules/net", "producer": "${\"stacks/p\""}}}`,
+				"modules/net/main.tf":    "variable \"producer\" {}\n",
+				"modules/net/outputs.tf": "data \"stackorder_outputs\" \"p\" {\n  stack = var.producer\n}\n",
+			},
+			want: []string{"stacks/a/net.tf.json:1: Unclosed template interpolation sequence"},
+		},
+		{
+			name: "a JSON template string that parses",
+			files: map[string]string{
+				"stacks/p/main.tf":       s3Block("b", "p.tfstate"),
+				"stacks/a/main.tf":       s3Block("b", "a.tfstate"),
+				"stacks/a/net.tf.json":   `{"module": {"net": {"source": "../../modules/net", "producer": "${\"stacks/p\"}"}}}`,
+				"modules/net/main.tf":    "variable \"producer\" {}\n",
+				"modules/net/outputs.tf": "data \"stackorder_outputs\" \"p\" {\n  stack = var.producer\n}\n",
+			},
+		},
+		{
 			name: "every file is reported once, sorted",
 			files: map[string]string{
 				"stacks/b/main.tf":    s3Block("b", "b.tfstate") + moduleBlock("m", "../../modules/m") + "locals {\n",
