@@ -702,7 +702,7 @@ func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
 
 // tfconfig lists only .tf and .tf.json files, so a selection with OpenTofu files is loaded file by file.
 func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
-	if names := selectFiles(s.dirs[k.dir], k.tool); slices.ContainsFunc(names, isTofuFile) {
+	if names := selectFiles(s.configFiles(k.dir), k.tool); slices.ContainsFunc(names, isTofuFile) {
 		return s.hcl.readModule(k.dir, names)
 	}
 	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys}, osPath(k.dir))
@@ -717,6 +717,24 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 		}
 	}
 	return mod
+}
+
+// walk does not descend into a symlinked directory, so a module reached through one is listed here.
+func (s *scanner) configFiles(dir string) []string {
+	if names, ok := s.dirs[dir]; ok {
+		return names
+	}
+	entries, err := fs.ReadDir(s.fsys.FS(), path.Clean("./"+dir))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && configExt(e.Name()) != "" {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 type rootFS struct{ root *os.Root }

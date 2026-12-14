@@ -2,6 +2,8 @@ package scan
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -350,5 +352,34 @@ func TestScanModuleSharedByBothTools(t *testing.T) {
 				t.Errorf("affected mismatch (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestScanOpenTofuModuleThroughSymlinkedDirectory(t *testing.T) {
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"stackorder.yaml":        "version: 1\ntool: tofu\n",
+		"stacks/a/main.tf":       s3Block("b", "a.tfstate") + moduleBlock("m", "../../lib/alias"),
+		"lib/real/main.tf":       moduleBlock("x", "../tf-child"),
+		"lib/real/main.tofu":     moduleBlock("x", "../tofu-child"),
+		"lib/tf-child/main.tf":   "",
+		"lib/tofu-child/main.tf": "",
+	} {
+		writeFile(t, root, rel, content)
+	}
+	if err := os.Symlink("real", filepath.Join(root, "lib", "alias")); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := func(dir string) string { return fixtureRepo + "//" + dir }
+	want := []v1.Edge{
+		usesModule(v1.ModuleRef(mod("lib/alias")), mod("lib/tofu-child"), "", "../tofu-child"),
+		usesModule(v1.StackRef("stacks/a"), mod("lib/alias"), "", "../../lib/alias"),
+	}
+	if diff := cmp.Diff(want, g.Edges); diff != "" {
+		t.Errorf("edges mismatch (-want +got):\n%s", diff)
 	}
 }
