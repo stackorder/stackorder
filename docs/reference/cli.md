@@ -569,10 +569,11 @@ The text the CLI sends to the server, the step summary or a fallback check (plan
 - the bodies of PEM private key blocks, JSON web tokens, AWS access key ids and secret access key assignments, GitHub tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`) and Slack tokens;
 - quoted values assigned to names ending in `password`, `passwd`, `secret` or `token`, and `…PASSWORD=`, `…SECRET=` or `…TOKEN=` assignments;
 - the value of every environment variable, from the process environment or the stack's `env`, whose name has a `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `APIKEY`, `API_KEY`, `PRIVATE_KEY` or `CREDENTIAL(S)` component, such as `GITHUB_TOKEN` or `DB_PASSWORD`, unless it is shorter than 4 characters, a boolean or a number.
+- the source lines a Terraform or OpenTofu diagnostic quotes from any file other than a `.tf`, `.tf.json`, `.tofu` or `.tofu.json` configuration file, such as a var file or a `backend_config` file. The `on <file> line <n>:` reference and the line numbers stay, so `   1: {"api_key":"…"}` becomes `   1: ***`.
 
 The resource list's addresses, types, module addresses and providers go through the same redactor. The list holds no attribute values, so this only guards against a secret in a `for_each` key of a resource or a module; items whose addresses become identical once masked are merged. The addresses in a plan summary are not redacted, because the re-plan before an apply compares them with the recorded ones. A resource whose address the redactor masked therefore matches no summary address, so it gets no drifted badge and no last change.
 
-In Actions those environment values are also registered with `::add-mask::` before Terraform runs, and the output Terraform streams to the job log goes through the same redactor. Values marked `sensitive` are already masked by Terraform itself.
+In Actions those environment values are also registered with `::add-mask::` before Terraform runs, and the output Terraform streams to the job log goes through the same redactor; each quoted source line it masks is registered with `::add-mask::` as well. Terraform itself masks the values of variables marked `sensitive` where it renders them, but not in the source lines of a var file it quotes under an error or a warning, which hold every value on those lines: a JSON var file written on one line puts all of them under any diagnostic that points into it.
 
 ## Installing
 
