@@ -77,6 +77,12 @@ func withAddrs(added, changed, destroyed, replaced []string) stackOpt {
 	}
 }
 
+func withForgotten(addrs ...string) stackOpt {
+	return func(rs *v1.RunStack) {
+		rs.Summary = &v1.PlanSummary{Forgets: len(addrs), Forgotten: addrs}
+	}
+}
+
 func withStatus(s v1.StackStatus) stackOpt { return func(rs *v1.RunStack) { rs.Status = s } }
 
 func stack(key, env string, wave, job int, opts ...stackOpt) v1.RunStack {

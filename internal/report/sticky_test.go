@@ -118,6 +118,24 @@ func TestStickyShowsAddressesWithoutPlanText(t *testing.T) {
 	assert.NotContains(t, out, "Plan output is set to `summary`")
 }
 
+func TestStickyShowsAForgetOnlyStack(t *testing.T) {
+	text := "  # aws_cloudwatch_log_group.old will no longer be managed by Terraform, but will not be destroyed\n"
+	rs := stack("stacks/a", "default", 0, 1, withForgotten("aws_cloudwatch_log_group.old"), withText(text))
+	out := StickyComment(baseRun(v1.RunPlanned, rs), Options{})
+	assert.Contains(t, out, "<code>stacks/a</code>: planned, 0 to add, 0 to change, 0 to destroy, 1 to forget</summary>")
+	assert.Contains(t, out, text)
+	assert.Contains(t, out, "0 to add, 0 to change, 0 to destroy, 1 to forget.")
+
+	rs.PlanText, rs.PlanOutput = "", string(v1.PlanOutputSummary)
+	out = StickyComment(baseRun(v1.RunPlanned, rs), Options{})
+	assert.Contains(t, out, "**To forget (1)**\n\n- `aws_cloudwatch_log_group.old`\n")
+
+	applied := stack("stacks/a", "default", 0, 1, withForgotten("aws_cloudwatch_log_group.old"), withStatus(v1.StackApplied))
+	out = StickyComment(applyRun(v1.RunApplied, applied), Options{})
+	assert.Contains(t, out, "**Forgotten (1)**\n\n- `aws_cloudwatch_log_group.old`\n")
+	assert.Contains(t, out, "0 added, 0 changed, 0 destroyed, 1 forgotten")
+}
+
 func TestStickyDetailsSkipEmptySummaryMode(t *testing.T) {
 	rs := stack("stacks/a", "default", 0, 1, withSummary(1, 0, 0, 0), func(rs *v1.RunStack) { rs.PlanOutput = string(v1.PlanOutputSummary) })
 	out := StickyComment(baseRun(v1.RunPlanned, rs), Options{})
@@ -188,7 +206,7 @@ func TestStickyShowsANewPlanTheSummaryDoesNotCount(t *testing.T) {
 		rs.PlanOutput = string(v1.PlanOutputSummary)
 	})
 	out := StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{forget}})
-	assert.Contains(t, out, "<code>stacks/prod/eks</code>: planned again after stacks/prod/vpc applied, with changes the counts leave out, such as a forget, an action invocation or a deferred change</summary>")
+	assert.Contains(t, out, "<code>stacks/prod/eks</code>: planned again after stacks/prod/vpc applied, with changes the counts leave out, such as an action invocation or a deferred change</summary>")
 	assert.NotContains(t, out, "applied, no changes", "a refused new plan is never shown as empty")
 	assert.Contains(t, out, "only resource addresses are shown")
 }

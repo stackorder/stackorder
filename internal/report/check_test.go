@@ -183,6 +183,16 @@ func TestStackCheckStates(t *testing.T) {
 	}
 }
 
+func TestChecksOfAForgetOnlyStack(t *testing.T) {
+	planned := stack("stacks/a", "", 0, 1, withForgotten("aws_cloudwatch_log_group.old", "aws_sqs_queue.jobs"))
+	run := baseRun(v1.RunPlanned, planned)
+	assert.Equal(t, "0 to add, 0 to change, 0 to destroy, 2 to forget", StackCheck(run, planned, Options{}).Title)
+	assert.Equal(t, "1 stack: 0 to add, 0 to change, 0 to destroy, 2 to forget", RollupCheck(run, Options{}).Title)
+
+	applied := stack("stacks/a", "", 0, 1, withForgotten("aws_cloudwatch_log_group.old", "aws_sqs_queue.jobs"), withStatus(v1.StackApplied))
+	assert.Equal(t, "Applied 1 stack: 0 added, 0 changed, 0 destroyed, 2 forgotten", RollupCheck(applyRun(v1.RunApplied, applied), Options{}).Title)
+}
+
 func TestRollupConclusion(t *testing.T) {
 	st := func(s v1.StackStatus) v1.RunStack {
 		return stack("stacks/"+string(s), "", 0, 0, withStatus(s), withSummary(0, 0, 0, 0))
