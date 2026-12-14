@@ -5,12 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/graph"
 )
 
 const fixtureRepo = "acme/infra"
@@ -74,6 +76,11 @@ func defaultStack(key string, backend *v1.Backend, cfg *v1.StackConfig) v1.Stack
 		Key: key, Path: p, Instance: instance, Workspace: instance, Backend: backend,
 		Environment: fallbackEnvironment("", instance), Tool: v1.ToolTerraform, PlanOutput: "full", Config: cfg,
 	}
+}
+
+func watching(st v1.Stack, paths ...string) v1.Stack {
+	st.WatchPaths = paths
+	return st
 }
 
 func fallbackEnvironment(env, instance string) string {
@@ -602,6 +609,66 @@ module "b_long" {
 			},
 		},
 		{
+			name: "the target of a symlinked file in a stack is a watch path",
+			files: map[string]string{
+				"shared/providers.tf":    "provider \"aws\" {}\n",
+				"stacks/network/main.tf": s3Block("b", "network.tfstate"),
+				"stacks/dns/main.tf":     s3Block("b", "dns.tfstate"),
+				"stacks/dns/local.tf":    "locals {}\n",
+			},
+			links: map[string]string{
+				"stacks/network/providers.tf": "../../shared/providers.tf",
+				"stacks/dns/providers.tf":     "../../shared/providers.tf",
+				"stacks/dns/alias.tf":         "local.tf",
+			},
+			want: &v1.Graph{Stacks: []v1.Stack{
+				watching(defaultStack("stacks/dns", state("b", "dns.tfstate"), nil), "shared/providers.tf"),
+				watching(defaultStack("stacks/network", state("b", "network.tfstate"), nil), "shared/providers.tf"),
+			}},
+		},
+		{
+			name: "the target of a symlinked var file is a watch path",
+			files: map[string]string{
+				"shared/prod.tfvars":        "x = 1\n",
+				"shared/vars/dev.tfvars":    "x = 2\n",
+				"stacks/a/main.tf":          s3Block("b", "a.tfstate"),
+				"stacks/a/.stackorder.yaml": "var_files: [prod.tfvars, vars/dev.tfvars]\n",
+			},
+			links: map[string]string{
+				"stacks/a/prod.tfvars": "../../shared/prod.tfvars",
+				"stacks/a/vars":        "../../shared/vars",
+			},
+			want: &v1.Graph{Stacks: []v1.Stack{
+				watching(defaultStack("stacks/a", state("b", "a.tfstate"), &v1.StackConfig{VarFiles: []string{"prod.tfvars", "vars/dev.tfvars"}}),
+					"shared/prod.tfvars", "shared/vars/dev.tfvars"),
+			}},
+		},
+		{
+			name: "the target of a symlinked file in a module is a watch path of the stacks reaching it",
+			files: map[string]string{
+				"shared/providers.tf":  "provider \"aws\" {}\n",
+				"modules/zone/main.tf": "",
+				"modules/app/main.tf":  moduleBlock("zone", "../zone"),
+				"stacks/dns/main.tf":   s3Block("b", "dns.tfstate") + moduleBlock("app", "../../modules/app"),
+				"stacks/other/main.tf": s3Block("b", "other.tfstate"),
+			},
+			links: map[string]string{"modules/zone/providers.tf": "../../shared/providers.tf"},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{
+					watching(defaultStack("stacks/dns", state("b", "dns.tfstate"), nil), "shared/providers.tf"),
+					defaultStack("stacks/other", state("b", "other.tfstate"), nil),
+				},
+				Modules: []v1.Module{
+					{Key: fixtureRepo + "//modules/app", Kind: v1.ModuleLocal, Path: "modules/app", Source: "../../modules/app"},
+					{Key: fixtureRepo + "//modules/zone", Kind: v1.ModuleLocal, Path: "modules/zone", Source: "../zone"},
+				},
+				Edges: []v1.Edge{
+					usesModule(v1.ModuleRef(fixtureRepo+"//modules/app"), fixtureRepo+"//modules/zone", "", "../zone"),
+					usesModule(v1.StackRef("stacks/dns"), fixtureRepo+"//modules/app", "", "../../modules/app"),
+				},
+			},
+		},
+		{
 			name: "a module source through a symlinked directory is the target directory",
 			files: map[string]string{
 				"modules/zone/main.tf": "",
@@ -1117,6 +1184,65 @@ func TestScanDoesNotReadOutsideTheCheckout(t *testing.T) {
 			g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo})
 			if err == nil {
 				t.Fatalf("expected an error for %s pointing outside the checkout, got graph %+v", tt.link, g)
+			}
+		})
+	}
+}
+
+func TestChangeToASymlinkTargetAffectsTheStacksReadingIt(t *testing.T) {
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"shared/providers.tf":    "provider \"aws\" {}\n",
+		"shared/module.tf":       "provider \"aws\" {}\n",
+		"modules/zone/main.tf":   "",
+		"modules/vpc/main.tf":    "",
+		"stacks/network/main.tf": s3Block("b", "network.tfstate") + moduleBlock("vpc", "../../modules/vpc"),
+		"stacks/dns/main.tf":     s3Block("b", "dns.tfstate") + moduleBlock("zone", "./mods"),
+		"stacks/other/main.tf":   s3Block("b", "other.tfstate"),
+	} {
+		writeFile(t, root, rel, content)
+	}
+	for rel, target := range map[string]string{
+		"stacks/network/providers.tf": "../../shared/providers.tf",
+		"stacks/dns/providers.tf":     "../../shared/providers.tf",
+		"stacks/dns/mods":             "../../modules/zone",
+		"modules/vpc/providers.tf":    "../../shared/module.tf",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		changed string
+		want    map[string][]v1.Reason
+	}{
+		{"shared/providers.tf", map[string][]v1.Reason{
+			"stacks/dns":     {v1.ReasonWatchPath},
+			"stacks/network": {v1.ReasonWatchPath},
+		}},
+		{"shared/module.tf", map[string][]v1.Reason{"stacks/network": {v1.ReasonWatchPath}}},
+		{"modules/zone/main.tf", map[string][]v1.Reason{"stacks/dns": {v1.ReasonModule}}},
+	} {
+		t.Run(tt.changed, func(t *testing.T) {
+			res, err := graph.Resolve(g, graph.Input{ChangedPaths: []string{tt.changed}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string][]v1.Reason{}
+			for _, a := range res.Affected {
+				got[a.Key] = a.Reasons
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("affected mismatch (-want +got):\n%s", diff)
+			}
+			for _, w := range res.Warnings {
+				if strings.Contains(w, "inside no stack or module") {
+					t.Errorf("unexpected warning: %s", w)
+				}
 			}
 		})
 	}
