@@ -115,6 +115,16 @@ describe('RunPage', () => {
     expect(within(drawer).getByText('Workspace').nextElementSibling).toHaveTextContent('blue-ws');
   });
 
+  it('lists the resources a stack forgets in the details drawer', async () => {
+    const withForget: Run = clone(run);
+    const eks = withForget.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (eks) eks.summary = { adds: 0, changes: 0, destroys: 0, replaces: 0, forgets: 1, forgotten: ['aws_cloudwatch_log_group.old'] };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(withForget) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).getByText('Forgotten').nextElementSibling).toHaveTextContent('aws_cloudwatch_log_group.old');
+  });
+
   it('leaves out the instance and workspace of a stack that has neither', async () => {
     renderWithApp(page, { url });
     fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
