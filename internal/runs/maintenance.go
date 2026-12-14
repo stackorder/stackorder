@@ -20,12 +20,13 @@ import (
 )
 
 // Reconcile catches up with workflow runs whose webhooks were lost. It
-// resends dispatches whose workflow_dispatch call never succeeded, except
-// the locked or already skipped stacks of a drift dispatch, binds
-// dispatches older than a minute to their workflow run by display title
-// and job names as HandleWorkflowRun does, marks the stacks of dispatches
-// unbound for longer than UnboundDispatchTimeout unknown unless a workflow
-// run with their title is still running undecided, and closes dispatches
+// resends dispatches whose workflow_dispatch call never succeeded and
+// that no workflow run was bound to, except the locked or already skipped
+// stacks of a drift dispatch, binds dispatches older than a minute to
+// their workflow run by display title and job names as HandleWorkflowRun
+// does, marks the stacks of dispatches unbound for longer than
+// UnboundDispatchTimeout unknown unless a workflow run with their title
+// is still running undecided, and closes dispatches
 // whose workflow run completed without every stack reporting. An apply run
 // without any dispatch two minutes after it was created, still pending or
 // applying with stacks of its current wave planned, which a failure
@@ -269,7 +270,7 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 	for _, d := range dispatches {
 		age := now.Sub(d.DispatchedAt)
 		switch {
-		case d.SentAt == nil:
+		case d.SentAt == nil && d.WorkflowRunID == nil:
 			if age < unboundGrace {
 				continue
 			}
