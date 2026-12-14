@@ -1065,8 +1065,8 @@ job runs and dispatches nothing for a locked stack, and `skipLockedDrift`
 checks again right before `dispatchStacks` sends a drift dispatch or
 `resend` retries one, marking a locked stack `skipped`, never sending a
 stack already `skipped`, and completing a dispatch left with nothing to
-send, so a drift job never replaces an apply job waiting in the stack's
-concurrency group. A successful
+send once its run has advanced, so a drift job never replaces an apply
+job waiting in the stack's concurrency group. A successful
 drift result skips `recordDrift`, leaving the drift row and issue as they
 were, while the stack is locked or when `store.AppliedSinceRun` finds an
 apply of the stack that finished `applied` after the drift run was created;
