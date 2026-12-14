@@ -300,7 +300,7 @@ The links on the way are watch paths too, and the target stays one when it no lo
 
 A link to a directory is never followed during discovery, so a stack directory reached only through a link is not a stack, and a link to it in `stacks.include` or under `stacks.discover` is a warning: list the target directory instead. A link whose target is outside the repository is not followed, and reading a configuration file through one is a warning.
 
-The graph's tree hash covers `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files as well as Terraform and Stackorder configuration, so changing a var file never reuses a cached graph.
+The graph's tree hash covers `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files as well as Terraform and Stackorder configuration, and the destination of every symbolic link, so changing a var file or pointing a link elsewhere never reuses a cached graph.
 
 ## Dependencies between instances {#depends-on}
 

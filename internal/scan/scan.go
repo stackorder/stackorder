@@ -96,6 +96,7 @@ type scanner struct {
 	dirOrder []string
 	dirLinks map[string]string
 	linked   map[string][]string
+	links    map[string]string
 
 	stacks   map[string]*stackInfo
 	external map[string]v1.Stack
@@ -196,7 +197,10 @@ type scanner struct {
 // outside .git, .terraform and node_modules, and of every other file the
 // scan read to build the graph: backend_config files, var files and
 // from_var_files matches of any name. A file that matched from_var_files
-// but could not be read contributes its path with an empty digest.
+// but could not be read contributes its path with an empty digest. The
+// lines "path\x00->destination\n" of every symbolic link outside .git,
+// .terraform and node_modules follow, sorted by path, so pointing a link
+// elsewhere changes the hash.
 //
 // Problems that leave the graph usable, such as a non-literal backend
 // attribute or an unsupported module source, are reported in Graph.Warnings;
@@ -239,6 +243,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		dirs:     map[string][]string{},
 		dirLinks: map[string]string{},
 		linked:   map[string][]string{},
+		links:    map[string]string{},
 		stacks:   map[string]*stackInfo{},
 		external: map[string]v1.Stack{},
 		modules:  map[string]*v1.Module{},
@@ -344,6 +349,8 @@ func (s *scanner) walk(ctx context.Context) error {
 		}
 		link := d.Type()&fs.ModeSymlink != 0
 		if link {
+			dest, _ := s.fsys.Readlink(filepath.FromSlash(rel))
+			s.links[rel] = filepath.ToSlash(dest)
 			if info, err := s.fsys.Stat(filepath.FromSlash(rel)); err == nil && info.IsDir() {
 				if _, target, ok := s.followLinks(rel); ok {
 					s.dirLinks[rel] = target
@@ -451,6 +458,9 @@ func (s *scanner) treeHash() string {
 	h := sha256.New()
 	for _, rel := range slices.Sorted(maps.Keys(s.hashes)) {
 		h.Write([]byte(rel + "\x00" + s.hashes[rel] + "\n"))
+	}
+	for _, rel := range slices.Sorted(maps.Keys(s.links)) {
+		h.Write([]byte(rel + "\x00->" + s.links[rel] + "\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

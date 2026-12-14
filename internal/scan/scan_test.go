@@ -1373,6 +1373,49 @@ func TestTreeHashFormat(t *testing.T) {
 	}
 }
 
+func TestScanTreeHashCoversLinks(t *testing.T) {
+	scan := func(t *testing.T, links map[string]string) string {
+		t.Helper()
+		root := t.TempDir()
+		for rel, content := range map[string]string{
+			"lib/one/main.tf":  "",
+			"lib/two/main.tf":  "",
+			"shared/one.tf":    "locals {}\n",
+			"shared/two.tf":    "locals {}\n",
+			"stacks/a/main.tf": s3Block("b", "a.tfstate") + moduleBlock("lib", "../../lib/alias"),
+		} {
+			writeFile(t, root, rel, content)
+		}
+		for rel, target := range links {
+			if err := os.Symlink(target, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.TreeHash
+	}
+	base := map[string]string{"lib/alias": "one", "stacks/a/providers.tf": "../../shared/one.tf"}
+	want := scan(t, base)
+	for _, tt := range []struct {
+		name    string
+		links   map[string]string
+		changed bool
+	}{
+		{name: "identical links", links: base},
+		{name: "directory link retargeted", links: map[string]string{"lib/alias": "two", "stacks/a/providers.tf": "../../shared/one.tf"}, changed: true},
+		{name: "file link retargeted to identical content", links: map[string]string{"lib/alias": "one", "stacks/a/providers.tf": "../../shared/two.tf"}, changed: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if changed := scan(t, tt.links) != want; changed != tt.changed {
+				t.Errorf("TreeHash changed = %v, want %v", changed, tt.changed)
+			}
+		})
+	}
+}
+
 func TestScanErrors(t *testing.T) {
 	tests := []struct {
 		name   string
