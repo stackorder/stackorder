@@ -23,6 +23,8 @@ const stateObjectTimeout = 10 * time.Second
 // RecordResult records the outcome of one stack's plan, apply or drift
 // check, updates its check run, blocks the dependents of a failed apply,
 // and moves the run on: the next wave, the end of the run, drift issues.
+// A drift result is not recorded as drift while the stack is locked or
+// once an apply of it finished after the drift run was created.
 // The state object an accepted apply or drift result names, whatever its
 // outcome, becomes the stack's recorded state location unless a newer run
 // already recorded one; when a StateReader is set and no grant of the
@@ -116,7 +118,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 		s.flagOvertakenPlans(ctx, run, stack.ID)
 	}
 	if run.Mode == v1.ModeDrift && res.Status == v1.ResultSuccess && !res.Unconfirmed {
-		if err := s.recordDrift(ctx, repo, run, stack, res); err != nil {
+		if err := s.recordDriftResult(ctx, repo, run, stack, res); err != nil {
 			return nil, err
 		}
 	}

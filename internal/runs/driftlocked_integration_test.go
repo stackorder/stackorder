@@ -1,0 +1,118 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+func (e *env) applyBeforeMerge(pr int) {
+	e.t.Helper()
+	e.comment(pr, applier, "stackorder apply")
+	require.Equal(e.t, v1.RunApplying, e.applyRun(pr).Status)
+	for _, d := range e.gh.Dispatches() {
+		if d.Inputs["mode"] == string(v1.ModeApply) {
+			e.reportAll(d, nil)
+		}
+	}
+	require.Equal(e.t, v1.StackApplied, stackStatuses(e.applyRun(pr))[vpc])
+	require.Equal(e.t, pr, e.locks()[vpc])
+}
+
+func (e *env) mergeReleasingLocks(pr int) {
+	e.t.Helper()
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	e.merge(pr, mergeSHA, headSHA)
+	require.Empty(e.t, e.locks())
+}
+
+func (e *env) latestDrift(st store.Stack) store.Drift {
+	e.t.Helper()
+	d, err := e.st.LatestDrift(e.ctx, st.ID)
+	require.NoError(e.t, err)
+	return d
+}
+
+func TestDriftCheckSkipsAStackAnApplyWaitingToMergeLocks(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	e.applyBeforeMerge(7)
+	st := e.stack(vpc)
+	dispatched, created := len(e.gh.Dispatches()), e.m.createdRuns()
+
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	assert.Len(t, e.gh.Dispatches(), dispatched, "no drift job joins the concurrency group of a locked stack")
+	assert.Equal(t, created, e.m.createdRuns(), "no drift run is created for a locked stack")
+	assert.Equal(t, map[string]int{"locked": 1}, e.m.driftChecksSkipped())
+	_, err := e.st.LatestDrift(e.ctx, st.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing is recorded as drift")
+	assert.Empty(t, e.gh.Issues(repoName))
+
+	e.mergeReleasingLocks(7)
+	d := e.startDriftCheck(st)
+	require.Len(t, e.gh.Dispatches(), dispatched+1, "checks resume once the merge releases the lock")
+	assert.Equal(t, string(v1.ModeDrift), d.Inputs["mode"])
+	assert.Equal(t, mergeSHA, d.Inputs["sha"])
+	e.reportDrift(d, vpc, true)
+	assert.True(t, e.latestDrift(st).Drifted, "a check after the merge is recorded")
+	issues := e.gh.Issues(repoName)
+	require.Len(t, issues, 1)
+	assert.Equal(t, gh.IssueOpen, issues[0].State)
+	_, drifted, _ := e.m.snapshot()
+	assert.Equal(t, 1, drifted)
+	assert.Equal(t, map[string]int{"locked": 1}, e.m.driftChecksSkipped())
+}
+
+func TestDriftResultOfARunCreatedBeforeAnApplyIsNotRecorded(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	st := e.stack(vpc)
+	num := e.openDriftIssue(st)
+	observed := e.latestDrift(st)
+	whileLocked := e.startDriftCheck(st)
+	afterMerge := e.startDriftCheck(st)
+
+	e.applyBeforeMerge(7)
+	e.reportDrift(whileLocked, vpc, false)
+	assert.Equal(t, map[string]int{"locked": 1}, e.m.driftChecksSkipped())
+	assert.Equal(t, v1.RunPlanned, e.run(whileLocked.Inputs["run_id"]).Status, "a skipped result still finishes its run")
+
+	e.mergeReleasingLocks(7)
+	e.reportDrift(afterMerge, vpc, false)
+	assert.Equal(t, map[string]int{"locked": 1, "applied": 1}, e.m.driftChecksSkipped())
+	assert.Equal(t, v1.RunPlanned, e.run(afterMerge.Inputs["run_id"]).Status)
+
+	assert.Equal(t, observed.ID, e.latestDrift(st).ID, "the observation before the apply stays the latest")
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "a stale clean result does not close the issue")
+	assert.Empty(t, e.gh.Comments(repoName, num))
+	_, drifted, _ := e.m.snapshot()
+	assert.Equal(t, 1, drifted)
+
+	e.reportDrift(e.startDriftCheck(st), vpc, false)
+	assert.False(t, e.latestDrift(st).Drifted, "a check created after the apply is recorded")
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	_, drifted, _ = e.m.snapshot()
+	assert.Zero(t, drifted)
+}
+
+func TestDriftResultOfARunCreatedBeforeAStaleApplyIsRecorded(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	st := e.stack(vpc)
+	e.applyBeforeMerge(7)
+	e.mergeReleasingLocks(7)
+
+	e.reportDrift(e.startDriftCheck(st), vpc, true)
+	assert.True(t, e.latestDrift(st).Drifted, "an apply finished before the drift run does not make its result stale")
+	assert.Empty(t, e.m.driftChecksSkipped())
+	assert.Len(t, e.gh.Issues(repoName), 1)
+}

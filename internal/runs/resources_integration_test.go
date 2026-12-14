@@ -93,6 +93,12 @@ func (e *env) startDrift() (string, principal.Principal) {
 	return d.Inputs["run_id"], e.dispatchJob(d.RunID, v1.DefaultEnvironment)
 }
 
+func (e *env) unlock(key string) {
+	e.t.Helper()
+	_, err := e.svc.UnlockByKey(e.ctx, applier, v1.UnlockRequest{Repo: repoName, StackKey: key})
+	require.NoError(e.t, err)
+}
+
 func (e *env) setDefaultGraph() {
 	e.t.Helper()
 	g := testGraph(mainSHA)
@@ -145,6 +151,7 @@ func TestDuplicateResultRecordsTheResourceList(t *testing.T) {
 	e := newEnv(t, baseConfig(), withLogger(logs.logger()))
 	apply, prod := e.startApply()
 	e.setDefaultGraph()
+	e.unlock(vpc)
 	driftID, driftJob := e.startDrift()
 	drifted := listOf("aws_subnet.a")
 	_, err := e.svc.RecordResult(e.ctx, driftJob, driftID, vpc, withResources(driftResult(), drifted))
@@ -217,6 +224,7 @@ func TestApplyListBeatsADriftCreatedDuringItsWait(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply, prod := e.startApply()
 	e.setDefaultGraph()
+	e.unlock(vpc)
 	driftID, driftJob := e.startDrift()
 	require.False(t, e.storedRun(driftID).CreatedAt.Before(e.storedRun(apply.ID).CreatedAt), "the drift run is the newer run")
 
