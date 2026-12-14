@@ -1060,7 +1060,13 @@ terminal and none failed. Locks are taken on all affected stacks before wave
 (`on_merge` and manual runs). A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
-to the default branch head.
+to the default branch head. `RunDriftStack` checks `store.GetLock` when the
+job runs and dispatches nothing for a locked stack, so a drift job never
+replaces an apply job waiting in the stack's concurrency group. A successful
+drift result skips `recordDrift`, leaving the drift row and issue as they
+were, while the stack is locked or when `store.AppliedSinceRun` finds an
+apply of the stack that finished `applied` after the drift run was created;
+the run stack, state object and resource list are recorded as usual.
 
 Dispatches are unique per (run, wave, environment, mode, chunk), where
 chunks split one (wave, environment) by `apply.max_parallel`; `sent_at`
@@ -1242,7 +1248,8 @@ All names carry the `stackorder_` prefix: `runs_total{status,trigger,mode}`
 (each status a run enters, so a transition count, not a run count),
 `runs_created_total{trigger,mode}` (one per run row created),
 `stack_finished_total{mode,status}`, `stack_duration_seconds{mode}`,
-`dispatches_total{mode,result}`, `drifted_stacks`, `locks_held`,
+`dispatches_total{mode,result}`, `drifted_stacks`,
+`drift_checks_skipped_total{reason}` (`locked` or `applied`), `locks_held`,
 `commands_total{verb,accepted}`, `webhook_received_total{event}`,
 `webhook_duplicates_total`, `webhook_lag_seconds` (received to a worker
 starting on the event), `events_processed_total{kind,result}`,

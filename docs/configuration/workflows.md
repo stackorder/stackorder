@@ -92,7 +92,7 @@ The `run-name` line matters. The server recognises the workflow runs it dispatch
 - An App registered as a [deployment protection rule](/configuration/environments-and-authorization#layer-4) rejects the deployment, because GitHub asks it before any job has run.
 - A dispatch that no job has called within 30 minutes, such as an apply waiting for an environment's reviewers, is taken for lost: its stacks become `unknown` and the run gets the warning `workflow run not found`.
 
-The file has no `concurrency` group and is never cancelled in progress. Inside `run.yml`, each stack's job joins the concurrency group `stackorder-stack-<key>` without `cancel-in-progress`, so two jobs never run on the same stack at once; keep your own concurrency groups clear of that prefix.
+The file has no `concurrency` group and is never cancelled in progress. Inside `run.yml`, each stack's job joins the concurrency group `stackorder-stack-<key>` without `cancel-in-progress`, so two jobs never run on the same stack at once; keep your own concurrency groups clear of that prefix. GitHub keeps at most one job waiting in a group and a newer one replaces it, so the server dispatches no [drift check](/configuration/drift#applied) for a locked stack, whose apply job may be waiting there.
 
 | Dispatch input | Meaning |
 | --- | --- |
