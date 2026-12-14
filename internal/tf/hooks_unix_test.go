@@ -268,7 +268,8 @@ func TestRunHookBoundsAnInterruptWhileAProcessOutsideItsGroupHoldsTheOutputOfAHo
 	root := t.TempDir()
 	hookPID := filepath.Join(t.TempDir(), "hook.pid")
 	childPID := filepath.Join(t.TempDir(), "child.pid")
-	writeHook(t, root, HookPrePlan, "perl -MPOSIX -e 'POSIX::setsid(); exec \"sleep\", \"30\"' &\necho $! > \"$CHILD_PID\"\necho $$ > \"$HOOK_PID.tmp\"\nmv \"$HOOK_PID.tmp\" \"$HOOK_PID\"\n", 0o755)
+	childReady := filepath.Join(t.TempDir(), "child.ready")
+	writeHook(t, root, HookPrePlan, "perl -MPOSIX -e 'POSIX::setsid() > 0 or die; open(my $f, \">\", $ENV{CHILD_READY}) or die; close($f); exec \"sleep\", \"30\"' &\necho $! > \"$CHILD_PID\"\nuntil [ -e \"$CHILD_READY\" ]; do sleep 0.01; done\necho $$ > \"$HOOK_PID.tmp\"\nmv \"$HOOK_PID.tmp\" \"$HOOK_PID\"\n", 0o755)
 	t.Cleanup(func() {
 		if b, err := os.ReadFile(childPID); err == nil {
 			if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
@@ -292,7 +293,7 @@ func TestRunHookBoundsAnInterruptWhileAProcessOutsideItsGroupHoldsTheOutputOfAHo
 	}()
 
 	begin := time.Now()
-	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"HOOK_PID": hookPID, "CHILD_PID": childPID}, nil, nil, 100*time.Millisecond)
+	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"HOOK_PID": hookPID, "CHILD_PID": childPID, "CHILD_READY": childReady}, nil, nil, 100*time.Millisecond)
 	assert.True(t, ran)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Less(t, time.Since(begin), 10*time.Second, "an interrupt waits only the interrupt timeout for output held outside the hook's process group")
