@@ -427,7 +427,8 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   or an edge. Each error is recorded under the module view that parsed it,
   and the errors of a view no stack loads, such as the root tool's view of a
   `modules.paths` directory that only the other tool's stacks call, are
-  discarded with its edges. `ParseJSON` leaves the template inside a JSON
+  discarded with its edges, and so are those of the modules that only such
+  a view calls. `ParseJSON` leaves the template inside a JSON
   string unparsed, so the scanner parses the templates of the JSON
   attributes it reads that
   Terraform evaluates (`stackorder_outputs.stack`, the
