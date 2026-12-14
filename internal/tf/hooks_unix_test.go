@@ -264,6 +264,40 @@ func TestRunHookBoundsAnInterruptWhileDrainingTheOutputOfAHookThatExited(t *test
 	}, 5*time.Second, 20*time.Millisecond, "the child holding the exited hook's output outlived the interrupt")
 }
 
+func TestRunHookBoundsAnInterruptWhileAProcessOutsideItsGroupHoldsTheOutputOfAHookThatExited(t *testing.T) {
+	root := t.TempDir()
+	hookPID := filepath.Join(t.TempDir(), "hook.pid")
+	childPID := filepath.Join(t.TempDir(), "child.pid")
+	writeHook(t, root, HookPrePlan, "perl -MPOSIX -e 'POSIX::setsid(); exec \"sleep\", \"30\"' &\necho $! > \"$CHILD_PID\"\necho $$ > \"$HOOK_PID.tmp\"\nmv \"$HOOK_PID.tmp\" \"$HOOK_PID\"\n", 0o755)
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(childPID); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				_ = syscall.Kill(n, syscall.SIGKILL)
+			}
+		}
+	})
+	ctx, cancel := context.WithCancel(execContext(t))
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if b, err := os.ReadFile(hookPID); err == nil {
+				n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+				if err == nil && errors.Is(syscall.Kill(n, 0), syscall.ESRCH) {
+					cancel()
+					return
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	begin := time.Now()
+	ran, err := RunHook(ctx, root, HookPrePlan, map[string]string{"HOOK_PID": hookPID, "CHILD_PID": childPID}, nil, nil, 100*time.Millisecond)
+	assert.True(t, ran)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Less(t, time.Since(begin), 10*time.Second, "an interrupt waits only the interrupt timeout for output held outside the hook's process group")
+}
+
 func TestTailBufferKeepsBoundedTail(t *testing.T) {
 	b := &tailBuffer{max: 8}
 	for i := 0; i < 5; i++ {
