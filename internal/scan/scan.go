@@ -835,6 +835,7 @@ func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
 
 // tfconfig lists only .tf and .tf.json files, so a selection with OpenTofu files is loaded file by file.
 func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
+	s.trackSkippedDirLinks(k.dir)
 	if names := selectFiles(s.configFiles(k.dir), k.tool); slices.ContainsFunc(names, isTofuFile) {
 		return s.hcl.readModule(k.dir, names)
 	}
@@ -850,6 +851,21 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 		}
 	}
 	return mod
+}
+
+func (s *scanner) trackSkippedDirLinks(dir string) {
+	if _, walked := s.dirs[dir]; walked || len(s.fileLinks[dir]) > 0 {
+		return
+	}
+	entries, err := fs.ReadDir(s.fsys.FS(), path.Clean("./"+dir))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink != 0 && configExt(e.Name()) != "" {
+			s.trackFileLink(dir, path.Join(dir, e.Name()))
+		}
+	}
 }
 
 // walk skips .git, .terraform and node_modules, so a module in one is listed here.
