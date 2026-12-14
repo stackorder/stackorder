@@ -808,11 +808,13 @@ func (s *scanner) scanModules(ctx context.Context) error {
 		queue = append(queue, caller{ref: v1.StackRef(key), dir: st.Path, tool: st.Tool})
 	}
 	visited := map[dirKey]bool{}
+	var moduleRoots []dirKey
 	for _, dir := range s.dirOrder {
 		if len(s.dirs[dir]) == 0 || !s.underModulePaths(dir) {
 			continue
 		}
 		visited[dirKey{dir, s.cfg.Tool}] = true
+		moduleRoots = append(moduleRoots, dirKey{dir, s.cfg.Tool})
 		key := s.localModuleKey(dir)
 		s.modules[key] = &v1.Module{Key: key, Kind: v1.ModuleLocal, Path: dir}
 		queue = append(queue, caller{ref: v1.ModuleRef(key), dir: dir, tool: s.cfg.Tool})
@@ -846,7 +848,7 @@ func (s *scanner) scanModules(ctx context.Context) error {
 	}
 	users, tools := s.moduleUsers(children)
 	s.addModuleEdges(users, tools, moduleEdges)
-	s.discardUnusedViewFailures(users, tools)
+	s.discardUnusedViewFailures(moduleRoots, children, users, tools)
 	return nil
 }
 
@@ -900,9 +902,28 @@ func (s *scanner) addModuleEdges(users map[dirKey][]v1.NodeRef, tools map[string
 	}
 }
 
-func (s *scanner) discardUnusedViewFailures(users map[dirKey][]v1.NodeRef, tools map[string][]v1.Tool) {
+func (s *scanner) discardUnusedViewFailures(moduleRoots []dirKey, children map[dirKey][]dirKey, users map[dirKey][]v1.NodeRef, tools map[string][]v1.Tool) {
+	live := map[dirKey]bool{}
+	var queue []dirKey
+	for _, st := range s.stacks {
+		queue = append(queue, dirKey{st.stack.Path, st.stack.Tool})
+	}
+	for _, k := range moduleRoots {
+		if !unusedView(k, users, tools) {
+			queue = append(queue, k)
+		}
+	}
+	for len(queue) > 0 {
+		k := queue[0]
+		queue = queue[1:]
+		if live[k] {
+			continue
+		}
+		live[k] = true
+		queue = append(queue, children[k]...)
+	}
 	for e, views := range s.failures {
-		views = slices.DeleteFunc(views, func(k dirKey) bool { return k != (dirKey{}) && unusedView(k, users, tools) })
+		views = slices.DeleteFunc(views, func(k dirKey) bool { return k != (dirKey{}) && !live[k] })
 		if len(views) == 0 {
 			delete(s.failures, e)
 		} else {

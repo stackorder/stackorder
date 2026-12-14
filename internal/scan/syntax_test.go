@@ -182,6 +182,28 @@ func TestScanFailsOnSyntaxErrors(t *testing.T) {
 			},
 		},
 		{
+			name: "a module that only a module's unused Terraform view calls is not read",
+			files: map[string]string{
+				"stacks/a/main.tf":          s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
+				"stacks/a/.stackorder.yaml": tofu,
+				"modules/m/main.tf":         moduleBlock("unused", "../../lib/unused"),
+				"modules/m/main.tofu":       "",
+				"lib/unused/main.tf":        "locals {\n",
+			},
+		},
+		{
+			name: "a module that a module's unused Terraform view calls is read when a stack calls it",
+			files: map[string]string{
+				"stacks/a/main.tf":          s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
+				"stacks/a/.stackorder.yaml": tofu,
+				"stacks/b/main.tf":          s3Block("b", "b.tfstate") + moduleBlock("lib", "../../lib/unused"),
+				"modules/m/main.tf":         moduleBlock("unused", "../../lib/unused"),
+				"modules/m/main.tofu":       "",
+				"lib/unused/main.tf":        "locals {\n",
+			},
+			want: []string{"lib/unused/main.tf:1: Unclosed configuration block"},
+		},
+		{
 			name: "a file a module's unused Terraform view parses first is reported for its OpenTofu view",
 			files: map[string]string{
 				"stacks/a/main.tf":          s3Block("b", "a.tfstate") + moduleBlock("m", "../../modules/m"),
