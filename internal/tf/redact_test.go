@@ -236,6 +236,13 @@ func TestRedactSnippetsBeforeLiterals(t *testing.T) {
 	assert.Equal(t, got, r.Redact(got))
 }
 
+func TestExitErrorMasksQuotedLastLine(t *testing.T) {
+	err := &ExitError{Command: "hook pre-plan", ExitCode: 1, Output: "Warning: Value for undeclared variable\n\n  on secrets.tfvars line 1:\n   1: dsn = \"postgres://app:pw@db/app\"\n"}
+	assert.Equal(t, "hook pre-plan exited with code 1: 1: ***", err.Error())
+	err.Output = "done\n   1: k = \"v\"\n"
+	assert.Equal(t, `hook pre-plan exited with code 1: 1: k = "v"`, err.Error())
+}
+
 func TestSnippetMasker(t *testing.T) {
 	var s SnippetMasker
 	lines := []struct{ in, want, src string }{
