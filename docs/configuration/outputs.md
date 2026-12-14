@@ -184,7 +184,7 @@ The scanner infers a `reads_state` edge from the consumer to the producer for ea
 
 ### Blocks in modules {#modules}
 
-The scanner also reads the `stackorder_outputs` blocks of every local module a stack calls through a relative `source` inside the repository, and of the local modules those call in turn. Each block infers the edge from the stack under the rules above, the stack's `depends_on` and `ignore_inferred` included. A module that no stack calls infers nothing. The scanner does not read the blocks of a module reached through a symlinked directory, so list the producers of such a module in the stack's [`depends_on`](./stack-yaml#depends-on).
+The scanner also reads the `stackorder_outputs` blocks of every local module a stack calls through a relative `source` inside the repository, and of the local modules those call in turn. Each block infers the edge from the stack under the rules above, the stack's `depends_on` and `ignore_inferred` included. A module that no stack calls infers nothing. A module reached through a symbolic link to a directory is read at the link's target.
 
 ```hcl
 # acme/infra: modules/vpc-lookup/main.tf

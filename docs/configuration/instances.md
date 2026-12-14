@@ -289,6 +289,17 @@ A changed file in a stack directory affects every instance of that directory. In
 
 A stack also reads files outside its directory: `backend_config` files and var files such as `../common.tfvars`. These are the stack's **watch paths**. A changed path equal to a watch path affects that stack with the reason `watch_path`, so a change to `infra/state.s3.tfbackend` plans every stack that reads it. The API lists them as the stack's `watch_paths`.
 
+### Symbolic links {#symlinks}
+
+`git diff` lists a changed file under its own path, never under the links that point at it. The scanner therefore resolves every symbolic link whose target is inside the repository, and makes the target a watch path of each stack that reads the file through the link, unless the target is inside the stack's own directory:
+
+- a `.tf`, `.tf.json`, `.tofu`, `.tofu.json`, `.tfvars`, `.tfvars.json`, `.tfbackend` or `.stackorder.yaml` file that is a link in the stack's directory, or in a local module directory the stack reaches at any depth;
+- a `backend_config` file or var file whose path is a link or passes through a link to a directory.
+
+With `stacks/network/providers.tf` and `stacks/dns/providers.tf` both linked to `shared/providers.tf`, a change to `shared/providers.tf` plans both stacks. A module `source` that passes through a link to a directory is keyed by the link's target, so a change to the target affects the stack as a module change.
+
+A link to a directory is never followed during discovery, so a stack directory reached only through a link is not a stack, and a link to it in `stacks.include` or under `stacks.discover` is a warning: list the target directory instead. A link whose target is outside the repository is not followed, and reading a configuration file through one is a warning.
+
 The graph's tree hash covers `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files as well as Terraform and Stackorder configuration, so changing a var file never reuses a cached graph.
 
 ## Dependencies between instances {#depends-on}

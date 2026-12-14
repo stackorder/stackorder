@@ -86,7 +86,7 @@ outputs:                          # who may read every stack's outputs through t
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `stacks.discover` | list of directory globs | `["stacks/**"]` | A matching directory is a stack when it contains a `terraform` block with a `backend "s3"`. An empty list falls back to the default. |
-| `stacks.include` | list of paths | `[]` | Directories that are stacks regardless of discovery. Paths are repository relative. |
+| `stacks.include` | list of paths | `[]` | Directories that are stacks regardless of discovery. Paths are repository relative. A symbolic link to a directory is not followed: list its target. |
 | `stacks.exclude` | list of directory globs | `[]` | Directories that are never stacks. It wins over both `stacks.discover` and `stacks.include`. |
 | `stacks.instances.from_var_files` | glob | empty | A glob relative to each stack directory, such as `workspaces/*.tfvars.json`. Each matching file declares an instance, named by the file's base name up to its first `.`, and is that instance's var file, after the root and stack `var_files`. A name that is not a valid instance name is an error. A stack's own `instances` list wins over it, and a matched file it does not list is a warning. See [Stack instances](./instances#from-var-files). |
 | `stacks.ignore` | list of file globs | `["**/*.md", "**/README*"]` | Changed files matching these never affect a stack. Set `[]` to ignore nothing. |
