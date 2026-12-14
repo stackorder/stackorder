@@ -160,6 +160,25 @@ func TestHookFailures(t *testing.T) {
 		assert.Contains(t, got.ErrorText, "hook post-apply ran")
 		diffResources(t, fixtureResources(), got.Resources)
 	})
+	t.Run("masks var file lines cut from their reference by the excerpt", func(t *testing.T) {
+		h := newHarness(t)
+		fs := newFakeServer(t)
+		h.ci(fs, "pull_request", prPayload())
+		hook := "#!/usr/bin/env bash\n" +
+			"printf 'Warning: Value for undeclared variable\\n\\n  on secrets.tfvars line 1:\\n'\n" +
+			"for i in $(seq 1 50); do printf '  %d: dsn_%d = \"postgres://app:pw-%d@db.acme.internal/app\"\\n' \"$i\" \"$i\" \"$i\"; done\n" +
+			"exit 1\n"
+		p := filepath.Join(h.root, ".stackorder", "hooks", "pre-plan.sh")
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, []byte(hook), 0o755))
+		r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+		require.Equal(t, ExitFailure, r.code, r.stderr)
+		got := fs.lastResult().Result
+		assert.Contains(t, got.ErrorText, "  50: ***")
+		assert.NotContains(t, got.ErrorText, "postgres://")
+		assert.Contains(t, h.stepSummary(), "  50: ***")
+		assert.NotContains(t, h.stepSummary(), "postgres://")
+	})
 	t.Run("hook without the executable bit", func(t *testing.T) {
 		h := newHarness(t)
 		installHooks(t, h.root, 0o644, "pre-plan")
