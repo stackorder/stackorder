@@ -87,6 +87,16 @@ func TestSummarize(t *testing.T) {
 			wantAddrs: []string{"module.network.aws_vpc.main"},
 		},
 		{
+			fixture: "forget.json",
+			want: v1.PlanSummary{
+				Adds:      2,
+				Added:     []string{"aws_instance.bastion", "aws_lb.public"},
+				Forgets:   4,
+				Forgotten: []string{"aws_cloudwatch_log_group.old", "aws_instance.bastion", "aws_lb.public", "module.legacy.aws_sqs_queue.jobs"},
+			},
+			wantAddrs: []string{"aws_cloudwatch_log_group.old", "aws_instance.bastion", "aws_lb.public", "module.legacy.aws_sqs_queue.jobs"},
+		},
+		{
 			fixture:   "noop.json",
 			want:      v1.PlanSummary{},
 			wantEmpty: true,
@@ -108,10 +118,12 @@ func TestSummarize(t *testing.T) {
 				Replaced:      []string{"aws_eip.nat"},
 				Imports:       1,
 				Moves:         1,
+				Forgets:       1,
+				Forgotten:     []string{"aws_cloudwatch_log_group.old"},
 				OutputChanges: 1,
 			},
 			wantAddrs: []string{
-				"aws_db_instance.main", "aws_eip.nat", "aws_nat_gateway.this[0]",
+				"aws_cloudwatch_log_group.old", "aws_db_instance.main", "aws_eip.nat", "aws_nat_gateway.this[0]",
 				`aws_subnet.private["a"]`, `aws_subnet.private["b"]`,
 			},
 		},
@@ -324,7 +336,7 @@ func TestNoChanges(t *testing.T) {
 
 	forget := plan(`{"format_version":"1.2","resource_changes":[
 		{"address":"aws_iam_role.node","mode":"managed","type":"aws_iam_role","name":"node","change":{"actions":["forget"],"before":{},"after":null}}]}`)
-	assert.True(t, Summarize(forget).Empty(), "the summary does not count a forget")
+	assert.False(t, Summarize(forget).Empty(), "the summary counts a forget")
 	assert.False(t, NoChanges(forget))
 	assert.False(t, NoChanges(plan(`{"format_version":"1.2","output_changes":{"cluster":{"actions":["update"],"before":"main","after":"blue"}}}`)))
 }
