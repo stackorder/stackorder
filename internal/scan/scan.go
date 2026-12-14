@@ -92,11 +92,12 @@ type scanner struct {
 
 	ghHost string
 
-	dirs     map[string][]string
-	dirOrder []string
-	dirLinks map[string]string
-	linked   map[string][]string
-	links    map[string]string
+	dirs      map[string][]string
+	dirOrder  []string
+	dirLinks  map[string]string
+	fileLinks map[string][]fileLink
+	callLinks map[dirKey][]string
+	links     map[string]string
 
 	stacks   map[string]*stackInfo
 	external map[string]v1.Stack
@@ -176,7 +177,8 @@ type scanner struct {
 // whose target leaves the checkout or is absolute is not followed. The
 // target of a linked backend_config or var file, and of a linked file the
 // walk considers in the stack's directory or in a local module the stack
-// reaches, is a watch path too unless the stack's own directory owns it,
+// reaches, unless it is a configuration file the stack's tool skips, is a
+// watch path too unless the stack's own directory owns it,
 // even when the target does not exist, and so is every link passed on the
 // way, including the links in a local module source the stack reaches. A
 // module source through a linked directory is keyed by the target
@@ -234,23 +236,24 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		return nil, fmt.Errorf("scan %s: %w", root, err)
 	}
 	s := &scanner{
-		ghHost:   ghHost,
-		root:     abs,
-		fsys:     fsys,
-		opts:     opts,
-		cfg:      cfg,
-		log:      opts.Logger,
-		dirs:     map[string][]string{},
-		dirLinks: map[string]string{},
-		linked:   map[string][]string{},
-		links:    map[string]string{},
-		stacks:   map[string]*stackInfo{},
-		external: map[string]v1.Stack{},
-		modules:  map[string]*v1.Module{},
-		edges:    map[edgeID]*v1.Edge{},
-		warnings: map[string]bool{},
-		loaded:   map[dirKey]*tfconfig.Module{},
-		hashes:   map[string]string{},
+		ghHost:    ghHost,
+		root:      abs,
+		fsys:      fsys,
+		opts:      opts,
+		cfg:       cfg,
+		log:       opts.Logger,
+		dirs:      map[string][]string{},
+		dirLinks:  map[string]string{},
+		fileLinks: map[string][]fileLink{},
+		callLinks: map[dirKey][]string{},
+		links:     map[string]string{},
+		stacks:    map[string]*stackInfo{},
+		external:  map[string]v1.Stack{},
+		modules:   map[string]*v1.Module{},
+		edges:     map[edgeID]*v1.Edge{},
+		warnings:  map[string]bool{},
+		loaded:    map[dirKey]*tfconfig.Module{},
+		hashes:    map[string]string{},
 
 		localCalls:  map[dirKey][]localCall{},
 		moduleReads: map[dirKey][]outputRead{},
@@ -387,16 +390,23 @@ func (s *scanner) walk(ctx context.Context) error {
 	return nil
 }
 
+type fileLink struct {
+	name  string
+	paths []string
+}
+
 func (s *scanner) trackFileLink(dir, rel string) {
 	links, target, ok := s.followLinks(rel)
 	if !ok {
 		return
 	}
+	l := fileLink{name: path.Base(rel)}
 	for _, p := range append(links, target) {
 		if path.Dir(p) != path.Dir(rel) {
-			s.linked[dir] = append(s.linked[dir], p)
+			l.paths = append(l.paths, p)
 		}
 	}
+	s.fileLinks[dir] = append(s.fileLinks[dir], l)
 }
 
 const maxLinkHops = 255
@@ -912,7 +922,7 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v
 			s.warn("%s: module %q: source %q is the calling directory itself; skipped", loc, call.Name, call.Source)
 			return caller{}, nil, false
 		}
-		s.linked[c.dir] = append(s.linked[c.dir], links...)
+		s.callLinks[dirKey{c.dir, c.tool}] = append(s.callLinks[dirKey{c.dir, c.tool}], links...)
 		m.Path, m.Key = dir, s.localModuleKey(dir)
 		next = caller{ref: v1.ModuleRef(m.Key), dir: dir, tool: c.tool}
 		from := dirKey{c.dir, c.tool}
