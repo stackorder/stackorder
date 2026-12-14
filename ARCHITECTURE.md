@@ -561,7 +561,9 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   `.tofu` or `.tofu.json`, since a var file or backend config file holds
   values whatever their names. `tf.SnippetMasker` carries that state from
   line to line, for `Redact` over whole text and for `maskWriter` over the
-  streamed log.
+  streamed log. Once the last-MiB capture of a command's output drops
+  output, `tailBuffer` masks the numbered lines that lead what it keeps,
+  since the reference they follow may be among the dropped lines.
 
 ### Server
 
