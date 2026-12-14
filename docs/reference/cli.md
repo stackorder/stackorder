@@ -180,7 +180,7 @@ Global Flags:
 2. Runs the `pre-plan` [hook](/configuration/workflows#hooks).
 3. Runs `init -input=false -no-color`, with one `-backend-config=<value>` per entry of the stack's [`backend_config`](/configuration/instances#backend-config) (files as absolute paths), then one per item of `STACKORDER_BACKEND_CONFIG`, and `-reconfigure` when the stack has a `backend_config`. Then, for a stack with a workspace, it runs `workspace select -or-create <workspace>`.
 4. Runs `plan -input=false -no-color -detailed-exitcode -out=<plan file>`, with one `-var-file=<path>` per [var file](/configuration/instances#var-files) of the stack. A var file that does not exist fails the plan with an error that names it.
-5. Writes `show -json` of the plan next to the plan file, as `<artifact>.json`, and builds the summary: adds, changes, destroys, replaces, imports, moves, output changes and the addresses of each.
+5. Writes `show -json` of the plan next to the plan file, as `<artifact>.json`, and builds the summary: adds, changes, destroys, replaces, imports, moves, forgets, output changes and the addresses of each.
 6. Unless the stack's `plan_output` is `summary`, captures `show -no-color`, redacts it and cuts it at 256 KB.
 7. Runs the `post-plan` hook, with `STACKORDER_PLAN_FILE` and `STACKORDER_PLAN_JSON` set.
 8. Posts the result to `POST /v1/runs/{id}/stacks/{key}/result`, when a server and a run id are set (and, outside Actions, `STACKORDER_API_KEY`). Otherwise the result is `unconfirmed`.
@@ -240,7 +240,7 @@ Then it runs `init`, with the same backend configuration as `plan`, and chooses 
 | --- | --- |
 | The run row lists stacks in `replan_after`, whose plans change outputs and which applied before it | The stack is planned again whatever `apply.from_plan` says, with a warning, into `<plan file>.replanned.tfplan`, so the saved plan stays as reviewed. A complete new plan that changes nothing, counting forgets, moves, imports and outputs, is not applied, and neither apply hook runs. A new plan that makes the same resource and output changes as the saved plan, with the same planned values, import ids and resource identities, the same destroyed and forgotten objects where the provider reports no identity, and the same action invocations, is applied. A plan Terraform did not complete, such as one with deferred changes, is refused like any other. |
 | The plan file exists and `apply.from_plan` is `true` (the default) | The saved plan is applied. |
-| The plan file exists and `apply.from_plan` is `false` | The stack is planned again, and applied only if the new plan's resource address set equals the one recorded in the run. |
+| The plan file exists and `apply.from_plan` is `false` | The stack is planned again, and applied only if the new plan's resource address set, the addresses it creates, updates, destroys, replaces or forgets, equals the one recorded in the run. |
 | The plan file is missing, such as an expired artifact | The same re-plan and comparison, with a warning. |
 
 A re-plan passes the stack's var files. `apply <plan file>` passes none: the plan file holds the values of every variable, and only [ephemeral variables](/configuration/instances#ephemeral) take their value from the apply's environment.
