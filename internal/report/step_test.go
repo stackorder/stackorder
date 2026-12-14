@@ -45,6 +45,9 @@ func TestStepSummaryHeadlines(t *testing.T) {
 		{"plan with changes but no summary", v1.StackResult{ExitCode: 2, HasChanges: true}, "\n\nThe plan has changes; no summary was reported.\n"},
 		{"plan without changes or summary", v1.StackResult{}, "\n\nNo changes.\n"},
 		{"drift with changes but no summary", v1.StackResult{Mode: v1.ModeDrift, ExitCode: 2, HasChanges: true}, "\n\nDrift detected; no summary was reported.\n"},
+		{"forget-only plan", v1.StackResult{ExitCode: 2, HasChanges: true, Summary: &v1.PlanSummary{Forgets: 1, Forgotten: []string{"aws_cloudwatch_log_group.old"}}},
+			"0 to add, 0 to change, 0 to destroy, 1 to forget.\n\n| Add | Change | Destroy | Replace | Forget |\n| ---: | ---: | ---: | ---: | ---: |\n| 0 | 0 | 0 | 0 | 1 |\n\n**To forget (1)**\n\n- `aws_cloudwatch_log_group.old`\n"},
+		{"forget-only apply", v1.StackResult{Mode: v1.ModeApply, HasChanges: true, Summary: &v1.PlanSummary{Forgets: 1}}, "\n\nApplied: 0 added, 0 changed, 0 destroyed, 1 forgotten.\n"},
 		{"drift without changes or summary", v1.StackResult{Mode: v1.ModeDrift}, "\n\nNo drift: the stack matches its configuration.\n"},
 	}
 	for _, tt := range tests {

@@ -20,7 +20,7 @@ func SummaryLine(s v1.PlanSummary) string {
 
 // SummaryLong renders the sentence form of a plan summary, such as
 // "3 to add, 1 to change, 0 to destroy", or "No changes" for an empty plan.
-// Replacements, imports and moves are appended only when present.
+// Replacements, imports, moves and forgets are appended only when present.
 func SummaryLong(s v1.PlanSummary) string { return longForm(s, false) }
 
 func appliedLong(s v1.PlanSummary) string { return longForm(s, true) }
@@ -35,8 +35,8 @@ func longForm(s v1.PlanSummary, past bool) string {
 		}
 		return "No resource changes, " + plural(s.OutputChanges, "output") + " to change"
 	}
-	verbs := [][2]string{{"to add", "added"}, {"to change", "changed"}, {"to destroy", "destroyed"}, {"to replace", "replaced"}, {"to import", "imported"}, {"to move", "moved"}}
-	counts := []int{s.Adds, s.Changes, s.Destroys, s.Replaces, s.Imports, s.Moves}
+	verbs := [][2]string{{"to add", "added"}, {"to change", "changed"}, {"to destroy", "destroyed"}, {"to replace", "replaced"}, {"to import", "imported"}, {"to move", "moved"}, {"to forget", "forgotten"}}
+	counts := []int{s.Adds, s.Changes, s.Destroys, s.Replaces, s.Imports, s.Moves, s.Forgets}
 	parts := make([]string, 0, len(counts))
 	for i, n := range counts {
 		if i >= 3 && n == 0 {
@@ -72,6 +72,7 @@ func sumSummaries(stacks []v1.RunStack) (v1.PlanSummary, int) {
 		sum.Replaces += rs.Summary.Replaces
 		sum.Imports += rs.Summary.Imports
 		sum.Moves += rs.Summary.Moves
+		sum.Forgets += rs.Summary.Forgets
 		sum.OutputChanges += rs.Summary.OutputChanges
 	}
 	return sum, n
@@ -83,7 +84,7 @@ func countsTable(s v1.PlanSummary) string {
 	for _, extra := range []struct {
 		name string
 		n    int
-	}{{"Import", s.Imports}, {"Move", s.Moves}, {"Outputs", s.OutputChanges}} {
+	}{{"Import", s.Imports}, {"Move", s.Moves}, {"Forget", s.Forgets}, {"Outputs", s.OutputChanges}} {
 		if extra.n > 0 {
 			cols = append(cols, extra.name)
 			vals = append(vals, extra.n)
@@ -103,7 +104,7 @@ func countsTable(s v1.PlanSummary) string {
 }
 
 func hasAddresses(s *v1.PlanSummary) bool {
-	return s != nil && len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced) > 0
+	return s != nil && len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced)+len(s.Forgotten) > 0
 }
 
 func addressLists(s *v1.PlanSummary, past bool) string {
@@ -118,6 +119,7 @@ func addressLists(s *v1.PlanSummary, past bool) string {
 		{"To change", "Changed", s.Changed},
 		{"To destroy", "Destroyed", s.Destroyed},
 		{"To replace", "Replaced", s.Replaced},
+		{"To forget", "Forgotten", s.Forgotten},
 	}
 	var b strings.Builder
 	for _, g := range groups {

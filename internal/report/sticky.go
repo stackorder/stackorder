@@ -133,7 +133,7 @@ func replannedDetail(rs v1.RunStack) block {
 	switch {
 	case rs.Summary == nil:
 	case rs.Summary.Empty():
-		headline += ", with changes the counts leave out, such as a forget, an action invocation or a deferred change"
+		headline += ", with changes the counts leave out, such as an action invocation or a deferred change"
 	default:
 		headline += ", " + lowerFirst(SummaryLong(*rs.Summary))
 	}
