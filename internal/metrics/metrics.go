@@ -11,11 +11,14 @@ package metrics
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/version"
 )
 
@@ -52,6 +55,12 @@ var (
 	stackDurationBuckets = []float64{5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200}
 	webhookLagBuckets    = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}
 	githubBuckets        = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
+
+	runModes        = []v1.RunMode{v1.ModePlan, v1.ModeApply, v1.ModeDrift}
+	runTriggers     = []v1.Trigger{v1.TriggerPullRequest, v1.TriggerComment, v1.TriggerPush, v1.TriggerSchedule, v1.TriggerRerequest, v1.TriggerManual}
+	stackFinalState = []v1.StackStatus{v1.StackApplied, v1.StackPlanned, v1.StackFailed, v1.StackBlocked, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown, v1.StackSkipped}
+	okOrError       = []string{"ok", "error"}
+	handledResults  = []Result{ResultOK, ResultError, ResultDead}
 )
 
 // Registry is the server's Prometheus registry with every stackorder_
@@ -214,7 +223,72 @@ func New() *Registry {
 		r.buildInfo,
 	)
 	r.buildInfo.WithLabelValues(version.Version, version.Commit).Set(1)
+	r.initFixedSeries()
 	return r
+}
+
+// initFixedSeries exports closed label sets at 0 so increase() sees the first increment.
+func (r *Registry) initFixedSeries() {
+	for _, mode := range runModes {
+		for _, result := range okOrError {
+			r.dispatches.WithLabelValues(string(mode), result)
+		}
+		for _, status := range stackFinalState {
+			r.stackFinished.WithLabelValues(string(mode), string(status))
+		}
+		for _, trigger := range runTriggers {
+			r.runsCreated.WithLabelValues(string(trigger), string(mode))
+			r.runs.WithLabelValues(string(v1.RunFailed), string(trigger), string(mode))
+		}
+	}
+	verbs := make([]string, 0, 1+len(command.Verbs()))
+	verbs = append(verbs, Other)
+	for _, v := range command.Verbs() {
+		verbs = append(verbs, string(v))
+	}
+	for _, verb := range verbs {
+		for _, accepted := range []bool{true, false} {
+			r.commands.WithLabelValues(verb, strconv.FormatBool(accepted))
+		}
+	}
+	r.eventsProcessed.WithLabelValues(Other, string(ResultIgnored))
+}
+
+// InitEventKind exports the processing series of events of kind at 0. The
+// worker pool calls it for each kind it registers a handler for.
+func (r *Registry) InitEventKind(kind string) {
+	if r == nil {
+		return
+	}
+	for _, result := range handledResults {
+		r.eventsProcessed.WithLabelValues(kind, string(result))
+	}
+	r.eventsDead.WithLabelValues(kind)
+}
+
+// InitJobKind exports the processing series of jobs of kind at 0. The
+// worker pool calls it for each kind it registers a handler for.
+func (r *Registry) InitJobKind(kind string) {
+	if r == nil {
+		return
+	}
+	for _, result := range handledResults {
+		r.jobsProcessed.WithLabelValues(kind, string(result))
+	}
+}
+
+// InitArtifactStore exports artifact_operations_total at 0 for every
+// operation and result. The server calls it only when an artifact bucket is
+// configured.
+func (r *Registry) InitArtifactStore() {
+	if r == nil {
+		return
+	}
+	for _, operation := range []string{"write", "read"} {
+		for _, result := range okOrError {
+			r.artifactOps.WithLabelValues(operation, result)
+		}
+	}
 }
 
 // Registry returns the underlying Prometheus registry, for registering
