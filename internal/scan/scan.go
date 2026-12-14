@@ -472,12 +472,12 @@ func (s *scanner) discoverStacks() error {
 		dc := s.hcl.readDir(dir, selectFiles(s.dirs[dir], tool))
 		switch {
 		case dc.backendType == backendS3:
+		case cfgErr != nil && s.otherToolDeclaresS3(dir, tool):
 		case included[dir]:
 			s.warn("%s: listed in stacks.include but has no s3 backend", displayDir(dir))
 		case dc.backendType != "":
 			s.warn("%s: backend %q is not s3; not a stack", displayDir(dir), dc.backendType)
 			continue
-		case cfgErr != nil && s.otherToolDeclaresS3(dir, tool):
 		default:
 			continue
 		}
