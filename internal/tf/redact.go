@@ -34,12 +34,13 @@ var redactions = []func(string) [][2]int{
 	pemSpans,
 	matchSpans(`\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*`),
 	matchSpans(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
-	valueSpans(`(?i)(\b(?:aws_?)?secret_?access_?key"?\s*[:=]\s*"?)[A-Za-z0-9/+=]{16,}`),
+	valueSpans(`(?i)\b(?:aws_?)?secret_?access_?key"?\s*[:=]\s*"?([A-Za-z0-9/+=]{16,})`),
 	matchSpans(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b`),
 	matchSpans(`\bgithub_pat_[A-Za-z0-9_]{30,}\b`),
 	matchSpans(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
+	valueSpans(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/?#@:"']*:([^\s/?#"']+)@`),
 	assignmentSpans,
-	valueSpans(`\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN)=)[^\s"']+`),
+	valueSpans(`\b[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN)=([^\s"']+)`),
 }
 
 func matchSpans(pattern string) func(string) [][2]int {
@@ -60,7 +61,7 @@ func valueSpans(pattern string) func(string) [][2]int {
 		matches := re.FindAllStringSubmatchIndex(text, -1)
 		spans := make([][2]int, 0, len(matches))
 		for _, m := range matches {
-			spans = append(spans, [2]int{m[3], m[1]})
+			spans = append(spans, [2]int{m[2], m[3]})
 		}
 		return spans
 	}
@@ -212,9 +213,10 @@ func NewRedactor(extra []string) *Redactor {
 
 // Redact returns text with AWS access key ids, AWS secret keys in key=value
 // and JSON contexts, GitHub and Slack tokens, private key PEM blocks, JWTs,
-// quoted values assigned to keys ending in password, passwd, secret or token
-// in JSON and HCL, the same keys in upper case KEY=value form, the source
-// lines a diagnostic quotes from a file that is not configuration (see
+// the password in a URL's scheme://user:password@ userinfo, quoted values
+// assigned to keys ending in password, passwd, secret or token in JSON and
+// HCL, the same keys in upper case KEY=value form, the source lines a
+// diagnostic quotes from a file that is not configuration (see
 // SnippetMasker), and every extra literal replaced by Mask. Occurrences of
 // extra literals that overlap, such as two values where the end of one is the
 // start of the other, are replaced together by one Mask, as is any pattern

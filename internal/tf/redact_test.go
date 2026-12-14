@@ -77,6 +77,14 @@ func TestRedact(t *testing.T) {
 		{name: "extra literal each line", in: "a line-secret b multi c", want: "a *** b *** c"},
 		{name: "extra literal json escaped", in: `"value": "quote\"inside"`, want: `"value": "***"`},
 		{name: "several secrets on one line", in: testAccessKey + " " + testGHP + " " + testJWT, want: "*** *** ***"},
+		{name: "url password in plan", in: `  + value = "postgres://app:hunter2@db.acme.internal:5432/app"`, want: `  + value = "postgres://app:***@db.acme.internal:5432/app"`},
+		{name: "url password in module source", in: "Error: Failed to download module from git::https://acme-ci:s3cr3t-Pass@git.acme.example/modules.git//vpc?ref=v1.2.0", want: "Error: Failed to download module from git::https://acme-ci:***@git.acme.example/modules.git//vpc?ref=v1.2.0"},
+		{name: "url percent encoded password", in: "redis://default:p%40ss%3Aw0rd@cache.acme.internal:6379/0", want: "redis://default:***@cache.acme.internal:6379/0"},
+		{name: "url password with raw at and colon", in: "amqp://app:p@ss:w0rd@mq.acme.internal/vhost", want: "amqp://app:***@mq.acme.internal/vhost"},
+		{name: "url password without user", in: "redis://:hunter2@cache.acme.internal", want: "redis://:***@cache.acme.internal"},
+		{name: "url password in env style value", in: "DATABASE_URL=postgresql://app:hunter2@db/app", want: "DATABASE_URL=postgresql://app:***@db/app"},
+		{name: "url password in json", in: `{"url":"mysql://root:hunter2@10.0.0.5:3306/app"}`, want: `{"url":"mysql://root:***@10.0.0.5:3306/app"}`},
+		{name: "two url passwords on one line", in: "https://a:one1@x.example https://b:two2@y.example", want: "https://a:***@x.example https://b:***@y.example"},
 
 		{name: "resource address with secret", in: "  # module.secrets.aws_secretsmanager_secret.db will be created", want: "  # module.secrets.aws_secretsmanager_secret.db will be created"},
 		{name: "resource address with token", in: `resource "aws_ssm_parameter" "api_token" {`, want: `resource "aws_ssm_parameter" "api_token" {`},
@@ -102,6 +110,15 @@ func TestRedact(t *testing.T) {
 		{name: "base64 user data", in: `user_data = "IyEvYmluL2Jhc2gKZWNobyBoZWxsbw=="`, want: `user_data = "IyEvYmluL2Jhc2gKZWNobyBoZWxsbw=="`},
 		{name: "short extra literal ignored", in: "abc and abcd", want: "abc and abcd"},
 		{name: "lower case env style not masked", in: "db_password=hunter2 in docs", want: "db_password=hunter2 in docs"},
+		{name: "url with port and no userinfo", in: `  + endpoint = "https://api.acme.example:8443/v1"`, want: `  + endpoint = "https://api.acme.example:8443/v1"`},
+		{name: "url with user name only", in: "ssh://git@github.com/acme/infra.git", want: "ssh://git@github.com/acme/infra.git"},
+		{name: "url with user name and port", in: "ssh://git@github.com:22/acme/infra.git", want: "ssh://git@github.com:22/acme/infra.git"},
+		{name: "url with at in query", in: "https://api.acme.example:8443?owner=ops@acme.example", want: "https://api.acme.example:8443?owner=ops@acme.example"},
+		{name: "url with at in path", in: "https://registry.acme.example:5000/v2/app@sha256:abcd", want: "https://registry.acme.example:5000/v2/app@sha256:abcd"},
+		{name: "url with at in fragment", in: "https://docs.acme.example:443#ops@acme", want: "https://docs.acme.example:443#ops@acme"},
+		{name: "url ends before a later at", in: "see https://acme.example:443 or mail ops@acme.example", want: "see https://acme.example:443 or mail ops@acme.example"},
+		{name: "url already masked", in: "postgres://app:***@db.acme.internal/app", want: "postgres://app:***@db.acme.internal/app"},
+		{name: "scp style git address", in: "git@github.com:acme/infra.git", want: "git@github.com:acme/infra.git"},
 	}
 	require.GreaterOrEqual(t, len(tests), 30)
 	for _, tt := range tests {

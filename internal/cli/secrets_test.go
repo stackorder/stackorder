@@ -95,6 +95,7 @@ func TestRedactedValues(t *testing.T) {
 		{name: "overlapping literals", in: "x abcd1234wxyz5678 y", want: []string{"abcd1234wxyz5678"}},
 		{name: "adjacent masks merge", in: "correct-horsecorrect-horse!", want: []string{"correct-horsecorrect-horse"}},
 		{name: "access key", in: "key AKIAABCDEFGHIJKLMNOP used", want: []string{"AKIAABCDEFGHIJKLMNOP"}},
+		{name: "url password", in: `  + value = "postgres://app:hunter2@db/app"`, want: []string{"hunter2"}},
 		{name: "already masked text", in: "x *** y", want: nil},
 	}
 	for _, tt := range tests {
@@ -225,6 +226,11 @@ func TestMaskWriter(t *testing.T) {
 			},
 			want: "  on main.tf line 9, in variable \"subnets\":\n" +
 				"   9: variable \"subnets\" {\n",
+		},
+		{
+			name:   "url password",
+			writes: []string{"Error: git::https://acme-ci:s3cr3t-Pass@git.acme.example/m.git\n"},
+			want:   "::add-mask::s3cr3t-Pass\nError: git::https://acme-ci:***@git.acme.example/m.git\n",
 		},
 		{
 			name:   "partial last line is flushed",
