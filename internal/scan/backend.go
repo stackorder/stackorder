@@ -103,9 +103,25 @@ func (s *scanner) watchCandidates(info *stackInfo) []string {
 		}
 	}
 	for _, dir := range s.readDirs(info.stack) {
-		files = append(files, s.linked[dir]...)
+		files = append(files, s.callLinks[dirKey{dir, info.stack.Tool}]...)
+		files = append(files, s.fileLinkPaths(dir, info.stack.Tool)...)
 	}
 	return files
+}
+
+func (s *scanner) fileLinkPaths(dir string, tool v1.Tool) []string {
+	names := slices.Clone(s.dirs[dir])
+	for _, l := range s.fileLinks[dir] {
+		names = append(names, l.name)
+	}
+	selected := selectFiles(names, tool)
+	var out []string
+	for _, l := range s.fileLinks[dir] {
+		if configExt(l.name) == "" || slices.Contains(selected, l.name) {
+			out = append(out, l.paths...)
+		}
+	}
+	return out
 }
 
 func (s *scanner) readDirs(st v1.Stack) []string {

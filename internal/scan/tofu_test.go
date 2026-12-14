@@ -383,3 +383,44 @@ func TestScanOpenTofuModuleThroughSymlinkedDirectory(t *testing.T) {
 		t.Errorf("edges mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestScanSymlinkWatchesFollowTheReadingTool(t *testing.T) {
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"stacks/tf/main.tf":            s3Block("b", "tf.tfstate") + moduleBlock("m", "../../lib/shared"),
+		"stacks/tofu/main.tf":          s3Block("b", "tofu.tfstate") + moduleBlock("m", "../../lib/shared"),
+		"stacks/tofu/.stackorder.yaml": "tool: tofu\n",
+		"lib/shared/main.tf":           "",
+		"lib/shared/calls.tofu":        moduleBlock("one", "../alias"),
+		"lib/shared/extra.tofu":        "",
+		"lib/one/main.tf":              "",
+		"shared/providers.tofu":        "",
+		"shared/extra.tf":              "",
+	} {
+		writeFile(t, root, rel, content)
+	}
+	for rel, target := range map[string]string{
+		"lib/alias":                 "one",
+		"lib/shared/providers.tofu": "../../shared/providers.tofu",
+		"lib/shared/extra.tf":       "../../shared/extra.tf",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, st := range g.Stacks {
+		got[st.Key] = st.WatchPaths
+	}
+	want := map[string][]string{
+		"stacks/tf":   {"shared/extra.tf"},
+		"stacks/tofu": {"lib/alias", "shared/providers.tofu"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("watch paths mismatch (-want +got):\n%s", diff)
+	}
+}
