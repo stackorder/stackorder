@@ -564,6 +564,10 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   streamed log. Once the last-MiB capture of a command's output drops
   output, `tailBuffer` masks the numbered lines that lead what it keeps,
   since the reference they follow may be among the dropped lines.
+  The reference must reach the masker intact, so `Redact` masks snippets
+  before it replaces secret literals, the error text redacts a failed
+  command's whole output before cutting its excerpt, and `ExitError`
+  masks a snippet line it quotes on its own.
 
 ### Server
 
