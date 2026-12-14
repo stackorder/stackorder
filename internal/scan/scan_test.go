@@ -590,10 +590,10 @@ module "b_long" {
 			},
 		},
 		{
-			name: "syntax errors are reported once per location",
+			name: "problems in files that parse stay warnings",
 			files: map[string]string{
-				"stacks/a/main.tf":    "terraform {\n  backend \"s3\" {\n",
-				"modules/bad/main.tf": "module \"x\" {\n  source = \n}\n",
+				"stacks/a/main.tf":    "terraform {\n  backend \"s3\" {}\n}\ndata \"terraform_remote_state\" {}\n",
+				"modules/bad/main.tf": "module \"x\" {\n  source = [\"./y\"]\n}\n",
 			},
 			want: &v1.Graph{
 				Stacks: []v1.Stack{defaultStack("stacks/a", &v1.Backend{Type: "s3"}, nil)},
@@ -602,9 +602,8 @@ module "b_long" {
 				},
 				Warnings: []string{
 					`modules/bad/main.tf:1: module "x" has no source; skipped`,
-					"modules/bad/main.tf:2: Invalid expression",
 					"modules/bad/main.tf:2: Unsuitable value type",
-					"stacks/a/main.tf:2: Unclosed configuration block",
+					"stacks/a/main.tf:4: Missing name for data",
 				},
 			},
 		},
@@ -1403,7 +1402,7 @@ func TestScanDoesNotMutateOptionsConfig(t *testing.T) {
 
 func TestTreeHashFormat(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, "stacks/a/main.tf", "a\n")
+	writeFile(t, root, "stacks/a/main.tf", "# a\n")
 	writeFile(t, root, "stacks/a/.stackorder.yaml", "workspace: blue\n")
 	writeFile(t, root, "stacks/a.tf.json", "{}")
 	writeFile(t, root, "stackorder.yaml", "version: 1\n")
@@ -1412,7 +1411,7 @@ func TestTreeHashFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "9c1f335ef8adb44c1c363bb8ef20ef398afbbfb7ac40ee24861bf10bcab36e0b"
+	const want = "c58af7982e399d051409e5ca98ee6bc2ce67964fefecf8d0dadfb020f80bf074"
 	if g.TreeHash != want {
 		t.Errorf("TreeHash = %s, want %s", g.TreeHash, want)
 	}

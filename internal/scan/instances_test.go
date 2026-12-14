@@ -384,6 +384,16 @@ func TestScanBackendConfigFileErrors(t *testing.T) {
 			contains: []string{"stacks/a", "../state.tfbackend"},
 			target:   errOutsideRepository,
 		},
+		{
+			name: "file that does not parse",
+			files: map[string]string{
+				"stackorder.yaml":   "version: 1\nbackend_config: [cfg/bad.tfbackend]\n",
+				"cfg/bad.tfbackend": "bucket = \"b\"\nkey = \"a.tfstate\n",
+				"stacks/a/main.tf":  "terraform {\n  backend \"s3\" {}\n}\n",
+			},
+			contains: []string{"cfg/bad.tfbackend:2: "},
+			target:   ErrParse,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

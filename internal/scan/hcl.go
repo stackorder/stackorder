@@ -143,6 +143,7 @@ type hclReader struct {
 	fsys   *os.Root
 	parser *hclparse.Parser
 	warn   func(format string, args ...any)
+	fail   func(ParseError)
 }
 
 func (r *hclReader) readDir(dir string, names []string) dirConfig {
@@ -233,11 +234,17 @@ func (r *hclReader) parseFile(rel string) (*hcl.File, bool) {
 	} else {
 		file, diags = r.parser.ParseHCL(src, rel)
 	}
-	r.diagnostics(diags)
+	r.syntaxErrors(rel, diags)
 	if file == nil || file.Body == nil {
 		return nil, false
 	}
 	return file, true
+}
+
+func (r *hclReader) parseFiles(dir string, names []string) {
+	for _, name := range names {
+		r.parseFile(path.Join(dir, name))
+	}
 }
 
 func (r *hclReader) readModule(dir string, names []string) *tfconfig.Module {
@@ -249,6 +256,19 @@ func (r *hclReader) readModule(dir string, names []string) *tfconfig.Module {
 		}
 	}
 	return mod
+}
+
+func (r *hclReader) syntaxErrors(rel string, diags hcl.Diagnostics) {
+	for _, d := range diags {
+		if d.Severity != hcl.DiagError || r.fail == nil {
+			continue
+		}
+		e := ParseError{File: rel, Summary: d.Summary}
+		if d.Subject != nil {
+			e.Line, e.Column = d.Subject.Start.Line, d.Subject.Start.Column
+		}
+		r.fail(e)
+	}
 }
 
 func (r *hclReader) diagnostics(diags hcl.Diagnostics) {
@@ -298,7 +318,7 @@ func (r *hclReader) overlayBackendFile(rel string, src []byte, be *v1.Backend) {
 	} else {
 		file, diags = r.parser.ParseHCL(src, rel)
 	}
-	r.diagnostics(diags)
+	r.syntaxErrors(rel, diags)
 	if file == nil || file.Body == nil {
 		return
 	}

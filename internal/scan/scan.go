@@ -27,6 +27,45 @@ import (
 // ErrNotDirectory is returned when the scan root is not a directory.
 var ErrNotDirectory = errors.New("not a directory")
 
+// ErrParse is matched by the error Scan returns when a file it reads does
+// not parse. The error wraps one ParseError per syntax error, which
+// ParseErrors lists.
+var ErrParse = errors.New("syntax error")
+
+// ParseError is a syntax error in a file that Scan read. File is repository
+// relative; Line and Column are 1-based, or 0 when the parser gave no
+// position.
+type ParseError struct {
+	File    string
+	Line    int
+	Column  int
+	Summary string
+}
+
+func (e *ParseError) Error() string {
+	if e.Line == 0 {
+		return e.File + ": " + e.Summary
+	}
+	return fmt.Sprintf("%s:%d: %s", e.File, e.Line, e.Summary)
+}
+
+// ParseErrors returns the ParseErrors that err wraps, in order.
+func ParseErrors(err error) []*ParseError {
+	switch e := err.(type) {
+	case *ParseError:
+		return []*ParseError{e}
+	case interface{ Unwrap() []error }:
+		var out []*ParseError
+		for _, inner := range e.Unwrap() {
+			out = append(out, ParseErrors(inner)...)
+		}
+		return out
+	case interface{ Unwrap() error }:
+		return ParseErrors(e.Unwrap())
+	}
+	return nil
+}
+
 var skippedDirs = map[string]bool{".git": true, ".terraform": true, "node_modules": true}
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
@@ -104,6 +143,7 @@ type scanner struct {
 	modules  map[string]*v1.Module
 	edges    map[edgeID]*v1.Edge
 	warnings map[string]bool
+	failures map[ParseError]bool
 	loaded   map[dirKey]*tfconfig.Module
 	hashes   map[string]string
 
@@ -205,7 +245,14 @@ type scanner struct {
 //
 // Problems that leave the graph usable, such as a non-literal backend
 // attribute or an unsupported module source, are reported in Graph.Warnings;
-// an unreadable tree or an invalid configuration file is an error.
+// an unreadable tree or an invalid configuration file is an error. A syntax
+// error in a file the scan parses, a configuration file of a directory
+// matching stacks.discover or listed in stacks.include, of a local module or
+// of a modules.paths directory, or a backend_config file, may hide the blocks
+// that make a stack or an edge, so it is an error matching ErrParse too. The
+// scan reads every file first, so the error lists every syntax error.
+// Directories that stacks.exclude matches, and the files a stack's tool does
+// not load, are not parsed.
 func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -251,6 +298,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		modules:   map[string]*v1.Module{},
 		edges:     map[edgeID]*v1.Edge{},
 		warnings:  map[string]bool{},
+		failures:  map[ParseError]bool{},
 		loaded:    map[dirKey]*tfconfig.Module{},
 		hashes:    map[string]string{},
 
@@ -261,7 +309,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
-	s.hcl = &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: s.warn}
+	s.hcl = &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: s.warn, fail: s.fail}
 
 	if err := s.walk(ctx); err != nil {
 		return nil, fmt.Errorf("scan %s: %w", root, err)
@@ -276,6 +324,9 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	explicit := s.addDependsOn()
 	s.inferRemoteState(explicit)
 	s.inferOutputs(explicit)
+	if err := s.parseError(); err != nil {
+		return nil, fmt.Errorf("scan %s: %w", root, err)
+	}
 
 	g := s.graph()
 	g.TreeHash = s.treeHash()
@@ -323,6 +374,27 @@ func (s *scanner) warn(format string, args ...any) {
 		s.log.Debug("scan warning", "warning", msg)
 	}
 	s.warnings[msg] = true
+}
+
+func (s *scanner) fail(e ParseError) {
+	if !s.failures[e] {
+		s.log.Debug("scan syntax error", "error", e.Error())
+	}
+	s.failures[e] = true
+}
+
+func (s *scanner) parseError() error {
+	if len(s.failures) == 0 {
+		return nil
+	}
+	sorted := slices.SortedFunc(maps.Keys(s.failures), func(a, b ParseError) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Summary, b.Summary))
+	})
+	errs := make([]error, 0, len(sorted))
+	for _, e := range sorted {
+		errs = append(errs, &e)
+	}
+	return fmt.Errorf("%w: %w", ErrParse, errors.Join(errs...))
 }
 
 func (s *scanner) walk(ctx context.Context) error {
@@ -835,9 +907,11 @@ func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
 // tfconfig lists only .tf and .tf.json files, so a selection with OpenTofu files is loaded file by file.
 func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 	s.trackSkippedDirLinks(k.dir)
-	if names := selectFiles(s.configFiles(k.dir), k.tool); slices.ContainsFunc(names, isTofuFile) {
+	names := selectFiles(s.configFiles(k.dir), k.tool)
+	if slices.ContainsFunc(names, isTofuFile) {
 		return s.hcl.readModule(k.dir, names)
 	}
+	s.hcl.parseFiles(k.dir, names)
 	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys}, osPath(k.dir))
 	for _, d := range diags {
 		if d.Severity != tfconfig.DiagError {
