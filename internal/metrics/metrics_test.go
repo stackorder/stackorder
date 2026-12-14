@@ -24,6 +24,7 @@ type runsMetrics interface {
 	StackFinished(mode v1.RunMode, status v1.StackStatus, d time.Duration)
 	Dispatched(mode v1.RunMode, ok bool)
 	SetDriftedStacks(n int)
+	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
 	CommandReceived(verb string, accepted bool)
@@ -41,6 +42,7 @@ func touchAll(r *metrics.Registry) {
 	r.StackFinished(v1.ModeApply, v1.StackApplied, 42*time.Second)
 	r.Dispatched(v1.ModeApply, true)
 	r.SetDriftedStacks(3)
+	r.DriftCheckSkipped("locked")
 	r.SetLocksHeld(2)
 	r.SetPendingObjectDeletions(5)
 	r.CommandReceived("apply", true)
@@ -78,6 +80,7 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 		"stackorder_build_info",
 		"stackorder_commands_total",
 		"stackorder_dispatches_total",
+		"stackorder_drift_checks_skipped_total",
 		"stackorder_drifted_stacks",
 		"stackorder_events_dead_total",
 		"stackorder_events_processed_total",
@@ -165,6 +168,16 @@ func TestRecording(t *testing.T) {
 			record: func(r *metrics.Registry) { r.SetDriftedStacks(5); r.SetDriftedStacks(4) },
 			series: "stackorder_drifted_stacks",
 			want:   4,
+		},
+		{
+			name: "drift checks skipped",
+			record: func(r *metrics.Registry) {
+				r.DriftCheckSkipped("locked")
+				r.DriftCheckSkipped("applied")
+				r.DriftCheckSkipped("locked")
+			},
+			series: `stackorder_drift_checks_skipped_total{reason="locked"}`,
+			want:   2,
 		},
 		{
 			name:   "locks held",
