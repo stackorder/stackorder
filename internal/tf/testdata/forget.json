@@ -1,0 +1,54 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.12.6",
+  "planned_values": {"root_module": {}},
+  "resource_changes": [
+    {
+      "address": "aws_cloudwatch_log_group.old",
+      "mode": "managed",
+      "type": "aws_cloudwatch_log_group",
+      "name": "old",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {"actions": ["forget"], "before": {"name": "/acme/old"}, "after": null, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": false}
+    },
+    {
+      "address": "module.legacy.aws_sqs_queue.jobs",
+      "module_address": "module.legacy",
+      "mode": "managed",
+      "type": "aws_sqs_queue",
+      "name": "jobs",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {"actions": ["forget"], "before": {"name": "legacy-jobs"}, "after": null, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": false}
+    },
+    {
+      "address": "aws_instance.bastion",
+      "mode": "managed",
+      "type": "aws_instance",
+      "name": "bastion",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {"actions": ["forget", "create"], "before": {"ami": "ami-0123"}, "after": {"ami": "ami-4567"}, "after_unknown": {"id": true}, "before_sensitive": {}, "after_sensitive": {}},
+      "action_reason": "replace_because_cannot_update"
+    },
+    {
+      "address": "aws_lb.public",
+      "mode": "managed",
+      "type": "aws_lb",
+      "name": "public",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {"actions": ["create", "forget"], "before": {"name": "acme-public"}, "after": {"name": "acme-public-v2"}, "after_unknown": {"id": true}, "before_sensitive": {}, "after_sensitive": {}},
+      "action_reason": "replace_because_cannot_update"
+    },
+    {
+      "address": "aws_s3_bucket.logs",
+      "mode": "managed",
+      "type": "aws_s3_bucket",
+      "name": "logs",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "change": {"actions": ["no-op"], "before": {"bucket": "acme-logs"}, "after": {"bucket": "acme-logs"}, "after_unknown": {}, "before_sensitive": {}, "after_sensitive": {}}
+    }
+  ],
+  "timestamp": "2026-12-14T09:14:10Z",
+  "applyable": true,
+  "complete": true,
+  "errored": false
+}

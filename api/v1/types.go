@@ -428,21 +428,23 @@ type PlanSummary struct {
 	Changes  int `json:"changes"`
 	Destroys int `json:"destroys"`
 	Replaces int `json:"replaces"`
-	// Imports and Moves are reported when the tool supports them.
+	// Imports, Moves and Forgets are reported when the tool supports them.
 	Imports int `json:"imports,omitempty"`
 	Moves   int `json:"moves,omitempty"`
+	Forgets int `json:"forgets,omitempty"`
 	// Addresses lists resource addresses by action.
 	Added     []string `json:"added,omitempty"`
 	Changed   []string `json:"changed,omitempty"`
 	Destroyed []string `json:"destroyed,omitempty"`
 	Replaced  []string `json:"replaced,omitempty"`
+	Forgotten []string `json:"forgotten,omitempty"`
 	// OutputChanges counts changed outputs.
 	OutputChanges int `json:"output_changes,omitempty"`
 }
 
 // Total returns the number of resource actions in the summary.
 func (s PlanSummary) Total() int {
-	return s.Adds + s.Changes + s.Destroys + s.Replaces + s.Imports + s.Moves
+	return s.Adds + s.Changes + s.Destroys + s.Replaces + s.Imports + s.Moves + s.Forgets
 }
 
 // Empty reports whether the plan is a no-op.

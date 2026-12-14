@@ -32,7 +32,10 @@ func ParsePlanJSON(data []byte) (*tfjson.Plan, error) {
 //   - a no-op change whose previous_address differs from its address counts
 //     as a Move; a moved resource that also changes counts only as that
 //     change;
-//   - data source reads and forgets are not counted;
+//   - forget counts as a Forget, and a replacement that forgets the prior
+//     object instead of deleting it, forget-then-create or create-then-forget,
+//     counts as an Add and a Forget;
+//   - data source reads are not counted;
 //   - OutputChanges counts outputs whose change is not a no-op.
 func Summarize(p *tfjson.Plan) v1.PlanSummary {
 	var s v1.PlanSummary
@@ -57,6 +60,14 @@ func Summarize(p *tfjson.Plan) v1.PlanSummary {
 		case a.Replace():
 			s.Replaces++
 			s.Replaced = append(s.Replaced, rc.Address)
+		case a.Forget():
+			s.Forgets++
+			s.Forgotten = append(s.Forgotten, rc.Address)
+		case forgetReplace(a):
+			s.Adds++
+			s.Added = append(s.Added, rc.Address)
+			s.Forgets++
+			s.Forgotten = append(s.Forgotten, rc.Address)
 		case a.NoOp() && rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address && rc.Change.Importing == nil:
 			s.Moves++
 		}
@@ -73,11 +84,17 @@ func Summarize(p *tfjson.Plan) v1.PlanSummary {
 	s.Changed = sortedUnique(s.Changed)
 	s.Destroyed = sortedUnique(s.Destroyed)
 	s.Replaced = sortedUnique(s.Replaced)
+	s.Forgotten = sortedUnique(s.Forgotten)
 	return s
 }
 
+func forgetReplace(a tfjson.Actions) bool {
+	return slices.Equal(a, tfjson.Actions{tfjson.ActionForget, tfjson.ActionCreate}) ||
+		slices.Equal(a, tfjson.Actions{tfjson.ActionCreate, tfjson.ActionForget})
+}
+
 // AddressSet returns the sorted, de-duplicated addresses of every managed
-// resource the plan creates, updates, deletes or replaces. It equals
+// resource the plan creates, updates, deletes, replaces or forgets. It equals
 // SummaryAddressSet(Summarize(p)), so a fresh plan can be compared with the
 // summary recorded for an expired plan artifact.
 func AddressSet(p *tfjson.Plan) []string {
@@ -85,13 +102,14 @@ func AddressSet(p *tfjson.Plan) []string {
 }
 
 // SummaryAddressSet returns the sorted, de-duplicated union of a summary's
-// Added, Changed, Destroyed and Replaced lists.
+// Added, Changed, Destroyed, Replaced and Forgotten lists.
 func SummaryAddressSet(s v1.PlanSummary) []string {
-	all := make([]string, 0, len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced))
+	all := make([]string, 0, len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced)+len(s.Forgotten))
 	all = append(all, s.Added...)
 	all = append(all, s.Changed...)
 	all = append(all, s.Destroyed...)
 	all = append(all, s.Replaced...)
+	all = append(all, s.Forgotten...)
 	return sortedUnique(all)
 }
 
