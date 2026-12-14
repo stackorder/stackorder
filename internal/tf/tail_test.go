@@ -17,8 +17,8 @@ func TestTailBuffer(t *testing.T) {
 	}{
 		{name: "under the limit", max: 16, writes: []string{"plan\n", "apply\n"}, want: "plan\napply\n"},
 		{name: "exactly the limit", max: 8, writes: []string{"abc\n", "def\n"}, want: "abc\ndef\n"},
-		{name: "small writes past the limit", max: 8, writes: []string{"abcd", "abcd", "abcd", "abcd", "abcd"}, want: "abcdabcd"},
-		{name: "one write past the limit", max: 4, writes: []string{"0123456789"}, want: "6789"},
+		{name: "small writes past the limit", max: 8, writes: []string{"abc\n", "abc\n", "abc\n", "abc\n", "abc\n"}, want: "abc\nabc\n"},
+		{name: "one write past the limit", max: 4, writes: []string{"0123456789\nab\n"}, want: "ab\n"},
 		{name: "drops the partial first line", max: 12, writes: []string{"first line\n", "second\n", "third\n"}, want: "third\n"},
 		{name: "keeps a line cut at its start", max: 12, writes: []string{"aaaa\n", "Error: x\n", "y\n"}, want: "Error: x\ny\n"},
 		{name: "keeps a whole first line at the limit", max: 11, writes: []string{"trace\n", "Error: x\n", "y\n"}, want: "Error: x\ny\n"},
@@ -26,7 +26,10 @@ func TestTailBuffer(t *testing.T) {
 		{name: "keeps a whole first line after a write of the limit", max: 4, writes: []string{"ab\n", "cde\n"}, want: "cde\n"},
 		{name: "keeps a whole first line after compacting", max: 4, writes: []string{"a\n", "b\n", "c\n", "d\n", "e\n"}, want: "d\ne\n"},
 		{name: "drops a partial first line after compacting", max: 4, writes: []string{"abc\n", "de\n", "fg\n"}, want: "fg\n"},
-		{name: "drops a partial UTF-8 sequence", max: 4, writes: []string{"x│ab"}, want: "ab"},
+		{name: "drops a cut line with no newline", max: 4, writes: []string{"0123456789"}, want: ""},
+		{name: "drops a cut line with no newline after small writes", max: 8, writes: []string{"abcd", "abcd", "abcd", "abcd", "abcd"}, want: ""},
+		{name: "drops a cut secret with no newline", max: 8, writes: []string{"token=s3cr3t-value", "x"}, want: ""},
+		{name: "drops a partial UTF-8 sequence", max: 4, writes: []string{"x│ab"}, want: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
