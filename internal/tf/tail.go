@@ -12,18 +12,24 @@ const maxCapturedOutput = 1 << 20
 type tailBuffer struct {
 	max     int
 	buf     []byte
-	written int64
+	midLine bool
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	t.written += int64(n)
 	if n >= t.max {
+		switch {
+		case n > t.max:
+			t.midLine = p[n-t.max-1] != '\n'
+		case len(t.buf) > 0:
+			t.midLine = t.buf[len(t.buf)-1] != '\n'
+		}
 		t.buf = append(t.buf[:0], p[n-t.max:]...)
 		return n, nil
 	}
 	if len(t.buf)+n > 2*t.max {
 		keep := t.max - n
+		t.midLine = t.buf[len(t.buf)-keep-1] != '\n'
 		copy(t.buf, t.buf[len(t.buf)-keep:])
 		t.buf = t.buf[:keep]
 	}
@@ -33,11 +39,12 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 
 // String returns the tail, from its first whole line once earlier output was dropped.
 func (t *tailBuffer) String() string {
-	b := t.buf
+	b, midLine := t.buf, t.midLine
 	if len(b) > t.max {
+		midLine = b[len(b)-t.max-1] != '\n'
 		b = b[len(b)-t.max:]
 	}
-	if int64(len(b)) == t.written {
+	if !midLine {
 		return string(b)
 	}
 	if i := bytes.IndexByte(b, '\n'); i >= 0 {
