@@ -482,14 +482,7 @@ func (s *session) checkLockFile(before map[string][]string) {
 
 func lockFileWarning(key, path string, tool v1.Tool, providers []string) string {
 	platform := runtime.GOOS + "_" + runtime.GOARCH
-	platforms := []string{"linux_amd64", "linux_arm64", "darwin_arm64"}
-	if !slices.Contains(platforms, platform) {
-		platforms = append(platforms, platform)
-	}
-	command := string(cmp.Or(tool, v1.ToolTerraform)) + " providers lock"
-	for _, p := range platforms {
-		command += " -platform=" + p
-	}
+	command := string(cmp.Or(tool, v1.ToolTerraform)) + " providers lock -platform=" + platform
 	return fmt.Sprintf("stack %s: %s has no %s checksum for %s, so init could not install them from the provider plugin cache and downloaded them. "+
 		"Run `%s` in %s and commit %s, so that runs on %s can use the cache.",
 		key, tf.LockFileName, platform, strings.Join(providers, ", "), command, cmp.Or(path, "."), tf.LockFileName, platform)
