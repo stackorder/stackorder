@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -442,6 +443,79 @@ func TestPlanStackErrors(t *testing.T) {
 			assert.Empty(t, h.tfCalls())
 		})
 	}
+}
+
+const (
+	darwinLock = "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.80.0\"\n  hashes = [\n    \"h1:darwin=\",\n    \"zh:archive=\",\n  ]\n}\n"
+	bothLock   = "provider \"registry.terraform.io/hashicorp/aws\" {\n  version = \"5.80.0\"\n  hashes = [\n    \"h1:darwin=\",\n    \"h1:linux=\",\n    \"zh:archive=\",\n  ]\n}\n"
+)
+
+func TestPlanWarnsWhenInitAddsLockFileChecksums(t *testing.T) {
+	platform := runtime.GOOS + "_" + runtime.GOARCH
+	tests := []struct {
+		name        string
+		committed   string
+		afterInit   string
+		tofu        bool
+		wantCommand string
+	}{
+		{
+			name:        "lock file without the runner's checksum",
+			committed:   darwinLock,
+			afterInit:   bothLock,
+			wantCommand: "`terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64",
+		},
+		{
+			name:        "opentofu names its own command",
+			committed:   darwinLock,
+			afterInit:   bothLock,
+			tofu:        true,
+			wantCommand: "`tofu providers lock -platform=linux_amd64",
+		},
+		{name: "lock file that already covers the runner", committed: bothLock, afterInit: bothLock},
+		{name: "no lock file before init", afterInit: bothLock},
+		{name: "lock file that does not parse", committed: "provider {\n", afterInit: bothLock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			fs := newFakeServer(t)
+			h.ci(fs, "pull_request", prPayload())
+			h.tf.Tofu = tt.tofu
+			if tt.tofu {
+				writeFile(t, filepath.Join(h.root, "stacks", "app", ".stackorder.yaml"), "tool: tofu\n")
+			}
+			if tt.committed != "" {
+				writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), tt.committed)
+			}
+			h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), tt.afterInit)
+
+			r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+
+			require.Equal(t, 0, r.code, r.stderr)
+			if tt.wantCommand == "" {
+				assert.NotContains(t, r.stderr, "::warning::")
+				return
+			}
+			assert.Equal(t, 1, strings.Count(r.stderr, "::warning::"), r.stderr)
+			assert.Contains(t, r.stderr, "::warning::stack stacks/app: .terraform.lock.hcl has no "+platform+" checksum for registry.terraform.io/hashicorp/aws, so init could not install them from the provider plugin cache")
+			assert.Contains(t, r.stderr, tt.wantCommand)
+			assert.Contains(t, r.stderr, "` in stacks/app and commit .terraform.lock.hcl")
+		})
+	}
+}
+
+func TestPlanLogsLockFileChecksumsOutsideActions(t *testing.T) {
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), darwinLock)
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+
+	r := h.run("plan", "--stack", "stacks/app")
+
+	require.Equal(t, 0, r.code, r.stderr)
+	assert.NotContains(t, r.stderr, "::warning::")
+	assert.Contains(t, r.stderr, "level=WARN")
+	assert.Contains(t, r.stderr, "init could not install them from the provider plugin cache")
 }
 
 func TestPlanOutsideActions(t *testing.T) {

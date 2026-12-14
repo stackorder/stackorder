@@ -15,6 +15,7 @@ type fakeTFConfig struct {
 	Tofu          bool            `json:"tofu"`
 	Version       string          `json:"version"`
 	InitExit      int             `json:"init_exit"`
+	LockFile      string          `json:"lock_file,omitempty"`
 	Backend       json.RawMessage `json:"backend,omitempty"`
 	BackendType   string          `json:"backend_type,omitempty"`
 	BackendBlock  []string        `json:"backend_block,omitempty"`
@@ -90,6 +91,11 @@ func run(cfgPath string, args []string) int {
 		fmt.Println("Terraform has been successfully initialized!")
 		if cfg.InitExit != 0 {
 			return fail(cfg.InitExit)
+		}
+		if cfg.LockFile != "" {
+			if data, err := os.ReadFile(cfg.LockFile); err == nil {
+				_ = os.WriteFile(".terraform.lock.hcl", data, 0o600)
+			}
 		}
 		switch {
 		case cfg.BackendType != "":
