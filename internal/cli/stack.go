@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -448,8 +449,15 @@ func (s *session) init(ctx context.Context, r *tf.Runner) error {
 			return fmt.Errorf("resetting the selected workspace: %w", err)
 		}
 	}
+	locked, lockErr := tf.LockedH1Hashes(s.st.dir)
+	if lockErr != nil && !errors.Is(lockErr, fs.ErrNotExist) {
+		s.a.log.Debug("not checking the lock file", "stack", s.key, "err", lockErr)
+	}
 	if err := r.Init(ctx, backendConfig(s.root, s.st.eff.BackendConfig), opts); err != nil {
 		return err
+	}
+	if lockErr == nil {
+		s.checkLockFile(locked)
 	}
 	var prefix string
 	s.backend, prefix = readBackend(dataDir)
@@ -460,6 +468,31 @@ func (s *session) init(ctx context.Context, r *tf.Runner) error {
 	}
 	s.state = stateObject(s.backend, prefix, s.toolWorkspace(dataDir))
 	return nil
+}
+
+func (s *session) checkLockFile(before map[string][]string) {
+	after, err := tf.LockedH1Hashes(s.st.dir)
+	if err != nil {
+		return
+	}
+	if gained := tf.ProvidersGainingH1(before, after); len(gained) > 0 {
+		s.a.warn(lockFileWarning(s.key, s.st.path, s.tool, gained))
+	}
+}
+
+func lockFileWarning(key, path string, tool v1.Tool, providers []string) string {
+	platform := runtime.GOOS + "_" + runtime.GOARCH
+	platforms := []string{"linux_amd64", "linux_arm64", "darwin_arm64"}
+	if !slices.Contains(platforms, platform) {
+		platforms = append(platforms, platform)
+	}
+	command := string(cmp.Or(tool, v1.ToolTerraform)) + " providers lock"
+	for _, p := range platforms {
+		command += " -platform=" + p
+	}
+	return fmt.Sprintf("stack %s: %s has no %s checksum for %s, so init could not install them from the provider plugin cache and downloaded them. "+
+		"Run `%s` in %s and commit %s, so that runs on %s can use the cache.",
+		key, tf.LockFileName, platform, strings.Join(providers, ", "), command, cmp.Or(path, "."), tf.LockFileName, platform)
 }
 
 func (s *session) runHook(ctx context.Context, name, planFile, planJSON string) error {

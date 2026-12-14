@@ -103,6 +103,7 @@ case "$1" in
   init)
     echo "Terraform has been successfully initialized!"
     if [ "$FAKE_INIT_EXIT" -ne 0 ]; then fail "$FAKE_INIT_EXIT"; fi
+    if [ -n "$FAKE_LOCK_FILE" ]; then cat "$FAKE_LOCK_FILE" > .terraform.lock.hcl; fi
     if [ -n "$FAKE_BACKEND_TYPE" ]; then
       mkdir -p "${TF_DATA_DIR:-.terraform}" && init_backend "$@" > "${TF_DATA_DIR:-.terraform}/terraform.tfstate"
     elif [ -n "$FAKE_BACKEND" ]; then
@@ -185,6 +186,7 @@ func (c fakeTFConfig) shellEnv() string {
 		{"FAKE_TOFU", strconv.FormatBool(c.Tofu)},
 		{"FAKE_VERSION", c.Version},
 		{"FAKE_INIT_EXIT", strconv.Itoa(c.InitExit)},
+		{"FAKE_LOCK_FILE", c.LockFile},
 		{"FAKE_BACKEND", string(c.Backend)},
 		{"FAKE_BACKEND_TYPE", c.BackendType},
 		{"FAKE_BACKEND_BLOCK", strings.Join(c.BackendBlock, "\n")},
@@ -211,6 +213,7 @@ type fakeTFConfig struct {
 	Tofu          bool            `json:"tofu"`
 	Version       string          `json:"version"`
 	InitExit      int             `json:"init_exit"`
+	LockFile      string          `json:"lock_file,omitempty"`
 	Backend       json.RawMessage `json:"backend,omitempty"`
 	BackendType   string          `json:"backend_type,omitempty"`
 	BackendBlock  []string        `json:"backend_block,omitempty"`
