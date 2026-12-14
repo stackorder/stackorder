@@ -260,3 +260,22 @@ func TestCacheHitOnSameTree(t *testing.T) {
 	assert.Equal(t, report.ConclusionSuccess, resolve.Conclusion)
 	assert.Contains(t, resolve.Output.Summary, "The scanned tree matches a stored graph")
 }
+
+func TestSyntaxErrorFailsResolve(t *testing.T) {
+	e := shared(t)
+	f := newFixture(t, e, "syntax-error")
+	f.co.at(f.co.head)
+	head := f.co.edit("stacks/prod/apps/backend.tf", "fix(apps): leave a locals block open", func(s string) string {
+		return "locals {\n" + s
+	})
+	ev := f.openPR(4, head, "feature/broken-backend")
+
+	res := f.planWorkflow(ev).run("resolve")
+
+	requireExit(t, 1, res)
+	assert.Contains(t, res.stderr, "stacks/prod/apps/backend.tf:1: Unclosed configuration block")
+	assert.Empty(t, res.outputs["run-id"], "nothing is planned")
+	assert.Empty(t, res.outputs["matrix"])
+	graphs, _ := f.graphCounts()
+	assert.Zero(t, graphs, "no graph is uploaded")
+}
