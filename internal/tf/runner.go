@@ -520,7 +520,7 @@ func errorLine(output string) string {
 			return line
 		}
 	}
-	return lastLine(output)
+	return lastLine(maskSnippets(output))
 }
 
 func lastLine(s string) string {
