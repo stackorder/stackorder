@@ -262,6 +262,15 @@ func TestStackResourceChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, destroyed, "an address whose newest applied change destroyed it has no last change")
 
+	runAt(v1.ModeApply, 11, 5*time.Minute, row{vpcID, v1.StackApplied, v1.PlanSummary{
+		Forgotten: []string{"aws_subnet.a", "aws_instance.web"}, Added: []string{"aws_instance.web"},
+	}})
+	forgotten, err := f.s.StackResourceChanges(f.ctx, vpcID, []string{"aws_subnet.a", "aws_instance.web"})
+	require.NoError(t, err)
+	require.Len(t, forgotten, 1, "an address whose newest applied change forgot it has no last change")
+	assert.Equal(t, "aws_instance.web", forgotten[0].Address)
+	assert.Equal(t, v1.ResourceCreate, forgotten[0].Action, "a replacement that forgets the prior object counts as its create")
+
 	none, err := f.s.StackResourceChanges(f.ctx, vpcID, nil)
 	require.NoError(t, err)
 	assert.Empty(t, none)
