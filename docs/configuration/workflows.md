@@ -144,9 +144,23 @@ Instances select their apply role with the key forms of `aws-role-arn-map`, and 
 
 Both workflows also declare one optional secret, `env`, for environment variables whose values are secret, in the syntax of the `env` input. See [Provider credentials](#env).
 
-Every job installs the stack's tool with `hashicorp/setup-terraform@v3` or `opentofu/setup-opentofu@v1` (wrapper disabled), sets `STACKORDER_TOOL` to it, installs `stackorder` with the [`setup` action](/reference/actions#setup), and caches providers in `$RUNNER_TEMP/terraform-plugin-cache` with `actions/cache@v4`, keyed on the stack's `.terraform.lock.hcl`.
+Every job installs the stack's tool with `hashicorp/setup-terraform@v3` or `opentofu/setup-opentofu@v1` (wrapper disabled), sets `STACKORDER_TOOL` to it, installs `stackorder` with the [`setup` action](/reference/actions#setup), and points `TF_PLUGIN_CACHE_DIR` at `$RUNNER_TEMP/terraform-plugin-cache`, which it caches with `actions/cache@v4` when the stack has a `.terraform.lock.hcl` (see [Provider plugin cache](#plugin-cache)).
 
 The files above read `server-url` from the Actions variable `STACKORDER_SERVER_URL`. Set it for the organization or the repository. If it is empty, the CLI runs in local mode: plans are `unconfirmed` and applies are refused.
+
+### Provider plugin cache {#plugin-cache}
+
+The plugin cache is keyed on the runner's OS and architecture, the tool and the hash of the stack's `.terraform.lock.hcl` under `working-directory`. Only an entry with exactly that key is restored, so an entry holds the providers of one lock file and does not grow. A stack without a lock file is not cached.
+
+Terraform 1.4 and later, and OpenTofu, install a provider from the cache only when the lock file already holds a checksum that matches the cached copy. Cached providers are unpacked, so only an `h1:` checksum for the runner's own platform matches. The cache therefore helps only when the lock file is committed with checksums for every platform that runs `init`, your runners and your workstations:
+
+```sh
+terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_arm64
+```
+
+A lock file created by `init` on a workstation has `h1:` checksums for that platform only. On a Linux runner `init` then downloads every provider from the registry on each run and adds the runner's checksums to its copy of the file. The CLI notices and writes a warning that names the stack, the platform, the providers and the command above (with `tofu` for OpenTofu stacks); outside Actions it logs the same warning.
+
+[`stacks.ignore_lockfile`](./stackorder-yaml#stacks) changes only which changes trigger plans; it has no effect on the cache. A repository that cannot commit a lock file, such as one whose stacks run under both Terraform and OpenTofu, gets nothing from the cache. A provider network mirror, or providers installed on self-hosted runners, serves it better than setting `TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE`, which lets `init` use cached providers that no checksum vouches for.
 
 ## Provider credentials and other environment variables {#env}
 

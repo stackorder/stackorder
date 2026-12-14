@@ -170,7 +170,7 @@ Called from `stackorder-plan.yml` on `pull_request`.
 | Job | Runs when | Does |
 | --- | --- | --- |
 | `resolve` | The head repository is not a fork | Checks out with full history, installs `stackorder`, runs the `resolve` action, and exposes `matrix`, `count`, `run-id`, `unconfirmed` and the installed `stackorder-version` |
-| `plan` | `count` is above zero | One job per matrix entry, named `plan <key>`, with `fail-fast: false` and `max-parallel`: checks out the entry's `sha`, installs the tool, installs the same `stackorder` version, exports `env`, selects and assumes the AWS role, restores the plugin cache, runs the `plan` action |
+| `plan` | `count` is above zero | One job per matrix entry, named `plan <key>`, with `fail-fast: false` and `max-parallel`: checks out the entry's `sha`, installs the tool, installs the same `stackorder` version, exports `env`, selects and assumes the AWS role, restores the [plugin cache](/configuration/workflows#plugin-cache) when the stack has a lock file, runs the `plan` action |
 | `fork-notice` | The head repository is a fork | Writes the reason nothing was planned to the job summary |
 
 Inputs: `server-url` (required), `aws-role-arn`, `aws-role-arn-map`, `aws-role-session-name`, `aws-region`, `tool`, `tool-version`, `stackorder-version`, `runner`, `max-parallel`, `working-directory`, `base-ref`, `stacks`, `env`. Secret: `env`, optional.
@@ -182,7 +182,7 @@ Called from `stackorder-run.yml`, which the server dispatches once per wave and 
 - runs under `environment: ${{ matrix.environment }}` and in the concurrency group `stackorder-stack-<key>`, without cancel-in-progress;
 - fails before checkout unless `mode` is `plan`, `apply` or `drift`;
 - checks out `sha`, falling back to the entry's `sha`, then to the dispatched ref;
-- installs the entry's tool and `stackorder`, exports `env`, selects and assumes the AWS role, restores the plugin cache;
+- installs the entry's tool and `stackorder`, exports `env`, selects and assumes the AWS role, restores the [plugin cache](/configuration/workflows#plugin-cache) when the stack has a lock file;
 - runs exactly one of the `plan`, `apply` or `drift` actions, according to `mode`.
 
 Inputs: `run-id`, `mode` and `stacks` (required), `wave`, `sha`, `server-url` (required), `aws-role-arn-map`, `aws-role-arn`, `aws-plan-role-arn`, `aws-role-session-name`, `aws-region`, `tool`, `tool-version`, `stackorder-version`, `runner`, `max-parallel`, `working-directory`, `env`. Secret: `env`, optional. An environment secret named `ENV` on the job's GitHub environment takes its place, but only when the caller passes `env`, even from an unset secret; without it the job gets an empty value. This is the runner's observed behaviour, which GitHub does not document. See [Passing the secret](/configuration/workflows#env-secret).
