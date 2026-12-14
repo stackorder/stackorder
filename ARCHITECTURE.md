@@ -391,7 +391,12 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   `terraform` and a `tofu` stack gives each the calls, `stackorder_outputs`
   blocks and module arguments its tool sees; a `modules.paths` directory is
   read with the root's tool and is a module node when it holds a file of
-  either kind. `tfconfig` lists only `.tf` and `.tf.json` files, so a
+  either kind. A module node's edges are the calls of the tools stacks read
+  it with: a call that only one of them sees is a `uses_module` edge from
+  each stack of that tool reaching the module instead, so a change below it
+  affects only those stacks, and a reading with the root's tool that no
+  stack shares adds no edge to a module that stacks of the other tool
+  reach. `tfconfig` lists only `.tf` and `.tf.json` files, so a
   selection with OpenTofu files is loaded file by file through
   `tfconfig.LoadModuleFromFile`. A `.stackorder.yaml` that fails to parse
   is a scan error when either tool finds an `s3` backend in its directory.
