@@ -116,11 +116,23 @@ func (s *Service) auditClosedUnlocks(ctx context.Context, repo store.Repo, run s
 	}
 }
 
+func (s *Service) dispatchStopped(ctx context.Context, d store.Dispatch) (bool, error) {
+	if d.Mode != v1.ModeApply {
+		return false, nil
+	}
+	run, err := s.st.GetRun(ctx, d.RunID)
+	if err != nil {
+		return false, storeErr(err, "run %s", d.RunID)
+	}
+	return stoppedByClose(run), nil
+}
+
 // abandonStopped abandons an unsent dispatch of an apply run a close
-// stopped instead of sending it: its stacks count as never dispatched, and
-// the locks of those no apply of the pull request reached are released.
-// It reports false when the run was not stopped or the dispatch may have
-// reached GitHub.
+// stopped instead of sending it, once GitHub lists no workflow run that
+// may be its own: its stacks count as never dispatched, and the locks of
+// those no apply of the pull request reached are released. It reports
+// false when the run was not stopped or the dispatch may have reached
+// GitHub.
 func (s *Service) abandonStopped(ctx context.Context, repo store.Repo, d store.Dispatch) (bool, error) {
 	if d.Mode != v1.ModeApply {
 		return false, nil

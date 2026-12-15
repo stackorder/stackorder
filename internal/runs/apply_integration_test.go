@@ -1825,6 +1825,37 @@ func TestClosingThePullRequestAbandonsADispatchGitHubNeverAccepted(t *testing.T)
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestClosingThePullRequestKeepsADispatchGitHubAcceptedButNeverMarkedSent(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE run_id = $1 AND environment = 'production'`, apply.ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+
+	e.closePull(7)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2, "the dispatch of a stopped run is not sent again")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the stack of a workflow GitHub lists stays locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.NotNil(t, d.WorkflowRunID, "bound to the workflow run GitHub lists for it")
+		assert.Nil(t, d.CompletedAt)
+	}
+
+	for _, d := range accepted {
+		e.reportAll(d, nil)
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackApplied, stackStatuses(r)[vpc])
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
