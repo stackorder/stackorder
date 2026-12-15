@@ -119,10 +119,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	switch {
 	case errors.Is(rerr, graph.ErrCycle):
 		resp.RunID, resp.Cached = run.ID.String(), cached
-		if err := s.st.SetRunGraph(ctx, run.ID, graphID, 0, resp.Warnings); err != nil {
-			return nil, storeErr(err, "record graph of run %s", run.ID)
-		}
-		if _, err := s.transition(ctx, run, v1.RunFailed, v1.RunPending, v1.RunPlanning); err != nil {
+		if err := s.recordResolution(ctx, run, nil, graphID, 0, resp.Warnings, v1.RunFailed); err != nil {
 			return nil, err
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{resolve: resp})
