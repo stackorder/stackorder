@@ -356,7 +356,7 @@ The server listens on plain HTTP on `STACKORDER_LISTEN`; terminate TLS in front 
 | Outbound | `GITHUB_API_URL` | Installation tokens, checks, comments, dispatches |
 | Outbound | `GITHUB_OIDC_JWKS_URL` | Runner token signing keys, cached for an hour |
 | Outbound | Postgres | Everything else |
-| Outbound, optional | S3 | The artifact bucket, and the state buckets of [shared outputs](#shared-outputs) |
+| Outbound, optional | S3, or the [S3-compatible](#s3-compatible) endpoints of `STACKORDER_ARTIFACT_ENDPOINT` and `STACKORDER_STATE_ENDPOINT` | The artifact bucket, and the state buckets of [shared outputs](#shared-outputs) |
 | Outbound, optional | STS | Assuming `STACKORDER_STATE_ROLE_ARN` |
 | Outbound, optional | `OTEL_EXPORTER_OTLP_ENDPOINT` | Traces |
 
