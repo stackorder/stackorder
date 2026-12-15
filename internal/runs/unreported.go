@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/store"
@@ -62,6 +64,20 @@ func openPullPlan(run store.Run) bool {
 		(run.Status == v1.RunPending || run.Status == v1.RunPlanning)
 }
 
+func closableBy(run store.Run, workflowRunID int64, attempt int) bool {
+	return openPullPlan(run) && run.WorkflowRunID == workflowRunID && attempt >= run.WorkflowRunAttempt
+}
+
+func planRunKey(repoID int64, sha string, pr int, mode v1.RunMode) string {
+	return fmt.Sprintf("run:%d:%s:%d:%s", repoID, sha, pr, mode)
+}
+
+type closedPlan struct {
+	run    store.Run
+	marked []store.RunStack
+	status v1.RunStatus
+}
+
 // closeUnreportedPlan closes the open plan run a pull request's workflow
 // run registered once attempt, an attempt of that workflow run no older
 // than the one the run records, ended with conclusion: every stack that
@@ -69,9 +85,11 @@ func openPullPlan(run store.Run) bool {
 // workflow run, and the run fails unless every stack reported a plan. A
 // run that never received its stacks fails with the warning alone. When
 // the pull request has moved on to another commit, the run is superseded
-// instead.
+// instead. The run is checked again and closed in one transaction under
+// the lock that registers its attempts, so a newer attempt registered
+// meanwhile keeps it open.
 func (s *Service) closeUnreportedPlan(ctx context.Context, repo store.Repo, run store.Run, attempt int, conclusion string) error {
-	if !openPullPlan(run) || attempt < run.WorkflowRunAttempt {
+	if !closableBy(run, run.WorkflowRunID, attempt) {
 		return nil
 	}
 	c, err := s.client(ctx, repo)
@@ -87,39 +105,77 @@ func (s *Service) closeUnreportedPlan(ctx context.Context, repo store.Repo, run 
 		s.supersedeRun(ctx, run, head)
 		return nil
 	}
-	rows, err := s.st.GetRunStacks(ctx, run.ID)
-	if err != nil {
-		return storeErr(err, "stacks of run %s", run.ID)
-	}
-	s.log.InfoContext(ctx, "closing a pull request plan run whose workflow run ended", "run_id", run.ID,
-		"workflow_run_id", run.WorkflowRunID, "conclusion", conclusion)
-	if len(rows) == 0 {
-		return s.failUnresolvedPlan(ctx, run, conclusion)
-	}
-	marked, err := s.markUnknown(ctx, run, rows)
-	if err != nil {
+	var closed *closedPlan
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		closed, err = closePlan(ctx, tx, run, attempt, conclusion)
 		return err
+	})
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		return nil
+	case err != nil:
+		return storeErr(err, "close plan run %s", run.ID)
+	case closed == nil:
+		return nil
 	}
-	warning := ""
-	if len(marked) > 0 {
-		keys := make([]string, 0, len(marked))
-		for _, rs := range marked {
-			keys = append(keys, rs.Key)
+	s.log.InfoContext(ctx, "closed a pull request plan run whose workflow run ended", "run_id", run.ID,
+		"workflow_run_id", run.WorkflowRunID, "conclusion", conclusion, "status", closed.status)
+	changed := make([]uuid.UUID, 0, len(closed.marked))
+	for _, rs := range closed.marked {
+		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+		changed = append(changed, rs.StackID)
+	}
+	if closed.status == v1.RunPlanning {
+		if len(changed) == 0 {
+			return nil
 		}
-		warning = unreportedWarning(run.WorkflowRunID, conclusion, "the plan of "+listKeys(keys))
+		return s.render(ctx, run.ID, renderOpts{stacks: changed})
 	}
-	return s.settleUnknown(ctx, run, marked, warning)
+	s.m.RunStatusChanged(closed.status, closed.run.Trigger, closed.run.Mode)
+	s.onFinished(ctx, repo, closed.run, closed.status)
+	return s.render(ctx, run.ID, renderOpts{allStacks: true})
 }
 
-func (s *Service) failUnresolvedPlan(ctx context.Context, run store.Run, conclusion string) error {
-	moved, err := s.transition(ctx, run, v1.RunFailed, v1.RunPending, v1.RunPlanning)
-	if err != nil || !moved {
-		return err
+func closePlan(ctx context.Context, tx *store.Store, run store.Run, attempt int, conclusion string) (*closedPlan, error) {
+	if err := tx.LockKey(ctx, planRunKey(run.RepoID, run.SHA, run.PRNumber, run.Mode)); err != nil {
+		return nil, err
 	}
-	if err := s.st.AddRunWarning(ctx, run.ID, unreportedWarning(run.WorkflowRunID, conclusion, "the affected stacks")); err != nil {
-		return storeErr(err, "record warning on run %s", run.ID)
+	cur, err := tx.GetRun(ctx, run.ID)
+	if err != nil || !closableBy(cur, run.WorkflowRunID, attempt) {
+		return nil, err
 	}
-	return s.render(ctx, run.ID, renderOpts{allStacks: true})
+	rows, err := tx.GetRunStacks(ctx, cur.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := &closedPlan{run: cur, status: v1.RunFailed}
+	what := "the affected stacks"
+	if len(rows) > 0 {
+		if out.marked, err = markRowsUnknown(ctx, tx, cur, rows); err != nil {
+			return nil, err
+		}
+		if rows, err = tx.GetRunStacks(ctx, cur.ID); err != nil {
+			return nil, err
+		}
+		out.status = planTarget(rows)
+		keys := make([]string, 0, len(out.marked))
+		for _, rs := range out.marked {
+			keys = append(keys, rs.Key)
+		}
+		what = "the plan of " + listKeys(keys)
+	}
+	if len(rows) == 0 || len(out.marked) > 0 {
+		if err := tx.AddRunWarning(ctx, cur.ID, unreportedWarning(cur.WorkflowRunID, conclusion, what)); err != nil {
+			return nil, err
+		}
+	}
+	if out.status != v1.RunPlanning {
+		if _, err := tx.UpdateRunStatus(ctx, cur.ID, out.status, v1.RunPending, v1.RunPlanning); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func unreportedWarning(id int64, conclusion, what string) string {
