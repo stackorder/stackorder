@@ -136,7 +136,7 @@ func (s *Store) ReleaseLocksForPR(ctx context.Context, repoID int64, prNumber in
 
 var reachedApplyStates = []string{
 	string(v1.StackApplying), string(v1.StackApplied), string(v1.StackFailed),
-	string(v1.StackNoop), string(v1.StackUnconfirmed), string(v1.StackUnknown),
+	string(v1.StackUnconfirmed), string(v1.StackUnknown),
 }
 
 const prReached = `EXISTS (
