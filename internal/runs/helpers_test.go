@@ -429,6 +429,29 @@ func TestSubsetWaves(t *testing.T) {
 		"an unaffected stack between them does not order them")
 }
 
+func TestSubsetPredecessors(t *testing.T) {
+	g := chainGraph()
+	all := []string{"vpc", "eks", "apps", "dns", "cdn"}
+	assert.Equal(t, map[string]subsetPreds{
+		"vpc":  {},
+		"eks":  {selected: []string{"vpc"}},
+		"apps": {selected: []string{"eks"}},
+		"dns":  {},
+		"cdn":  {selected: []string{"dns"}},
+	}, subsetPredecessors(g, all, all), "the walk stops at the first selected stack")
+	assert.Equal(t, map[string]subsetPreds{
+		"apps": {unselected: []string{"eks", "vpc"}},
+		"cdn":  {unselected: []string{"dns"}},
+	}, subsetPredecessors(g, all, []string{"apps", "cdn"}), "every affected stack left out is reached, over depends_on and reads_state")
+	assert.Equal(t, map[string]subsetPreds{
+		"vpc":  {},
+		"apps": {selected: []string{"vpc"}, unselected: []string{"eks"}},
+	}, subsetPredecessors(g, all, []string{"vpc", "apps"}))
+	assert.Equal(t, map[string]subsetPreds{"apps": {}}, subsetPredecessors(g, []string{"vpc", "apps"}, []string{"apps"}),
+		"an unaffected stack between them is not walked through")
+	assert.Equal(t, map[string]subsetPreds{"apps": {}}, subsetPredecessors(nil, all, []string{"apps"}))
+}
+
 func TestReplanAfter(t *testing.T) {
 	g := chainGraph()
 	outputs := &v1.PlanSummary{Changes: 1, OutputChanges: 2}
