@@ -1151,9 +1151,12 @@ read under the render lock, so a newer mark survives. A render of a marked
 run covers every stack, whatever stacks its caller named, so a render of one
 stack after a restart or a failed render cannot clear the mark while another
 stack's check is behind. Reconcile renders every stack
-of up to 20 runs per pass whose mark is over a minute old, oldest first, so a
-run that keeps failing waits behind runs marked since, leaving out suspended
-installations, and sets the `stackorder_pending_renders` gauge. A completed workflow run that lets
+of up to 20 runs per pass whose mark is over a minute old, oldest first,
+leaving out suspended installations. Any failure of such a render, including
+one that runs out the pass's time, stamps the mark again with the current time
+and a pass that runs out of time stops there, so a run that keeps failing
+waits behind runs marked since. The pass sets the
+`stackorder_pending_renders` gauge. A completed workflow run that lets
 `advance` finish a run renders it at once.
 
 ## Waves and dispatch
