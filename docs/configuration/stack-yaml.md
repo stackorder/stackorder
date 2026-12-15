@@ -93,7 +93,7 @@ For each stack, and for each instance of a stack with instances, the effective s
 | `outputs.readers` | The list of the most specific level that sets one, `[]` included: the instance's, else the stack's, else the root list. Unset everywhere, the outputs are not shared. |
 | `outputs.sensitive` | The instance's value, else the stack's, else the root value, else `withhold`. |
 
-A run that touches several stacks requires the commenter to satisfy **every** affected stack's `allowed_teams`. To apply a subset, name it: `stackorder apply stacks/staging/vpc`. For a directory with [instances](./instances), name each instance, as in `stackorder apply infra/app:production`: a bare directory path names no stack, and the apply is refused.
+A run that touches several stacks requires the commenter to satisfy **every** affected stack's `allowed_teams`. To apply a subset, name it: `stackorder apply stacks/staging/vpc`. A subset still follows the dependency order of the affected stacks, so when teams split an apply, the team allowed to apply a stack applies it before the stacks that depend on it. For a directory with [instances](./instances), name each instance, as in `stackorder apply infra/app:production`: a bare directory path names no stack, and the apply is refused.
 
 ## Inferred edges {#inferred}
 
