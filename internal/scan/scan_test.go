@@ -1542,7 +1542,7 @@ func TestRootFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
-	fsys := rootFS{r, &Tree{}}
+	fsys := rootFS{r, nil}
 
 	infos, err := fsys.ReadDir("stack")
 	if err != nil {

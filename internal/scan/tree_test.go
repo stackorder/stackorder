@@ -148,6 +148,15 @@ func scanWithoutGit(t *testing.T, root string, opts Options) *v1.Graph {
 }
 
 func TestScanReadsAModuleInAnIgnoredDirectoryLikeAWalkedOne(t *testing.T) {
+	t.Run("directory git lists as ignored", func(t *testing.T) {
+		testScanReadsAModuleInAnIgnoredDirectory(t, false)
+	})
+	t.Run("directory with a tracked file", func(t *testing.T) {
+		testScanReadsAModuleInAnIgnoredDirectory(t, true)
+	})
+}
+
+func testScanReadsAModuleInAnIgnoredDirectory(t *testing.T, trackedReadme bool) {
 	isolateGit(t)
 	root := t.TempDir()
 	gitRun(t, root, "init", "-q", "-b", "main")
@@ -156,6 +165,10 @@ func TestScanReadsAModuleInAnIgnoredDirectoryLikeAWalkedOne(t *testing.T) {
 	writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate")+moduleBlock("wrap", "../../generated/wrap"))
 	writeFile(t, root, "generated/wrap/main.tf", moduleBlock("one", "../../modules/one")+outputsBlock("data", "vpc", `"stacks/vpc"`))
 	writeFile(t, root, "modules/one/main.tf", "# one\n")
+	if trackedReadme {
+		writeFile(t, root, "generated/wrap/README.md", "# wrap\n")
+		gitRun(t, root, "add", "-f", "generated/wrap/README.md")
+	}
 	opts := Options{Repo: fixtureRepo, SHA: "sha"}
 
 	got, err := Scan(context.Background(), root, opts)
@@ -180,6 +193,11 @@ func TestScanReadsAModuleInAnIgnoredDirectoryLikeAWalkedOne(t *testing.T) {
 		return e.From == v1.StackRef("stacks/app") && e.To == v1.StackRef("stacks/vpc") && e.Type == v1.EdgeReadsState
 	}) {
 		t.Errorf("edges = %v, want stacks/app reading stacks/vpc through the ignored module's stackorder_outputs block", got.Edges)
+	}
+	if !slices.ContainsFunc(got.Edges, func(e v1.Edge) bool {
+		return e.From == v1.ModuleRef(fixtureRepo+"//generated/wrap") && e.To == v1.ModuleRef(fixtureRepo+"//modules/one")
+	}) {
+		t.Errorf("edges = %v, want the ignored module using modules/one", got.Edges)
 	}
 	if diff := cmp.Diff(scanWithoutGit(t, root, opts), got); diff != "" {
 		t.Errorf("graph differs from the scan of the same files outside git (-want +got):\n%s", diff)
