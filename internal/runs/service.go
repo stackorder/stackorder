@@ -48,6 +48,7 @@ const (
 const (
 	unboundGrace        = 60 * time.Second
 	stalledApplyAge     = 2 * time.Minute
+	unreportedPlanAge   = 2 * time.Minute
 	renderRetryAge      = time.Minute
 	renderRetryBatch    = 20
 	renderSettleTimeout = 10 * time.Second
