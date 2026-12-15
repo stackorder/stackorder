@@ -150,27 +150,57 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 			Environment: a.Environment, PlanOutput: a.PlanOutput,
 		})
 	}
-	if err := s.st.UpsertRunStacks(ctx, run.ID, rows); err != nil {
-		return nil, storeErr(err, "record stacks of run %s", run.ID)
-	}
 	warnings := slices.Clone(resp.Warnings)
 	for _, e := range resp.External {
 		warnings = append(warnings, "external dependent "+e+" is not scheduled by this run")
-	}
-	if err := s.st.SetRunGraph(ctx, run.ID, graphID, len(resp.Waves), warnings); err != nil {
-		return nil, storeErr(err, "record graph of run %s", run.ID)
 	}
 	target := v1.RunPlanning
 	if len(rows) == 0 {
 		target = v1.RunPlanned
 	}
-	if _, err := s.transition(ctx, run, target, v1.RunPending, v1.RunPlanning); err != nil {
+	if err := s.recordResolution(ctx, run, rows, graphID, len(resp.Waves), warnings, target); err != nil {
 		return nil, err
 	}
 	resp.RunID, resp.Cached = run.ID.String(), cached
 	resp.Matrix = graph.BuildMatrix(resp.Affected, run.SHA)
 	s.renderQuiet(ctx, run.ID, renderOpts{resolve: resp, stacks: ids})
 	return resp, nil
+}
+
+func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []store.RunStack, graphID uuid.UUID, waves int, warnings []string, target v1.RunStatus) error {
+	var before, after store.Run
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.LockKey(ctx, planRunKey(run.RepoID, run.SHA, run.PRNumber, run.Mode)); err != nil {
+			return err
+		}
+		var err error
+		if before, err = tx.GetRun(ctx, run.ID); err != nil {
+			return err
+		}
+		if before.Status != v1.RunPending && before.Status != v1.RunPlanning {
+			return nil
+		}
+		if err := tx.UpsertRunStacks(ctx, run.ID, rows); err != nil {
+			return err
+		}
+		if err := tx.SetRunGraph(ctx, run.ID, graphID, waves, warnings); err != nil {
+			return err
+		}
+		after, err = tx.UpdateRunStatus(ctx, run.ID, target, v1.RunPending, v1.RunPlanning)
+		return err
+	})
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		return principal.Wrap(principal.ErrConflict, "run %s left pending and planning while its graph was resolved", run.ID)
+	case err != nil:
+		return storeErr(err, "record resolution of run %s", run.ID)
+	case after.ID == uuid.Nil:
+		return principal.Wrap(principal.ErrConflict, "run %s is a %s run in status %s and takes no graph", run.ID, before.Mode, before.Status)
+	}
+	if after.Status != before.Status {
+		s.m.RunStatusChanged(after.Status, after.Trigger, after.Mode)
+	}
+	return nil
 }
 
 func (s *Service) enforcePlanOutput(ctx context.Context, repo store.Repo, affected []v1.AffectedStack) error {

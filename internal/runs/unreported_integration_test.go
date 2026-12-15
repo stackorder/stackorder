@@ -191,6 +191,28 @@ func TestPullRequestPlanWithoutStacksFailsWhenItsWorkflowRunEnds(t *testing.T) {
 	assert.Equal(t, gh.ConclusionFailure, rollup.Conclusion)
 }
 
+func TestPullRequestPlanClosedWhileItsGraphIsResolvedRefusesTheGraph(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	closed := false
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/contents/{path...}", func() {
+		e.completePlanWorkflow(wr, gh.ConclusionCancelled)
+		closed = true
+	})
+
+	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"modules/vpc/main.tf"}})
+	require.True(t, closed, "the workflow run ended while the graph was resolved")
+	require.ErrorIs(t, err, principal.ErrConflict)
+	r := e.run(created.RunID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Empty(t, stackStatuses(r), "a closed run takes no stacks")
+	assert.Equal(t, []string{fmt.Sprintf("workflow run %d ended (cancelled) without reporting the affected stacks", wr.ID)}, r.Warnings)
+}
+
 func TestReconcileClosesPullRequestPlansWhoseWorkflowRunEnded(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
