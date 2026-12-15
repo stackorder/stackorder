@@ -34,8 +34,6 @@ type Options struct {
 	Logger    *slog.Logger
 }
 
-var skippedDirs = map[string]bool{".git": true, ".terraform": true, "node_modules": true}
-
 // Run validates the repository rooted at root. It parses the root
 // stackorder.yaml and every .stackorder.yaml file, collecting every error
 // rather than stopping at the first, and, when the files all parse, scans the
@@ -53,7 +51,7 @@ func Run(ctx context.Context, root string, opts Options) (*v1.ValidationReport, 
 	if abs, err = filepath.EvalSymlinks(abs); err != nil {
 		return nil, fmt.Errorf("validate %s: %w", root, err)
 	}
-	diags, err := validateConfigs(abs)
+	diags, err := validateConfigs(ctx, abs)
 	if err != nil {
 		return nil, fmt.Errorf("validate %s: %w", root, err)
 	}
@@ -89,24 +87,19 @@ func validateGraph(ctx context.Context, root string, opts Options) []v1.Diagnost
 	return diags
 }
 
-func validateConfigs(root string) ([]v1.Diagnostic, error) {
+func validateConfigs(ctx context.Context, root string) ([]v1.Diagnostic, error) {
+	tree, err := scan.OpenTree(ctx, root)
+	if err != nil {
+		return nil, err
+	}
 	var diags []v1.Diagnostic
-	rootFile := filepath.Join(root, config.RootFile)
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if p != root && skippedDirs[d.Name()] {
-				return fs.SkipDir
-			}
-			return nil
-		}
+	err = tree.Walk(ctx, func(rel string, d fs.DirEntry) error {
 		switch {
-		case d.Name() == config.RootFile && p == rootFile:
-			diags = append(diags, diagnoseFile(root, p, parseRoot)...)
+		case d.IsDir():
+		case rel == config.RootFile:
+			diags = append(diags, diagnoseFile(root, rel, parseRoot)...)
 		case d.Name() == config.StackFile:
-			diags = append(diags, diagnoseFile(root, p, parseStack)...)
+			diags = append(diags, diagnoseFile(root, rel, parseStack)...)
 		}
 		return nil
 	})
@@ -126,9 +119,8 @@ func parseStack(data []byte) error {
 	return err
 }
 
-func diagnoseFile(root, path string, parse func([]byte) error) []v1.Diagnostic {
-	rel := relPath(root, path)
-	data, err := os.ReadFile(path) //nolint:gosec
+func diagnoseFile(root, rel string, parse func([]byte) error) []v1.Diagnostic {
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec
 	if err != nil {
 		return []v1.Diagnostic{{Severity: v1.SeverityError, File: rel, Message: cleanMessage(err.Error())}}
 	}
@@ -195,14 +187,6 @@ func cleanMessage(s string) string {
 		return fmt.Sprintf("unknown field %q", m[1])
 	}
 	return s
-}
-
-func relPath(root, p string) string {
-	rel, err := filepath.Rel(root, p)
-	if err != nil {
-		return filepath.ToSlash(p)
-	}
-	return filepath.ToSlash(rel)
 }
 
 func hasErrors(diags []v1.Diagnostic) bool {

@@ -69,8 +69,6 @@ func ParseErrors(err error) []*ParseError {
 	return nil
 }
 
-var skippedDirs = map[string]bool{".git": true, ".terraform": true, "node_modules": true}
-
 var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 
 // Options configures one Scan.
@@ -127,6 +125,7 @@ type localCall struct {
 type scanner struct {
 	root string
 	fsys *os.Root
+	tree *Tree
 	opts Options
 	cfg  *v1.RepoConfig
 	log  *slog.Logger
@@ -235,17 +234,28 @@ type scanner struct {
 // the dependent's own name when the target has one, else to the target's
 // only stack.
 //
+// When root is inside a git work tree, the untracked files and directories
+// git ignores are left out as if they did not exist: they are not walked,
+// hashed, discovered as stacks or parsed, a module directory is loaded
+// without its ignored files, a from_var_files match that git ignores
+// declares no instance and an ignored .stackorder.yaml is not read, so a
+// working tree scans as a clean checkout of its changes would. Tracked
+// files are never ignored. Files that the configuration names, such as a
+// backend_config file, a var file or a local module source in an ignored
+// directory, are still read. See Tree.
+//
 // TreeHash is the hex SHA-256 over the sorted lines
 // "path\x00hex(sha256(content))\n" of every *.tf, *.tf.json, *.tofu,
 // *.tofu.json, *.tfvars, *.tfvars.json, *.tfbackend, stackorder.yaml and
 // .stackorder.yaml file, whatever the tool,
-// outside .git, .terraform and node_modules, and of every other file the
-// scan read to build the graph: backend_config files, var files and
-// from_var_files matches of any name. A file that matched from_var_files
-// but could not be read contributes its path with an empty digest. The
-// lines "path\x00->destination\n" of every symbolic link outside .git,
-// .terraform and node_modules, and of every other link the scan resolved,
-// follow, sorted by path, so pointing a link elsewhere changes the hash.
+// outside .git, .terraform and node_modules and not ignored by git, and of
+// every other file the scan read to build the graph: backend_config files,
+// var files and from_var_files matches of any name. A file that matched
+// from_var_files but could not be read contributes its path with an empty
+// digest. The lines "path\x00->destination\n" of every symbolic link
+// outside .git, .terraform and node_modules and not ignored by git, and of
+// every other link the scan resolved, follow, sorted by path, so pointing a
+// link elsewhere changes the hash.
 //
 // Problems that leave the graph usable, such as a non-literal backend
 // attribute or an unsupported module source, are reported in Graph.Warnings;
@@ -286,10 +296,15 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scan %s: %w", root, err)
 	}
+	tree, err := OpenTree(ctx, abs)
+	if err != nil {
+		return nil, fmt.Errorf("scan %s: %w", root, err)
+	}
 	s := &scanner{
 		ghHost:    ghHost,
 		root:      abs,
 		fsys:      fsys,
+		tree:      tree,
 		opts:      opts,
 		cfg:       cfg,
 		log:       opts.Logger,
@@ -359,7 +374,11 @@ func resolveConfig(fsys *os.Root, cfg *v1.RepoConfig) (*v1.RepoConfig, error) {
 }
 
 func (s *scanner) loadStackConfig(dir string) (*v1.StackConfig, bool, error) {
-	data, err := s.fsys.ReadFile(filepath.FromSlash(path.Join(dir, config.StackFile)))
+	rel := path.Join(dir, config.StackFile)
+	if s.tree.ignored(rel) {
+		return &v1.StackConfig{}, false, nil
+	}
+	data, err := s.fsys.ReadFile(filepath.FromSlash(rel))
 	if errors.Is(err, fs.ErrNotExist) {
 		return &v1.StackConfig{}, false, nil
 	}
@@ -406,25 +425,8 @@ func (s *scanner) parseError() error {
 }
 
 func (s *scanner) walk(ctx context.Context) error {
-	err := filepath.WalkDir(s.root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(s.root, p)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if rel == "." {
-			rel = ""
-		}
+	err := s.tree.Walk(ctx, func(rel string, d fs.DirEntry) error {
 		if d.IsDir() {
-			if rel != "" && skippedDirs[d.Name()] {
-				return filepath.SkipDir
-			}
 			s.dirs[rel] = nil
 			s.dirOrder = append(s.dirOrder, rel)
 			return nil
@@ -740,6 +742,7 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 	if err != nil {
 		return fmt.Errorf("%s: %w", displayDir(dir), err)
 	}
+	matched = slices.DeleteFunc(matched, func(m string) bool { return s.tree.ignored(path.Join(dir, m)) })
 	for _, m := range matched {
 		if rel := path.Join(dir, m); s.hashInput(rel) != nil {
 			s.hashes[rel] = ""
@@ -966,7 +969,7 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 		return s.hcl.readModule(k.dir, names)
 	}
 	s.hcl.parseFiles(k.dir, names)
-	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys}, osPath(k.dir))
+	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys, s.tree}, osPath(k.dir))
 	for _, d := range diags {
 		if d.Severity != tfconfig.DiagError {
 			continue
@@ -995,7 +998,7 @@ func (s *scanner) trackSkippedDirLinks(dir string) {
 	}
 }
 
-// walk skips .git, .terraform and node_modules, so a module in one is listed here.
+// walk skips .git, .terraform, node_modules and the directories git ignores, so a module in one is listed here.
 func (s *scanner) configFiles(dir string) []string {
 	if names, ok := s.dirs[dir]; ok {
 		return names
@@ -1013,7 +1016,10 @@ func (s *scanner) configFiles(dir string) []string {
 	return names
 }
 
-type rootFS struct{ root *os.Root }
+type rootFS struct {
+	root *os.Root
+	tree *Tree
+}
 
 func (r rootFS) Open(name string) (tfconfig.File, error) {
 	f, err := r.root.Open(name)
@@ -1032,6 +1038,8 @@ func (r rootFS) ReadDir(name string) ([]os.FileInfo, error) {
 	}
 	defer func() { _ = f.Close() }()
 	infos, err := f.Readdir(-1)
+	dir := filepath.ToSlash(name)
+	infos = slices.DeleteFunc(infos, func(info os.FileInfo) bool { return r.tree.files[path.Join(dir, info.Name())] })
 	slices.SortFunc(infos, func(a, b os.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
 	return infos, err
 }

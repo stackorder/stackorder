@@ -2,6 +2,7 @@ package validate_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -193,6 +194,39 @@ func TestSkipsVendorDirectories(t *testing.T) {
 
 	report := run(t, dir)
 	assert.True(t, report.Valid, "config files under skipped directories are not validated")
+}
+
+func gitRepo(t *testing.T) string {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := t.TempDir()
+	out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput()
+	require.NoError(t, err, string(out))
+	return dir
+}
+
+func TestSkipsGitignoredStackCopies(t *testing.T) {
+	dir := gitRepo(t)
+	vpc := "terraform {\n  backend \"s3\" {\n    bucket = \"acme-state\"\n    key    = \"prod/vpc.tfstate\"\n  }\n}\n"
+	write(t, dir, ".gitignore", ".cache/\n")
+	write(t, dir, "stackorder.yaml", "version: 1\n")
+	write(t, dir, "stacks/prod/vpc/main.tf", vpc)
+	write(t, dir, "stacks/prod/vpc/.cache/main.tf", vpc)
+
+	report := run(t, dir)
+	assert.Equal(t, []v1.Diagnostic{}, report.Diagnostics, "a gitignored copy of a stack shares no state object with it")
+}
+
+func TestSkipsGitignoredConfigFiles(t *testing.T) {
+	dir := gitRepo(t)
+	write(t, dir, ".gitignore", "scratch/\n")
+	write(t, dir, "stackorder.yaml", "version: 1\n")
+	write(t, dir, "stacks/app/main.tf", backend)
+	write(t, dir, "stacks/scratch/.stackorder.yaml", "bogus: 1\n")
+
+	report := run(t, dir)
+	assert.Equal(t, []v1.Diagnostic{}, report.Diagnostics, "a gitignored .stackorder.yaml is not parsed")
 }
 
 func TestDiagnosticsAreSorted(t *testing.T) {
