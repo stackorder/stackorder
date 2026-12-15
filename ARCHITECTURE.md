@@ -995,7 +995,9 @@ pull request's head still at the run's SHA, its stacks that never reported
 become `unknown` and the run takes a warning naming the workflow run, which
 fails it; a run with no stacks fails with the warning alone; a moved head
 supersedes the run instead. Reconcile closes such runs older than two
-minutes whose workflow run GitHub reports completed, or answers 404 for.
+minutes whose workflow run GitHub reports completed, or answers 404 for,
+reading 500 open plan runs of each status per pass from where the last
+pass stopped, so older runs are reached behind runs it cannot close.
 Named check verdicts may
 not use the reserved names `resolve`, `plan` or `apply`. A pull request has
 at most one apply in flight. An apply of a PR that affects nothing is
