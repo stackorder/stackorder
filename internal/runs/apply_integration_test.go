@@ -983,6 +983,27 @@ func TestSubsetApplyWaitsForTheAffectedStacksItDependsOn(t *testing.T) {
 	assert.Equal(t, v1.StackApplied, stackStatuses(done)[apps])
 }
 
+func TestSubsetApplyRechecksTheStacksItDependsOnOnceItHoldsTheApplyLock(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.applyThrough(7, "stackorder apply "+vpc)
+
+	var retry v1.Run
+	e.gh.BeforeNext(compareRoute, func() {
+		from := len(e.gh.Dispatches())
+		e.comment(7, applier, "stackorder apply "+vpc)
+		retry = e.applyRun(7)
+		e.reportAll(e.gh.Dispatches()[from], map[string]bool{vpc: false})
+	})
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply "+eks)
+	require.Equal(t, v1.RunFailed, e.run(retry.ID).Status, "the retry of vpc failed while the apply of eks passed the gate")
+	assert.Equal(t, retry.ID, e.applyRun(7).ID, "the failed retry of vpc keeps eks waiting")
+	assert.Len(t, e.dispatchesFrom(from), 1, "only the retry of vpc is dispatched")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+eks+"`): depends on `"+vpc+"`, "+
+		"which this pull request affects and which is not applied at 3333333; name it in the same comment or apply it first")
+}
+
 func TestSubsetApplyPassesThroughAStackWithNothingToApply(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
