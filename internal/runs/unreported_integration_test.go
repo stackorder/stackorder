@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"testing"
@@ -245,4 +246,31 @@ func TestReconcileReachesPullRequestPlansBehindAFullPage(t *testing.T) {
 	assert.Equal(t, v1.RunPlanning, e.run(runID).Status, "a pass reads one page of open plan runs, newest first")
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 	assert.Equal(t, v1.RunFailed, e.run(runID).Status, "the next pass picks up where the last one stopped")
+}
+
+func TestReconcileResumesAnInterruptedPassAfterTheLastPlanItHandled(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	older, olderID, _ := e.startPlan(7, headSHA)
+	olderRun := e.planWorkflowRun(older, gh.RunStatusInProgress)
+	e.openPull(8, headSHA)
+	newer, newerID, _ := e.startPlan(8, headSHA)
+	newerRun := e.planWorkflowRun(newer, gh.RunStatusInProgress)
+	e.gh.CompleteWorkflowRun(repoName, olderRun.ID, gh.ConclusionFailure)
+	e.clock.Advance(3 * time.Minute)
+
+	const lookup = "GET /repos/{owner}/{repo}/actions/runs/{run_id}"
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	e.gh.BeforeNext(lookup, func() { e.gh.BeforeNext(lookup, cancel) })
+	require.Error(t, e.svc.Reconcile(ctx))
+	assert.Equal(t, v1.RunPlanning, e.run(olderID).Status, "the pass ended while it looked up the older run")
+
+	e.gh.CompleteWorkflowRun(repoName, newerRun.ID, gh.ConclusionFailure)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunFailed, e.run(olderID).Status, "the next pass resumes at the run the last one did not finish")
+	assert.Equal(t, v1.RunPlanning, e.run(newerID).Status, "the next pass does not go back to runs the last one handled")
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunFailed, e.run(newerID).Status, "a pass after the last page starts again from the newest run")
 }
