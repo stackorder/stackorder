@@ -31,7 +31,7 @@ drift:
 3. The job runs `stackorder drift --stack <key>`, which runs `plan -detailed-exitcode` with the stack's var files and the `drift` values of its `env` (the `plan` values where a variable has no `drift` value), and posts the result.
 4. Exit code 0 means no drift. Exit code 2 marks the stack drifted and records the plan summary. Whatever the outcome, once `init` has succeeded, the job also reports the stack's [resource list](/guide/concepts#resources), read from the state as stored, so a resource deleted outside Terraform stays listed and is marked drifted.
 5. With `open_issue: true`, the server opens an issue titled `Drift detected in <key>`, labelled `stackorder-drift`, for a drifted stack, or updates the open one. When a later check finds no drift, it comments on the issue and closes it. There is at most one open issue per stack.
-6. When a merge or a push to the default branch removes a drifted stack, the server comments on the stack's open issue, naming the commit, and closes it, because no further drift check runs for the stack. It does so even if `open_issue` has since been turned off, and leaves alone an issue that is already closed or no longer has the drift title and label. If the stack returns to the default branch, drift checks resume and a new issue is opened when drift is found.
+6. When the [default-branch graph](./workflows#default-graph) stops listing a drifted stack, after the merge of a pull request that had a plan run or a graph the `resolve` job records on a push to the default branch, the server comments on the stack's open issue, naming the commit, and closes it, because no further drift check runs for the stack. It does so even if `open_issue` has since been turned off, and leaves alone an issue that is already closed or no longer has the drift title and label. If the stack returns to the default branch, drift checks resume and a new issue is opened when drift is found.
 
 ### Stacks Stackorder applied {#applied}
 
@@ -65,7 +65,7 @@ The UI shows the latest row per stack. Drift history is kept 90 days by default,
 
 ## Drift from upstream changes {#cross-repo}
 
-A stack can drift because a stack it depends on in another repository changed. With `propagate.cross_repo: plan`, the server dispatches a plan-only run on each external dependent right after the upstream apply, so this kind of drift shows up within minutes. See [Cross-repo dependencies](./cross-repo).
+A stack can drift because a stack it depends on in another repository changed. With `propagate.cross_repo: plan`, the server dispatches a plan-only run on each external dependent right after an upstream apply that changed resources or outputs, so this kind of drift shows up within minutes. See [Cross-repo dependencies](./cross-repo).
 
 ## Checking drift locally {#local}
 
