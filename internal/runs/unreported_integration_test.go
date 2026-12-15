@@ -15,6 +15,7 @@ import (
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
 )
 
 const planWorkflowPath = ".github/workflows/stackorder-plan.yml"
@@ -190,4 +191,22 @@ func TestReconcileClosesPullRequestPlansWhoseWorkflowRunEnded(t *testing.T) {
 	}
 	require.Len(t, r.Warnings, 1)
 	assert.Contains(t, r.Warnings[0], fmt.Sprintf("workflow run %d ended (failure) without reporting the plan of", wr.ID))
+}
+
+func TestReconcileReachesPullRequestPlansBehindAFullPage(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, _ := e.startPlan(7, headSHA)
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	for range 500 {
+		_, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: e.repo.ID, SHA: headSHA, Trigger: v1.TriggerManual, Mode: v1.ModePlan, Status: v1.RunPlanning})
+		require.NoError(t, err)
+	}
+	e.gh.CompleteWorkflowRun(repoName, wr.ID, gh.ConclusionFailure)
+	e.clock.Advance(3 * time.Minute)
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunPlanning, e.run(runID).Status, "a pass reads one page of open plan runs, newest first")
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunFailed, e.run(runID).Status, "the next pass picks up where the last one stopped")
 }
