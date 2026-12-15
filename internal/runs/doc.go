@@ -73,7 +73,8 @@
 //     found again by its marker. A run entering planned or a terminal
 //     status other than superseded is marked render-due in the same
 //     statement, a render of such a run that meets a GitHub error marks it
-//     again, and only a render that succeeds clears the mark it read, so
+//     again with the current time, a render after such a failure covers
+//     every stack, and only a render that succeeds clears the mark it read, so
 //     Reconcile renders a finished run again when its last render failed or
 //     never ran, even though no further event reaches it.
 //
