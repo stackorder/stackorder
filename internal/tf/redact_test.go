@@ -236,6 +236,13 @@ func TestRedactSnippetsBeforeLiterals(t *testing.T) {
 	assert.Equal(t, got, r.Redact(got))
 }
 
+func TestRedactKeepsConfigurationSnippetUnderMaskedName(t *testing.T) {
+	r := NewRedactor([]string{"main.tf.json"})
+	got := r.Redact("Error: Invalid input\n\n  on main.tf.json line 1:\n   1: a = 1\n")
+	assert.Equal(t, "Error: Invalid input\n\n  on *** line 1:\n   1: a = 1\n", got)
+	assert.Equal(t, got, r.Redact(got))
+}
+
 func TestExitErrorMasksQuotedLastLine(t *testing.T) {
 	err := &ExitError{Command: "hook pre-plan", ExitCode: 1, Output: "Warning: Value for undeclared variable\n\n  on secrets.tfvars line 1:\n   1: dsn = \"postgres://app:pw@db/app\"\n"}
 	assert.Equal(t, "hook pre-plan exited with code 1: 1: ***", err.Error())
