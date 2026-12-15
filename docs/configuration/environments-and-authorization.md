@@ -121,7 +121,7 @@ Two consequences of the design:
 
 ## Layer 4: the App as a deployment protection rule {#layer-4}
 
-Instead of a human clicking approve, register the App as a custom deployment protection rule on the environment. When the apply job wants to start, GitHub sends a `deployment_protection_rule` webhook. The server approves or rejects the deployment with exactly the checks from layers 1 and 2.
+Instead of a human clicking approve, register the App as a custom deployment protection rule on the environment. When the apply job wants to start, GitHub sends a `deployment_protection_rule` webhook. The server approves or rejects the deployment with the checks of [apply gate](/guide/how-it-works#apply-gate) layers 1 and 2: the team check and the pull request's state and approvals, which include the code-owner approval of layer 2 on this page.
 
 That turns the server's policy into something GitHub enforces: the job does not run until the App says yes, and the App says yes only for a request from the right team on a PR with the right approvals.
 
@@ -131,7 +131,7 @@ The server answers each request this way:
 | --- | --- |
 | A workflow run the server did not dispatch, a re-run of a dispatch that already completed, a run that already finished, or a different environment than the dispatch's | Rejected |
 | A plan or drift dispatch | Approved: read-only, nothing is applied |
-| An apply | Approved when layer 1 passes for the requester and, for an apply requested by a comment, layer 2 passes on the run's commit; otherwise rejected with the refusal as the comment. Layer 2 rereads the pull request when GitHub asks the App to approve the deployment, so one that is closed or a draft at that point is rejected; closing it or converting it back to draft after the App approved does not stop the job |
+| An apply | Approved when apply gate layer 1 passes for the requester and, for an apply requested by a comment, apply gate layer 2 passes on the run's commit; otherwise rejected with the refusal as the comment. Apply gate layer 2 rereads the pull request when GitHub asks the App to approve the deployment, so one that is closed or a draft at that point is rejected; closing it or converting it back to draft after the App approved does not stop the job |
 
 To enable it:
 
