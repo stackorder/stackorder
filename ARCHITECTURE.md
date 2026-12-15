@@ -1277,7 +1277,9 @@ its comment-triggered apply (`runs.stopApply`): under the advisory lock
 `dispatch:<run id>`, which `dispatchStacks` also takes before it records a
 dispatch, it adds the run warning that marks the run stopped and releases,
 through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
-a dispatch that no apply run of the pull request dispatched or ran.
+a dispatch that no apply run of the pull request dispatched or ran; a
+`noop` row without a dispatch, a stack `markReplans` found unchanged before
+any wave, counts as never reached.
 `advanceApply` then ends the run once no dispatched stack is still running:
 `failed` while a stack was never dispatched, `applied` otherwise, and
 `finishApply` reads the marker from the row its status update returns, so a

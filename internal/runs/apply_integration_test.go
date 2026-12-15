@@ -1807,6 +1807,37 @@ func TestClosingThePullRequestKeepsADispatchGitHubAcceptedButNeverMarkedSent(t *
 	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
 }
 
+func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == apps || a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	require.Equal(t, v1.StackNoop, stackStatuses(apply)[eks])
+	require.Equal(t, v1.StackNoop, stackStatuses(apply)[apps])
+
+	e.closePull(7)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the no-ops no apply of the pull request dispatched are unlocked")
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 2)
+	assert.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- No changes: `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
