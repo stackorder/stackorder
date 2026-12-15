@@ -164,7 +164,7 @@ The App adds an eyes reaction when it receives a command, and a rocket when it d
 
 | What you see | Cause |
 | --- | --- |
-| No reaction | The webhook did not arrive (see above); the commenter has no push permission (audited as `command_ignored`); the command is inside a code block or a quote; or the first two words of the line are not `stackorder` and a known verb |
+| No reaction | The webhook did not arrive (see above); the commenter has no push permission (audited as `command_ignored`); the commenter is a GitHub App account, such as `acme-deploy[bot]`, whose commands are not accepted (audited as `command_ignored` with the reason `bot sender`); the command is inside a code block or a quote; or the first two words of the line are not `stackorder` and a known verb |
 | A comment asking to wait | More than 10 commands in a minute on this PR |
 | Eyes, no rocket | The command was refused, or needed no dispatch (`help`, `unlock`); look for the reply comment |
 | Rocket on an apply, no reply yet | The apply is still running, or a wave is waiting for an environment approval. The apply comment under the command shows the current wave and links each pending approval, and the run details page lists every stack. The App replies when the apply succeeds or fails. |

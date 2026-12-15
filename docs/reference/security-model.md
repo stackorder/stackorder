@@ -115,7 +115,7 @@ The server is not in the path of `terraform plan`, except for a stack that reads
 
 ## Abuse limits {#abuse}
 
-- Comment commands are accepted only from users with push permission, and rate-limited to 10 per minute per PR.
+- Comment commands are accepted only from users with push permission, and rate-limited to 10 per minute per PR. Commands from GitHub App (`[bot]`) accounts are not accepted, and are audited as `command_ignored`.
 - Webhook deliveries are deduplicated by delivery id.
 - The API refuses OIDC tokens issued more than 10 minutes ago and tokens it has already seen, results for stacks that already finished or runs that were superseded, and tokens from a workflow run whose dispatch already completed or is bound to another workflow run.
 
