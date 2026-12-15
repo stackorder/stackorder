@@ -444,11 +444,7 @@ invalid: 1 error, 1 warning
 }
 ```
 
-In GitHub Actions `validate` also writes each diagnostic as a [workflow annotation](https://docs.github.com/actions/using-workflows/workflow-commands-for-github-actions) (`::error file=…,line=…::` or `::warning::`), so the problems appear on the pull request's files and in the run's summary. Add it as a step before `resolve`:
-
-```yaml
-- run: stackorder validate
-```
+In GitHub Actions `validate` also writes each diagnostic as a [workflow annotation](https://docs.github.com/actions/using-workflows/workflow-commands-for-github-actions) (`::error file=…,line=…::` or `::warning::`), so the problems appear on the pull request's files and in the run's summary. The reusable plan workflow has no step for it, so run it in a job of its own beside the plan job, as [Workflows](/configuration/workflows#validate) shows, or as a step before `resolve` in a workflow [built from the actions](/reference/actions#custom).
 
 `validate` exits 0 when there are no errors, and 1 when there is at least one error. Warnings do not fail the command unless `--strict` is given, which also exits 1 when there are only warnings; the summary line then reads `failing: 0 errors, N warnings (--strict)` so the last line agrees with the exit code.
 
