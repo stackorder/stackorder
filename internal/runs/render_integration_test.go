@@ -150,6 +150,51 @@ func TestPartialRenderAfterAFailedRenderCoversEveryStack(t *testing.T) {
 	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
 }
 
+func TestReplayAfterARestartBeforeTheFinishingRenderCoversEveryStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply, _ := e.beginApply(v1.ApplyBeforeMerge)
+	wave0 := e.gh.Dispatches()
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	wave1 := e.dispatchesFrom(len(wave0))
+	require.Len(t, wave1, 1)
+	e.reportAll(wave1[0], nil)
+	require.Len(t, e.dispatchesFrom(len(wave0)+1), 1)
+
+	stacks, err := e.st.GetRunStacks(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	applied := v1.StackApplied
+	for _, rs := range stacks {
+		if rs.Key == apps {
+			_, err := e.st.UpdateRunStack(e.ctx, rs.RunID, rs.StackID, store.RunStackPatch{Status: &applied})
+			require.NoError(t, err)
+		}
+	}
+	_, err = e.st.UpdateRunStatus(e.ctx, uuid.MustParse(apply.ID), v1.RunApplied)
+	require.NoError(t, err, "the server finishes the run and stops before it renders it")
+	stored := e.storedRun(apply.ID)
+	require.NotNil(t, stored.RenderDueAt)
+	require.Equal(t, *stored.FinishedAt, *stored.RenderDueAt)
+	require.NotEqual(t, gh.CheckRunCompleted, e.check(report.StackCheckName(report.CheckApply, apps)).Status)
+
+	var first ghfake.Dispatch
+	for _, d := range wave0 {
+		if slices.Contains(entryKeys(entries(t, d)), vpc) {
+			first = d
+		}
+	}
+	require.NotZero(t, first.RunID)
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(first.RunID, "production"), apply.ID, vpc, applyResult(true))
+	require.NoError(t, err, "a replayed result of an earlier stack renders only that stack")
+
+	last := e.check(report.StackCheckName(report.CheckApply, apps))
+	assert.Equal(t, gh.CheckRunCompleted, last.Status, "the stack the unrendered transition finished is rendered too")
+	assert.Equal(t, gh.ConclusionSuccess, last.Conclusion)
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckApply).Conclusion)
+	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
+}
+
 func TestFinishedApplyOfASuspendedInstallationIsNotRenderedAgain(t *testing.T) {
 	e := newEnv(t, baseConfig(), withQueue())
 	apply, sha := e.applyFailingLastRender(v1.ApplyBeforeMerge)
