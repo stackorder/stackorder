@@ -201,4 +201,13 @@ func TestDependencyOrderFailures(t *testing.T) {
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
 	}, run(vpcPlannedAgain, applied(stale, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a predecessor planned again after it applied its output changes")
+
+	vpcChangesOutputsNow := view(map[string]store.RunStack{
+		"vpc": planned(outputs, v1.ReasonChanged),
+		"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+	})
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(vpcChangesOutputsNow, applied(noop, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "vpc", "apps"),
+		"a named predecessor whose new plan changes outputs after an earlier apply that did not")
 }
