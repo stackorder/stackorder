@@ -230,7 +230,7 @@ func (r *Redactor) Redact(text string) string {
 }
 
 func (r *Redactor) redactValues(text string) string {
-	if spans := r.literalSpans(text); len(spans) > 0 {
+	for spans := r.literalSpans(text); len(spans) > 0; spans = r.literalSpans(text) {
 		for _, find := range redactions {
 			spans = append(spans, find(text)...)
 		}
