@@ -464,7 +464,7 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   directory's `tfconfig` load, of the `from_var_files` matches and of a
   stack's `.stackorder.yaml`; files the configuration names explicitly
   (`backend_config`, var files, a local module source in an ignored
-  directory) are still read. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path affects that
+  directory) are still read, and hashed. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path affects that
   stack with reason `watch_path`.
 - A rendered `depends_on` or `ignore_inferred` entry without a suffix that
   names a directory with instances resolves to the instance of the same
