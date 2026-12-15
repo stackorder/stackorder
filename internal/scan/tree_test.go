@@ -311,3 +311,30 @@ func TestScanHashesAModuleInASkippedDirectory(t *testing.T) {
 		t.Error("tree hash unchanged after a module in node_modules changed the stack it reads")
 	}
 }
+
+func TestScanLeavesOutTheIgnoredFilesOfAnIncludedStack(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".gitignore", "scratch.tf\n")
+	writeFile(t, root, "stackorder.yaml", "version: 1\nstacks:\n  include: [stacks/app]\n")
+	writeFile(t, root, "stacks/app/README.md", "# app\n")
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "base")
+	writeFile(t, root, "stacks/app/scratch.tf", "terraform {\n"+moduleBlock("one", "../../modules/one"))
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitRun(t, root, "clone", "-q", root, clone)
+	want, err := Scan(context.Background(), clone, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("working tree graph differs from the clean checkout's (-want +got):\n%s", diff)
+	}
+}

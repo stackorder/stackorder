@@ -139,6 +139,7 @@ type scanner struct {
 	fileLinks map[string][]fileLink
 	callLinks map[dirKey][]string
 	links     map[string]string
+	stackDirs map[string]bool
 
 	stacks   map[string]*stackInfo
 	external map[string]v1.Stack
@@ -316,6 +317,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		callLinks: map[dirKey][]string{},
 		links:     map[string]string{},
 		stacks:    map[string]*stackInfo{},
+		stackDirs: map[string]bool{},
 		external:  map[string]v1.Stack{},
 		modules:   map[string]*v1.Module{},
 		edges:     map[edgeID]*v1.Edge{},
@@ -744,6 +746,7 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 	if err != nil {
 		return fmt.Errorf("%s: %w", displayDir(dir), err)
 	}
+	s.stackDirs[dir] = true
 	matched = slices.DeleteFunc(matched, func(m string) bool { return s.ignoredMatch(path.Join(dir, m)) })
 	for _, m := range matched {
 		if rel := path.Join(dir, m); s.hashInput(rel) != nil {
@@ -1012,10 +1015,10 @@ func (s *scanner) trackSkippedDirLinks(dir string) {
 	}
 }
 
-// A module in a directory the walk skipped, or kept no configuration file of, such as one git ignores, is read as it is on disk.
+// A module in a directory the walk skipped, or kept no configuration file of, such as one git ignores, is read as it is on disk, unless it is a stack's.
 func (s *scanner) readsInFull(dir string) bool {
 	names, walked := s.dirs[dir]
-	return !walked || len(names) == 0
+	return !walked || len(names) == 0 && !s.stackDirs[dir]
 }
 
 func (s *scanner) configFiles(dir string) []string {
