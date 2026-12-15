@@ -156,16 +156,20 @@ func (s *Service) supersede(ctx context.Context, repo store.Repo, pr int, head s
 		if r.SHA == head || r.Status.Terminal() {
 			continue
 		}
-		moved, err := s.st.UpdateRunStatus(ctx, r.ID, v1.RunSuperseded, nonTerminalRunStatuses...)
-		if err != nil {
-			if !errors.Is(err, store.ErrConflict) {
-				s.log.WarnContext(ctx, "supersede run", "run_id", r.ID, "error", err)
-			}
-			continue
-		}
-		s.m.RunStatusChanged(moved.Status, moved.Trigger, moved.Mode)
-		s.renderQuiet(ctx, r.ID, renderOpts{supersededBy: head})
+		s.supersedeRun(ctx, r, head)
 	}
+}
+
+func (s *Service) supersedeRun(ctx context.Context, r store.Run, head string) {
+	moved, err := s.st.UpdateRunStatus(ctx, r.ID, v1.RunSuperseded, nonTerminalRunStatuses...)
+	if err != nil {
+		if !errors.Is(err, store.ErrConflict) {
+			s.log.WarnContext(ctx, "supersede run", "run_id", r.ID, "error", err)
+		}
+		return
+	}
+	s.m.RunStatusChanged(moved.Status, moved.Trigger, moved.Mode)
+	s.renderQuiet(ctx, r.ID, renderOpts{supersededBy: head})
 }
 
 var nonTerminalRunStatuses = []v1.RunStatus{v1.RunPending, v1.RunPlanning, v1.RunPlanned, v1.RunApplying}
