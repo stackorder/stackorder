@@ -1147,9 +1147,10 @@ guarded statement that moves a run to `planned`, `applied`, `failed` or
 `unconfirmed` and clears it on any other status, a render of a run in one of
 those statuses that meets a GitHub error stamps it again with the current
 time, and a render that succeeds clears it only if it still holds the value
-read under the render lock, so a newer mark survives. A render of a run whose
-mark is later than its `finished_at`, so an earlier render failed, covers
-every stack, whatever stacks its caller named. Reconcile renders every stack
+read under the render lock, so a newer mark survives. A render of a marked
+run covers every stack, whatever stacks its caller named, so a render of one
+stack after a restart or a failed render cannot clear the mark while another
+stack's check is behind. Reconcile renders every stack
 of up to 20 runs per pass whose mark is over a minute old, oldest first, so a
 run that keeps failing waits behind runs marked since, leaving out suspended
 installations, and sets the `stackorder_pending_renders` gauge. A completed workflow run that lets
