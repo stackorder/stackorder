@@ -59,6 +59,9 @@ func (s *Service) dispatchWave(ctx context.Context, id uuid.UUID, wave int) erro
 	if wave < run.CurrentWave {
 		return nil
 	}
+	if stoppedByClose(run) {
+		return s.advance(ctx, id)
+	}
 	if wave > run.CurrentWave {
 		for w := run.CurrentWave; w < wave; w++ {
 			if !waveDone(rows, w) {
@@ -68,6 +71,11 @@ func (s *Service) dispatchWave(ctx context.Context, id uuid.UUID, wave int) erro
 		if applyBroken(rows) {
 			return nil
 		}
+	}
+	if stopped, err := s.closedBeforeWave(ctx, run, rows, wave); err != nil || stopped {
+		return err
+	}
+	if wave > run.CurrentWave {
 		if _, err := s.st.AdvanceRunWave(ctx, id, wave); err != nil {
 			return storeErr(err, "advance run %s to wave %d", id, wave)
 		}
@@ -143,6 +151,18 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	}
 	var pending []pendingSend
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if run.Mode == v1.ModeApply {
+			if err := tx.LockKey(ctx, dispatchKey(run.ID)); err != nil {
+				return err
+			}
+			current, err := tx.GetRun(ctx, run.ID)
+			if err != nil {
+				return storeErr(err, "run %s", run.ID)
+			}
+			if stoppedByClose(current) {
+				return errStoppedAlready
+			}
+		}
 		size := func(rs store.RunStack) int { return entrySize(run, rs, nodes, cfg) }
 		for _, g := range dispatchGroups(run.Mode, targets, cfg.Apply.MaxParallel, size) {
 			d, created, err := tx.CreateDispatchChunk(ctx, run.ID, wave, g.env, run.Mode, g.chunk)
@@ -161,6 +181,9 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 		}
 		return nil
 	})
+	if errors.Is(err, errStoppedAlready) {
+		return s.advance(ctx, run.ID)
+	}
 	if err != nil {
 		return err
 	}

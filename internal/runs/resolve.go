@@ -458,15 +458,20 @@ func augmentExternal(g *v1.Graph, deps []store.ExternalDependent) *v1.Graph {
 }
 
 func (s *Service) transition(ctx context.Context, run store.Run, to v1.RunStatus, from ...v1.RunStatus) (bool, error) {
+	_, moved, err := s.transitionRun(ctx, run, to, from...)
+	return moved, err
+}
+
+func (s *Service) transitionRun(ctx context.Context, run store.Run, to v1.RunStatus, from ...v1.RunStatus) (store.Run, bool, error) {
 	moved, err := s.st.UpdateRunStatus(ctx, run.ID, to, from...)
 	switch {
 	case errors.Is(err, store.ErrConflict):
-		return false, nil
+		return store.Run{}, false, nil
 	case err != nil:
-		return false, storeErr(err, "move run %s to %s", run.ID, to)
+		return store.Run{}, false, storeErr(err, "move run %s to %s", run.ID, to)
 	}
 	if moved.Status != run.Status {
 		s.m.RunStatusChanged(moved.Status, moved.Trigger, moved.Mode)
 	}
-	return true, nil
+	return moved, true, nil
 }

@@ -731,10 +731,14 @@ func (s *Service) remind(ctx context.Context, repoID int64, pr int, locks []stor
 	if err != nil {
 		return err
 	}
+	body, err := s.lockWarning(ctx, repo, pr, locks, opts)
+	if err != nil {
+		return err
+	}
 	for _, l := range locks {
 		s.audit(ctx, "", "lock_reminder", reminderTarget(l, s.now()), map[string]any{"repo": repo.FullName, "pr": pr, "stack": l.StackKey})
 	}
-	if _, err := c.CreateIssueComment(ctx, repo.FullName, pr, report.LockWarningComment(lockInfos(locks), opts)); err != nil {
+	if _, err := c.CreateIssueComment(ctx, repo.FullName, pr, body); err != nil {
 		return fmt.Errorf("runs: remind %s#%d of its locks: %w", repo.FullName, pr, err)
 	}
 	return nil

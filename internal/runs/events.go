@@ -131,7 +131,8 @@ func (s *Service) FollowRepoName(ctx context.Context, repo store.Repo, fullName 
 // plan check and nothing runs, a new head commit supersedes older plans, a
 // merge into the default branch releases locks (before_merge) or starts the
 // apply (on_merge, unless the repository is archived) and makes the pull request's graph the default-branch
-// graph, and a close without such a merge warns about the locks it keeps.
+// graph, and a close without such a merge stops the pull request's running
+// apply, or warns about the locks it keeps when none runs.
 func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent) error {
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
 	if err != nil || !ok {
@@ -163,7 +164,7 @@ func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent
 		if pr.Merged && pr.BaseRef == repo.DefaultBranch {
 			return s.onMerged(ctx, repo, ev)
 		}
-		return s.onClosedUnmerged(ctx, repo, pr.Number)
+		return s.onClosedUnmerged(ctx, repo, pr.Number, ev.Sender.Login)
 	}
 	return nil
 }
@@ -335,15 +336,25 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	return nil
 }
 
-func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int) error {
+func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int, actor string) error {
+	run, found, err := activeApply(ctx, s.st, repo.ID, pr, s.now())
+	if err != nil {
+		return storeErr(err, "apply runs of #%d", pr)
+	}
+	if found && stoppable(run) {
+		stopped, err := s.stopApply(ctx, repo, run, actor)
+		if err != nil || stopped {
+			return err
+		}
+	}
 	locks, err := s.st.ListLocks(ctx, repo.ID)
 	if err != nil {
 		return storeErr(err, "locks of %s", repo.FullName)
 	}
-	var held []v1.LockInfo
+	var held []store.Lock
 	for _, l := range locks {
 		if l.PRNumber == pr {
-			held = append(held, l.ToV1())
+			held = append(held, l)
 		}
 	}
 	if len(held) == 0 {
@@ -358,8 +369,12 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int)
 	if err != nil {
 		return err
 	}
+	body, err := s.lockWarning(ctx, repo, pr, held, opts)
+	if err != nil {
+		return err
+	}
 	s.audit(ctx, "", "lock_warning", target, map[string]any{"locks": len(held)})
-	s.comment(ctx, repo, pr, report.LockWarningComment(held, opts))
+	s.comment(ctx, repo, pr, body)
 	return nil
 }
 

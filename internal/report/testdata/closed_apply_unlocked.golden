@@ -1,0 +1,5 @@
+**Apply stopped.** This pull request was closed without merging while the apply of `3f9a2c1` ran. Stacks already dispatched finished, and no further stack was dispatched.
+
+- Not applied: `stacks/prod/vpc`
+
+The lock of `stacks/prod/vpc` was released, because no apply of this pull request reached it. This pull request holds no orchestration locks any more, so nothing needs releasing.
