@@ -201,6 +201,16 @@ func TestMaskWriter(t *testing.T) {
 				"│ \n",
 		},
 		{
+			name: "var file name holding the mask",
+			writes: []string{
+				"  on prod***.tfvars line 1:\n",
+				"   1: dsn = \"private-value\" +\n",
+			},
+			want: "  on prod***.tfvars line 1:\n" +
+				"::add-mask::dsn = \"private-value\" +\n" +
+				"   1: ***\n",
+		},
+		{
 			name: "configuration snippet kept",
 			writes: []string{
 				"  on main.tf line 9, in variable \"subnets\":\n",

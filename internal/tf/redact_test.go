@@ -178,6 +178,11 @@ func TestRedactVarFileSnippets(t *testing.T) {
 				"│ \n│ The given value is not suitable.\n╵\n",
 		},
 		{
+			name: "var file name holding the mask",
+			in:   "  on prod***.tfvars line 1:\n   1: dsn = \"private-value\" +\n",
+			want: "  on prod***.tfvars line 1:\n   1: ***\n",
+		},
+		{
 			name: "var file with any name",
 			in:   "  on ../vars/prod.json line 12:\n  12: {\"dsn\": \"postgres://u:p@h/d\"}\n",
 			want: "  on ../vars/prod.json line 12:\n  12: ***\n",
@@ -236,11 +241,20 @@ func TestRedactSnippetsBeforeLiterals(t *testing.T) {
 	assert.Equal(t, got, r.Redact(got))
 }
 
-func TestRedactKeepsConfigurationSnippetUnderMaskedName(t *testing.T) {
-	r := NewRedactor([]string{"main.tf.json"})
-	got := r.Redact("Error: Invalid input\n\n  on main.tf.json line 1:\n   1: a = 1\n")
-	assert.Equal(t, "Error: Invalid input\n\n  on *** line 1:\n   1: a = 1\n", got)
-	assert.Equal(t, got, r.Redact(got))
+func TestRedactConfigurationSnippetUnderMaskedName(t *testing.T) {
+	tests := []struct{ literal, want string }{
+		{literal: "main.tf.json", want: "Error: Invalid input\n\n  on *** line 1:\n   1: ***\n"},
+		{literal: "main", want: "Error: Invalid input\n\n  on ***.tf.json line 1:\n   1: ***\n"},
+		{literal: "other", want: "Error: Invalid input\n\n  on main.tf.json line 1:\n   1: a = 1\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.literal, func(t *testing.T) {
+			r := NewRedactor([]string{tt.literal})
+			got := r.Redact("Error: Invalid input\n\n  on main.tf.json line 1:\n   1: a = 1\n")
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, r.Redact(got))
+		})
+	}
 }
 
 func TestExitErrorMasksQuotedLastLine(t *testing.T) {

@@ -90,10 +90,10 @@ func maskSnippetLines(text string, s SnippetMasker) string {
 // SnippetMasker masks, one line at a time, the source lines a Terraform or
 // OpenTofu diagnostic quotes from any file other than a .tf, .tf.json, .tofu
 // or .tofu.json configuration file, such as a var file or a backend config
-// file. It leaves the lines under a file name that holds Mask, which an
-// earlier redaction pass already handled. The zero value is ready to use.
+// file. The zero value is ready to use.
 type SnippetMasker struct {
 	quoting bool
+	redact  func(string) string
 }
 
 // Line returns line, which carries no newline, with the source text of a
@@ -114,7 +114,7 @@ func (s *SnippetMasker) Line(line string) (string, string) {
 		}
 	}
 	m := snippetRef.FindStringSubmatch(body)
-	s.quoting = m != nil && !configFile(m[1]) && !strings.Contains(m[1], Mask)
+	s.quoting = m != nil && (!configFile(m[1]) || s.redact != nil && s.redact(m[1]) != m[1])
 	return line, ""
 }
 
@@ -187,10 +187,18 @@ func NewRedactor(extra []string) *Redactor {
 // quoted values assigned to keys ending in password, passwd, secret or token
 // in JSON and HCL, the same keys in upper case KEY=value form, the source
 // lines a diagnostic quotes from a file that is not configuration (see
-// SnippetMasker), and every extra literal replaced by Mask. A PEM block with
-// no END line is masked to the end of the text.
+// SnippetMasker), and every extra literal replaced by Mask. It also masks
+// the source lines under a configuration file whose name it masks, so that a
+// second pass, which no longer sees the name, leaves them as they are. A PEM
+// block with no END line is masked to the end of the text.
 func (r *Redactor) Redact(text string) string {
-	text = maskSnippets(text)
+	if strings.Contains(text, " line ") {
+		text = maskSnippetLines(text, SnippetMasker{redact: r.redactValues})
+	}
+	return r.redactValues(text)
+}
+
+func (r *Redactor) redactValues(text string) string {
 	if r != nil && r.literals != nil {
 		text = r.literals.Replace(text)
 	}
