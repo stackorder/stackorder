@@ -101,6 +101,7 @@ Waves are the longest-path layering of the affected stacks over `depends_on` and
 - Wave n+1 is dispatched only when every stack of wave n has finished and none failed.
 - Within a wave the matrix runs with `fail-fast: false`, so unrelated stacks complete.
 - A failed stack marks every transitive dependent `blocked`, and the run ends after the current wave.
+- Closing the pull request without merging stops a `stackorder apply` run: the stacks already dispatched finish, because stopping a Terraform apply midway is worse than letting it end, and no further stack is dispatched. The run then ends `failed`, or `applied` when every stack had been dispatched, the stacks never dispatched stay `planned` and their checks read "Not run: the run ended before this stack's turn", and the pull request gets one comment that lists the stacks applied and not applied and the [locks](#locks) it keeps. The server also reads the pull request before each later wave, so a missed `closed` webhook stops the run too, with or without a [layer 4](/configuration/environments-and-authorization#layer-4) protection rule.
 
 <Screenshot
   name="ui-run-waves"
@@ -132,7 +133,7 @@ A floating version, such as `latest` or `"1.9"`, is resolved by each plan job wh
 
 A stack lock is an orchestration lock in Postgres, separate from the S3 state lock. The server takes locks on all affected stacks before it dispatches wave 0. It releases them when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).
 
-Plans on a locked stack still run, with a warning on the check, and become [stale](#stale-plans) once the apply that holds the lock succeeds. Scheduled drift checks skip a locked stack, and a drift result whose run predates a successful apply of the stack is not recorded as drift; see [Stacks Stackorder applied](/configuration/drift#applied). A PR closed without merging after an apply keeps its locks and gets a warning comment, because the default branch no longer matches what is deployed, and a daily reminder at 08:00 UTC while its locks are more than a day old. A `stackorder unlock` comment (push permission required), the UI, or `stackorder unlock` with an API key releases them.
+Plans on a locked stack still run, with a warning on the check, and become [stale](#stale-plans) once the apply that holds the lock succeeds. Scheduled drift checks skip a locked stack, and a drift result whose run predates a successful apply of the stack is not recorded as drift; see [Stacks Stackorder applied](/configuration/drift#applied). A PR closed without merging after an apply keeps its locks and gets a warning comment, because the default branch no longer matches what is deployed, and a daily reminder at 08:00 UTC while its locks are more than a day old. The comment lists apart the locked stacks no apply of the PR dispatched or ran, whose deployed state still matches the default branch. When the close [stops a running apply](#waves), the server releases at once the locks of the stacks the run had not dispatched and no earlier apply of the PR reached, audited as `unlock` with `details.via` `closed`, and the comment comes when the run ends. A `stackorder unlock` comment (push permission required), the UI, or `stackorder unlock` with an API key releases them.
 
 ### Stale plans {#stale-plans}
 
@@ -178,12 +179,12 @@ sequenceDiagram
       end
     end
     S->>GH: stackorder/apply green and a reply under the apply comment
-    Dev->>GH: Merge the pull request
+    Dev->>GH: Merge the pull request once stackorder/apply is green
     GH->>S: pull_request closed, locks released
   end
 ```
 
-The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. Once every affected stack is applied, in one apply or across several subset applies, the `stackorder/apply` check turns green, so the PR can merge.
+The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. Once every affected stack is applied, in one apply or across several subset applies, the `stackorder/apply` check turns green, so the PR can merge. Wait for it before merging: the merge releases the PR's locks, so the jobs of a wave not yet dispatched would refuse to apply.
 
 A stack the PR has applied stays in every later plan of the PR, with the reason `applied`, as long as the PR holds its lock, even when a later commit reverts its files: its plan then shows what undoing the apply takes, and `stackorder/apply` waits for that plan to be applied, so the PR cannot merge with a change deployed that the default branch does not get. A stack whose apply failed or vanished counts too, since nobody knows how far it got, and so does one an apply still in progress has not reported on yet; one that was blocked, skipped or `noop` does not. When the head commit no longer has such a stack, for example because the PR deleted its directory, nothing can plan it: the resolve check warns, the sticky comment says so, and `stackorder/apply` fails with the title `Not planned: <stack>, which this pull request applied`. Restore the stack and push, or destroy its resources and release its lock with `stackorder unlock <stack>`, which renders the checks again. Releasing the lock of a stack also drops it from the PR's next plans.
 
@@ -236,6 +237,7 @@ In `before_merge` mode the `stackorder/apply` check of a pull request rolls up e
 | Plan fails on one stack | Other stacks continue; the roll-up check is red; apply is refused until it is fixed. |
 | A pull request's plan job ends without reporting | A step before the CLI failed, such as checkout, the tool setup or the AWS credentials, or the runner was lost. When the pull request's workflow run completes, each stack that did not report becomes `unknown` and the run fails with a warning naming the workflow run, so `stackorder/plan` completes instead of staying in progress. Re-run the stack's check, comment `stackorder plan`, re-run all jobs or push to plan again. See [Plan job ended without reporting](/operations/troubleshooting#plan-unreported). |
 | Apply fails in wave n | Unrelated stacks in wave n finish; dependents are blocked; the run fails; locks are held. |
+| Pull request closed without merging during an apply | Dispatched stacks finish; no further stack is dispatched; the run fails unless every stack had been dispatched; the locks of stacks no apply of the PR reached are released, the others are held; one comment lists what was and was not applied. See [Locks after a closed PR](/operations/troubleshooting#locks-after-close). |
 | Server unreachable during plan | The CLI computes the affected set locally, plans, and sets a neutral `unconfirmed` check with `GITHUB_TOKEN`; apply is refused. A stack that reads [shared outputs](/configuration/outputs#consumer) fails its plan instead, since its provider needs the server. |
 | Server unreachable during apply | The CLI cannot confirm the lock and refuses to apply (fail closed). |
 | Webhook lost | Every minute the server reconciles open dispatches with GitHub: it resends dispatches GitHub never accepted and no workflow run picked up, binds workflow runs by their title, and marks stacks `unknown` whose dispatch no workflow run picked up within 30 minutes or whose workflow run ended without reporting. It does the same for a pull request's plan run older than two minutes once GitHub reports its workflow run completed or no longer has it. The CLI's result call is the source of truth. |
