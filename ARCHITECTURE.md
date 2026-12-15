@@ -1174,7 +1174,9 @@ client), so a processed 5xx no longer dispatches twice; a dispatch left
 unsent by an error is resent by Reconcile, and this binding makes that
 duplicate harmless when GitHub had in fact accepted the first.
 Cross-repo plan runs use trigger `push` and are deduplicated per upstream
-run and repository.
+run and repository. They follow only the `applied` stacks whose apply
+changed resources or outputs: `has_changes`, or a summary that is missing
+or not empty.
 
 ## Shared outputs
 
