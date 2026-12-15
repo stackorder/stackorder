@@ -20,19 +20,22 @@ import (
 )
 
 // HandleIssueComment executes a "stackorder …" command posted on a pull
-// request. Commands from users without write access are ignored, each pull
-// request may issue CommentRateLimit commands per minute, every command is
-// audited, and every refusal is answered with a comment naming the reason.
-// A comment is executed at most once, however often it is delivered, so a
+// request. Commands from users without write access and from GitHub App
+// accounts are ignored and audited, each pull request may issue
+// CommentRateLimit commands per minute, every command is audited, and every
+// refusal of a person's command is answered with a comment naming the
+// reason. The server's own comments are never treated as commands. A
+// comment is executed at most once, however often it is delivered, so a
 // command that fails part way is answered with a comment asking for it to
 // be posted again instead of being retried.
 func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEvent) error {
-	if ev.Action != "created" || !ev.IsPullRequest() || isBot(ev.Comment.User) || isBot(ev.Sender) {
+	if ev.Action != "created" || !ev.IsPullRequest() {
 		return nil
 	}
+	bot := isBot(ev.Comment.User) || isBot(ev.Sender)
 	cmd, ok := command.Parse(ev.Comment.Body)
 	if !ok {
-		if !unknownCommand(ev.Comment.Body) {
+		if bot || !unknownCommand(ev.Comment.Body) {
 			return nil
 		}
 		cmd = &command.Command{Verb: command.Help, Raw: "stackorder help"}
@@ -56,6 +59,18 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	target := repo.FullName
 	prDetail := strconv.Itoa(pr)
 	details := map[string]any{"repo": repo.FullName, "pr": pr, "verb": string(cmd.Verb), "stacks": cmd.Stacks, "comment_id": ev.Comment.ID}
+	if bot {
+		self, err := c.Login(ctx)
+		if err != nil {
+			return fmt.Errorf("runs: own login on %s: %w", repo.FullName, err)
+		}
+		if strings.EqualFold(ev.Comment.User.Login, self) || strings.EqualFold(ev.Sender.Login, self) {
+			return nil
+		}
+		s.m.CommandReceived(string(cmd.Verb), false)
+		s.audit(ctx, login, "command_ignored", target, withDetail(details, "reason", "bot sender"))
+		return nil
+	}
 	perm, err := s.permission(ctx, c, repo, login)
 	if err != nil {
 		return err

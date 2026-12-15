@@ -171,9 +171,36 @@ func TestCommentRateLimitAndPermissions(t *testing.T) {
 	assert.Len(t, e.audit("command_ignored"), 1)
 	assert.Empty(t, e.audit("command"))
 
-	bot := e.gh.IssueCommentEvent(repoName, 7, "stackorder help", "renovate[bot]")
+	_, _, before := e.m.snapshot()
+	bot := e.gh.IssueCommentEvent(repoName, 7, "stackorder plan stacks/prod/vpc", "renovate[bot]")
 	require.NoError(t, e.svc.HandleIssueComment(e.ctx, bot))
 	assert.Empty(t, e.gh.Reactions(bot.Comment.ID), "bots are ignored")
+	assert.Len(t, e.comments(7), 2, "a bot gets no answer")
+	var botIgnored []store.AuditEntry
+	for _, a := range e.audit("command_ignored") {
+		if a.Actor == "renovate[bot]" {
+			botIgnored = append(botIgnored, a)
+		}
+	}
+	require.Len(t, botIgnored, 1, "a command from another App account is audited")
+	assert.Equal(t, "bot sender", botIgnored[0].Details["reason"])
+	assert.Equal(t, "plan", botIgnored[0].Details["verb"])
+	_, _, after := e.m.snapshot()
+	assert.Equal(t, before["plan:false"]+1, after["plan:false"], "a bot command counts as refused")
+
+	for _, ev := range []*gh.IssueCommentEvent{
+		e.gh.IssueCommentEvent(repoName, 7, "stackorder plan", "stackorder-test[bot]"),
+		e.gh.IssueCommentEvent(repoName, 7, "stackorder frobnicate", "renovate[bot]"),
+		e.gh.IssueCommentEvent(repoName, 7, "looks good", "renovate[bot]"),
+	} {
+		require.NoError(t, e.svc.HandleIssueComment(e.ctx, ev))
+		assert.Empty(t, e.gh.Reactions(ev.Comment.ID), ev.Comment.Body)
+	}
+	assert.Len(t, e.comments(7), 5, "neither the App itself nor another bot gets an answer or help text")
+	assert.Len(t, e.audit("command_ignored"), 2, "the App's own comments and bot comments without a command are not audited")
+	_, _, after = e.m.snapshot()
+	assert.Equal(t, before["plan:false"]+1, after["plan:false"])
+	assert.Equal(t, before["help:false"], after["help:false"])
 
 	for range 10 {
 		e.comment(7, applier, "stackorder help")
