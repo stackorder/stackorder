@@ -116,7 +116,7 @@ outputs:                          # who may read every stack's outputs through t
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `propagate.dependents` | boolean | `true` | Add the transitive dependents of changed stacks, over `depends_on` and `reads_state`, to the affected set. They are planned so reviewers see the downstream effect, and an apply skips them as `noop` if their plan is empty, unless a stack before them in the run changes outputs: then they are [planned again](/guide/how-it-works#waves) after it applies and are `noop` only if the new plan is empty. |
-| `propagate.cross_repo` | `off` or `plan` | `off` | After an upstream stack applies, `plan` dispatches a plan-only run on each dependent stack in other repositories. See [Cross-repo dependencies](./cross-repo). |
+| `propagate.cross_repo` | `off` or `plan` | `off` | After an upstream stack's apply changes resources or outputs, `plan` dispatches a plan-only run on each dependent stack in other repositories. See [Cross-repo dependencies](./cross-repo). |
 
 ### `drift`
 
