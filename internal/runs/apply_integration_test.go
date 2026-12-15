@@ -1753,6 +1753,29 @@ func TestClosingThePullRequestAfterAFailureReleasesTheBlockedStacks(t *testing.T
 	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
 }
 
+func TestARedeliveredCloseEndsAStoppedApplyItDidNotAdvance(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	id := uuid.MustParse(apply.ID)
+	require.NoError(t, e.st.AddRunWarning(e.ctx, id, "Pull request #7 was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched."))
+	applied := v1.StackApplied
+	for _, rs := range apply.Stacks {
+		if rs.Wave == 0 {
+			_, err := e.st.UpdateRunStack(e.ctx, id, uuid.MustParse(rs.StackID), store.RunStackPatch{Status: &applied})
+			require.NoError(t, err)
+		}
+	}
+	before := len(e.comments(7))
+
+	e.closePull(7)
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	assert.Len(t, e.gh.Dispatches(), 2)
+	require.Len(t, e.comments(7), before+1)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
