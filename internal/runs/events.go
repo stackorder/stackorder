@@ -340,7 +340,9 @@ func (s *Service) workflowPath() string { return ".github/workflows/" + s.cfg.Wo
 // dispatches of a wave share the title, the stacks named by the run's jobs
 // decide, and a run whose dispatch is already bound elsewhere binds
 // nothing. On completion it closes the dispatch: stacks it carried that
-// never reported are marked unknown, which fails the run.
+// never reported are marked unknown, which fails the run. The completion
+// of any other workflow run closes the pull request plan run it
+// registered, as closeUnreportedPlan describes.
 func (s *Service) HandleWorkflowRun(ctx context.Context, ev *gh.WorkflowRunEvent) error {
 	wr := ev.WorkflowRun
 	path := wr.Path
@@ -348,7 +350,7 @@ func (s *Service) HandleWorkflowRun(ctx context.Context, ev *gh.WorkflowRunEvent
 		path = ev.Workflow.Path
 	}
 	if path != s.workflowPath() {
-		return nil
+		return s.pullPlanWorkflowRun(ctx, ev)
 	}
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
 	if err != nil || !ok {
