@@ -325,6 +325,10 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 			if age < unboundGrace {
 				continue
 			}
+			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
+				errs = append(errs, err)
+				continue
+			}
 			if repo.Archived {
 				unbound = append(unbound, d)
 				continue
