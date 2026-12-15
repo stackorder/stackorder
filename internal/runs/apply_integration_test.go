@@ -1569,16 +1569,32 @@ func TestApplyOnMergeAppliesASquashOfThePlannedChanges(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "a squash repeats the planned changes, and the base changed only a stack this merge does not apply")
 }
 
+func (e *env) reportEveryWave() {
+	e.t.Helper()
+	for i := 0; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+}
+
+func (e *env) closePull(pr int) *gh.PullRequestEvent {
+	e.t.Helper()
+	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: pr, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
+	require.NoError(e.t, e.svc.HandlePullRequest(e.ctx, closed))
+	return closed
+}
+
 func TestClosedUnmergedKeepsLocks(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
 	e.comment(7, applier, "stackorder apply")
+	e.reportEveryWave()
+	require.Equal(t, v1.RunApplied, e.applyRun(7).Status)
 	require.Len(t, e.locks(), 4)
-	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
-	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+	closed := e.closePull(7)
 	body := e.lastComment(7)
 	assert.Contains(t, body, "**Orchestration locks kept.**")
 	assert.Contains(t, body, "4 stacks stay locked")
+	assert.NotContains(t, body, "No apply of this pull request reached")
 	n := len(e.comments(7))
 	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
 	assert.Len(t, e.comments(7), n, "the warning is posted once")
@@ -1596,6 +1612,146 @@ func TestClosedUnmergedKeepsLocks(t *testing.T) {
 	e.clock.Advance(25 * time.Hour)
 	require.NoError(t, e.svc.RemindStaleLocks(e.ctx))
 	assert.Len(t, e.comments(7), n+2, "and again the next day")
+}
+
+func TestClosingThePullRequestStopsItsApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	before := len(e.comments(7))
+
+	closed := e.closePull(7)
+	assert.Len(t, e.comments(7), before, "the run's end posts the comment, not the close")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the stacks no apply of the pull request reached are unlocked")
+	unlocks := e.audit("unlock")
+	require.Len(t, unlocks, 2)
+	for _, a := range unlocks {
+		assert.Equal(t, "closed", a.Details["via"])
+		assert.Equal(t, author, a.Actor)
+	}
+	stopped := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, stopped.Status, "the dispatched wave still runs")
+	assert.Contains(t, stopped.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched.")
+
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 2, "no later wave is dispatched")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, 0, r.CurrentWave)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the applied stacks stay locked")
+	require.Len(t, e.comments(7), before+1, "one comment when the run ends")
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`, `stacks/staging/vpc`\n")
+	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
+	assert.NotContains(t, body, "**Apply failed**")
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckApply).Conclusion)
+	assert.Equal(t, "Not run: the run ended before this stack's turn", e.check(report.StackCheckName(report.CheckApply, eks)).Output.Title)
+
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+	assert.Len(t, e.comments(7), before+1, "a redelivered close posts no lock warning after the stopped run's comment")
+	require.NoError(t, e.svc.DispatchWave(e.ctx, apply.ID, 1))
+	assert.Len(t, e.gh.Dispatches(), 2, "a stopped run dispatches nothing")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+}
+
+func TestClosingThePullRequestDuringTheLastWaveEndsTheApplyAsApplied(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	e.reportAll(e.gh.Dispatches()[0], nil)
+	e.reportAll(e.gh.Dispatches()[1], nil)
+	e.reportAll(e.gh.Dispatches()[2], nil)
+	last := e.gh.Dispatches()
+	require.Len(t, last, 4)
+	require.Equal(t, 2, e.run(apply.ID).CurrentWave)
+	before := len(e.comments(7))
+
+	e.closePull(7)
+	assert.Len(t, e.comments(7), before)
+	assert.Len(t, e.locks(), 4, "every stack was dispatched")
+	e.reportAll(last[3], nil)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplied, r.Status)
+	require.Len(t, e.comments(7), before+1)
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.NotContains(t, body, "Not applied")
+	assert.Contains(t, body, "**Orchestration locks kept** on 4 stacks")
+	assert.NotContains(t, body, "stay held until this pull request merges")
+}
+
+func TestApplyStopsBeforeTheNextWaveWhenTheCloseWasMissed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
+
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 2, "the closed pull request is read before wave 1")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, 0, r.CurrentWave)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
+	for _, a := range e.audit("unlock") {
+		assert.Equal(t, "closed", a.Details["via"])
+		assert.Equal(t, store.SystemActor, a.Actor)
+	}
+
+	n := len(e.comments(7))
+	e.closePull(7)
+	assert.Len(t, e.comments(7), n, "the late close event posts nothing more")
+}
+
+func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, HeadSHA: headSHA, User: gh.User{Login: author}})
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 3, "only a close without a merge stops the apply")
+	assert.Empty(t, e.audit("apply_stopped"))
+}
+
+func TestLockWarningSeparatesStacksNoApplyReached(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	wave0 := e.gh.Dispatches()
+	for _, d := range wave0 {
+		e.reportAll(d, map[string]bool{vpc: false})
+	}
+	require.Equal(t, v1.RunFailed, e.applyRun(7).Status)
+	require.Len(t, e.locks(), 4)
+
+	e.closePull(7)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Orchestration locks kept.**")
+	assert.Contains(t, body, "2 stacks stay locked so no other pull request applies over those changes:\n\n- `stacks/prod/vpc`")
+	assert.Contains(t, body, "No apply of this pull request reached 2 locked stacks it holds")
+	assert.Contains(t, body, "`stackorder unlock stacks/prod/apps stacks/prod/eks`")
+	assert.Len(t, e.locks(), 4, "a close after the apply ended releases nothing")
 }
 
 func TestStaleLockReminderNotDuplicatedAfterUnknownCreate(t *testing.T) {
