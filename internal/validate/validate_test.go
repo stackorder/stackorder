@@ -229,6 +229,18 @@ func TestSkipsGitignoredConfigFiles(t *testing.T) {
 	assert.Equal(t, []v1.Diagnostic{}, report.Diagnostics, "a gitignored .stackorder.yaml is not parsed")
 }
 
+func TestParsesAGitignoredRootConfig(t *testing.T) {
+	dir := gitRepo(t)
+	write(t, dir, ".git/info/exclude", "stackorder.yaml\n")
+	write(t, dir, "stackorder.yaml", "bogus: 1\n")
+	write(t, dir, "stacks/app/main.tf", backend)
+
+	report := run(t, dir)
+	assert.False(t, report.Valid, "the root stackorder.yaml is read whether git ignores it or not")
+	require.NotEmpty(t, report.Diagnostics)
+	assert.Equal(t, "stackorder.yaml", report.Diagnostics[0].File)
+}
+
 func TestDiagnosticsAreSorted(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "stackorder.yaml", "version: 1\n")

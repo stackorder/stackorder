@@ -6,6 +6,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/stackorder/stackorder/internal/config"
 )
 
 var skippedDirs = map[string]bool{".git": true, ".terraform": true, "node_modules": true}
@@ -23,7 +25,8 @@ type Tree struct {
 // OpenTree lists the paths git ignores under root, an absolute directory,
 // with one "git ls-files --others --ignored --exclude-standard --directory".
 // Outside a git work tree, or without git, nothing is ignored. Tracked files
-// are never ignored, and neither is root itself.
+// are never ignored, and neither are root itself and its stackorder.yaml,
+// which the CLI reads whether git ignores it or not.
 func OpenTree(ctx context.Context, root string) (*Tree, error) {
 	t := &Tree{root: root, dirs: map[string]bool{}, files: map[string]bool{}}
 	if !insideWorkTree(ctx, root) {
@@ -42,6 +45,7 @@ func OpenTree(ctx context.Context, root string) (*Tree, error) {
 		}
 		t.files[p] = true
 	}
+	delete(t.files, config.RootFile)
 	return t, nil
 }
 

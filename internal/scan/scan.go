@@ -240,7 +240,7 @@ type scanner struct {
 // without its ignored files, a from_var_files match that git ignores
 // declares no instance and an ignored .stackorder.yaml is not read, so a
 // working tree scans as a clean checkout of its changes would. Tracked
-// files are never ignored. Files that the configuration names, such as a
+// files and the root stackorder.yaml are never ignored. Files that the configuration names, such as a
 // backend_config file, a var file or a local module source in an ignored
 // directory, are still read. See Tree.
 //
