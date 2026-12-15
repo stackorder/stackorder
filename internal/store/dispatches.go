@@ -159,3 +159,26 @@ func (s *Store) OpenDispatches(ctx context.Context) ([]Dispatch, error) {
 		WHERE d.completed_at IS NULL ORDER BY d.dispatched_at, d.id`)
 	return out, wrap("open dispatches", err)
 }
+
+// AbandonDispatch completes with the given conclusion a dispatch GitHub
+// never accepted, whose stacks all wait in planned, and detaches those
+// stacks from it so they count as never dispatched. It returns their stack
+// ids, or none when the dispatch was sent, bound to a workflow run,
+// completed, or carries a stack past planned.
+func (s *Store) AbandonDispatch(ctx context.Context, id uuid.UUID, conclusion string) ([]uuid.UUID, error) {
+	rows, err := s.db.Query(ctx, `
+		WITH d AS (
+			UPDATE dispatches SET completed_at = now(), conclusion = $2
+			WHERE id = $1 AND sent_at IS NULL AND workflow_run_id IS NULL AND completed_at IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM run_stacks WHERE dispatch_id = $1 AND status <> $3)
+			RETURNING id
+		)
+		UPDATE run_stacks SET dispatch_id = NULL, updated_at = now()
+		WHERE dispatch_id IN (SELECT id FROM d)
+		RETURNING stack_id`, id, conclusion, string(v1.StackPlanned))
+	if err != nil {
+		return nil, wrap("abandon dispatch", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	return out, wrap("abandon dispatch", err)
+}
