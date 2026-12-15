@@ -346,6 +346,21 @@ ECS retries a failed image pull until the deployment times out, so a private pac
 
 Pin a specific version rather than `latest`, so an apply is the only thing that changes the running version. Take a database snapshot before an upgrade that includes migrations. See [Upgrades and backups](./upgrades-and-backups).
 
+### Rolling back {#rollback}
+
+The module's database is not publicly accessible and admits only the service's security group, so run the `migrate --down` of [Rolling back](./upgrades-and-backups#rollback) as a one-off task of the current task definition, which still runs the image you are rolling back from, in the service's subnets and security group. With the module's `ecs_cluster_name`, `ecs_service_name` and `task_definition_arn` outputs in `CLUSTER`, `SERVICE` and `TASK_DEFINITION`, and the target schema version in place of `N`:
+
+```sh
+aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --desired-count 0
+aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+  --task-definition "$TASK_DEFINITION" \
+  --network-configuration "$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+    --query 'services[0].networkConfiguration' --output json)" \
+  --overrides '{"containerOverrides":[{"name":"stackorder","command":["migrate","--down","--to","N"]}]}'
+```
+
+The first command stops the service's tasks, as the rollback requires; `desired_count` cannot be 0, and the apply that deploys the previous image sets the count back. The task writes to the `log_group_name` log group: read the migrations it would revert there, then run the task again with `"--yes"` added to `command`, and check with `aws ecs describe-tasks` that its container exited with code 0. With a `capacity_provider_strategy`, pass the same strategy with `--capacity-provider-strategy` in place of `--launch-type FARGATE`. Then set `image_tag` to the previous release and apply.
+
 Upgrading the module from v0.1.0, which kept the secrets in state, needs Terraform or OpenTofu 1.11. In the `examples/self-hosted` setup, first set the new `github_app_id` and `github_oauth_client_id` variables of the stack, which it no longer reads from the App secret; otherwise the server returns to setup mode. The first apply removes the module's `random_password` and `random_bytes` resources from state, which touches nothing in AWS, writes a new database password to the database and to `DATABASE_URL`, and rewrites the App and metrics token secrets, so the service rolls. Until the new tasks replace the old ones, the old tasks keep their open database connections but cannot open new ones. Unless `session_key` and `metrics_token` are set, both are new: everyone signs in again, and scrapers must read the new token. Older state versions, for example in a versioned S3 bucket, still hold the values of v0.1.0. The database password, session key and generated token in them no longer work, but the App private key, webhook secret and OAuth client secret stay valid until you rotate them in the App settings.
 
 ## Scaling out {#scale-out}
