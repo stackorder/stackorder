@@ -1019,7 +1019,10 @@ protection can pass.
    affected stack that is neither a planned no-op (`plannedNoop`, and no
    predecessor an earlier apply applied or the comment names changes
    outputs, by `replanAfter`)
-   nor `applied` or `noop` in the apply view of the head SHA.
+   nor `applied` or `noop` in the apply view of the head SHA. `startApply`
+   checks it again under the `apply:<repo>:<pr>` lock that guards layer 5,
+   so an apply of such a stack that fails while the comment is gated still
+   refuses it.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight.
