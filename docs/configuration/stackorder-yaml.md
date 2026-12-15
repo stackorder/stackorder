@@ -111,6 +111,8 @@ outputs:                          # who may read every stack's outputs through t
 | `apply.require_current_base` | boolean | `true` | Refuse an apply when the default branch has commits the planned head commit does not contain and those commits change a stack being applied, directly, through a watch path or through a local module, because applying the plan would undo them. Commits that change only other stacks, or only stacks that depend on an applied one, do not refuse. When a push to the default branch changes the stacks an open PR planned, its `stackorder/plan` check fails as out of date and the sticky comment says so until a new head that contains those commits is planned. In `on_merge` mode the merge commit is not applied when it differs from the planned head commit in an applied stack. See [Apply gate](/guide/how-it-works#apply-gate). |
 | `apply.max_parallel` | integer, 1 or more | `6` | The most stacks the server puts in one dispatch of `stackorder-run.yml`. A wave with more stacks for one environment is split into several dispatches. How many jobs of one dispatch run at once is the calling workflow's `max-parallel` input. |
 
+Upgrade the CLI before setting `apply.require_current_base`: v0.6.0 and earlier reject the unknown key, which fails the resolve job of every pull request. Leaving the key out keeps the default, `true`, with any CLI. The reusable workflows install the latest release unless [`stackorder-version`](./workflows#inputs) pins one.
+
 ### `propagate`
 
 | Key | Type | Default | Meaning |
