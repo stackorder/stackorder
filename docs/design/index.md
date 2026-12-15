@@ -496,6 +496,10 @@ The CLI detects the tool from `tool: terraform` or `tool: tofu` in the stack con
 
 The composite actions are each under 30 lines of YAML and contain no logic beyond argument passing, which makes them easy to audit and easy to replace with a direct `run: stackorder …` step for anyone who prefers that.
 
+::: info Implementation note
+`drift` also turns exit code 2 into a passing step and forwards a cancelled job's signal to the CLI, which it runs in the background. A direct step that replaces `resolve`, `plan` or `apply` runs `exec stackorder …`, so that a cancelled job interrupts the CLI, which then interrupts Terraform so it can release the state lock. See [Actions](/reference/actions).
+:::
+
 **Reusable workflows.** The same repository publishes `plan.yml` and `run.yml` as reusable workflows, so a user's own workflow files are a dozen lines each (shown in the repository conventions section). Inputs: `aws-role-arn` (or `aws-role-arn-map`, a JSON map to roles whose keys are a stack path prefix, an exact `path:instance` key or a bare `:instance`, the most specific key winning), `aws-role-session-name` (one name, or one per mode), `tool`, `tool-version`, `stackorder-version`, `runner` (label), `max-parallel`, `working-directory`. In `run.yml` the apply job declares `environment: ${{ matrix.environment }}`, taking each stack's GitHub environment from the dispatched `stacks` JSON, which is what lets environment protection rules gate applies per stack. The job-level `permissions` block in the reusable workflow is the minimum needed:
 
 ```yaml
