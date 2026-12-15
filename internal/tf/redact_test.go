@@ -330,6 +330,48 @@ func TestSnippetMasker(t *testing.T) {
 	}
 }
 
+func TestRedactValues(t *testing.T) {
+	r := NewRedactor([]string{"correct-horse", `quote"inside`, "abcd1234", "1234wxyz5678"})
+	tests := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{name: "nothing to redact", in: "plain text", want: nil},
+		{name: "quoted assignment", in: `  + password = "hunter2hunter2"`, want: []string{"hunter2hunter2"}},
+		{name: "change from one secret to another", in: `  ~ token = "old-token-1" -> "new-token-2"`, want: []string{"old-token-1", "new-token-2"}},
+		{name: "literal", in: "value correct-horse", want: []string{"correct-horse"}},
+		{name: "repeated literal", in: "correct-horsecorrect-horse!", want: []string{"correct-horse"}},
+		{name: "overlapping literals", in: "x abcd1234wxyz5678 y", want: []string{"abcd1234wxyz5678"}},
+		{name: "json escaped literal", in: `"v": "quote\"inside"`, want: []string{`quote\"inside`}},
+		{name: "access key", in: "key AKIAABCDEFGHIJKLMNOP used", want: []string{"AKIAABCDEFGHIJKLMNOP"}},
+		{name: "env assignment", in: "DB_PASSWORD=hunter2hunter2 next", want: []string{"hunter2hunter2"}},
+		{name: "single line key", in: `pem = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEE\n-----END EC PRIVATE KEY-----"`, want: []string{`\nMHcCAQEE\n`}},
+		{name: "url password", in: `  + value = "postgres://app:hunter2@db/app"`, want: []string{"hunter2"}},
+		{name: "url password with apostrophe", in: `  + value = "postgres://app:hunt'er2@db/app"`, want: []string{"hunt'er2"}},
+		{name: "url password holding a token", in: "postgres://app:pre@" + testGHP + "@" + testGHP, want: []string{testGHP, "pre@" + testGHP}},
+		{name: "url password holding a literal", in: "postgres://app:correct-horse9@db/app", want: []string{"correct-horse9"}},
+		{name: "assigned value holding a literal", in: `password = "correct-horseXYZ"`, want: []string{"correct-horseXYZ"}},
+		{name: "assigned value holding stars", in: `password = "abc***def"`, want: []string{"abc***def"}},
+		{name: "already masked text", in: `x *** y password = "***" postgres://app:***@db`, want: nil},
+		{
+			name: "var file snippet",
+			in:   "  on prod.tfvars line 1:\n   1: db_token = \"tok-123456\"\nDB_PASSWORD=hunter2hunter2\n",
+			want: []string{"tok-123456", `db_token = "tok-123456"`, "hunter2hunter2"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			red, values := r.RedactValues(tt.in)
+			assert.Equal(t, r.Redact(tt.in), red)
+			assert.Equal(t, tt.want, values)
+		})
+	}
+	red, values := (*Redactor)(nil).RedactValues("key " + testAccessKey)
+	assert.Equal(t, "key "+Mask, red)
+	assert.Equal(t, []string{testAccessKey}, values)
+}
+
 func TestMaskCommands(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -53,5 +53,6 @@ func (t *tailBuffer) String() string {
 		}
 		b = b[i+1:]
 	}
-	return maskSnippetLines(string(b), SnippetMasker{quoting: true})
+	masked, _ := maskSnippetLines(string(b), SnippetMasker{quoting: true})
+	return masked
 }

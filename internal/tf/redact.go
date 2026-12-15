@@ -99,46 +99,93 @@ func assignmentSpans(text string) [][2]int {
 	return spans
 }
 
-func maskSpans(text string, spans [][2]int) string {
+type masking struct {
+	text   string
+	orig   string
+	lo, hi []int
+	seen   map[string]bool
+	found  []string
+}
+
+func (m *masking) track(text string) {
+	m.text, m.orig = text, text
+	m.lo, m.hi = make([]int, len(text)), make([]int, len(text))
+	for i := range text {
+		m.lo[i], m.hi[i] = i, i+1
+	}
+}
+
+func (m *masking) apply(spans [][2]int) {
 	if len(spans) == 0 {
-		return text
+		return
 	}
 	slices.SortFunc(spans, func(a, b [2]int) int {
 		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(b[1], a[1]))
 	})
+	tracking := m.lo != nil
 	var b strings.Builder
+	var lo, hi []int
 	pos := 0
 	for i := 0; i < len(spans); {
 		start, end := spans[i][0], spans[i][1]
 		for i++; i < len(spans) && spans[i][0] < end; i++ {
 			end = max(end, spans[i][1])
 		}
-		b.WriteString(text[pos:start])
+		b.WriteString(m.text[pos:start])
 		b.WriteString(Mask)
+		if tracking {
+			lo, hi = append(lo, m.lo[pos:start]...), append(hi, m.hi[pos:start]...)
+			from, to := len(m.orig), len(m.orig)
+			if start < len(m.text) {
+				from, to = m.lo[start], m.lo[start]
+			}
+			if end > start {
+				to = m.hi[end-1]
+			}
+			m.report(m.orig[from:to])
+			for range len(Mask) {
+				lo, hi = append(lo, from), append(hi, to)
+			}
+		}
 		pos = end
 	}
-	b.WriteString(text[pos:])
-	return b.String()
+	b.WriteString(m.text[pos:])
+	m.text = b.String()
+	if tracking {
+		m.lo, m.hi = append(lo, m.lo[pos:]...), append(hi, m.hi[pos:]...)
+	}
+}
+
+func (m *masking) report(v string) {
+	if v != "" && v != Mask && !m.seen[v] {
+		m.seen[v] = true
+		m.found = append(m.found, v)
+	}
 }
 
 func maskSnippets(text string) string {
 	if !strings.Contains(text, " line ") {
 		return text
 	}
-	return maskSnippetLines(text, SnippetMasker{})
+	masked, _ := maskSnippetLines(text, SnippetMasker{})
+	return masked
 }
 
-func maskSnippetLines(text string, s SnippetMasker) string {
+func maskSnippetLines(text string, s SnippetMasker) (string, []string) {
 	lines := strings.SplitAfter(text, "\n")
+	var sources []string
 	for i, line := range lines {
 		body, nl := strings.CutSuffix(line, "\n")
-		masked, _ := s.Line(body)
+		masked, src := s.Line(body)
+		if src != "" {
+			sources = append(sources, src)
+		}
 		if nl {
 			masked += "\n"
 		}
 		lines[i] = masked
 	}
-	return strings.Join(lines, "")
+	return strings.Join(lines, ""), sources
 }
 
 // SnippetMasker masks, one line at a time, the source lines a Terraform or
@@ -226,22 +273,49 @@ func NewRedactor(extra []string) *Redactor {
 // block with no END line is masked to the end of the text.
 func (r *Redactor) Redact(text string) string {
 	if strings.Contains(text, " line ") {
-		text = maskSnippetLines(text, SnippetMasker{redact: r.redactValues})
+		text, _ = maskSnippetLines(text, SnippetMasker{redact: r.redactValues})
 	}
 	return r.redactValues(text)
 }
 
-func (r *Redactor) redactValues(text string) string {
-	for spans := r.literalSpans(text); len(spans) > 0; spans = r.literalSpans(text) {
-		for _, find := range redactions {
-			spans = append(spans, find(text)...)
+// RedactValues returns Redact(text) and, in order of discovery and without
+// repeats, the values of text it masked. A value is taken from text as it
+// was, so it is whole even when an earlier rule masked part of it, and a
+// quoted snippet line is reported after the values it holds.
+func (r *Redactor) RedactValues(text string) (string, []string) {
+	m := &masking{seen: map[string]bool{}}
+	if strings.Contains(text, " line ") {
+		var sources []string
+		text, sources = maskSnippetLines(text, SnippetMasker{redact: r.redactValues})
+		for _, src := range sources {
+			_, values := r.RedactValues(src)
+			for _, v := range values {
+				m.report(v)
+			}
+			m.report(src)
 		}
-		text = maskSpans(text, spans)
+	}
+	m.track(text)
+	r.mask(m)
+	return m.text, m.found
+}
+
+func (r *Redactor) redactValues(text string) string {
+	m := &masking{text: text}
+	r.mask(m)
+	return m.text
+}
+
+func (r *Redactor) mask(m *masking) {
+	for spans := r.literalSpans(m.text); len(spans) > 0; spans = r.literalSpans(m.text) {
+		for _, find := range redactions {
+			spans = append(spans, find(m.text)...)
+		}
+		m.apply(spans)
 	}
 	for _, find := range redactions {
-		text = maskSpans(text, find(text))
+		m.apply(find(m.text))
 	}
-	return text
 }
 
 func (r *Redactor) literalSpans(text string) [][2]int {
