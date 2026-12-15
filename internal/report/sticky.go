@@ -25,7 +25,7 @@ func StickyComment(run v1.Run, o Options) string {
 	approvals := approvalsSection(o)
 	locks := locksSection(run, o)
 	warnings := warningsSection(run.Warnings)
-	footer := stickyFooter()
+	footer := stickyFooter(o)
 	room := MaxComment - len(head) - len(applies) - len(approvals) - len(locks) - len(warnings) - len(footer)
 	replanned := replannedSection(o, room/3)
 	room -= len(replanned)
@@ -166,12 +166,17 @@ func aggregateLine(run v1.Run, stacks []v1.RunStack, p phase) string {
 	return capitalize(scope) + ": " + lowerFirst(SummaryLong(sum)) + "."
 }
 
-func stickyFooter() string {
-	usages := make([]string, 0, len(command.Verbs()))
-	for _, v := range command.Verbs() {
+func stickyFooter(o Options) string {
+	verbs := command.Offered(o.ApplyOnMerge)
+	usages := make([]string, 0, len(verbs))
+	for _, v := range verbs {
 		usages = append(usages, code(v.Usage()))
 	}
-	return "---\n<sub>Commands: " + strings.Join(usages, " · ") + "</sub>\n"
+	note := ""
+	if o.ApplyOnMerge {
+		note = ". " + command.OnMergeNote
+	}
+	return "---\n<sub>Commands: " + strings.Join(usages, " · ") + note + "</sub>\n"
 }
 
 func stickyDetails(stacks []v1.RunStack, o Options) []block {
