@@ -1016,8 +1016,9 @@ protection can pass.
    the planned ones, `dependency order` refuses each named stack that
    reaches, over `depends_on` and `reads_state` edges of the plans' graph
    and through unnamed affected stacks (`subsetPredecessors`), an unnamed
-   affected stack that is neither a planned no-op (`plannedNoop`, and no
-   predecessor it reaches through planned stacks changes outputs, by
+   affected stack that is neither a planned no-op (`plannedNoop`, no apply
+   of it that did not succeed is newer than the plan, and no predecessor
+   it reaches through planned stacks changes outputs, by
    `replanAfter`, in the plan the comment names it with or in its applied
    row of any earlier apply of the head SHA that finished after the plan
    run was created, `applyView.loadHistory`)
