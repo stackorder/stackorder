@@ -7,6 +7,8 @@ description: 'Set up Stackorder on one repository: deploy the server, create the
 
 This guide takes one repository from nothing to a first `stackorder apply`. You deploy the server, create the GitHub App, create two kinds of AWS role, and add three files to the repository.
 
+<YouTube id="T2ElzqU1ZK0" title="Stackorder: Terraform stacks, applied in the right order" poster="/video/intro.webp" caption="The whole flow in 80 seconds: how stacks connect, waves, the pull request plan and apply, and what stays in your AWS account." />
+
 ## Before you start
 
 You need:
