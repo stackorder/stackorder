@@ -80,6 +80,39 @@ func TestScanLeavesOutWhatGitIgnores(t *testing.T) {
 	}
 }
 
+func TestScanLeavesOutAnIgnoredVarFileReachedThroughALink(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".gitignore", "local-envs/\n")
+	writeFile(t, root, "stackorder.yaml", "version: 1\nstacks:\n  instances:\n    from_var_files: \"envs/*.tfvars\"\n")
+	writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate"))
+	writeFile(t, root, "local-envs/dev.tfvars", "size = 0\n")
+	if err := os.Symlink(filepath.Join("..", "..", "local-envs"), filepath.Join(root, "stacks", "app", "envs")); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "base")
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitRun(t, root, "clone", "-q", root, clone)
+	want, err := Scan(context.Background(), clone, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("working tree graph differs from the clean checkout's (-want +got):\n%s", diff)
+	}
+	if len(got.Stacks) != 1 || got.Stacks[0].Key != "stacks/app" {
+		t.Errorf("stacks = %v, want stacks/app only", got.Stacks)
+	}
+}
+
 func TestScanReadsEverythingOutsideAGitWorkTree(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".gitignore", ".cache/\n")
