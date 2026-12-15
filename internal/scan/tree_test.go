@@ -1,0 +1,134 @@
+package scan
+
+import (
+	"context"
+	"io/fs"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+)
+
+func newIgnoringRepo(t *testing.T) string {
+	t.Helper()
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".gitignore", ".cache/\n*_override.tf\nlocal.tfvars\nvendor/\nbroken/\n")
+	writeFile(t, root, "stackorder.yaml", "version: 1\nstacks:\n  instances:\n    from_var_files: \"envs/*.tfvars\"\n")
+	writeFile(t, root, "stacks/prod/vpc/main.tf", s3Block("acme-state", "prod/vpc.tfstate")+moduleBlock("net", "../../../modules/net"))
+	writeFile(t, root, "stacks/prod/app/main.tf", s3Block("acme-state", "prod/app.tfstate")+remoteStateBlock("vpc", "acme-state", "prod/vpc.tfstate"))
+	writeFile(t, root, "stacks/prod/db/main.tf", s3Block("acme-state", "prod/db.tfstate"))
+	writeFile(t, root, "stacks/prod/db/envs/prod.tfvars", "size = 1\n")
+	writeFile(t, root, "modules/net/main.tf", "# net\n")
+	writeFile(t, root, "modules/extra/main.tf", "# extra\n")
+	writeFile(t, root, "stacks/vendor/kept/main.tf", s3Block("acme-state", "vendor/kept.tfstate"))
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "add", "-f", "stacks/vendor/kept/main.tf")
+	gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "base")
+
+	writeFile(t, root, "stacks/prod/new/main.tf", s3Block("acme-state", "prod/new.tfstate"))
+	writeFile(t, root, "stacks/prod/vpc/.cache/main.tf", s3Block("acme-state", "prod/vpc.tfstate"))
+	writeFile(t, root, "stacks/prod/app/backend_override.tf", s3Block("acme-scratch", "local/app.tfstate"))
+	writeFile(t, root, "modules/net/extra_override.tf", moduleBlock("extra", "../extra"))
+	writeFile(t, root, "stacks/prod/db/envs/local.tfvars", "size = 0\n")
+	writeFile(t, root, "stacks/vendor/kept/.stackorder.yaml", "not: [valid\n")
+	writeFile(t, root, "stacks/vendor/dropped/main.tf", s3Block("acme-state", "vendor/dropped.tfstate"))
+	writeFile(t, root, "stacks/broken/main.tf", "terraform {\n")
+	return root
+}
+
+func TestScanLeavesOutWhatGitIgnores(t *testing.T) {
+	root := newIgnoringRepo(t)
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gitRun(t, root, "add", "-A")
+	gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "working tree")
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitRun(t, root, "clone", "-q", root, clone)
+	want, err := Scan(context.Background(), clone, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("working tree graph differs from the clean checkout's (-want +got):\n%s", diff)
+	}
+
+	keys := make([]string, 0, len(got.Stacks))
+	for _, st := range got.Stacks {
+		keys = append(keys, st.Key)
+	}
+	wantKeys := []string{"stacks/prod/app", "stacks/prod/db:prod", "stacks/prod/new", "stacks/prod/vpc", "stacks/vendor/kept"}
+	if diff := cmp.Diff(wantKeys, keys); diff != "" {
+		t.Errorf("stacks (-want +got):\n%s", diff)
+	}
+	if len(got.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", got.Warnings)
+	}
+	for _, e := range got.Edges {
+		if e.To == v1.ModuleRef(fixtureRepo+"//modules/extra") {
+			t.Errorf("edge %v comes from a gitignored override file", e)
+		}
+	}
+}
+
+func TestScanReadsEverythingOutsideAGitWorkTree(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".gitignore", ".cache/\n")
+	writeFile(t, root, "stacks/vpc/main.tf", s3Block("acme-state", "vpc.tfstate"))
+	writeFile(t, root, "stacks/vpc/.cache/main.tf", s3Block("acme-state", "vpc.tfstate"))
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Stacks) != 2 {
+		t.Errorf("stacks = %v, want stacks/vpc and stacks/vpc/.cache", g.Stacks)
+	}
+}
+
+func TestTreeWalk(t *testing.T) {
+	root := newIgnoringRepo(t)
+	tests := []struct {
+		name string
+		root string
+		want []string
+	}{
+		{
+			name: "work tree root",
+			root: root,
+			want: []string{
+				".gitignore", "modules/extra/main.tf", "modules/net/main.tf", "stackorder.yaml", "stacks/prod/app/main.tf", "stacks/prod/db/envs/prod.tfvars", "stacks/prod/db/main.tf",
+				"stacks/prod/new/main.tf", "stacks/prod/vpc/main.tf", "stacks/vendor/kept/main.tf",
+			},
+		},
+		{name: "subdirectory", root: filepath.Join(root, "stacks", "prod", "vpc"), want: []string{"main.tf"}},
+		{name: "ignored directory as root", root: filepath.Join(root, "stacks", "prod", "vpc", ".cache"), want: []string{"main.tf"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tree, err := OpenTree(context.Background(), tt.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			err = tree.Walk(context.Background(), func(rel string, d fs.DirEntry) error {
+				if !d.IsDir() {
+					got = append(got, rel)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("walked files (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
