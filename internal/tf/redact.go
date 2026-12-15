@@ -30,41 +30,94 @@ var (
 	snippetLine = regexp.MustCompile(`^(│?\s*[0-9]+:)(.*)$`)
 )
 
-var redactions = []func(string) string{
-	maskPEM,
-	replaceAll(`\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*`, Mask),
-	replaceAll(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`, Mask),
-	replaceAll(`(?i)(\b(?:aws_?)?secret_?access_?key"?\s*[:=]\s*"?)[A-Za-z0-9/+=]{16,}`, "${1}"+Mask),
-	replaceAll(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b`, Mask),
-	replaceAll(`\bgithub_pat_[A-Za-z0-9_]{30,}\b`, Mask),
-	replaceAll(`\bxox[abprs]-[A-Za-z0-9-]{10,}`, Mask),
-	maskAssignments,
-	replaceAll(`\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN)=)[^\s"']+`, "${1}"+Mask),
+var redactions = []func(string) [][2]int{
+	pemSpans,
+	matchSpans(`\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*`),
+	matchSpans(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`),
+	valueSpans(`(?i)(\b(?:aws_?)?secret_?access_?key"?\s*[:=]\s*"?)[A-Za-z0-9/+=]{16,}`),
+	matchSpans(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b`),
+	matchSpans(`\bgithub_pat_[A-Za-z0-9_]{30,}\b`),
+	matchSpans(`\bxox[abprs]-[A-Za-z0-9-]{10,}`),
+	assignmentSpans,
+	valueSpans(`\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN)=)[^\s"']+`),
 }
 
-func replaceAll(pattern, repl string) func(string) string {
+func matchSpans(pattern string) func(string) [][2]int {
 	re := regexp.MustCompile(pattern)
-	return func(text string) string { return re.ReplaceAllString(text, repl) }
+	return func(text string) [][2]int {
+		matches := re.FindAllStringIndex(text, -1)
+		spans := make([][2]int, 0, len(matches))
+		for _, m := range matches {
+			spans = append(spans, [2]int{m[0], m[1]})
+		}
+		return spans
+	}
 }
 
-func maskPEM(text string) string {
-	var b strings.Builder
-	for {
-		begin := pemBegin.FindStringIndex(text)
-		if begin == nil {
-			b.WriteString(text)
-			return b.String()
+func valueSpans(pattern string) func(string) [][2]int {
+	re := regexp.MustCompile(pattern)
+	return func(text string) [][2]int {
+		matches := re.FindAllStringSubmatchIndex(text, -1)
+		spans := make([][2]int, 0, len(matches))
+		for _, m := range matches {
+			spans = append(spans, [2]int{m[3], m[1]})
 		}
-		b.WriteString(text[:begin[1]])
-		b.WriteString(Mask)
-		rest := text[begin[1]:]
-		end := pemEnd.FindStringIndex(rest)
-		if end == nil {
-			return b.String()
-		}
-		b.WriteString(rest[end[0]:end[1]])
-		text = rest[end[1]:]
+		return spans
 	}
+}
+
+func pemSpans(text string) [][2]int {
+	var spans [][2]int
+	for off := 0; ; {
+		begin := pemBegin.FindStringIndex(text[off:])
+		if begin == nil {
+			return spans
+		}
+		start := off + begin[1]
+		end := pemEnd.FindStringIndex(text[start:])
+		if end == nil {
+			return append(spans, [2]int{start, len(text)})
+		}
+		spans = append(spans, [2]int{start, start + end[0]})
+		off = start + end[1]
+	}
+}
+
+func assignmentSpans(text string) [][2]int {
+	var spans [][2]int
+	for _, m := range assignment.FindAllStringSubmatchIndex(text, -1) {
+		end := m[1]
+		if m[4] >= 0 {
+			end = m[4]
+		}
+		spans = append(spans, [2]int{m[3] + 1, end - 1})
+		if m[4] >= 0 && m[6] >= 0 {
+			spans = append(spans, [2]int{m[6] + 1, m[7] - 1})
+		}
+	}
+	return spans
+}
+
+func maskSpans(text string, spans [][2]int) string {
+	if len(spans) == 0 {
+		return text
+	}
+	slices.SortFunc(spans, func(a, b [2]int) int {
+		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(b[1], a[1]))
+	})
+	var b strings.Builder
+	pos := 0
+	for i := 0; i < len(spans); {
+		start, end := spans[i][0], spans[i][1]
+		for i++; i < len(spans) && spans[i][0] < end; i++ {
+			end = max(end, spans[i][1])
+		}
+		b.WriteString(text[pos:start])
+		b.WriteString(Mask)
+		pos = end
+	}
+	b.WriteString(text[pos:])
+	return b.String()
 }
 
 func maskSnippets(text string) string {
@@ -127,20 +180,6 @@ func configFile(name string) bool {
 	return false
 }
 
-func maskAssignments(text string) string {
-	return assignment.ReplaceAllStringFunc(text, func(m string) string {
-		sub := assignment.FindStringSubmatch(m)
-		out := sub[1] + `"` + Mask + `"`
-		switch {
-		case sub[2] != "" && sub[3] != "":
-			out += sub[2] + `"` + Mask + `"`
-		case sub[2] != "":
-			out += sub[2]
-		}
-		return out
-	})
-}
-
 // Redactor masks secrets in text bound for the server, the PR comment or the
 // step summary. It is safe for concurrent use, and Redact is idempotent.
 type Redactor struct {
@@ -178,7 +217,8 @@ func NewRedactor(extra []string) *Redactor {
 // lines a diagnostic quotes from a file that is not configuration (see
 // SnippetMasker), and every extra literal replaced by Mask. Occurrences of
 // extra literals that overlap, such as two values where the end of one is the
-// start of the other, are replaced together by one Mask. It also masks
+// start of the other, are replaced together by one Mask, as is any pattern
+// match the original text holds that overlaps them. It also masks
 // the source lines under a configuration file whose name it masks, so that a
 // second pass, which no longer sees the name, leaves them as they are. A PEM
 // block with no END line is masked to the end of the text.
@@ -190,18 +230,24 @@ func (r *Redactor) Redact(text string) string {
 }
 
 func (r *Redactor) redactValues(text string) string {
-	if r != nil {
-		text = maskLiterals(text, r.literals)
+	if spans := r.literalSpans(text); len(spans) > 0 {
+		for _, find := range redactions {
+			spans = append(spans, find(text)...)
+		}
+		text = maskSpans(text, spans)
 	}
-	for _, redact := range redactions {
-		text = redact(text)
+	for _, find := range redactions {
+		text = maskSpans(text, find(text))
 	}
 	return text
 }
 
-func maskLiterals(text string, literals []string) string {
+func (r *Redactor) literalSpans(text string) [][2]int {
+	if r == nil {
+		return nil
+	}
 	var spans [][2]int
-	for _, l := range literals {
+	for _, l := range r.literals {
 		for off := 0; ; {
 			i := strings.Index(text[off:], l)
 			if i < 0 {
@@ -212,23 +258,7 @@ func maskLiterals(text string, literals []string) string {
 			off = start + 1
 		}
 	}
-	if len(spans) == 0 {
-		return text
-	}
-	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
-	var b strings.Builder
-	pos := 0
-	for i := 0; i < len(spans); {
-		start, end := spans[i][0], spans[i][1]
-		for i++; i < len(spans) && spans[i][0] < end; i++ {
-			end = max(end, spans[i][1])
-		}
-		b.WriteString(text[pos:start])
-		b.WriteString(Mask)
-		pos = end
-	}
-	b.WriteString(text[pos:])
-	return b.String()
+	return spans
 }
 
 // MaskCommands returns one `::add-mask::` workflow command per distinct

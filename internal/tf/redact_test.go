@@ -148,6 +148,9 @@ func TestRedactOverlappingLiterals(t *testing.T) {
 		{name: "value overlapping itself", extra: []string{"abcabc"}, in: "[abcabcabc]", want: "[***]"},
 		{name: "adjacent values stay apart", extra: []string{"abcd1234", "wxyz5678"}, in: "abcd1234wxyz5678", want: Mask + Mask},
 		{name: "separate occurrences", extra: []string{"abcd1234"}, in: "abcd1234 and abcd1234", want: "*** and ***"},
+		{name: "keyword of an assignment inside the span", extra: []string{"abcd1234", "1234password"}, in: `abcd1234password = "other-sensitive-value"`, want: `*** = "***"`},
+		{name: "start of an access key inside the span", extra: []string{"abcd1234", "1234 AKIA"}, in: "abcd1234 " + testAccessKey + " y", want: "*** y"},
+		{name: "keyword of an env assignment inside the span", extra: []string{"ABCD1234", "1234_TOKEN"}, in: "XYZ_ABCD1234_TOKEN=s3cr3tvalue", want: "XYZ_***=***"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
