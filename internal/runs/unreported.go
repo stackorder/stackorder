@@ -68,6 +68,7 @@ func closableBy(run store.Run, workflowRunID int64, attempt int) bool {
 	return openPullPlan(run) && run.WorkflowRunID == workflowRunID && attempt >= run.WorkflowRunAttempt
 }
 
+// planRunKey serializes registering, resolving and closing a pull request plan run.
 func planRunKey(repoID int64, sha string, pr int, mode v1.RunMode) string {
 	return fmt.Sprintf("run:%d:%s:%d:%s", repoID, sha, pr, mode)
 }
@@ -85,9 +86,7 @@ type closedPlan struct {
 // workflow run, and the run fails unless every stack reported a plan. A
 // run that never received its stacks fails with the warning alone. When
 // the pull request has moved on to another commit, the run is superseded
-// instead. The run is checked again and closed in one transaction under
-// the lock that registers its attempts, so a newer attempt registered
-// meanwhile keeps it open.
+// instead.
 func (s *Service) closeUnreportedPlan(ctx context.Context, repo store.Repo, run store.Run, attempt int, conclusion string) error {
 	if !closableBy(run, run.WorkflowRunID, attempt) {
 		return nil
