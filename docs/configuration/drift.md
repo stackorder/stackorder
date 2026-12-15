@@ -65,7 +65,7 @@ The UI shows the latest row per stack. Drift history is kept 90 days by default,
 
 ## Drift from upstream changes {#cross-repo}
 
-A stack can drift because a stack it depends on in another repository changed. With `propagate.cross_repo: plan`, the server dispatches a plan-only run on each external dependent right after an upstream apply that changed resources or outputs, so this kind of drift shows up within minutes. See [Cross-repo dependencies](./cross-repo).
+A stack can drift because a stack it depends on in another repository changed. With `propagate.cross_repo: plan`, the server dispatches a plan-only run on each external dependent right after an upstream apply that changed resources or outputs, or reported no plan summary, so this kind of drift shows up within minutes. See [Cross-repo dependencies](./cross-repo).
 
 ## Checking drift locally {#local}
 
