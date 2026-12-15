@@ -712,3 +712,64 @@ func TestAbandonUnsentDispatch(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.s.SetDispatchWorkflowRun(f.ctx, bound.ID, 4242), "relinking a completed dispatch to its own run is still a no-op")
 }
+
+func TestAbandonDispatch(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a", "stacks/b", "stacks/c", "stacks/d")
+	a, b, c, d := ids["stacks/a"], ids["stacks/b"], ids["stacks/c"], ids["stacks/d"]
+	r := f.run(store.CreateRunParams{Mode: v1.ModeApply})
+	rows := []store.RunStack{
+		{StackID: a, Mode: v1.ModeApply, Status: v1.StackPlanned},
+		{StackID: b, Mode: v1.ModeApply, Status: v1.StackPlanned},
+		{StackID: c, Mode: v1.ModeApply, Status: v1.StackPlanned},
+		{StackID: d, Mode: v1.ModeApply, Status: v1.StackPlanned},
+	}
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, r.ID, rows))
+	carry := func(env string, stacks ...uuid.UUID) store.Dispatch {
+		dp, _, err := f.s.CreateDispatch(f.ctx, r.ID, 0, env, v1.ModeApply)
+		require.NoError(t, err)
+		for _, id := range stacks {
+			_, err := f.s.UpdateRunStack(f.ctx, r.ID, id, store.RunStackPatch{DispatchID: &dp.ID})
+			require.NoError(t, err)
+		}
+		return dp
+	}
+	unsent := carry("production", a, b)
+	sent := carry("staging", c)
+	running := carry("eu", d)
+	_, err := f.s.MarkDispatchSent(f.ctx, sent.ID)
+	require.NoError(t, err)
+	applying := v1.StackApplying
+	_, err = f.s.UpdateRunStack(f.ctx, r.ID, d, store.RunStackPatch{Status: &applying})
+	require.NoError(t, err)
+
+	dropped, err := f.s.AbandonDispatch(f.ctx, unsent.ID, "cancelled")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{a, b}, dropped)
+	got, err := f.s.GetDispatch(f.ctx, unsent.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.CompletedAt)
+	assert.Equal(t, "cancelled", got.Conclusion)
+	again, err := f.s.AbandonDispatch(f.ctx, unsent.ID, "cancelled")
+	require.NoError(t, err)
+	assert.Empty(t, again, "a completed dispatch is left alone")
+
+	for _, dp := range []store.Dispatch{sent, running} {
+		kept, err := f.s.AbandonDispatch(f.ctx, dp.ID, "cancelled")
+		require.NoError(t, err)
+		assert.Empty(t, kept, "a sent dispatch, or one with a stack past planned, reached GitHub")
+		open, err := f.s.GetDispatch(f.ctx, dp.ID)
+		require.NoError(t, err)
+		assert.Nil(t, open.CompletedAt)
+	}
+	stacks, err := f.s.GetRunStacks(f.ctx, r.ID)
+	require.NoError(t, err)
+	for _, rs := range stacks {
+		switch rs.StackID {
+		case a, b:
+			assert.Nil(t, rs.DispatchID)
+		default:
+			assert.NotNil(t, rs.DispatchID)
+		}
+	}
+}
