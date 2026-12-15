@@ -42,8 +42,8 @@ Values are trimmed of surrounding white space, and an empty value counts as unse
 | `STACKORDER_SESSION_TTL` | `168h` | How long a browser session lasts (7 days), a Go duration between `5m` and `8760h`. It fixes both the session cookie's lifetime and the server-side expiry at sign-in; a change applies only to sessions created afterwards. |
 | `STACKORDER_METRICS_TOKEN` | unset | When set, `GET /metrics` requires `Authorization: Bearer <token>`. |
 | `STACKORDER_HSTS_MAX_AGE` | unset | When set, the `max-age` of the `Strict-Transport-Security` header the server adds to every response, a positive Go duration of at least `1s` such as `8760h`. The header is sent only when `STACKORDER_BASE_URL` is `https`; setting this with an `http` base URL is an error. Unset sends no header. See [HSTS](#hsts). |
-| `STACKORDER_HSTS_INCLUDE_SUBDOMAINS` | `false` | Adds `includeSubDomains` to the header. Only meaningful with `STACKORDER_HSTS_MAX_AGE`. |
-| `STACKORDER_HSTS_PRELOAD` | `false` | Adds `preload` to the header. Requires `STACKORDER_HSTS_INCLUDE_SUBDOMAINS` and a `STACKORDER_HSTS_MAX_AGE` of at least `8760h` (one year), what the preload list demands. |
+| `STACKORDER_HSTS_INCLUDE_SUBDOMAINS` | `false` | Adds `includeSubDomains` to the header. Requires `STACKORDER_HSTS_MAX_AGE`: `true` without it fails start-up. |
+| `STACKORDER_HSTS_PRELOAD` | `false` | Adds `preload` to the header. Requires `STACKORDER_HSTS_INCLUDE_SUBDOMAINS` and a `STACKORDER_HSTS_MAX_AGE` of at least `8760h` (one year), what the preload list demands; `true` without them fails start-up. |
 | `STACKORDER_PLAN_TEXT_RETENTION` | `720h` | How long stored plan text is kept (30 days). |
 | `STACKORDER_EVENT_RETENTION` | `168h` | How long webhook events and finished jobs are kept (7 days). |
 | `STACKORDER_DRIFT_RETENTION` | `2160h` | How long drift history is kept (90 days); the latest result of each stack, and its latest result that names a drift issue, are always kept. |
