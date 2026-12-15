@@ -224,11 +224,12 @@ In `before_merge` mode the `stackorder/apply` check of a pull request rolls up e
 | Failure | Behaviour |
 | --- | --- |
 | Plan fails on one stack | Other stacks continue; the roll-up check is red; apply is refused until it is fixed. |
+| A pull request's plan job ends without reporting | A step before the CLI failed, such as checkout, the tool setup or the AWS credentials, or the runner was lost. When the pull request's workflow run completes, each stack that did not report becomes `unknown` and the run fails with a warning naming the workflow run, so `stackorder/plan` completes instead of staying in progress. Re-run the stack's check, comment `stackorder plan`, re-run all jobs or push to plan again. See [Plan job ended without reporting](/operations/troubleshooting#plan-unreported). |
 | Apply fails in wave n | Unrelated stacks in wave n finish; dependents are blocked; the run fails; locks are held. |
 | Server unreachable during plan | The CLI computes the affected set locally, plans, and sets a neutral `unconfirmed` check with `GITHUB_TOKEN`; apply is refused. A stack that reads [shared outputs](/configuration/outputs#consumer) fails its plan instead, since its provider needs the server. |
 | Server unreachable during apply | The CLI cannot confirm the lock and refuses to apply (fail closed). |
-| Webhook lost | Every minute the server reconciles open dispatches with GitHub: it resends dispatches GitHub never accepted and no workflow run picked up, binds workflow runs by their title, and marks stacks `unknown` whose dispatch no workflow run picked up within 30 minutes or whose workflow run ended without reporting. The CLI's result call is the source of truth. |
-| Runner dies mid-apply | The stack is marked `unknown`; the S3 lock is left as is; a human runs `stackorder unlock --force-state`. |
+| Webhook lost | Every minute the server reconciles open dispatches with GitHub: it resends dispatches GitHub never accepted and no workflow run picked up, binds workflow runs by their title, and marks stacks `unknown` whose dispatch no workflow run picked up within 30 minutes or whose workflow run ended without reporting. It does the same for a pull request's plan run older than two minutes once GitHub reports its workflow run completed or no longer has it. The CLI's result call is the source of truth. |
+| Runner dies mid-apply | The stack is marked `unknown`; the S3 lock is left as is; a human runs `stackorder unlock --force-state`. A runner lost during a pull request's plan leaves its stack `unknown` the same way, with no lock to release. |
 | Head SHA changes after plan | Plans are invalidated, `stackorder apply` refuses, and the new push re-plans. |
 | Another pull request or a manual run applied a stack after this plan started | The plan check and roll-up need action, the sticky comment says which apply overtook the plan, and the apply gate refuses the stack until it is planned again. See [stale plans](#stale-plans). |
 

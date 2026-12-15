@@ -987,7 +987,16 @@ are added to the commit's graph, and the run warns with the keys that
 differ. Such a stack whose directory the pull request deletes (a changed
 path under it, and the directory gone at the head per the Contents API) is
 left out of the graph and the run warns that it is recorded as removed. `workflow_job` events of the pull-request plan workflow, matched
-through `runs.workflow_run_id`, move stacks to `planning`. Named check verdicts may
+through `runs.workflow_run_id`, move stacks to `planning`. A completed
+`workflow_run` of any workflow but `stackorder-run.yml`, matched the same
+way and of an attempt no older than `runs.workflow_run_attempt`, closes the
+open pull request plan run it registered (`closeUnreportedPlan`): with the
+pull request's head still at the run's SHA, its stacks that never reported
+become `unknown` and the run takes a warning naming the workflow run, which
+fails it; a run with no stacks fails with the warning alone; a moved head
+supersedes the run instead. Reconcile closes such runs older than two
+minutes whose workflow run GitHub reports completed, or answers 404 for.
+Named check verdicts may
 not use the reserved names `resolve`, `plan` or `apply`. A pull request has
 at most one apply in flight. An apply of a PR that affects nothing is
 answered with a comment, while a `before_merge` PR whose head affects

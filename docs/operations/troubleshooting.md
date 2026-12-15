@@ -13,6 +13,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | `stackorder/apply` red, stacks `blocked` | [Apply failed in a wave](#apply-failed) |
 | Applies refused with `locked` after a PR was closed | [Locks after a closed PR](#locks-after-close) |
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
+| `stackorder/plan` in progress after the plan workflow run finished, or a plan check titled `Result unknown: the job ended without reporting` | [Plan job ended without reporting](#plan-unreported) |
 | `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
@@ -139,6 +140,14 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
    ```
 
 4. Re-plan the PR, push or comment `stackorder plan`, and apply again to converge.
+
+## Plan job ended without reporting {#plan-unreported}
+
+**Symptom.** A stack of a pull request's plan run is `unknown`, its `stackorder/plan: <key>` check reads `Result unknown: the job ended without reporting`, `stackorder/plan` fails, and the run carries a warning such as ``workflow run 123 ended (failure) without reporting the plan of `stacks/prod/vpc` ``.
+
+**Why.** The plan job ended before the CLI could report: a step before it failed, such as `actions/checkout`, the Terraform or OpenTofu setup, `Export env` on a reserved or malformed variable, or `aws-actions/configure-aws-credentials` when the role's trust policy refuses the token, or the runner was lost. A `resolve` job that dies after registering the run leaves no stacks, and the run fails with a warning that the workflow run never reported the affected stacks. When the pull request's workflow run completes, the server marks every stack that did not report `unknown` and fails the run. If that webhook is lost, the per-minute reconcile does the same once the run is two minutes old and GitHub reports the workflow run completed or no longer has it. A run whose pull request has moved on to another commit is superseded instead.
+
+**Fix.** Read the failed job's log and fix the cause, then plan again: re-run the stack's `stackorder/plan: <key>` check, or `stackorder/plan` for every affected stack, comment `stackorder plan`, re-run all jobs of the workflow run, or push. "Re-run failed jobs" reports to the finished run and its plan job gets `409 conflict`, as for any [finished plan run](#oidc).
 
 ## Cancelled job left the state lock {#cancelled-job}
 

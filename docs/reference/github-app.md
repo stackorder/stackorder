@@ -42,11 +42,11 @@ The manifest subscribes to these events. GitHub delivers `installation` and `ins
 | `push` | Refreshing `stackorder.yaml` and the default branch name on default-branch pushes; semver tags on module repositories |
 | `check_run` | Re-runs requested from the checks UI (`rerequested`) |
 | `check_suite` | Check suite re-requests |
-| `workflow_run` | Binding dispatches to workflow runs and closing each wave |
+| `workflow_run` | Binding dispatches to workflow runs and closing each wave; the completion of a pull request's plan workflow run closes the plan run it registered, marking the stacks that never reported `unknown` |
 | `workflow_job` | Recording a stack's job and moving the stack to `planning` or `applying` when the job starts. The server finds the stack in the job's name: `plan <key>` and `<mode> wave <n> <key>`, as the reusable workflows name their jobs, or GitHub's default matrix form, `<job> (<stack>, …)` |
 | `deployment_protection_rule` | Approving or rejecting deployments as a custom protection rule; not on Enterprise Server |
 
-Every minute the server also reconciles dispatches whose webhooks were lost: it resends dispatches GitHub never accepted and no workflow run picked up, binds dispatches to workflow runs by their title, marks the stacks of a dispatch unbound for 30 minutes `unknown`, and closes dispatches whose workflow run completed without every stack reporting. The CLI's result call stays the source of truth.
+Every minute the server also reconciles dispatches whose webhooks were lost: it resends dispatches GitHub never accepted and no workflow run picked up, binds dispatches to workflow runs by their title, marks the stacks of a dispatch unbound for 30 minutes `unknown`, and closes dispatches whose workflow run completed without every stack reporting. It closes a pull request's plan run the same way once the run is two minutes old and GitHub reports its workflow run completed or no longer has it. The CLI's result call stays the source of truth.
 
 ## Install flow {#install-flow}
 
