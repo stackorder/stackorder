@@ -455,7 +455,16 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   and `*.tfbackend` files, every backend config file, var file and
   `from_var_files` match the scan read, whatever its name, and the
   destination of every symbolic link, so pointing a link elsewhere is never
-  a cache hit. A changed path equal to a stack's watch path affects that
+  a cache hit.
+- `scan.Tree` is the walk the scanner and `validate` share. It skips `.git`,
+  `.terraform` and `node_modules` by name and, inside a git work tree, the
+  untracked paths one `git ls-files --others --ignored --exclude-standard
+  --directory` lists, so a working tree scans as a clean checkout of its
+  changes would. The scanner also leaves ignored files out of a walked module
+  directory's `tfconfig` load, of the `from_var_files` matches and of a
+  stack's `.stackorder.yaml`; files the configuration names explicitly
+  (`backend_config`, var files, a local module source in an ignored
+  directory) are still read. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path affects that
   stack with reason `watch_path`.
 - A rendered `depends_on` or `ignore_inferred` entry without a suffix that
   names a directory with instances resolves to the instance of the same
