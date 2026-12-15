@@ -205,6 +205,16 @@ func TestMaskWriter(t *testing.T) {
 			want:   "::add-mask::s3cr3t-Pass\nError: git::https://acme-ci:***@git.acme.example/m.git\n",
 		},
 		{
+			name:   "assigned value ending in a multibyte character",
+			writes: []string{"password = \"geheimé\"\n"},
+			want:   "::add-mask::geheimé\npassword = \"***\"\n",
+		},
+		{
+			name:   "url password of multibyte characters",
+			writes: []string{"Error: postgres://app:pässwö€@db/app\n"},
+			want:   "::add-mask::pässwö€\nError: postgres://app:***@db/app\n",
+		},
+		{
 			name:   "url password holding a token",
 			writes: []string{"postgres://app:pre@ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd@ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd\n"},
 			want:   "::add-mask::ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd\n::add-mask::pre@ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd\npostgres://app:***@***\n",
