@@ -338,6 +338,10 @@ Global Flags:
 
 Scans the repository and prints the dependency graph. It needs no server and no credentials.
 
+### What the scan reads {#scan-scope}
+
+Inside a git work tree, the scan that `graph`, `affected`, `validate` and `resolve` run skips the untracked files and directories that git ignores through `.gitignore`, `.git/info/exclude` or `core.excludesFile`, as well as every `.git`, `.terraform` and `node_modules` directory. A working tree therefore yields the graph the resolve job would build from a clean checkout of the same changes: a gitignored copy of a stack's configuration, a gitignored `*_override.tf` file, a gitignored `from_var_files` match and a gitignored `.stackorder.yaml` are not read, hashed or discovered, and git does not list the contents of an ignored directory either. Tracked files are always scanned, and so are untracked files that git does not ignore, such as a new stack that is not staged yet. A file that the configuration names, such as a `backend_config` file or a var file, and a local module `source` inside an ignored directory, are still read. Outside a git work tree, or without git, every file is scanned.
+
 ```text
 6 stacks, 3 modules, 7 edges
 
@@ -402,7 +406,7 @@ Global Flags:
   -v, --verbose            log debug output
 ```
 
-Parses the root `stackorder.yaml` and every `.stackorder.yaml` file, then scans the repository and checks the graph, reporting everything [`graph`](#graph) and [`affected`](#affected) would reject — unsupported versions, unknown keys, invalid globs and patterns, and dependency cycles — and every warning a scan reports. It is the check to run in a pull request or a pre-commit hook before anything talks to the server; it needs no server and no credentials.
+Parses the root `stackorder.yaml` and every `.stackorder.yaml` file, then scans the repository and checks the graph, reporting everything [`graph`](#graph) and [`affected`](#affected) would reject — unsupported versions, unknown keys, invalid globs and patterns, and dependency cycles — and every warning a scan reports. It is the check to run in a pull request or a pre-commit hook before anything talks to the server; it needs no server and no credentials. It reads the files the [scan](#scan-scope) reads, so files that git ignores are neither parsed nor scanned.
 
 Each problem is one diagnostic with a severity, a message, and, where the loader knows them, the file and the line. Errors are the problems that make the configuration invalid; warnings leave it usable. The command parses every configuration file before it stops, so one run reports the problems of several files at once. When a `stackorder.yaml` or `.stackorder.yaml` file does not parse it is not possible to build the graph, so the graph checks are skipped until the files parse. A Terraform or OpenTofu file that the scan reads and cannot parse is an error with its file, line and column, one per syntax error, and the graph checks and the scan's warnings wait until it parses too.
 

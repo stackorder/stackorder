@@ -55,6 +55,7 @@ infra/network/workspaces/staging.tfvars.json      ->  infra/network:staging
 ```
 
 - The glob is relative to each stack directory.
+- A file that git ignores, such as a gitignored `local.tfvars`, declares no instance, because it never reaches the resolve job's checkout.
 - An instance is named by the file's base name up to its first `.`, so `production.tfvars.json` gives `production`. Instances are sorted by name. Two files that derive the same name, such as `production.tfvars` and `production.tfvars.json`, are an error that names them.
 - The matched file is one of the instance's [var files](#var-files), after the root and stack `var_files`.
 - A stack directory with no matching file falls through to the next rule.
@@ -301,7 +302,7 @@ The links on the way are watch paths too, and the target stays one when it no lo
 
 A link to a directory is never followed during discovery, so a stack directory reached only through a link is not a stack, and a link to it in `stacks.include` or under `stacks.discover` is a warning: list the target directory instead. A link whose target is outside the repository is not followed. Reading a Terraform or OpenTofu file or a var file through one is a warning, and reading a `.stackorder.yaml` or `backend_config` file through one fails the scan.
 
-The graph's tree hash covers `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files as well as Terraform and Stackorder configuration, and the destination of every symbolic link, so changing a var file or pointing a link elsewhere never reuses a cached graph.
+The graph's tree hash covers `*.tfvars`, `*.tfvars.json` and `*.tfbackend` files as well as Terraform and Stackorder configuration, and the destination of every symbolic link, so changing a var file or pointing a link elsewhere never reuses a cached graph. Files that git ignores are left out of it, as they are left out of the [scan](/reference/cli#scan-scope).
 
 ## Dependencies between instances {#depends-on}
 
