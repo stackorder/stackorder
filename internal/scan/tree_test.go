@@ -185,3 +185,24 @@ func TestScanReadsAModuleInAnIgnoredDirectoryLikeAWalkedOne(t *testing.T) {
 		t.Errorf("graph differs from the scan of the same files outside git (-want +got):\n%s", diff)
 	}
 }
+
+func TestScanReadsAnIgnoredRootConfig(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".git/info/exclude", "stackorder.yaml\n")
+	writeFile(t, root, "stackorder.yaml", "version: 1\nstacks:\n  discover: [\"infra/**\"]\n")
+	writeFile(t, root, "infra/vpc/main.tf", s3Block("acme-state", "vpc.tfstate"))
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stacks) != 1 || got.Stacks[0].Key != "infra/vpc" {
+		t.Errorf("stacks = %v, want infra/vpc", got.Stacks)
+	}
+	if diff := cmp.Diff(scanWithoutGit(t, root, opts), got); diff != "" {
+		t.Errorf("graph differs from the scan of the same files outside git (-want +got):\n%s", diff)
+	}
+}
