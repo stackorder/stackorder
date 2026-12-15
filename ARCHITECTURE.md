@@ -1017,8 +1017,9 @@ protection can pass.
    reaches, over `depends_on` and `reads_state` edges of the plans' graph
    and through unnamed affected stacks (`subsetPredecessors`), an unnamed
    affected stack that is neither a planned no-op (`plannedNoop`, and no
-   predecessor that the comment names, or that an earlier apply finished
-   after the plan run was created, changes outputs, by `replanAfter`)
+   predecessor it reaches through planned stacks changes outputs, by
+   `replanAfter`, in the plan the comment names it with or in the apply
+   row of an earlier apply that finished after the plan run was created)
    nor `applied` or `noop` in the apply view of the head SHA. `startApply`
    checks it again under the `apply:<repo>:<pr>` lock that guards layer 5,
    so an apply of such a stack that fails while the comment is gated still
