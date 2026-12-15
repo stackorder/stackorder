@@ -33,7 +33,7 @@ func undispatched(rs store.RunStack) bool {
 }
 
 func unreached(rs store.RunStack) bool {
-	return rs.DispatchID == nil && (rs.Status == v1.StackPlanned || rs.Status == v1.StackBlocked)
+	return rs.DispatchID == nil && (rs.Status == v1.StackPlanned || rs.Status == v1.StackBlocked || rs.Status == v1.StackNoop)
 }
 
 func inFlight(rs store.RunStack) bool {

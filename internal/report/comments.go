@@ -172,14 +172,20 @@ type ClosedApply struct {
 }
 
 // ClosedApplyComment renders the comment posted when an apply run that its
-// pull request's close stopped ends: the stacks it applied, those it never
-// dispatched, those that failed, and the locks kept.
+// pull request's close stopped ends: the stacks it applied, those whose
+// plans had no changes, those it never dispatched, those that failed, and
+// the locks kept.
 func ClosedApplyComment(a ClosedApply, o Options) string {
-	var applied, notApplied, failed, undispatched []string
+	var applied, unchanged, notApplied, failed, undispatched []string
 	for _, rs := range sortedStacks(a.Run.Stacks) {
 		switch {
-		case rs.Status == v1.StackApplied || rs.Status == v1.StackNoop:
+		case rs.Status == v1.StackApplied:
 			applied = append(applied, rs.Key)
+		case rs.Status == v1.StackNoop:
+			unchanged = append(unchanged, rs.Key)
+			if len(rs.ReplanAfter) == 0 {
+				undispatched = append(undispatched, rs.Key)
+			}
 		case rs.Status == v1.StackPlanned || rs.Status == v1.StackPending:
 			notApplied = append(notApplied, rs.Key)
 			undispatched = append(undispatched, rs.Key)
@@ -195,6 +201,9 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 	b.WriteString("Stacks already dispatched finished, and no further stack was dispatched.\n\n")
 	if len(applied) > 0 {
 		b.WriteString("- Applied: " + codeList(applied, maxListItems) + "\n")
+	}
+	if len(unchanged) > 0 {
+		b.WriteString("- No changes: " + codeList(unchanged, maxListItems) + "\n")
 	}
 	if len(notApplied) > 0 {
 		b.WriteString("- Not applied: " + codeList(notApplied, maxListItems) + "\n")

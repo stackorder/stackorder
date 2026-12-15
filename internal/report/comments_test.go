@@ -42,7 +42,8 @@ func TestCommentsGolden(t *testing.T) {
 		stack("stacks/prod/eks", "production", 1, 0, withSummary(0, 2, 0, 0)),
 		stack("stacks/prod/apps", "production", 2, 0, withSummary(3, 0, 0, 0)),
 		stack("stacks/prod/records", "production", 1, 0, withStatus(v1.StackBlocked)),
-		stack("stacks/prod/jobs", "production", 0, 0, withStatus(v1.StackSkipped)))
+		stack("stacks/prod/jobs", "production", 0, 0, withStatus(v1.StackSkipped)),
+		stack("stacks/prod/cdn", "production", 0, 0, withStatus(v1.StackNoop), withSummary(0, 0, 0, 0)))
 	closedRun.Waves = 3
 	unreachedRun := applyRun(v1.RunFailed, stack("stacks/prod/vpc", "production", 0, 0, withSummary(1, 0, 0, 0)))
 	tests := map[string]string{
