@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -96,7 +97,10 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		pull = p
 	}
 	res.pull = pull
-	var stacks []store.RunStack
+	var (
+		stacks  []store.RunStack
+		applied *applyView
+	)
 	if in.stacks != nil {
 		stacks = in.stacks
 		for _, rs := range stacks {
@@ -112,11 +116,12 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		if len(res.keys) == 0 {
 			res.keys = view.keys()
 			if in.unapplied {
-				applied, err := applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, pull.HeadSHA)
+				v, err := applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, pull.HeadSHA)
 				if err != nil {
 					return res, err
 				}
-				res.keys = applied.unapplied()
+				applied = &v
+				res.keys = v.unapplied()
 				res.allApplied = len(view.rows) > 0 && len(res.keys) == 0
 			}
 		}
@@ -145,6 +150,13 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		if in.stacks == nil {
+			f, err := s.gateDependencyOrder(ctx, in, pull, res.view, res.keys, applied)
+			if err != nil {
+				return res, err
+			}
+			res.failures = append(res.failures, f...)
+		}
 		if cfg.Apply.RequireCurrentBaseEnabled() {
 			f, err := s.gateBase(ctx, in, pull, res.view, res.keys)
 			if err != nil {
@@ -520,6 +532,82 @@ func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.R
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: failed, Reason: "the plan did not succeed; fix it and plan again"})
 	}
 	return append(out, overtakenFailures(planned, overtaken, merged)...)
+}
+
+func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *gh.PullRequest, view planView, keys []string, applied *applyView) ([]report.GateFailure, error) {
+	all := view.keys()
+	named := map[string]bool{}
+	for _, key := range keys {
+		if slices.Contains(all, key) {
+			named[key] = true
+		}
+	}
+	if len(named) == 0 || len(named) == len(all) {
+		return nil, nil
+	}
+	graphID, ok := view.graphID()
+	if !ok {
+		return nil, nil
+	}
+	g, err := s.st.GetGraphByID(ctx, graphID)
+	if err != nil {
+		return nil, storeErr(err, "graph %s", graphID)
+	}
+	preds := subsetPredecessors(g, all, slices.Collect(maps.Keys(named)))
+	waiting := false
+	for _, p := range preds {
+		waiting = waiting || len(p.unselected) > 0
+	}
+	if !waiting {
+		return nil, nil
+	}
+	if applied == nil {
+		v, err := applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, pull.HeadSHA)
+		if err != nil {
+			return nil, err
+		}
+		applied = &v
+	}
+	return dependencyOrderFailures(g, view, *applied, preds, pull.HeadSHA), nil
+}
+
+func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, preds map[string]subsetPreds, head string) []report.GateFailure {
+	done := map[string]bool{}
+	summaries := map[string]*v1.PlanSummary{}
+	for _, rs := range applied.rows {
+		if rs.Status == v1.StackApplied || rs.Status == v1.StackNoop {
+			done[rs.Key] = true
+		}
+		if rs.Status == v1.StackApplied {
+			summaries[rs.Key] = view.stored[rs.Key].Summary
+		}
+	}
+	appliedKeys := slices.Sorted(maps.Keys(summaries))
+	for key, rs := range view.stored {
+		if !done[key] && plannedNoop(rs) && len(replanAfter(g, []string{key}, appliedKeys, summaries)[key]) == 0 {
+			done[key] = true
+		}
+	}
+	var out []report.GateFailure
+	for _, key := range slices.Sorted(maps.Keys(preds)) {
+		var behind []string
+		for _, p := range preds[key].unselected {
+			if !done[p] {
+				behind = append(behind, "`"+p+"`")
+			}
+		}
+		if len(behind) == 0 {
+			continue
+		}
+		verb, pronoun := "is", "it"
+		if len(behind) > 1 {
+			verb, pronoun = "are", "them"
+		}
+		out = append(out, report.GateFailure{Layer: report.LayerPlans, Name: "dependency order", Stacks: []string{key},
+			Reason: fmt.Sprintf("depends on %s, which this pull request affects and which %s not applied at %s; name %s in the same comment or apply %s first",
+				strings.Join(behind, ", "), verb, shortSHA(head), pronoun, pronoun)})
+	}
+	return out
 }
 
 func gateChecks(view planView, keys []string) []report.GateFailure {

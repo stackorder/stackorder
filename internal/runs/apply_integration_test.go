@@ -364,7 +364,8 @@ func TestApplyGateIgnoresDependentsOfAStackTheDefaultBranchChanged(t *testing.T)
 		{Filename: "stacks/prod/vpc/main.tf", Status: "modified", SHA: "v1"},
 	}})
 	e.comment(7, applier, "stackorder apply "+eks+" "+apps)
-	assert.NotEmpty(t, e.gh.Dispatches(), "eks and apps only depend on the changed vpc")
+	assert.NotContains(t, e.lastComment(7), "current base", "eks and apps only depend on the changed vpc")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+eks+"`): depends on `"+vpc+"`")
 }
 
 func TestApplyGateWithoutRequireCurrentBase(t *testing.T) {
@@ -957,6 +958,56 @@ func (e *env) applyThrough(pr int, body string) v1.Run {
 	return done
 }
 
+func TestSubsetApplyWaitsForTheAffectedStacksItDependsOn(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+
+	e.comment(7, applier, "stackorder apply "+apps)
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`, `"+vpc+"`, "+
+		"which this pull request affects and which are not applied at 3333333; name them in the same comment or apply them first")
+
+	e.comment(7, applier, "stackorder apply "+vpc)
+	failed := e.applyRun(7)
+	e.reportAll(e.gh.Dispatches()[0], map[string]bool{vpc: false})
+	require.Equal(t, v1.RunFailed, e.run(failed.ID).Status)
+	e.comment(7, applier, "stackorder apply "+eks)
+	assert.Equal(t, failed.ID, e.applyRun(7).ID, "a failed apply of the stack it depends on keeps it waiting")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+eks+"`): depends on `"+vpc+"`, "+
+		"which this pull request affects and which is not applied at 3333333; name it in the same comment or apply it first")
+
+	e.applyThrough(7, "stackorder apply "+vpc)
+	done := e.applyThrough(7, "stackorder apply "+eks)
+	assert.Equal(t, v1.StackApplied, stackStatuses(done)[eks], "a stack is applied once the stacks it depends on are")
+	done = e.applyThrough(7, "stackorder apply "+apps)
+	assert.Equal(t, v1.StackApplied, stackStatuses(done)[apps])
+}
+
+func TestSubsetApplyPassesThroughAStackWithNothingToApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+
+	e.comment(7, applier, "stackorder apply "+vpc+" "+apps)
+	apply := e.applyRun(7)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, staging: v1.StackSkipped, eks: v1.StackSkipped, apps: v1.StackPlanned},
+		stackStatuses(apply), "a predecessor whose plan is a no-op does not hold the stack back")
+	waves := map[string]int{}
+	for _, rs := range apply.Stacks {
+		waves[rs.Key] = rs.Wave
+	}
+	assert.Equal(t, 0, waves[vpc])
+	assert.Equal(t, 1, waves[apps], "the stacks are still ordered through the no-op stack between them")
+}
+
 func TestApplyCheckWaitsForEveryAffectedStackAcrossSubsets(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
@@ -1021,11 +1072,15 @@ func TestApplyCheckWaitsForAnApplyToRecordAStackWithNothingToApply(t *testing.T)
 			require.NoError(t, err)
 		}
 	}
-	e.applyThrough(7, "stackorder apply "+vpc+" "+staging+" "+apps)
+	e.comment(7, applier, "stackorder apply "+vpc+" "+staging+" "+apps)
+	assert.Empty(t, e.gh.Dispatches(), "a stack still planning holds back the stacks after it")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`")
+	e.applyThrough(7, "stackorder apply "+vpc+" "+staging)
 	require.Equal(t, gh.ConclusionActionRequired, e.check(report.CheckApply).Conclusion)
 
 	_, err := e.svc.RecordResult(e.ctx, job.p, runID, eks, planResult(eks, headSHA, 0))
 	require.NoError(t, err)
+	e.applyThrough(7, "stackorder apply "+apps)
 	check := e.check(report.CheckApply)
 	assert.Equal(t, gh.ConclusionActionRequired, check.Conclusion, "an empty plan is not a no-op result until an apply records it")
 	assert.Equal(t, "Applied 3 of 4 stacks; 1 not applied: "+eks, check.Output.Title)
@@ -1214,12 +1269,14 @@ func TestApplyOfOnlyNoopStacksPostsNoApplyComment(t *testing.T) {
 		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
 		require.NoError(t, err)
 	}
+	e.applyThrough(7, "stackorder apply "+vpc)
+	dispatched, posted := len(e.gh.Dispatches()), len(e.runComments(7))
 	e.comment(7, applier, "stackorder apply "+eks)
 	apply := e.applyRun(7)
 	assert.Equal(t, v1.RunApplied, apply.Status, "a run of no-op stacks finishes before its first render")
-	assert.Empty(t, e.gh.Dispatches())
+	assert.Empty(t, e.dispatchesFrom(dispatched))
 	assert.Contains(t, e.lastComment(7), "**Apply of `3333333` succeeded.**")
-	assert.Empty(t, e.runComments(7))
+	assert.Len(t, e.runComments(7), posted)
 	stored := e.storedRun(apply.ID).CommentID
 	require.NotNil(t, stored)
 	assert.Zero(t, *stored)

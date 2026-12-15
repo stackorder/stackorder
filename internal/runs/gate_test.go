@@ -6,7 +6,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
 )
 
 func TestPullStateRefusals(t *testing.T) {
@@ -42,4 +45,79 @@ func TestPullStateRefusals(t *testing.T) {
 			assert.Equal(t, tt.want, pullStateRefusals(&tt.pull))
 		})
 	}
+}
+
+func TestDependencyOrderFailures(t *testing.T) {
+	const head = "abc1234def"
+	g := chainGraph()
+	all := []string{"vpc", "eks", "apps", "dns", "cdn"}
+	changed := &v1.PlanSummary{Adds: 1}
+	outputs := &v1.PlanSummary{Changes: 1, OutputChanges: 1}
+	planned := func(summary *v1.PlanSummary, reasons ...v1.Reason) store.RunStack {
+		return store.RunStack{Status: v1.StackPlanned, Reasons: reasons, Summary: summary, HasChanges: !summary.Empty()}
+	}
+	view := func(rows map[string]store.RunStack) planView {
+		v := planView{stored: map[string]store.RunStack{}}
+		for _, key := range all {
+			rs, ok := rows[key]
+			if !ok {
+				rs = planned(changed, v1.ReasonChanged)
+			}
+			rs.Key = key
+			v.stored[key] = rs
+		}
+		return v
+	}
+	applied := func(statuses map[string]v1.StackStatus) applyView {
+		var v applyView
+		for _, key := range all {
+			st, ok := statuses[key]
+			if !ok {
+				st = v1.StackSkipped
+			}
+			v.rows = append(v.rows, store.RunStack{Key: key, Status: st})
+		}
+		return v
+	}
+	failure := func(key, reason string) report.GateFailure {
+		return report.GateFailure{Layer: report.LayerPlans, Name: "dependency order", Stacks: []string{key}, Reason: reason}
+	}
+	run := func(v planView, a applyView, selected ...string) []report.GateFailure {
+		return dependencyOrderFailures(g, v, a, subsetPredecessors(g, all, selected), head)
+	}
+
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, `vpc`, which this pull request affects and which are not applied at abc1234; name them in the same comment or apply them first"),
+		failure("cdn", "depends on `dns`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(view(nil), applied(nil), "apps", "cdn"))
+	assert.Empty(t, run(view(nil), applied(nil), "vpc", "dns"), "a stack with no affected predecessor is applied on its own")
+	assert.Empty(t, run(view(nil), applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "eks"),
+		"a predecessor an earlier apply of this head applied")
+	assert.Empty(t, run(view(nil), applied(map[string]v1.StackStatus{"dns": v1.StackNoop}), "cdn"),
+		"a predecessor an earlier apply of this head found nothing to apply for")
+	assert.Equal(t, []report.GateFailure{
+		failure("eks", "depends on `vpc`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(view(nil), applied(map[string]v1.StackStatus{"vpc": v1.StackFailed}), "eks"), "a predecessor whose apply failed")
+
+	noop := view(map[string]store.RunStack{"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent)})
+	assert.Empty(t, run(noop, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+		"a predecessor whose plan is a no-op")
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `vpc`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(noop, applied(nil), "apps"), "a no-op predecessor is walked through")
+
+	stale := view(map[string]store.RunStack{
+		"vpc": planned(outputs, v1.ReasonChanged),
+		"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+	})
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(stale, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+		"a no-op plan made before a predecessor changed its outputs has to be planned again")
+
+	failedPlan := view(map[string]store.RunStack{"eks": {Status: v1.StackFailed, Reasons: []v1.Reason{v1.ReasonDependent}}})
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(failedPlan, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+		"a predecessor whose plan failed is not a no-op")
 }
