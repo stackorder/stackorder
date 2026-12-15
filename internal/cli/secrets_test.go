@@ -81,7 +81,7 @@ func TestConfiguredSecrets(t *testing.T) {
 }
 
 func TestRedactedValues(t *testing.T) {
-	r := tf.NewRedactor([]string{"correct-horse"})
+	r := tf.NewRedactor([]string{"correct-horse", "abcd1234", "1234wxyz5678"})
 	tests := []struct {
 		name string
 		in   string
@@ -92,6 +92,7 @@ func TestRedactedValues(t *testing.T) {
 		{name: "change from one secret to another", in: `  ~ token = "old-token-1" -> "new-token-2"`, want: []string{"old-token-1", "new-token-2"}},
 		{name: "literal at the end", in: "value correct-horse", want: []string{"correct-horse"}},
 		{name: "literal at the start", in: "correct-horse is set", want: []string{"correct-horse"}},
+		{name: "overlapping literals", in: "x abcd1234wxyz5678 y", want: []string{"abcd1234wxyz5678"}},
 		{name: "adjacent masks merge", in: "correct-horsecorrect-horse!", want: []string{"correct-horsecorrect-horse"}},
 		{name: "access key", in: "key AKIAABCDEFGHIJKLMNOP used", want: []string{"AKIAABCDEFGHIJKLMNOP"}},
 		{name: "already masked text", in: "x *** y", want: nil},
@@ -122,6 +123,12 @@ func TestMaskWriter(t *testing.T) {
 			name:   "announces each secret once",
 			writes: []string{"token = \"abcd1234\"\ntoken = \"abcd1234\"\n"},
 			want:   "::add-mask::abcd1234\ntoken = \"***\"\ntoken = \"***\"\n",
+		},
+		{
+			name:   "overlapping secrets leave nothing visible",
+			known:  []string{"abcd1234", "1234wxyz5678"},
+			writes: []string{"x abcd1234wxyz5678 y\n"},
+			want:   "::add-mask::abcd1234wxyz5678\nx *** y\n",
 		},
 		{
 			name:   "known secrets are not announced again",

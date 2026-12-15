@@ -134,6 +134,31 @@ func TestRedactLongestLiteralFirst(t *testing.T) {
 	assert.Equal(t, "x *** y", r.Redact("x password-long-secret y"))
 }
 
+func TestRedactOverlappingLiterals(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra []string
+		in    string
+		want  string
+	}{
+		{name: "end of the shorter is the start of the longer", extra: []string{"abcd1234", "1234wxyz5678"}, in: "x abcd1234wxyz5678 y", want: "x *** y"},
+		{name: "end of the longer is the start of the shorter", extra: []string{"1234wxyz5678", "5678abcd"}, in: "x 1234wxyz5678abcd y", want: "x *** y"},
+		{name: "longer value first in the text", extra: []string{"hunter2pw", "2pwXYZsecret"}, in: "v=hunter2pwXYZsecret", want: "v=***"},
+		{name: "chain of three values", extra: []string{"aaaa1111", "1111bbbb", "bbbbcccc"}, in: "aaaa1111bbbbcccc!", want: "***!"},
+		{name: "value overlapping itself", extra: []string{"abcabc"}, in: "[abcabcabc]", want: "[***]"},
+		{name: "adjacent values stay apart", extra: []string{"abcd1234", "wxyz5678"}, in: "abcd1234wxyz5678", want: Mask + Mask},
+		{name: "separate occurrences", extra: []string{"abcd1234"}, in: "abcd1234 and abcd1234", want: "*** and ***"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRedactor(tt.extra)
+			got := r.Redact(tt.in)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, r.Redact(got))
+		})
+	}
+}
+
 func TestRedactVarFileSnippets(t *testing.T) {
 	tests := []struct {
 		name string
