@@ -38,7 +38,7 @@ Stackorder plans every stack a pull request affects and applies them in dependen
 
 ## What it does
 
-Stackorder is a GitHub App plus a small control-plane server that decides **which** stacks to run and **in what order**, then lets GitHub Actions do all of the running. Execution, credentials, state and modules stay inside your GitHub organization or personal account and your AWS account; the server receives metadata and redacted, size-capped plan text, never cloud credentials. It stores no Terraform state, and reads none unless an operator turns on [shared outputs](docs/configuration/outputs.md), which let its AWS role read the state objects the operator lists.
+Stackorder is a GitHub App plus a small control-plane server that decides **which** stacks to run and **in what order**, then lets GitHub Actions do all of the running. Execution, credentials, state and modules stay inside your GitHub organization or personal account and your AWS account or S3-compatible storage; the server receives metadata and redacted, size-capped plan text, never cloud credentials. It stores no Terraform state, and reads none unless an operator turns on [shared outputs](docs/configuration/outputs.md), which let its AWS role read the state objects the operator lists.
 
 By default the server has two jobs:
 
@@ -47,7 +47,7 @@ By default the server has two jobs:
 
 An operator can add a third, off by default: with [shared outputs](docs/configuration/outputs.md), a stack reads another stack's root-module outputs through the server, once that stack lists it as a reader on its default branch, so the reading stack's role needs no access to the other stack's state.
 
-It is deliberately **not** a state backend, module registry, secrets store, policy engine or runner. State stays in your S3 bucket, modules stay in git, and Terraform runs on your Actions runners under your own OIDC-federated AWS role. Shared outputs return a stack's outputs, never its state.
+It is deliberately **not** a state backend, module registry, secrets store, policy engine or runner. State stays in your S3 bucket, on AWS S3 or an S3-compatible service such as Cloudflare R2, MinIO or Ceph, modules stay in git, and Terraform runs on your Actions runners under your own OIDC-federated AWS role. Shared outputs return a stack's outputs, never its state.
 
 ## How it compares
 

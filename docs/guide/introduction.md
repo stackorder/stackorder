@@ -7,7 +7,7 @@ description: 'What Stackorder is and is not: a GitHub App and a small server tha
 
 Stackorder decides **which** Terraform or OpenTofu stacks a change affects and **in what order** to apply them. GitHub Actions does all of the running.
 
-It is a GitHub App plus a small control-plane server. Execution, credentials, state and modules stay inside your GitHub organization or personal account and your AWS account. The server receives metadata and redacted, size-capped plan text, never cloud credentials. It stores no Terraform state, and reads none unless an operator turns on [shared outputs](/configuration/outputs): its AWS role can then read the state objects the operator lists, from which the server returns only the root-module outputs, to the stacks each producer lists as readers and to API keys. [Who may read](/configuration/outputs#who-may-read) says what the server can prove about a reader.
+It is a GitHub App plus a small control-plane server. Execution, credentials, state and modules stay inside your GitHub organization or personal account and your AWS account or S3-compatible storage. The server receives metadata and redacted, size-capped plan text, never cloud credentials. It stores no Terraform state, and reads none unless an operator turns on [shared outputs](/configuration/outputs): its AWS role can then read the state objects the operator lists, from which the server returns only the root-module outputs, to the stacks each producer lists as readers and to API keys. [Who may read](/configuration/outputs#who-may-read) says what the server can prove about a reader.
 
 ::: info About these pages
 The guide, configuration, reference and operations pages describe the code as released. The [design document](/design/) explains why it works this way, with implementation notes where the code departs from it, and the [architecture contract](/design/architecture) pins the names and shapes.
@@ -36,7 +36,7 @@ Stackorder is deliberately not a state backend, a module registry, a secrets sto
 
 | Not a | Use instead |
 | --- | --- |
-| State backend or state viewer | The S3 backend, with S3-native or DynamoDB locking. Stackorder stores where each stack's state lives, to link to it and, with [shared outputs](/configuration/outputs) on, to serve the stack's root-module outputs to the stacks it lists as readers, and the [list of resources](./concepts#resources) in it, without their values. It never stores or shows the state itself. |
+| State backend or state viewer | The S3 backend, on AWS S3 or an S3-compatible service such as Cloudflare R2, MinIO or Ceph, with S3-native or DynamoDB locking. Stackorder stores where each stack's state lives, to link to it and, with [shared outputs](/configuration/outputs) on, to serve the stack's root-module outputs to the stacks it lists as readers, and the [list of resources](./concepts#resources) in it, without their values. It never stores or shows the state itself. |
 | Module registry | Git or local paths. Stackorder indexes module references; it does not host code. |
 | Policy engine | OPA or conftest, Checkov, Infracost or any other tool as a step in the plan job. Stackorder records the verdict as a named check on the stack. |
 | Runner | GitHub-hosted or self-hosted Actions runners, under your own OIDC-federated AWS role. |
