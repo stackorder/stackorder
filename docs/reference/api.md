@@ -1115,7 +1115,7 @@ The request may [scope](#api-key-scopes) the new key:
 
 ### `GET /v1/keys` {#list-keys}
 
-Every key, revoked ones included, newest first. The secret is never returned; only `prefix` identifies a key by sight.
+Every key, revoked ones included, newest first. The secret is never returned; only `prefix` identifies a key by sight. `last_used_at` and `revoked_at` are omitted until the key is used or revoked.
 
 ```json
 {
@@ -1126,8 +1126,7 @@ Every key, revoked ones included, newest first. The secret is never returned; on
       "prefix": "sk_7f3a9c1",
       "created_by": "apikey:ci",
       "created_at": "2026-11-15T09:20:00Z",
-      "last_used_at": "2026-11-15T10:05:00Z",
-      "revoked_at": null
+      "last_used_at": "2026-11-15T10:05:00Z"
     }
   ]
 }
