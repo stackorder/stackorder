@@ -32,6 +32,19 @@ const (
 // Verbs returns every verb in the order the help text lists them.
 func Verbs() []Verb { return []Verb{Plan, Apply, Unlock, Help} }
 
+// OnMergeNote tells the readers of a repository that applies on merge how
+// its apply starts and that Apply is refused there.
+const OnMergeNote = "This repository applies on merge (`apply.mode: on_merge`): merging the pull request starts the apply, and `stackorder apply` is refused."
+
+// Offered returns the verbs a repository accepts, in the order the help text
+// lists them: every verb, less Apply when the repository applies on merge.
+func Offered(onMerge bool) []Verb {
+	if !onMerge {
+		return Verbs()
+	}
+	return slices.DeleteFunc(Verbs(), func(v Verb) bool { return v == Apply })
+}
+
 // Valid reports whether v is one of the known verbs.
 func (v Verb) Valid() bool {
 	switch v {
@@ -220,8 +233,9 @@ func runLength(s string, c byte) int {
 	return n
 }
 
-// HelpText returns the Markdown reply to "stackorder help".
-func HelpText() string {
+// HelpText returns the Markdown reply to "stackorder help" in a repository
+// that applies before merge or, when onMerge is true, on merge.
+func HelpText(onMerge bool) string {
 	var b strings.Builder
 	b.WriteString("**Stackorder commands**\n\n")
 	b.WriteString("Post a command on a line of its own in a pull request comment. ")
@@ -229,8 +243,11 @@ func HelpText() string {
 	b.WriteString("with `:instance` appended to name one instance of the directory; ")
 	b.WriteString("without keys a command covers every affected stack.\n\n")
 	b.WriteString("| Command | What it does |\n| --- | --- |\n")
-	for _, v := range Verbs() {
+	for _, v := range Offered(onMerge) {
 		b.WriteString("| `" + v.Usage() + "` | " + v.Description() + " |\n")
+	}
+	if onMerge {
+		b.WriteString("\n" + OnMergeNote + "\n")
 	}
 	b.WriteString("\nLines inside code blocks and quoted replies are ignored.\n")
 	return b.String()

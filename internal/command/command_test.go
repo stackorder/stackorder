@@ -160,12 +160,32 @@ func TestCommandRoundTrips(t *testing.T) {
 	}
 }
 
+func TestOffered(t *testing.T) {
+	assert.Equal(t, Verbs(), Offered(false))
+	assert.Equal(t, []Verb{Plan, Unlock, Help}, Offered(true))
+	assert.Equal(t, []Verb{Plan, Apply, Unlock, Help}, Verbs(), "Offered must not change the verbs")
+}
+
 func TestHelpText(t *testing.T) {
-	help := HelpText()
+	help := HelpText(false)
 	for _, v := range Verbs() {
 		assert.Contains(t, help, "`"+v.Usage()+"`")
 		assert.Contains(t, help, v.Description())
 	}
+	assert.NotContains(t, help, "on_merge")
+	_, ok := Parse(help)
+	assert.False(t, ok, "help text must not parse as a command")
+	assert.True(t, strings.HasSuffix(help, "\n"))
+}
+
+func TestHelpTextOnMerge(t *testing.T) {
+	help := HelpText(true)
+	for _, v := range []Verb{Plan, Unlock, Help} {
+		assert.Contains(t, help, "| `"+v.Usage()+"` | "+v.Description()+" |")
+	}
+	assert.NotContains(t, help, "`"+Apply.Usage()+"`")
+	assert.NotContains(t, help, Apply.Description())
+	assert.Contains(t, help, OnMergeNote)
 	_, ok := Parse(help)
 	assert.False(t, ok, "help text must not parse as a command")
 	assert.True(t, strings.HasSuffix(help, "\n"))
