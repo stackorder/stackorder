@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -165,6 +166,29 @@ func TestTreeWalk(t *testing.T) {
 				t.Errorf("walked files (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestOpenTreeLeavesSkippedDirectoriesToTheWalk(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".gitignore", "*.log\n")
+	writeFile(t, root, "build.log", "x\n")
+	writeFile(t, root, "node_modules/pkg/lib/debug.log", "x\n")
+	writeFile(t, root, "web/node_modules/pkg/debug.log", "x\n")
+	writeFile(t, root, "stacks/vpc/.terraform/modules/net/crash.log", "x\n")
+
+	tree, err := OpenTree(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(maps.Keys(tree.files))
+	for dir := range tree.dirs {
+		got = append(got, dir+"/")
+	}
+	if diff := cmp.Diff([]string{"build.log"}, got); diff != "" {
+		t.Errorf("ignored paths (-want +got):\n%s", diff)
 	}
 }
 
