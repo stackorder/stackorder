@@ -17,6 +17,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
 | `stackorder/resolve` failed | [Dependency cycle](#cycle) |
+| The `resolve` job failed with an error that lists `file:line` syntax errors | [Syntax error in a scanned file](#scan-syntax) |
 | A comment refusing `stackorder plan` because GitHub lists only some of the pull request's files | [Too many changed files to plan](#plan-too-many-files) |
 | API errors `unauthorized` or `forbidden` in a job log | [OIDC rejected](#oidc) |
 | A `stackorder_outputs` read refused, such as `outputs_not_shared` or `state_location_unknown` | [Shared outputs refused](#shared-outputs) |
@@ -181,6 +182,14 @@ The command is the first line whose first word is `stackorder` and second word a
 **Symptom.** `stackorder/resolve` failed, and its output spells out the stacks that form a cycle.
 
 **Fix.** Remove one `depends_on` entry in the cycle. If an inferred `reads_state` edge closes the cycle, suppress it with `ignore_inferred` in the reading stack's `.stackorder.yaml`. Check locally with `stackorder graph`.
+
+## Syntax error in a scanned file {#scan-syntax}
+
+**Symptom.** The `resolve` job of the plan workflow failed with one error annotation that starts with `scanning` and lists each syntax error as `file:line: summary`. Nothing was planned.
+
+**Why.** A Terraform or OpenTofu file the scan reads, or a `backend_config` file, does not parse. A syntax error can hide the block that makes a directory a stack or creates an edge, so the scan builds no graph; see [Stacks](/guide/concepts#stacks) for the files it reads.
+
+**Fix.** Fix the file and push. Move a template that is not meant to parse out of the scanned paths. `stackorder validate` reports each syntax error locally with its line and column.
 
 ## Too many changed files to plan {#plan-too-many-files}
 
