@@ -4,6 +4,10 @@ All notable changes to this repository are documented here. The format follows [
 
 ## [Unreleased]
 
+### Fixed
+
+- With `propagate.cross_repo: plan`, an upstream apply that changed nothing no longer starts plan runs in the repositories that depend on it. The server planned the downstream dependents of every stack that applied, so a pull request that only reformatted `infra/tgw/main.tf` in `acme/network-infra` applied with no changes and still dispatched a plan of `stacks/prod/vpc` in `acme/infra`, with its runner minutes, audit entry and `stackorder_runs_created_total{trigger="push"}` count, though the upstream state and outputs it reads were as before. Only a stack whose apply reported a resource action or a changed output, or no summary at all, now starts them, and the server logs the stacks it skipped at info level. This is a behaviour change with no setting: a downstream repository that wants a plan anyway can comment `stackorder plan` or rely on its scheduled drift checks.
+
 ## [0.7.0] - 2026-12-15
 
 **Upgrading from v0.6.0.** Server start applies one new migration automatically, under the migration lock, and leaves the schema at version 17; take a database snapshot first, as for any release with migrations. It needs no superuser. Once it is applied, a v0.6.0 server refuses to start against the database, so a drained v0.6.0 replica cannot be restarted, and going back means reverting the schema with this release's `stackorder-server migrate --down --to 16 --yes` or restoring the snapshot (see [Rolling back](docs/operations/upgrades-and-backups.md#rollback)). Let every apply in flight finish before reverting: without `run_stacks.replan_after`, a stack waiting to be planned again after an earlier stack changed outputs applies its saved plan, as in v0.6.0.
