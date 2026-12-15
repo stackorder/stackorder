@@ -6,7 +6,7 @@ All notable changes to this repository are documented here. The format follows [
 
 ## [0.7.0] - 2026-12-15
 
-**Upgrading from v0.6.0.** Server start applies one new migration automatically, under the migration lock, and leaves the schema at version 17; take a database snapshot first, as for any release with migrations. It needs no superuser. Once it is applied, a v0.6.0 server refuses to start against the database, so a drained v0.6.0 replica cannot be restarted, and going back means reverting the schema with this release's `stackorder-server migrate --down --to 16 --yes` or restoring the snapshot (see [Rolling back](docs/operations/upgrades-and-backups.md#rollback)).
+**Upgrading from v0.6.0.** Server start applies one new migration automatically, under the migration lock, and leaves the schema at version 17; take a database snapshot first, as for any release with migrations. It needs no superuser. Once it is applied, a v0.6.0 server refuses to start against the database, so a drained v0.6.0 replica cannot be restarted, and going back means reverting the schema with this release's `stackorder-server migrate --down --to 16 --yes` or restoring the snapshot (see [Rolling back](docs/operations/upgrades-and-backups.md#rollback)). Let every apply in flight finish before reverting: without `run_stacks.replan_after`, a stack waiting to be planned again after an earlier stack changed outputs applies its saved plan, as in v0.6.0.
 
 - `0017_run_stack_replan_after` adds `run_stacks.replan_after` (default empty), `run_stacks.replan_refused` (default `false`) and `run_stacks.source_run_id`: the stacks an apply plans a stack again after, whether the apply refused the new plan, and the plan run each apply row took its plan from.
 
