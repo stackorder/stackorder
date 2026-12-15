@@ -285,7 +285,7 @@ Instances are declared in `.stackorder.yaml` or derived from var files; see [Sta
 Inferred edges are drawn dashed in the UI and carry `inferred: true`; a stack config can promote one to explicit or suppress it with `ignore_inferred`. No other inference is attempted (no parsing of `aws_ssm_parameter` lookups or the like); the aim is a graph people can predict.
 
 ::: info Implementation note
-`reads_state` is also inferred from `data` and `ephemeral` `stackorder_outputs` blocks of [shared outputs](/configuration/outputs#ordering) whose `stack` is a literal naming another stack, of the same repository or, as `owner/repo//key`, of another one. Such an edge carries `source: stackorder_outputs` instead of a bucket and key.
+`reads_state` is also inferred from `data` and `ephemeral` `stackorder_outputs` blocks of [shared outputs](/configuration/outputs#ordering) whose `stack` is a literal naming another stack, of the same repository or, as `owner/repo//key`, of another one. Such an edge carries `source: stackorder_outputs` instead of a bucket and key. An edge inferred from `terraform_remote_state` is not drawn when the two sides name different S3 services, and carries the reader's `endpoint`.
 :::
 
 **Resolution, given a graph at SHA and a list of changed paths**

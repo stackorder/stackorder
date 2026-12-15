@@ -61,13 +61,13 @@ Only local modules propagate changes: a changed path under a local module's dire
 | --- | --- | --- | --- | --- |
 | `depends_on` | stack to stack | `.stackorder.yaml` in the stack directory; may name a stack in another repo | Yes | Yes |
 | `uses_module` | stack or module to module | Parsed from `module` block sources, transitively through nested local modules | No | Yes |
-| `reads_state` | stack to stack | Inferred from `terraform_remote_state` data sources whose S3 bucket and key match another stack's backend, and from `stackorder_outputs` blocks whose `stack` names another stack | Yes (soft) | Yes |
+| `reads_state` | stack to stack | Inferred from `terraform_remote_state` data sources whose S3 bucket and key match another stack's backend, unless the two name different S3 services, and from `stackorder_outputs` blocks whose `stack` names another stack | Yes (soft) | Yes |
 
-A `uses_module` edge carries the pinned git `ref` of the module. A `reads_state` edge carries the matched bucket and key, or `source: stackorder_outputs` when a [`stackorder_outputs`](/configuration/outputs#ordering) block inferred it. A `stackorder_outputs` block may name a stack of another repository, which then appears in the graph as an external stack.
+A `uses_module` edge carries the pinned git `ref` of the module. A `reads_state` edge carries the matched bucket and key, with the reader's S3 `endpoint` when its `config` names one, or `source: stackorder_outputs` when a [`stackorder_outputs`](/configuration/outputs#ordering) block inferred it. A `stackorder_outputs` block may name a stack of another repository, which then appears in the graph as an external stack.
 
 ### Inferred edges {#inferred-edges}
 
-`reads_state` is the only inferred edge. The UI draws it dashed and the API marks it `inferred: true`. A stack can promote an inferred edge by listing the stack in `depends_on`, or suppress it with `ignore_inferred`.
+`reads_state` is the only inferred edge. The UI draws it dashed and the API marks it `inferred: true`. Buckets of the same name at different S3 services, such as AWS S3 and Cloudflare R2, do not match: a `terraform_remote_state` whose `config` names an endpoint, in `endpoints.s3` or `endpoint`, matches only a backend that names the same service or none, and one that names none matches any. A stack can promote an inferred edge by listing the stack in `depends_on`, or suppress it with `ignore_inferred`.
 
 No other inference is attempted. Stackorder does not parse `aws_ssm_parameter` lookups or similar; the aim is a graph people can predict.
 
