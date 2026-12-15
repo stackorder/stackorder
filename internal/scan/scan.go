@@ -498,6 +498,11 @@ const maxLinkHops = 255
 
 // followLinks returns the links that resolving rel passes through and the path it reaches, which need not exist.
 func (s *scanner) followLinks(rel string) ([]string, string, bool) {
+	return s.resolveLinks(rel, s.links)
+}
+
+// resolveLinks is followLinks putting the links it reads in read instead of the tree hash.
+func (s *scanner) resolveLinks(rel string, read map[string]string) ([]string, string, bool) {
 	var links, done []string
 	pending := strings.Split(rel, "/")
 	for len(pending) > 0 {
@@ -526,7 +531,7 @@ func (s *scanner) followLinks(rel string) ([]string, string, bool) {
 		if err != nil {
 			return nil, "", false
 		}
-		s.links[p] = filepath.ToSlash(dest)
+		read[p] = filepath.ToSlash(dest)
 		if filepath.IsAbs(dest) {
 			return nil, "", false
 		}
@@ -800,7 +805,7 @@ func (s *scanner) ignoredMatch(rel string) bool {
 	if s.tree.ignored(rel) {
 		return true
 	}
-	links, target, ok := s.followLinks(rel)
+	links, target, ok := s.resolveLinks(rel, map[string]string{})
 	return ok && (s.tree.ignored(target) || slices.ContainsFunc(links, s.tree.ignored))
 }
 

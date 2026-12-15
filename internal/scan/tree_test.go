@@ -97,6 +97,14 @@ func TestScanLeavesOutAnIgnoredVarFileReachedThroughALink(t *testing.T) {
 			},
 		},
 		{
+			name:      "ignored link to the var file",
+			gitignore: "local-envs/\n",
+			setup: func(t *testing.T, root string) {
+				writeFile(t, root, "local-envs/local.tfvars", "size = 0\n")
+				symlink(t, root, "local.tfvars", "local-envs/dev.tfvars")
+			},
+		},
+		{
 			name:      "ignored link on the way",
 			gitignore: "/local-envs\n",
 			setup: func(t *testing.T, root string) {
