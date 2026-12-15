@@ -638,9 +638,7 @@ func TestAbandonedApplyKeepsTheLocksOfAnEarlierPartialApply(t *testing.T) {
 	require.Len(t, e.locks(), 4, "a failed before_merge apply keeps its locks")
 
 	applyID := e.stalledApply(7, planRun)
-	require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
-		Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
-	})))
+	e.openPull(7, newHeadSHA)
 	e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 
@@ -651,6 +649,39 @@ func TestAbandonedApplyKeepsTheLocksOfAnEarlierPartialApply(t *testing.T) {
 	body := e.lastComment(7)
 	assert.Contains(t, body, "**The apply of `3333333` did not start.**")
 	assert.NotContains(t, body, "were released")
+}
+
+func TestClosingThePullRequestStopsAnApplyNotDispatchedYet(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planRun := e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	first := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, map[string]bool{vpc: false})
+	}
+	require.Equal(t, v1.RunFailed, e.run(first.ID).Status)
+	require.Len(t, e.locks(), 4)
+	dispatched := len(e.gh.Dispatches())
+
+	applyID := e.stalledApply(7, planRun)
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})))
+
+	assert.Equal(t, v1.RunFailed, e.run(applyID).Status, "a stopped apply with nothing in flight ends at once")
+	assert.Len(t, e.gh.Dispatches(), dispatched)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(),
+		"the stacks the earlier partial apply reached stay locked, the others are released")
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
+
+	e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+	n := len(e.comments(7))
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.comments(7), n, "the stopped apply is not abandoned again")
 }
 
 func TestReconcileRecoversAnApplyThatStartedApplyingWithoutDispatch(t *testing.T) {
