@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -95,30 +96,151 @@ func gateBullet(f GateFailure) string {
 	return label + ": " + strings.TrimSpace(oneLine(clip(f.Reason, 2*maxItemBytes)))
 }
 
-// LockWarningComment renders the comment posted when a pull request that
-// applied changes is closed without merging and keeps its locks.
-func LockWarningComment(locks []v1.LockInfo, o Options) string {
-	if len(locks) == 0 {
+// LockWarningComment renders the comment posted when a pull request is
+// closed without merging while it holds orchestration locks: applied are
+// the locks of stacks an apply of the pull request reached, unapplied the
+// locks of stacks none did.
+func LockWarningComment(applied, unapplied []v1.LockInfo, o Options) string {
+	if len(applied)+len(unapplied) == 0 {
 		return "This pull request was closed without merging. It holds no orchestration locks, so nothing needs releasing.\n"
 	}
+	var b strings.Builder
+	if len(applied) > 0 {
+		b.WriteString("**Orchestration locks kept.** This pull request was closed without merging after it applied changes, ")
+		b.WriteString("so the default branch no longer matches what is deployed. ")
+		fmt.Fprintf(&b, "%s %s locked so no other pull request applies over those changes:\n\n", plural(len(applied), "stack"), agree(len(applied), "stays", "stay"))
+		b.WriteString(lockList(applied, o))
+		b.WriteString("\nBring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, ")
+		b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs write permission.\n")
+	}
+	if len(unapplied) > 0 {
+		if len(applied) == 0 {
+			b.WriteString("**Orchestration locks held.** This pull request was closed without merging. ")
+		} else {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "No apply of this pull request reached %s it holds, so %s deployed state still matches the default branch:\n\n",
+			plural(len(unapplied), "locked stack"), agree(len(unapplied), "its", "their"))
+		b.WriteString(lockList(unapplied, o))
+		b.WriteString("\n" + unappliedUnlockAdvice(unapplied, len(applied) > 0))
+	}
+	return b.String()
+}
+
+func agree(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func lockList(locks []v1.LockInfo, o Options) string {
 	sorted := append([]v1.LockInfo(nil), locks...)
 	sortLocks(sorted)
 	items := make([]string, 0, len(sorted))
 	for _, l := range sorted {
 		items = append(items, lockLine(l, "", o))
 	}
-	var b strings.Builder
-	b.WriteString("**Orchestration locks kept.** This pull request was closed without merging after it applied changes, ")
-	b.WriteString("so the default branch no longer matches what is deployed. ")
-	verb := "stay"
-	if len(sorted) == 1 {
-		verb = "stays"
+	return bulletList(items, maxListItems)
+}
+
+func unappliedUnlockAdvice(unapplied []v1.LockInfo, others bool) string {
+	bare := command.Command{Verb: command.Unlock}
+	if !others {
+		return "Release " + agree(len(unapplied), "it", "them") + " by commenting " + code(bare.String()) + " here. Unlocking needs write permission.\n"
 	}
-	fmt.Fprintf(&b, "%s %s locked so no other pull request applies over those changes:\n\n", plural(len(sorted), "stack"), verb)
-	b.WriteString(bulletList(items, maxListItems))
+	keys := make([]string, 0, len(unapplied))
+	for _, l := range unapplied {
+		keys = append(keys, lockKey(l))
+	}
+	slices.Sort(keys)
+	named := command.Command{Verb: command.Unlock, Stacks: keys}
+	if len(keys) <= maxListItems && named.RoundTrips() {
+		return "Release " + agree(len(keys), "it", "them") + " now by commenting " + code(named.String()) + " here. Unlocking needs write permission.\n"
+	}
+	return "Release " + agree(len(keys), "it", "them") + " now by commenting " + code(bare.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
+}
+
+// ClosedApply describes an apply run that a pull request closed without
+// merging stopped: Run carries its stacks, Locks the orchestration locks
+// the pull request holds once the run ended, and CommentURL the run's
+// apply comment.
+type ClosedApply struct {
+	Run        v1.Run
+	Locks      []v1.LockInfo
+	CommentURL string
+}
+
+// ClosedApplyComment renders the comment posted when an apply run that its
+// pull request's close stopped ends: the stacks it applied, those it never
+// dispatched, those that failed, and the locks kept.
+func ClosedApplyComment(a ClosedApply, o Options) string {
+	var applied, notApplied, failed []string
+	for _, rs := range sortedStacks(a.Run.Stacks) {
+		switch {
+		case rs.Status == v1.StackApplied || rs.Status == v1.StackNoop:
+			applied = append(applied, rs.Key)
+		case rs.Status == v1.StackPlanned || rs.Status == v1.StackPending:
+			notApplied = append(notApplied, rs.Key)
+		case rs.Status != v1.StackSkipped:
+			failed = append(failed, code(rs.Key)+" ("+string(rs.Status)+")")
+		}
+	}
+	var b strings.Builder
+	b.WriteString("**Apply stopped.** This pull request was closed without merging while the apply of " + code(shortSHA(a.Run.SHA)) + " ran. ")
+	b.WriteString("Stacks already dispatched finished, and no further stack was dispatched.\n\n")
+	if len(applied) > 0 {
+		b.WriteString("- Applied: " + codeList(applied, maxListItems) + "\n")
+	}
+	if len(notApplied) > 0 {
+		b.WriteString("- Not applied: " + codeList(notApplied, maxListItems) + "\n")
+	}
+	if len(failed) > 0 {
+		b.WriteString("- Failed, blocked or unconfirmed: " + strings.Join(capList(failed, maxListItems), ", ") + "\n")
+	}
+	if details := o.runURL(a.Run); a.CommentURL != "" || details != "" {
+		where := link("run details", details)
+		if a.CommentURL != "" {
+			where = link("apply comment", a.CommentURL)
+		}
+		b.WriteString("\nPer-stack results are in the " + where + ".\n")
+	}
+	b.WriteString("\n")
+	held := map[string]bool{}
+	for _, l := range a.Locks {
+		held[lockKey(l)] = true
+	}
+	var released []string
+	for _, k := range notApplied {
+		if !held[k] {
+			released = append(released, k)
+		}
+	}
+	if len(released) > 0 {
+		b.WriteString("The " + agree(len(released), "lock", "locks") + " of " + codeList(released, maxListItems) + " " + agree(len(released), "was", "were") +
+			" released, because no apply of this pull request reached " + agree(len(released), "it", "them") + ".")
+		if len(a.Locks) > 0 {
+			b.WriteString("\n\n")
+		} else {
+			b.WriteString(" ")
+		}
+	}
+	if len(a.Locks) == 0 {
+		b.WriteString("This pull request holds no orchestration locks any more, so nothing needs releasing.\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "**Orchestration locks kept** on %s, because the default branch no longer matches what is deployed:\n\n", plural(len(a.Locks), "stack"))
+	b.WriteString(lockList(a.Locks, o))
 	b.WriteString("\nBring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, ")
 	b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs write permission.\n")
 	return b.String()
+}
+
+func capList(items []string, limit int) []string {
+	if len(items) <= limit {
+		return items
+	}
+	return append(slices.Clone(items[:limit]), fmt.Sprintf("and %d more", len(items)-limit))
 }
 
 // UnlockedComment renders the reply to "stackorder unlock" listing the

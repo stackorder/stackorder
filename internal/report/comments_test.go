@@ -36,16 +36,28 @@ func TestCommentsGolden(t *testing.T) {
 		stack("stacks/prod/vpc", "production", 0, 201, withStatus(v1.StackApplied), withSummary(1, 0, 0, 0)),
 		stack("stacks/prod/eks", "production", 1, 0, withStatus(v1.StackSkipped), withSummary(0, 2, 0, 0)))
 	subsetRun.Waves = 2
+	closedRun := applyRun(v1.RunFailed,
+		stack("stacks/prod/vpc", "production", 0, 201, withStatus(v1.StackApplied), withSummary(1, 0, 0, 0)),
+		stack("stacks/prod/dns", "production", 0, 202, withStatus(v1.StackFailed)),
+		stack("stacks/prod/eks", "production", 1, 0, withSummary(0, 2, 0, 0)),
+		stack("stacks/prod/apps", "production", 2, 0, withSummary(3, 0, 0, 0)),
+		stack("stacks/prod/jobs", "production", 0, 0, withStatus(v1.StackSkipped)))
+	closedRun.Waves = 3
+	unreachedRun := applyRun(v1.RunFailed, stack("stacks/prod/vpc", "production", 0, 0, withSummary(1, 0, 0, 0)))
 	tests := map[string]string{
-		"applied":            AppliedComment(ApplyRef{Run: appliedRun, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
-		"applied_no_changes": AppliedComment(ApplyRef{Run: quietRun}, true, testOpts),
-		"applied_subset":     AppliedComment(ApplyRef{Run: subsetRun}, false, Options{}),
-		"refusal":            RefusalComment("stackorder apply", failures, testOpts),
-		"refusal_no_reasons": RefusalComment("stackorder apply stacks/prod/vpc", nil, testOpts),
-		"lock_warning":       LockWarningComment(locks, testOpts),
-		"lock_warning_none":  LockWarningComment(nil, testOpts),
-		"unlocked":           UnlockedComment(locks, "alice"),
-		"unlocked_none":      UnlockedComment(nil, "alice"),
+		"applied":                AppliedComment(ApplyRef{Run: appliedRun, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
+		"applied_no_changes":     AppliedComment(ApplyRef{Run: quietRun}, true, testOpts),
+		"applied_subset":         AppliedComment(ApplyRef{Run: subsetRun}, false, Options{}),
+		"refusal":                RefusalComment("stackorder apply", failures, testOpts),
+		"refusal_no_reasons":     RefusalComment("stackorder apply stacks/prod/vpc", nil, testOpts),
+		"lock_warning":           LockWarningComment(locks, nil, testOpts),
+		"lock_warning_none":      LockWarningComment(nil, nil, testOpts),
+		"lock_warning_unapplied": LockWarningComment(nil, locks, testOpts),
+		"lock_warning_mixed":     LockWarningComment(locks[:1], locks[1:], testOpts),
+		"closed_apply":           ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks[:1], CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, testOpts),
+		"closed_apply_unlocked":  ClosedApplyComment(ClosedApply{Run: unreachedRun}, Options{}),
+		"unlocked":               UnlockedComment(locks, "alice"),
+		"unlocked_none":          UnlockedComment(nil, "alice"),
 	}
 	for name, got := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -67,7 +79,8 @@ func TestRenderedCommentsNeverParseAsCommands(t *testing.T) {
 	locks := []v1.LockInfo{{StackKey: "stacks/a", RunID: runID, PRNumber: 1}}
 	bodies = append(bodies,
 		RefusalComment("stackorder apply", []GateFailure{{Layer: 9, Reason: "custom"}}, testOpts),
-		LockWarningComment(locks, testOpts),
+		LockWarningComment(locks, locks, testOpts),
+		ClosedApplyComment(ClosedApply{Run: applyRun(v1.RunFailed, plannedStacks()...), Locks: locks}, testOpts),
 		UnlockedComment(locks, "someone[bot]"),
 		UnconfirmedNote(""),
 		AppliedComment(ApplyRef{Run: applyRun(v1.RunApplied, plannedStacks()...), CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
