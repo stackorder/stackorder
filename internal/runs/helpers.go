@@ -401,7 +401,12 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func subsetWaves(g *v1.Graph, all, selected []string) map[string]int {
+type subsetPreds struct {
+	selected   []string
+	unselected []string
+}
+
+func subsetPredecessors(g *v1.Graph, all, selected []string) map[string]subsetPreds {
 	member := map[string]bool{}
 	for _, k := range selected {
 		member[k] = true
@@ -418,8 +423,9 @@ func subsetWaves(g *v1.Graph, all, selected []string) map[string]int {
 			}
 		}
 	}
-	synthetic := &v1.Graph{}
+	result := map[string]subsetPreds{}
 	for _, x := range slices.Sorted(slices.Values(selected)) {
+		var p subsetPreds
 		seen := map[string]bool{x: true}
 		stack := slices.Clone(out[v1.StackRef(x)])
 		for len(stack) > 0 {
@@ -431,10 +437,25 @@ func subsetWaves(g *v1.Graph, all, selected []string) map[string]int {
 			seen[n] = true
 			switch {
 			case member[n]:
-				synthetic.Edges = append(synthetic.Edges, v1.Edge{From: v1.StackRef(x), To: v1.StackRef(n), Type: v1.EdgeDependsOn})
+				p.selected = append(p.selected, n)
 			case domain[n]:
+				p.unselected = append(p.unselected, n)
 				stack = append(stack, out[v1.StackRef(n)]...)
 			}
+		}
+		slices.Sort(p.selected)
+		slices.Sort(p.unselected)
+		result[x] = p
+	}
+	return result
+}
+
+func subsetWaves(g *v1.Graph, all, selected []string) map[string]int {
+	synthetic := &v1.Graph{}
+	preds := subsetPredecessors(g, all, selected)
+	for _, x := range slices.Sorted(slices.Values(selected)) {
+		for _, n := range preds[x].selected {
+			synthetic.Edges = append(synthetic.Edges, v1.Edge{From: v1.StackRef(x), To: v1.StackRef(n), Type: v1.EdgeDependsOn})
 		}
 	}
 	waves, cycles := graph.Waves(synthetic, selected)
