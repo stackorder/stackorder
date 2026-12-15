@@ -244,7 +244,7 @@ func TestCommentCommands(t *testing.T) {
 	planRun := e.planned(7, headSHA)
 
 	e.comment(7, applier, "stackorder deploy everything")
-	assert.Equal(t, command.HelpText(), e.lastComment(7), "an unknown verb gets the help")
+	assert.Equal(t, command.HelpText(false), e.lastComment(7), "an unknown verb gets the help")
 
 	cm := e.comment(7, applier, "please\nstackorder plan "+eks+" stacks/none")
 	assert.Equal(t, []string{gh.ReactionEyes, gh.ReactionRocket}, e.gh.Reactions(cm.ID))
