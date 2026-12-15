@@ -108,7 +108,7 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 
 **Symptom.** A PR that applied was closed without merging. It got a warning comment, or an "Apply stopped" comment when it was closed while `stackorder apply` ran, and other PRs touching the same stacks are refused with `locked`.
 
-**Why.** After an apply, the deployed infrastructure matches the closed PR, not the default branch. The locks stay so nobody builds on a mismatch without noticing. A close during an apply lets the dispatched stacks finish and dispatches nothing more; the stacks it never dispatched, and that no earlier apply of the PR reached, are unlocked right away, and the comment lists them as not applied. The warning comment lists apart the locked stacks no apply of the PR reached, which can be unlocked without reconciling anything.
+**Why.** After an apply, the deployed infrastructure matches the closed PR, not the default branch. The locks stay so nobody builds on a mismatch without noticing. A close during an apply lets the dispatched stacks finish and dispatches nothing more; the stacks it never dispatched, including those blocked by a failed stack, and that no earlier apply of the PR reached, are unlocked right away, and the comment names the locks it released. The warning comment lists apart the locked stacks no apply of the PR reached, which can be unlocked without reconciling anything.
 
 **Fix.**
 

@@ -31,6 +31,10 @@ func undispatched(rs store.RunStack) bool {
 	return rs.Status == v1.StackPlanned && rs.DispatchID == nil
 }
 
+func unreached(rs store.RunStack) bool {
+	return rs.DispatchID == nil && (rs.Status == v1.StackPlanned || rs.Status == v1.StackBlocked)
+}
+
 func inFlight(rs store.RunStack) bool {
 	return !rs.Status.Terminal() && rs.DispatchID != nil
 }
@@ -76,7 +80,7 @@ func (s *Service) stopApply(ctx context.Context, repo store.Repo, run store.Run,
 		}
 		var ids []uuid.UUID
 		for _, rs := range rows {
-			if undispatched(rs) {
+			if unreached(rs) {
 				ids = append(ids, rs.StackID)
 			}
 		}
