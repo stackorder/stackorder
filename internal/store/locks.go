@@ -134,6 +134,52 @@ func (s *Store) ReleaseLocksForPR(ctx context.Context, repoID int64, prNumber in
 	return out, wrap("release locks for pr", err)
 }
 
+var reachedApplyStates = []string{
+	string(v1.StackApplying), string(v1.StackApplied), string(v1.StackFailed),
+	string(v1.StackNoop), string(v1.StackUnconfirmed), string(v1.StackUnknown),
+}
+
+const prReached = `EXISTS (
+	SELECT 1 FROM run_stacks rs JOIN runs r ON r.id = rs.run_id
+	JOIN stacks rs_s ON rs_s.id = rs.stack_id
+	WHERE rs.stack_id = locks.stack_id AND r.repo_id = rs_s.repo_id
+	  AND r.pr_number = locks.pr_number AND r.mode = 'apply'
+	  AND (rs.dispatch_id IS NOT NULL OR rs.status = ANY($%d::text[])))`
+
+// ReleaseUnreachedLocks releases the locks a pull request run holds on the
+// given stacks when no apply run of that pull request ever dispatched or
+// ran the stack, and returns them. A lock without a pull request is kept.
+func (s *Store) ReleaseUnreachedLocks(ctx context.Context, runID uuid.UUID, stackIDs []uuid.UUID) ([]Lock, error) {
+	if len(stackIDs) == 0 {
+		return nil, nil
+	}
+	out, err := queryAll[Lock](ctx, s.db, `
+		WITH l AS (
+			DELETE FROM locks WHERE run_id = $1 AND stack_id = ANY($2::uuid[]) AND pr_number > 0
+			  AND NOT `+fmt.Sprintf(prReached, 3)+`
+			RETURNING *
+		)`+lockFromCTE, runID, stackIDs, reachedApplyStates)
+	return out, wrap("release unreached locks", err)
+}
+
+// ReachedLocks returns the stack ids among the locks of a pull request in
+// a repository whose stack an apply run of that pull request dispatched or
+// ran.
+func (s *Store) ReachedLocks(ctx context.Context, repoID int64, prNumber int) ([]uuid.UUID, error) {
+	if prNumber <= 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT locks.stack_id FROM locks JOIN stacks s ON s.id = locks.stack_id
+		WHERE s.repo_id = $1 AND locks.pr_number = $2 AND `+fmt.Sprintf(prReached, 3)+`
+		ORDER BY locks.stack_id`, repoID, prNumber, reachedApplyStates)
+	if err != nil {
+		return nil, wrap("reached locks", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	return out, wrap("reached locks", err)
+}
+
 // ReleaseLock releases the lock on one stack and returns it, or
 // ErrNotFound when the stack was not locked.
 func (s *Store) ReleaseLock(ctx context.Context, stackID uuid.UUID) (Lock, error) {

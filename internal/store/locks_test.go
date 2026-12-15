@@ -327,3 +327,52 @@ func TestTryLockStacksInsideTransaction(t *testing.T) {
 	assert.Equal(t, map[uuid.UUID]uuid.UUID{a: created.ID, b: holder.ID}, lockedStacks(t, f),
 		"locks taken in a transaction that rolls back are never held")
 }
+
+func TestReleaseUnreachedLocks(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a", "stacks/b", "stacks/c", "stacks/d", "stacks/e")
+	a, b, c, d, e := ids["stacks/a"], ids["stacks/b"], ids["stacks/c"], ids["stacks/d"], ids["stacks/e"]
+	apply := func(pr int, rows map[uuid.UUID]v1.StackStatus) store.Run {
+		run := f.run(store.CreateRunParams{PRNumber: pr, Trigger: v1.TriggerComment, Mode: v1.ModeApply})
+		var stacks []store.RunStack
+		for id, status := range rows {
+			stacks = append(stacks, store.RunStack{StackID: id, Mode: v1.ModeApply, Status: status})
+		}
+		require.NoError(t, f.s.UpsertRunStacks(f.ctx, run.ID, stacks))
+		return run
+	}
+	apply(1, map[uuid.UUID]v1.StackStatus{c: v1.StackApplied, d: v1.StackPlanned, e: v1.StackBlocked})
+	apply(2, map[uuid.UUID]v1.StackStatus{b: v1.StackApplied})
+	stopped := apply(1, map[uuid.UUID]v1.StackStatus{a: v1.StackPlanned, b: v1.StackPlanned, c: v1.StackPlanned, d: v1.StackPlanned, e: v1.StackPlanned})
+	sent, _, err := f.s.CreateDispatch(f.ctx, stopped.ID, 0, v1.DefaultEnvironment, v1.ModeApply)
+	require.NoError(t, err)
+	_, err = f.s.UpdateRunStack(f.ctx, stopped.ID, a, store.RunStackPatch{DispatchID: &sent.ID})
+	require.NoError(t, err)
+	conflicts, err := f.s.TryLockStacks(f.ctx, []uuid.UUID{a, b, c, d, e}, stopped.ID, 1, "apply")
+	require.NoError(t, err)
+	require.Empty(t, conflicts)
+
+	reached, err := f.s.ReachedLocks(f.ctx, f.repo.ID, 1)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{a, c}, reached, "a was dispatched and c applied by an earlier apply of the pull request")
+	none, err := f.s.ReachedLocks(f.ctx, f.repo.ID, 0)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	released, err := f.s.ReleaseUnreachedLocks(f.ctx, stopped.ID, []uuid.UUID{b, c, d, e})
+	require.NoError(t, err)
+	keys := make([]string, 0, len(released))
+	for _, l := range released {
+		keys = append(keys, l.StackKey)
+	}
+	assert.Equal(t, []string{"stacks/b", "stacks/d", "stacks/e"}, keys,
+		"an apply of another pull request, an undispatched row and a blocked row leave a stack unreached")
+	assert.Equal(t, map[uuid.UUID]uuid.UUID{a: stopped.ID, c: stopped.ID}, lockedStacks(t, f))
+
+	released, err = f.s.ReleaseUnreachedLocks(f.ctx, uuid.New(), []uuid.UUID{a})
+	require.NoError(t, err)
+	assert.Empty(t, released, "only the run's own locks are released")
+	released, err = f.s.ReleaseUnreachedLocks(f.ctx, stopped.ID, nil)
+	require.NoError(t, err)
+	assert.Empty(t, released)
+}
