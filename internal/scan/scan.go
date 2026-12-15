@@ -236,8 +236,8 @@ type scanner struct {
 //
 // When root is inside a git work tree, the untracked files and directories
 // git ignores are left out as if they did not exist: they are not walked,
-// hashed, discovered as stacks or parsed, a module directory is loaded
-// without its ignored files, a from_var_files match that git ignores
+// hashed, discovered as stacks or parsed, a module directory that keeps a
+// configuration file is loaded without its ignored files, a from_var_files match that git ignores
 // declares no instance and an ignored .stackorder.yaml is not read, so a
 // working tree scans as a clean checkout of its changes would. Tracked
 // files and the root stackorder.yaml are never ignored. Files that the configuration names, such as a
@@ -251,7 +251,8 @@ type scanner struct {
 // outside .git, .terraform and node_modules and not ignored by git, and of
 // every other file the scan read to build the graph: backend_config files,
 // var files, from_var_files matches of any name and the configuration files
-// of a local module in a directory the walk skips. A file that matched
+// of a local module in a directory the walk skips or keeps no
+// configuration file of. A file that matched
 // from_var_files but could not be read contributes its path with an empty
 // digest. The lines "path\x00->destination\n" of every symbolic link
 // outside .git, .terraform and node_modules and not ignored by git, and of
@@ -970,7 +971,11 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 		return s.hcl.readModule(k.dir, names)
 	}
 	s.hcl.parseFiles(k.dir, names)
-	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys, s.tree}, osPath(k.dir))
+	skip := s.tree.files
+	if s.readsInFull(k.dir) {
+		skip = nil
+	}
+	mod, diags := tfconfig.LoadModuleFromFilesystem(rootFS{s.fsys, skip}, osPath(k.dir))
 	for _, d := range diags {
 		if d.Severity != tfconfig.DiagError {
 			continue
@@ -999,10 +1004,15 @@ func (s *scanner) trackSkippedDirLinks(dir string) {
 	}
 }
 
-// walk skips .git, .terraform, node_modules and the directories git ignores, so a module in one is listed here.
+// A module in a directory the walk skipped, or kept no configuration file of, such as one git ignores, is read as it is on disk.
+func (s *scanner) readsInFull(dir string) bool {
+	names, walked := s.dirs[dir]
+	return !walked || len(names) == 0
+}
+
 func (s *scanner) configFiles(dir string) []string {
-	if names, ok := s.dirs[dir]; ok {
-		return names
+	if !s.readsInFull(dir) {
+		return s.dirs[dir]
 	}
 	entries, err := fs.ReadDir(s.fsys.FS(), path.Clean("./"+dir))
 	if err != nil {
@@ -1020,7 +1030,7 @@ func (s *scanner) configFiles(dir string) []string {
 
 type rootFS struct {
 	root *os.Root
-	tree *Tree
+	skip map[string]bool
 }
 
 func (r rootFS) Open(name string) (tfconfig.File, error) {
@@ -1041,7 +1051,7 @@ func (r rootFS) ReadDir(name string) ([]os.FileInfo, error) {
 	defer func() { _ = f.Close() }()
 	infos, err := f.Readdir(-1)
 	dir := filepath.ToSlash(name)
-	infos = slices.DeleteFunc(infos, func(info os.FileInfo) bool { return r.tree.files[path.Join(dir, info.Name())] })
+	infos = slices.DeleteFunc(infos, func(info os.FileInfo) bool { return r.skip[path.Join(dir, info.Name())] })
 	slices.SortFunc(infos, func(a, b os.FileInfo) int { return cmp.Compare(a.Name(), b.Name()) })
 	return infos, err
 }

@@ -454,15 +454,16 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   and `*.tofu.json` files whatever the tool, `*.tfvars`, `*.tfvars.json`
   and `*.tfbackend` files, every backend config file, var file and
   `from_var_files` match the scan read, whatever its name, the configuration
-  files of a local module in a directory the walk skips, and the
+  files of a local module in a directory the walk skips or keeps no
+  configuration file of, and the
   destination of every symbolic link, so pointing a link elsewhere is never
   a cache hit.
 - `scan.Tree` is the walk the scanner and `validate` share. It skips `.git`,
   `.terraform` and `node_modules` by name and, inside a git work tree, the
   untracked paths one `git ls-files --others --ignored --exclude-standard
   --directory` lists, except the root `stackorder.yaml`, so a working tree scans as a clean checkout of its
-  changes would. The scanner also leaves ignored files out of a walked module
-  directory's `tfconfig` load, of the `from_var_files` matches and of a
+  changes would. The scanner also leaves ignored files out of the `tfconfig`
+  load of a walked module directory that keeps a configuration file, of the `from_var_files` matches and of a
   stack's `.stackorder.yaml`; files the configuration names explicitly
   (`backend_config`, var files, a local module source in an ignored
   directory) are still read, and hashed. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path affects that
