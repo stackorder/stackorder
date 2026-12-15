@@ -49,7 +49,7 @@ func stoppable(run store.Run) bool {
 // closed without merging: no stack without a dispatch is dispatched any
 // more, the locks of those stacks no apply of the pull request reached are
 // released, and the run ends once its dispatched stacks finish. It reports
-// false when the run had already finished, and does nothing for a run it
+// false when the run had already finished, and only advances a run it
 // stopped before.
 func (s *Service) stopApply(ctx context.Context, repo store.Repo, run store.Run, actor string) (bool, error) {
 	var released []store.Lock
@@ -91,7 +91,7 @@ func (s *Service) stopApply(ctx context.Context, repo store.Repo, run store.Run,
 	case errors.Is(err, errRunFinished):
 		return false, nil
 	case errors.Is(err, errStoppedAlready):
-		return true, nil
+		return true, s.settleStopped(ctx, run.ID)
 	}
 	if err != nil {
 		return false, storeErr(err, "stop apply run %s", run.ID)
@@ -108,11 +108,15 @@ func (s *Service) stopApply(ctx context.Context, repo store.Repo, run store.Run,
 	if len(released) > 0 {
 		s.refreshLocksGauge(ctx)
 	}
-	if err := s.advance(ctx, run.ID); err != nil {
-		return true, err
+	return true, s.settleStopped(ctx, run.ID)
+}
+
+func (s *Service) settleStopped(ctx context.Context, id uuid.UUID) error {
+	if err := s.advance(ctx, id); err != nil {
+		return err
 	}
-	s.renderQuiet(ctx, run.ID, renderOpts{allStacks: true})
-	return true, nil
+	s.renderQuiet(ctx, id, renderOpts{allStacks: true})
+	return nil
 }
 
 // closedBeforeWave reads the pull request of a comment-triggered apply run
