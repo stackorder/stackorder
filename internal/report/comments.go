@@ -175,15 +175,19 @@ type ClosedApply struct {
 // pull request's close stopped ends: the stacks it applied, those it never
 // dispatched, those that failed, and the locks kept.
 func ClosedApplyComment(a ClosedApply, o Options) string {
-	var applied, notApplied, failed []string
+	var applied, notApplied, failed, undispatched []string
 	for _, rs := range sortedStacks(a.Run.Stacks) {
 		switch {
 		case rs.Status == v1.StackApplied || rs.Status == v1.StackNoop:
 			applied = append(applied, rs.Key)
 		case rs.Status == v1.StackPlanned || rs.Status == v1.StackPending:
 			notApplied = append(notApplied, rs.Key)
+			undispatched = append(undispatched, rs.Key)
 		case rs.Status != v1.StackSkipped:
 			failed = append(failed, code(rs.Key)+" ("+string(rs.Status)+")")
+			if rs.Status == v1.StackBlocked {
+				undispatched = append(undispatched, rs.Key)
+			}
 		}
 	}
 	var b strings.Builder
@@ -211,7 +215,7 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 		held[lockKey(l)] = true
 	}
 	var released []string
-	for _, k := range notApplied {
+	for _, k := range undispatched {
 		if !held[k] {
 			released = append(released, k)
 		}

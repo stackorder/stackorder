@@ -2,11 +2,11 @@
 
 - Applied: `stacks/prod/vpc`
 - Not applied: `stacks/prod/eks`, `stacks/prod/apps`
-- Failed, blocked or unconfirmed: `stacks/prod/dns` (failed)
+- Failed, blocked or unconfirmed: `stacks/prod/dns` (failed), `stacks/prod/records` (blocked)
 
 Per-stack results are in the [apply comment](https://github.com/acme/infra/pull/42#issuecomment-9001).
 
-The locks of `stacks/prod/eks`, `stacks/prod/apps` were released, because no apply of this pull request reached them.
+The locks of `stacks/prod/eks`, `stacks/prod/records`, `stacks/prod/apps` were released, because no apply of this pull request reached them.
 
 **Orchestration locks kept** on 1 stack, because the default branch no longer matches what is deployed:
 

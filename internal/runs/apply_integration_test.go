@@ -1673,6 +1673,37 @@ func TestApplyStopsBeforeTheNextWaveWhenTheCloseWasMissed(t *testing.T) {
 	assert.Len(t, e.comments(7), n, "the late close event posts nothing more")
 }
 
+func TestClosingThePullRequestAfterAFailureReleasesTheBlockedStacks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	var rest []ghfake.Dispatch
+	for _, d := range wave0 {
+		if slices.ContainsFunc(entries(t, d), func(en v1.MatrixEntry) bool { return en.Key == vpc }) {
+			e.reportAll(d, map[string]bool{vpc: false})
+		} else {
+			rest = append(rest, d)
+		}
+	}
+	require.Len(t, rest, 1)
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackFailed, staging: v1.StackPlanned, eks: v1.StackBlocked, apps: v1.StackBlocked}, stackStatuses(e.run(apply.ID)))
+
+	e.closePull(7)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the blocked stacks no apply reached are unlocked")
+	assert.Len(t, e.audit("unlock"), 2)
+
+	e.reportAll(rest[0], nil)
+	assert.Len(t, e.gh.Dispatches(), 2)
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
