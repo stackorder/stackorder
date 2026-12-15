@@ -334,7 +334,7 @@ func TestReleaseUnreachedLocks(t *testing.T) {
 	a, b, c, d, e := ids["stacks/a"], ids["stacks/b"], ids["stacks/c"], ids["stacks/d"], ids["stacks/e"]
 	apply := func(pr int, rows map[uuid.UUID]v1.StackStatus) store.Run {
 		run := f.run(store.CreateRunParams{PRNumber: pr, Trigger: v1.TriggerComment, Mode: v1.ModeApply})
-		var stacks []store.RunStack
+		stacks := make([]store.RunStack, 0, len(rows))
 		for id, status := range rows {
 			stacks = append(stacks, store.RunStack{StackID: id, Mode: v1.ModeApply, Status: status})
 		}
