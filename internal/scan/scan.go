@@ -239,7 +239,7 @@ type scanner struct {
 // git ignores are left out as if they did not exist: they are not walked,
 // hashed, discovered as stacks or parsed, a module directory that keeps a
 // configuration file is loaded without its ignored files, a from_var_files
-// match that git ignores, itself or where its links lead, declares no instance and an ignored .stackorder.yaml is not read, so a
+// match that git ignores, itself, a link on its way or where its links lead, declares no instance and an ignored .stackorder.yaml is not read, so a
 // working tree scans as a clean checkout of its changes would. Tracked
 // files and the root stackorder.yaml are never ignored. Files that the configuration names, such as a
 // backend_config file, a var file or a local module source in an ignored
@@ -800,8 +800,8 @@ func (s *scanner) ignoredMatch(rel string) bool {
 	if s.tree.ignored(rel) {
 		return true
 	}
-	_, target, ok := s.followLinks(rel)
-	return ok && s.tree.ignored(target)
+	links, target, ok := s.followLinks(rel)
+	return ok && (s.tree.ignored(target) || slices.ContainsFunc(links, s.tree.ignored))
 }
 
 func (s *scanner) sortedStackKeys() []string {
