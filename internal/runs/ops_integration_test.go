@@ -239,6 +239,28 @@ func TestCommentRateLimitAndPermissions(t *testing.T) {
 	assert.Len(t, e.comments(7), n, "a comment is executed once")
 }
 
+func TestOnMergeRepositoryOffersNoApplyCommand(t *testing.T) {
+	applyUsage := "`" + command.Apply.Usage() + "`"
+	for _, mode := range []v1.ApplyMode{v1.ApplyBeforeMerge, v1.ApplyOnMerge} {
+		t.Run(string(mode), func(t *testing.T) {
+			cfg := baseConfig()
+			cfg.Apply.Mode = mode
+			e := newEnv(t, cfg)
+			e.planned(7, headSHA)
+			onMerge := mode == v1.ApplyOnMerge
+
+			sticky := e.sticky(7)
+			assert.Equal(t, !onMerge, strings.Contains(sticky, applyUsage), "the sticky footer offers the apply command only before merge")
+			assert.Equal(t, onMerge, strings.Contains(sticky, command.OnMergeNote))
+			assert.Contains(t, sticky, "`"+command.Unlock.Usage()+"`")
+
+			e.comment(7, applier, "stackorder help")
+			assert.Equal(t, command.HelpText(onMerge), e.lastComment(7))
+			assert.Equal(t, !onMerge, strings.Contains(e.lastComment(7), applyUsage))
+		})
+	}
+}
+
 func TestCommentCommands(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	planRun := e.planned(7, headSHA)

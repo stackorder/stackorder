@@ -110,6 +110,10 @@ type Options struct {
 	// ReplannedOnMerge says an apply that planned them again ran on merge,
 	// so the pull request can no longer plan or apply them.
 	ReplannedOnMerge bool
+	// ApplyOnMerge says the repository applies on merge (apply.mode:
+	// on_merge), so the sticky comment leaves the refused apply command out
+	// of its list of commands.
+	ApplyOnMerge bool
 }
 
 // Overtaken is the apply that made the saved plan of a stack stale: a

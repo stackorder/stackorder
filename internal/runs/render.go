@@ -428,7 +428,7 @@ func (s *Service) reportOptions(ctx context.Context, db *store.Store, repo store
 	if err != nil {
 		return report.Options{}, storeErr(err, "locks of %s", repo.FullName)
 	}
-	o := report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}
+	o := report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo), ApplyOnMerge: repoConfig(repo).Apply.Mode == v1.ApplyOnMerge}
 	for _, l := range locks {
 		if pr == 0 || l.PRNumber != pr {
 			o.Locks = append(o.Locks, l.ToV1())

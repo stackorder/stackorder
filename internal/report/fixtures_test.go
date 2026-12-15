@@ -213,9 +213,13 @@ func stickyCases() map[string]struct {
 	mergeApply.Trigger, mergeApply.RequestedBy = v1.TriggerPullRequest, "octocat"
 	mergeApply.SHA = "5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b9a8f7e6d"
 	withMergeApply := testOpts
+	withMergeApply.ApplyOnMerge = true
 	withMergeApply.Applies = []ApplyRef{
 		{Run: mergeApply, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9002"},
 	}
+
+	onMerge := testOpts
+	onMerge.ApplyOnMerge = true
 
 	baseMoved := testOpts
 	baseMoved.BaseMoved = &BaseMoved{Branch: "main", Tip: "1111111111111111111111111111111111111111", Commits: 2, Stacks: []string{"stacks/prod/vpc"}}
@@ -231,6 +235,7 @@ func stickyCases() map[string]struct {
 		"sticky_pending":          {baseRun(v1.RunPending), testOpts},
 		"sticky_planning":         {baseRun(v1.RunPlanning, planning...), testOpts},
 		"sticky_planned":          {baseRun(v1.RunPlanned, plannedStacks()...), testOpts},
+		"sticky_planned_on_merge": {baseRun(v1.RunPlanned, plannedStacks()...), onMerge},
 		"sticky_no_stacks":        {baseRun(v1.RunPlanned), Options{}},
 		"sticky_plan_failed":      {baseRun(v1.RunFailed, planFailed...), testOpts},
 		"sticky_unconfirmed":      {unconfirmedRun, testOpts},
