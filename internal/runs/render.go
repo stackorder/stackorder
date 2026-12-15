@@ -64,7 +64,7 @@ func (s *Service) render(ctx context.Context, id uuid.UUID, o renderOpts) error 
 		if err != nil {
 			return storeErr(err, "run %s", id)
 		}
-		if !o.heldOnly && renderFailedSinceFinish(run) {
+		if !o.heldOnly && run.RenderDueAt != nil {
 			o.allStacks = true
 		}
 		if ghErrs, err = s.renderLocked(ctx, tx, c, run, o); err != nil {
@@ -79,10 +79,6 @@ func (s *Service) render(ctx context.Context, id uuid.UUID, o renderOpts) error 
 		return err
 	}
 	return errors.Join(ghErrs...)
-}
-
-func renderFailedSinceFinish(run store.Run) bool {
-	return run.RenderDueAt != nil && (run.FinishedAt == nil || run.RenderDueAt.After(*run.FinishedAt))
 }
 
 func settleRenderDue(ctx context.Context, db *store.Store, run store.Run, failed bool) error {
