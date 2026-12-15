@@ -7,12 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
 	"github.com/stackorder/stackorder/internal/testutil/ghfake"
 )
 
@@ -137,6 +139,42 @@ func TestFinishedApplyOfASuspendedInstallationIsNotRenderedAgain(t *testing.T) {
 	assert.Equal(t, gh.CheckRunInProgress, e.applyCheckOn(sha).Status)
 	assert.NotNil(t, e.storedRun(apply.ID).RenderDueAt, "the run is rendered once the installation is back")
 	assert.Zero(t, e.m.pendingRenders())
+}
+
+func TestCompletedWorkflowRunRendersTheApplyItFinishes(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply, _ := e.beginApply(v1.ApplyBeforeMerge)
+	wave0 := e.gh.Dispatches()
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	wave1 := e.dispatchesFrom(len(wave0))
+	require.Len(t, wave1, 1)
+	e.reportAll(wave1[0], nil)
+	wave2 := e.dispatchesFrom(len(wave0) + 1)
+	require.Len(t, wave2, 1)
+
+	stacks, err := e.st.GetRunStacks(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	applied := v1.StackApplied
+	for _, rs := range stacks {
+		if rs.Key != apps {
+			continue
+		}
+		_, err := e.st.UpdateRunStack(e.ctx, rs.RunID, rs.StackID, store.RunStackPatch{Status: &applied})
+		require.NoError(t, err, "the last result is stored, and the server stops before it advances the run")
+	}
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+	assert.Equal(t, gh.CheckRunInProgress, e.check(report.CheckApply).Status)
+
+	e.gh.CompleteWorkflowRun(repoName, wave2[0].RunID, gh.ConclusionSuccess)
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: wave2[0].RunID})))
+	assert.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.CheckRunCompleted, check.Status, "the completed workflow run renders the apply it finished")
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion)
+	assert.Contains(t, e.runComment(7, apply.ID).Body, "### Stackorder apply: applied")
+	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
 }
 
 func TestFailedRenderOfAFinishedApplyMarksItDue(t *testing.T) {
