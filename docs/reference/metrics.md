@@ -22,10 +22,11 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_drifted_stacks` | gauge | | Stacks still on the default branch whose latest drift check found drift |
 | `stackorder_drift_checks_skipped_total` | counter | `reason` | [Drift checks](/configuration/drift#applied) not dispatched, or drift results not recorded as drift, because Stackorder applied the stack; `reason` is `locked` (the stack holds a lock) or `applied` (an apply of the stack succeeded after the drift run was created) |
 | `stackorder_locks_held` | gauge | | Orchestration locks held |
+| `stackorder_pending_renders` | gauge | | Finished runs whose check runs, apply comment and sticky comment on GitHub wait to be written again with their final status, because the update after the run's last change failed or never ran; the [reconcile job](/operations/troubleshooting#lost-webhooks) retries them every minute, and runs of suspended installations are not counted |
 | `stackorder_pending_object_deletions` | gauge | | Plan objects waiting to be removed from the [artifact bucket](/reference/server-configuration#artifact-bucket) after the last prune; stays above zero when the server's role lacks `s3:DeleteObject` |
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |
 
-`stackorder_drifted_stacks`, `stackorder_locks_held` and `stackorder_pending_object_deletions` are read from the database by the instance that records a drift result, records a default-branch graph that removes or restores a stack, takes or releases a lock, or last ran the prune job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
+`stackorder_drifted_stacks`, `stackorder_locks_held`, `stackorder_pending_object_deletions` and `stackorder_pending_renders` are read from the database by the instance that records a drift result, records a default-branch graph that removes or restores a stack, takes or releases a lock, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
 
 ### Artifact store {#artifacts}
 
@@ -124,6 +125,9 @@ groups:
       - alert: StackorderNoSchedulerLeader
         expr: max(stackorder_scheduler_leader) < 1
         for: 10m
+      - alert: StackorderPendingRenders
+        expr: max(stackorder_pending_renders) > 0
+        for: 15m
 ```
 
 The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including soon after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. The rule needs a sample from before the failure in its window, so a failure before Prometheus first scrapes the new instance is missed. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.

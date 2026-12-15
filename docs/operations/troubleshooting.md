@@ -160,6 +160,8 @@ If the cancelled job was an apply, check its state in either case: resources it 
 
 **Why.** GitHub delayed or dropped a webhook. The server does not depend on it: every minute it reconciles open dispatches with GitHub, resending dispatches GitHub never accepted and binding workflow runs by their `run-name`, and the CLI's result call is the source of truth. A run moves on within about a minute even with no webhooks at all.
 
+A check can also stay `in_progress` on a run that has finished, because the server failed to update GitHub right after the run's last result: GitHub answered errors past the client's retries, the installation's rate limit ran out, or the server restarted in between. The run page already shows the final status. The same per-minute pass writes the checks, the apply comment and the sticky comment of such a run again once its last update is over a minute old, and retries every minute while GitHub keeps failing, so the check completes within a few minutes of GitHub recovering. [`stackorder_pending_renders`](/reference/metrics) counts the runs still waiting; it stays above zero while the installation's rate limit is exhausted, and the server logs `render finished run again` with the error at warn level. Runs of a suspended installation wait until it is unsuspended.
+
 **Fix.** Usually none. If a comment command got no reaction, open the App's delivery log on GitHub. A delivery that failed can be redelivered; the server deduplicates by delivery id, so an event it already processed is not processed twice. Deliveries that fail the signature check point at a `GITHUB_WEBHOOK_SECRET` that does not match the App's.
 
 ## Command ignored {#command-ignored}
