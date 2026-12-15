@@ -481,10 +481,24 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 	if err != nil {
 		return storeErr(err, "stacks of run %s", run.ID)
 	}
-	var changed []uuid.UUID
+	var carried []store.RunStack
+	for _, rs := range rows {
+		if carriedBy(rs, d) {
+			carried = append(carried, rs)
+		}
+	}
+	changed, err := s.markUnknown(ctx, run, carried)
+	if err != nil {
+		return err
+	}
+	return s.settleUnknown(ctx, run, changed, warning)
+}
+
+func (s *Service) markUnknown(ctx context.Context, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
+	var changed []store.RunStack
 	unknown := v1.StackUnknown
 	for _, rs := range rows {
-		if !carriedBy(rs, d) || finishedFor(run.Mode, rs.Status) {
+		if finishedFor(run.Mode, rs.Status) {
 			continue
 		}
 		_, err := s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
@@ -494,12 +508,16 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 		case errors.Is(err, store.ErrConflict):
 			continue
 		case err != nil:
-			return storeErr(err, "mark %s unknown", rs.Key)
+			return nil, storeErr(err, "mark %s unknown", rs.Key)
 		}
 		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
-		changed = append(changed, rs.StackID)
+		changed = append(changed, rs)
 	}
-	if len(changed) == 0 && warning == "" {
+	return changed, nil
+}
+
+func (s *Service) settleUnknown(ctx context.Context, run store.Run, marked []store.RunStack, warning string) error {
+	if len(marked) == 0 && warning == "" {
 		if err := s.advance(ctx, run.ID); err != nil {
 			return err
 		}
@@ -510,11 +528,15 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 			return storeErr(err, "record warning on run %s", run.ID)
 		}
 	}
+	changed := make([]uuid.UUID, 0, len(marked))
+	for _, rs := range marked {
+		changed = append(changed, rs.StackID)
+	}
 	if run.Mode == v1.ModeApply {
-		for _, id := range changed {
-			row, err := s.st.GetRunStack(ctx, run.ID, id)
+		for _, rs := range marked {
+			row, err := s.st.GetRunStack(ctx, run.ID, rs.StackID)
 			if err != nil {
-				return storeErr(err, "stack row %s", id)
+				return storeErr(err, "stack row %s", rs.StackID)
 			}
 			blocked, err := s.blockDependents(ctx, run, row)
 			if err != nil {
