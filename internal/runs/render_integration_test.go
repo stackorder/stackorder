@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -124,6 +125,28 @@ func TestFinishedApplyStaysDueWhileGitHubFails(t *testing.T) {
 	e.gh.ClearFailures()
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 	assert.Equal(t, gh.ConclusionSuccess, e.applyCheckOn(sha).Conclusion)
+	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
+}
+
+func TestPartialRenderAfterAFailedRenderCoversEveryStack(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	apply, sha := e.applyFailingLastRender(v1.ApplyBeforeMerge)
+	e.gh.ClearFailures()
+
+	var first ghfake.Dispatch
+	for _, d := range e.gh.Dispatches() {
+		if slices.Contains(entryKeys(entries(t, d)), vpc) {
+			first = d
+		}
+	}
+	require.NotZero(t, first.RunID)
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(first.RunID, "production"), apply.ID, vpc, applyResult(true))
+	require.NoError(t, err, "a replayed result of an earlier stack renders only that stack")
+
+	assert.Equal(t, gh.ConclusionSuccess, e.applyCheckOn(sha).Conclusion)
+	last := e.checksNamed(report.StackCheckName(report.CheckApply, apps))
+	require.Len(t, last, 1)
+	assert.Equal(t, gh.ConclusionSuccess, last[0].Conclusion, "the stack whose render failed is rendered too")
 	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
 }
 
