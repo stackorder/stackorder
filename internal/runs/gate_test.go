@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -69,14 +70,14 @@ func TestDependencyOrderFailures(t *testing.T) {
 		}
 		return v
 	}
-	applied := func(statuses map[string]v1.StackStatus) applyView {
+	applied := func(plans planView, statuses map[string]v1.StackStatus) applyView {
 		var v applyView
 		for _, key := range all {
 			st, ok := statuses[key]
 			if !ok {
 				st = v1.StackSkipped
 			}
-			v.rows = append(v.rows, store.RunStack{Key: key, Status: st})
+			v.rows = append(v.rows, store.RunStack{Key: key, Status: st, Summary: plans.stored[key].Summary})
 		}
 		return v
 	}
@@ -90,22 +91,22 @@ func TestDependencyOrderFailures(t *testing.T) {
 	assert.Equal(t, []report.GateFailure{
 		failure("apps", "depends on `eks`, `vpc`, which this pull request affects and which are not applied at abc1234; name them in the same comment or apply them first"),
 		failure("cdn", "depends on `dns`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, run(view(nil), applied(nil), "apps", "cdn"))
-	assert.Empty(t, run(view(nil), applied(nil), "vpc", "dns"), "a stack with no affected predecessor is applied on its own")
-	assert.Empty(t, run(view(nil), applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "eks"),
+	}, run(view(nil), applied(view(nil), nil), "apps", "cdn"))
+	assert.Empty(t, run(view(nil), applied(view(nil), nil), "vpc", "dns"), "a stack with no affected predecessor is applied on its own")
+	assert.Empty(t, run(view(nil), applied(view(nil), map[string]v1.StackStatus{"vpc": v1.StackApplied}), "eks"),
 		"a predecessor an earlier apply of this head applied")
-	assert.Empty(t, run(view(nil), applied(map[string]v1.StackStatus{"dns": v1.StackNoop}), "cdn"),
+	assert.Empty(t, run(view(nil), applied(view(nil), map[string]v1.StackStatus{"dns": v1.StackNoop}), "cdn"),
 		"a predecessor an earlier apply of this head found nothing to apply for")
 	assert.Equal(t, []report.GateFailure{
 		failure("eks", "depends on `vpc`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, run(view(nil), applied(map[string]v1.StackStatus{"vpc": v1.StackFailed}), "eks"), "a predecessor whose apply failed")
+	}, run(view(nil), applied(view(nil), map[string]v1.StackStatus{"vpc": v1.StackFailed}), "eks"), "a predecessor whose apply failed")
 
 	noop := view(map[string]store.RunStack{"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent)})
-	assert.Empty(t, run(noop, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+	assert.Empty(t, run(noop, applied(noop, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a predecessor whose plan is a no-op")
 	assert.Equal(t, []report.GateFailure{
 		failure("apps", "depends on `vpc`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, run(noop, applied(nil), "apps"), "a no-op predecessor is walked through")
+	}, run(noop, applied(noop, nil), "apps"), "a no-op predecessor is walked through")
 
 	stale := view(map[string]store.RunStack{
 		"vpc": planned(outputs, v1.ReasonChanged),
@@ -113,14 +114,14 @@ func TestDependencyOrderFailures(t *testing.T) {
 	})
 	assert.Equal(t, []report.GateFailure{
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, run(stale, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+	}, run(stale, applied(stale, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a no-op plan made before a predecessor changed its outputs has to be planned again")
 	assert.Equal(t, []report.GateFailure{
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, run(stale, applied(nil), "vpc", "apps"),
+	}, run(stale, applied(stale, nil), "vpc", "apps"),
 		"a no-op plan that a predecessor named in the same comment changes the outputs of has to be planned again")
-	assert.Empty(t, run(stale, applied(nil), "vpc", "eks", "apps"), "naming the no-op stack too replans it in the same apply")
-	assert.Empty(t, run(noop, applied(nil), "vpc", "apps"), "a no-op plan that a predecessor named in the same comment leaves the outputs of")
+	assert.Empty(t, run(stale, applied(stale, nil), "vpc", "eks", "apps"), "naming the no-op stack too replans it in the same apply")
+	assert.Empty(t, run(noop, applied(noop, nil), "vpc", "apps"), "a no-op plan that a predecessor named in the same comment leaves the outputs of")
 
 	deep := chainGraph()
 	deep.Edges = append(deep.Edges, v1.Edge{From: v1.StackRef("dns"), To: v1.StackRef("apps"), Type: v1.EdgeDependsOn})
@@ -131,32 +132,35 @@ func TestDependencyOrderFailures(t *testing.T) {
 	})
 	assert.Equal(t, []report.GateFailure{
 		failure("dns", "depends on `apps`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, dependencyOrderFailures(deep, replanned, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied, "eks": v1.StackNoop}),
+	}, dependencyOrderFailures(deep, replanned, applied(replanned, map[string]v1.StackStatus{"vpc": v1.StackApplied, "eks": v1.StackNoop}),
 		subsetPredecessors(deep, all, []string{"dns"}), head),
 		"a no-op plan made before a predecessor changed its outputs through a stack replanned to a no-op")
 
 	failedPlan := view(map[string]store.RunStack{"eks": {Status: v1.StackFailed, Reasons: []v1.Reason{v1.ReasonDependent}}})
 	assert.Equal(t, []report.GateFailure{
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
-	}, run(failedPlan, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+	}, run(failedPlan, applied(failedPlan, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a predecessor whose plan failed is not a no-op")
 
 	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	first, second := uuid.New(), uuid.New()
-	refreshed := view(map[string]store.RunStack{
+	replannedLater := func(v planView, late ...string) planView {
+		v.runs = []store.Run{{ID: second, CreatedAt: at.Add(2 * time.Hour)}, {ID: first, CreatedAt: at}}
+		for key, rs := range v.stored {
+			rs.RunID = first
+			if slices.Contains(late, key) {
+				rs.RunID = second
+			}
+			v.stored[key] = rs
+		}
+		return v
+	}
+	refreshed := replannedLater(view(map[string]store.RunStack{
 		"vpc": planned(outputs, v1.ReasonChanged),
 		"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent),
-	})
-	refreshed.runs = []store.Run{{ID: second, CreatedAt: at.Add(2 * time.Hour)}, {ID: first, CreatedAt: at}}
-	for key, rs := range refreshed.stored {
-		rs.RunID = first
-		if key == "eks" {
-			rs.RunID = second
-		}
-		refreshed.stored[key] = rs
-	}
+	}), "eks")
 	vpcFinished := func(finished time.Time) applyView {
-		v := applied(map[string]v1.StackStatus{"vpc": v1.StackApplied})
+		v := applied(refreshed, map[string]v1.StackStatus{"vpc": v1.StackApplied})
 		for i := range v.rows {
 			if v.rows[i].Key == "vpc" {
 				v.rows[i].FinishedAt = &finished
@@ -174,4 +178,19 @@ func TestDependencyOrderFailures(t *testing.T) {
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
 	}, run(refreshed, vpcFinished(at.Add(time.Hour)), "vpc", "apps"),
 		"a no-op plan that a predecessor named in the same comment changes the outputs of again")
+
+	intermediate := func(late ...string) planView {
+		return replannedLater(view(map[string]store.RunStack{
+			"vpc":  planned(outputs, v1.ReasonChanged),
+			"eks":  planned(&v1.PlanSummary{}, v1.ReasonDependent),
+			"apps": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+		}), late...)
+	}
+	assert.Equal(t, []report.GateFailure{
+		failure("dns", "depends on `apps`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, dependencyOrderFailures(deep, intermediate("eks"), vpcFinished(at.Add(time.Hour)), subsetPredecessors(deep, all, []string{"dns"}), head),
+		"a no-op plan made before a predecessor changed its outputs through a no-op stack planned again since")
+	assert.Empty(t, dependencyOrderFailures(deep, intermediate("eks", "apps"), vpcFinished(at.Add(time.Hour)), subsetPredecessors(deep, all, []string{"dns"}), head),
+		"no-op plans made after a predecessor changed its outputs through a no-op stack")
+
 }

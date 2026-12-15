@@ -598,7 +598,8 @@ func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, pred
 			finished[rs.Key] = rs.FinishedAt
 		}
 	}
-	reached := slices.Concat(applied.withStatus(v1.StackApplied), applied.withStatus(v1.StackNoop), slices.Collect(maps.Keys(preds)))
+	reached := slices.Concat(slices.Collect(maps.Keys(view.stored)), applied.withStatus(v1.StackApplied),
+		applied.withStatus(v1.StackNoop), slices.Collect(maps.Keys(preds)))
 	for key, rs := range view.stored {
 		if done[key] || !plannedNoop(rs) {
 			continue
