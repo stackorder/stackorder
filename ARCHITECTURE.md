@@ -461,7 +461,7 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
 - `scan.Tree` is the walk the scanner and `validate` share. It skips `.git`,
   `.terraform` and `node_modules` by name and, inside a git work tree, the
   untracked paths one `git ls-files --others --ignored --exclude-standard
-  --directory` lists, except the root `stackorder.yaml`, so a working tree scans as a clean checkout of its
+  --directory` lists outside those three, except the root `stackorder.yaml`, so a working tree scans as a clean checkout of its
   changes would. The scanner also leaves ignored files out of the `tfconfig`
   load of a walked module directory that keeps a configuration file, of the `from_var_files` matches and of a
   stack's `.stackorder.yaml`; files the configuration names explicitly

@@ -3,8 +3,10 @@ package scan
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/stackorder/stackorder/internal/config"
@@ -23,7 +25,9 @@ type Tree struct {
 }
 
 // OpenTree lists the paths git ignores under root, an absolute directory,
-// with one "git ls-files --others --ignored --exclude-standard --directory".
+// with one "git ls-files --others --ignored --exclude-standard --directory"
+// that excludes the .git, .terraform and node_modules directories, so git
+// does not enumerate them either.
 // Outside a git work tree, or without git, nothing is ignored. Tracked files
 // are never ignored, and neither are root itself and its stackorder.yaml,
 // which the CLI reads whether git ignores it or not.
@@ -32,7 +36,11 @@ func OpenTree(ctx context.Context, root string) (*Tree, error) {
 	if !insideWorkTree(ctx, root) {
 		return t, nil
 	}
-	out, err := runGit(ctx, root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	args := []string{"ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--"}
+	for _, name := range slices.Sorted(maps.Keys(skippedDirs)) {
+		args = append(args, ":(exclude,glob)**/"+name+"/**")
+	}
+	out, err := runGit(ctx, root, args...)
 	if err != nil {
 		return nil, err
 	}
