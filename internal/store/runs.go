@@ -93,9 +93,11 @@ type Run struct {
 	StartedAt  *time.Time `db:"started_at"`
 	FinishedAt *time.Time `db:"finished_at"`
 	// RenderDueAt is set when the run enters planned or a terminal status
-	// other than superseded, and again when a render of it in such a status
-	// fails, and cleared by the first render that succeeds after it; while
-	// set, the run's check runs and comments on GitHub may lag its status.
+	// other than superseded, to FinishedAt unless the run was finished
+	// already, moved to the time of any later render of it in such a status
+	// that fails, and cleared by the first render that succeeds after it;
+	// while set, the run's check runs and comments on GitHub may lag its
+	// status.
 	RenderDueAt *time.Time `db:"render_due_at"`
 }
 
@@ -370,11 +372,12 @@ func (s *Store) guardError(ctx context.Context, op, existsQuery string, args ...
 }
 
 // MarkRunRenderDue records that a render of the run failed while it was
-// planned or in a terminal status other than superseded, keeping an earlier
-// mark. A run in any other status is left alone.
+// planned or in a terminal status other than superseded, moving its mark to
+// now so the run waits behind runs marked since. A run in any other status
+// is left alone.
 func (s *Store) MarkRunRenderDue(ctx context.Context, id uuid.UUID) error {
 	_, err := s.db.Exec(ctx, `
-		UPDATE runs SET render_due_at = COALESCE(render_due_at, now())
+		UPDATE runs SET render_due_at = now()
 		WHERE id = $1 AND status = ANY($2::text[])`, id, renderDueStatuses)
 	return wrap("mark run render due", err)
 }
