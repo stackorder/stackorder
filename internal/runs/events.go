@@ -500,7 +500,10 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 		changed = append(changed, rs.StackID)
 	}
 	if len(changed) == 0 && warning == "" {
-		return s.advance(ctx, run.ID)
+		if err := s.advance(ctx, run.ID); err != nil {
+			return err
+		}
+		return s.renderIfFinished(ctx, run)
 	}
 	if warning != "" {
 		if err := s.st.AddRunWarning(ctx, run.ID, warning); err != nil {
@@ -524,6 +527,17 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 		return err
 	}
 	return s.render(ctx, run.ID, renderOpts{stacks: changed})
+}
+
+func (s *Service) renderIfFinished(ctx context.Context, before store.Run) error {
+	after, err := s.st.GetRun(ctx, before.ID)
+	if err != nil {
+		return storeErr(err, "run %s", before.ID)
+	}
+	if after.Status == before.Status || !after.Status.Terminal() {
+		return nil
+	}
+	return s.render(ctx, before.ID, renderOpts{allStacks: true})
 }
 
 func carriedBy(rs store.RunStack, d store.Dispatch) bool {
