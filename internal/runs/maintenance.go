@@ -33,14 +33,15 @@ import (
 // between its creation and its first dispatch leaves behind, has that
 // wave dispatched while its plans are still current, and is otherwise
 // failed with a comment on its pull request and its locks released. A
-// pull request plan run still pending or planning two minutes after it was
-// created, whose workflow run GitHub reports completed or no longer has,
-// is closed as closeUnreportedPlan describes; a pass reads 500 open plan
-// runs of each status, newest first, from where the last pass stopped. A
 // finished run whose render to GitHub has been due for over a minute, as
 // after a failed render or a restart between its last transition and its
 // render, is rendered again in full, a batch of the oldest per pass; one
 // whose render fails, even for want of time, is moved behind the others.
+// Last, a pull request plan run still pending or planning two minutes
+// after it was created, whose workflow run GitHub reports completed or no
+// longer has, is closed as closeUnreportedPlan describes; a pass reads 500
+// open plan runs of each status, newest first, from where the last pass
+// stopped.
 func (s *Service) Reconcile(ctx context.Context) error {
 	open, err := s.st.OpenDispatches(ctx)
 	if err != nil {
@@ -61,7 +62,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, s.recoverStalledApplies(ctx, now), s.closeUnreportedPlans(ctx, now), s.recoverRenders(ctx, now))
+	errs = append(errs, s.recoverStalledApplies(ctx, now), s.recoverRenders(ctx, now), s.closeUnreportedPlans(ctx, now))
 	return errors.Join(errs...)
 }
 
