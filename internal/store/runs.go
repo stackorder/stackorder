@@ -48,6 +48,7 @@ var (
 	startedStatuses     = []string{string(v1.RunPlanning), string(v1.RunApplying)}
 	terminalRunStatuses = statusesWhere(runStatuses, v1.RunStatus.Terminal)
 	finishedRunStatuses = slices.Concat([]string{string(v1.RunPlanned)}, terminalRunStatuses)
+	renderDueStatuses   = slices.DeleteFunc(slices.Clone(finishedRunStatuses), func(s string) bool { return s == string(v1.RunSuperseded) })
 	finishedStackStates = slices.Concat([]string{string(v1.StackPlanned)}, statusesWhere(stackStatuses, v1.StackStatus.Terminal))
 )
 
@@ -91,6 +92,11 @@ type Run struct {
 	CreatedAt  time.Time  `db:"created_at"`
 	StartedAt  *time.Time `db:"started_at"`
 	FinishedAt *time.Time `db:"finished_at"`
+	// RenderDueAt is set when the run enters planned or a terminal status
+	// other than superseded, and again when a render of it in such a status
+	// fails, and cleared by the first render that succeeds after it; while
+	// set, the run's check runs and comments on GitHub may lag its status.
+	RenderDueAt *time.Time `db:"render_due_at"`
 }
 
 // ToV1 converts the row without its stacks; see RunDetail for the full
@@ -148,7 +154,7 @@ type RunFilter struct {
 const runCols = `r.id, r.repo_id, p.full_name AS repo, r.sha, r.base_sha, r.pr_number, r.trigger,
 	r.mode, r.status, r.requested_by, r.graph_id, r.waves, r.current_wave, r.warnings,
 	r.workflow_run_id, r.workflow_run_attempt, r.check_runs, r.created_at, r.started_at, r.finished_at,
-	r.comment_id`
+	r.comment_id, r.render_due_at`
 
 const runSelect = `SELECT ` + runCols + ` FROM runs r JOIN repos p ON p.id = r.repo_id`
 
@@ -328,8 +334,10 @@ func (s *Store) RunsToV1(ctx context.Context, runs []Run) ([]v1.Run, error) {
 // UpdateRunStatus moves a run to status. started_at is stamped the first
 // time the run enters planning or applying; finished_at is stamped when it
 // enters planned or a terminal status and cleared when it starts again.
-// When from is given the update only happens if the current status is one
-// of them, and ErrConflict is returned otherwise.
+// render_due_at is stamped when it enters planned or a terminal status other
+// than superseded, and cleared otherwise. When from is given the update only
+// happens if the current status is one of them, and ErrConflict is returned
+// otherwise.
 func (s *Store) UpdateRunStatus(ctx context.Context, id uuid.UUID, status v1.RunStatus, from ...v1.RunStatus) (Run, error) {
 	const op = "update run status"
 	out, err := queryOne[Run](ctx, s.db, `
@@ -337,11 +345,12 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id uuid.UUID, status v1.Run
 			UPDATE runs SET
 				status = $2::text,
 				started_at = CASE WHEN $2::text = ANY($3::text[]) THEN COALESCE(started_at, now()) ELSE started_at END,
-				finished_at = CASE WHEN $2::text = ANY($4::text[]) THEN COALESCE(finished_at, now()) ELSE NULL END
+				finished_at = CASE WHEN $2::text = ANY($4::text[]) THEN COALESCE(finished_at, now()) ELSE NULL END,
+				render_due_at = CASE WHEN $2::text = ANY($6::text[]) THEN now() END
 			WHERE id = $1 AND (cardinality($5::text[]) = 0 OR status = ANY($5::text[]))
 			RETURNING *
 		)`+runFromCTE,
-		id, status, startedStatuses, finishedRunStatuses, strs(from))
+		id, status, startedStatuses, finishedRunStatuses, strs(from), renderDueStatuses)
 	if errors.Is(err, pgx.ErrNoRows) && len(from) > 0 {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM runs WHERE id = $1`, id)
 	}
@@ -358,6 +367,47 @@ func (s *Store) guardError(ctx context.Context, op, existsQuery string, args ...
 		return wrap(op, err)
 	}
 	return fmt.Errorf("store: %s: status guard failed: %w", op, ErrConflict)
+}
+
+// MarkRunRenderDue records that a render of the run failed while it was
+// planned or in a terminal status other than superseded, keeping an earlier
+// mark. A run in any other status is left alone.
+func (s *Store) MarkRunRenderDue(ctx context.Context, id uuid.UUID) error {
+	_, err := s.db.Exec(ctx, `
+		UPDATE runs SET render_due_at = COALESCE(render_due_at, now())
+		WHERE id = $1 AND status = ANY($2::text[])`, id, renderDueStatuses)
+	return wrap("mark run render due", err)
+}
+
+// ClearRunRenderDue clears the run's render_due_at if it still holds at,
+// the value the caller read before rendering, so a mark set since is kept.
+func (s *Store) ClearRunRenderDue(ctx context.Context, id uuid.UUID, at time.Time) error {
+	_, err := s.db.Exec(ctx, `UPDATE runs SET render_due_at = NULL WHERE id = $1 AND render_due_at = $2`, id, at)
+	return wrap("clear run render due", err)
+}
+
+// RunsWithRenderDue returns up to limit runs whose render_due_at is before
+// the given time, oldest mark first, leaving out the repositories of
+// suspended installations.
+func (s *Store) RunsWithRenderDue(ctx context.Context, before time.Time, limit int) ([]Run, error) {
+	out, err := queryAll[Run](ctx, s.db, runSelect+`
+		JOIN installations i ON i.id = p.installation_id
+		WHERE r.render_due_at < $1 AND i.suspended_at IS NULL
+		ORDER BY r.render_due_at, r.id
+		LIMIT $2`, before, limit)
+	return out, wrap("list runs with render due", err)
+}
+
+// CountRunsWithRenderDue counts the runs with a render_due_at, leaving out
+// the repositories of suspended installations.
+func (s *Store) CountRunsWithRenderDue(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.QueryRow(ctx, `
+		SELECT count(*) FROM runs r
+		JOIN repos p ON p.id = r.repo_id
+		JOIN installations i ON i.id = p.installation_id
+		WHERE r.render_due_at IS NOT NULL AND i.suspended_at IS NULL`).Scan(&n)
+	return n, wrap("count runs with render due", err)
 }
 
 // SetRunGraph records the graph a run was resolved against, its number of
@@ -466,7 +516,7 @@ func (s *Store) SupersedeRuns(ctx context.Context, repoID int64, prNumber int, e
 		return 0, nil
 	}
 	tag, err := s.db.Exec(ctx, `
-		UPDATE runs SET status = 'superseded', finished_at = COALESCE(finished_at, now())
+		UPDATE runs SET status = 'superseded', finished_at = COALESCE(finished_at, now()), render_due_at = NULL
 		WHERE repo_id = $1 AND pr_number = $2 AND sha <> $3 AND NOT (status = ANY($4::text[]))`,
 		repoID, prNumber, exceptSHA, terminalRunStatuses)
 	if err != nil {

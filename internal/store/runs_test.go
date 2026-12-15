@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -145,24 +146,30 @@ func TestUpdateRunStatus(t *testing.T) {
 		wantErr      error
 		wantStarted  bool
 		wantFinished bool
+		wantDue      bool
 	}{
 		{status: v1.RunPlanning, wantStarted: true},
-		{status: v1.RunPlanned, from: []v1.RunStatus{v1.RunPlanning}, wantStarted: true, wantFinished: true},
-		{status: v1.RunApplying, from: []v1.RunStatus{v1.RunPending}, wantErr: store.ErrConflict},
+		{status: v1.RunPlanned, from: []v1.RunStatus{v1.RunPlanning}, wantStarted: true, wantFinished: true, wantDue: true},
+		{status: v1.RunApplying, from: []v1.RunStatus{v1.RunPending}, wantErr: store.ErrConflict, wantDue: true},
 		{status: v1.RunApplying, from: []v1.RunStatus{v1.RunPlanned}, wantStarted: true},
-		{status: v1.RunApplied, wantStarted: true, wantFinished: true},
+		{status: v1.RunApplied, wantStarted: true, wantFinished: true, wantDue: true},
+		{status: v1.RunSuperseded, wantStarted: true, wantFinished: true},
 	}
 	var firstStart *string
 	for _, st := range steps {
 		got, err := f.s.UpdateRunStatus(f.ctx, r.ID, st.status, st.from...)
 		if st.wantErr != nil {
 			require.ErrorIs(t, err, st.wantErr, st.status)
+			stored, err := f.s.GetRun(f.ctx, r.ID)
+			require.NoError(t, err)
+			assert.Equal(t, st.wantDue, stored.RenderDueAt != nil, "a refused update keeps render_due_at")
 			continue
 		}
 		require.NoError(t, err, st.status)
 		assert.Equal(t, st.status, got.Status)
 		assert.Equal(t, st.wantStarted, got.StartedAt != nil, st.status)
 		assert.Equal(t, st.wantFinished, got.FinishedAt != nil, st.status)
+		assert.Equal(t, st.wantDue, got.RenderDueAt != nil, st.status)
 		if got.StartedAt != nil {
 			s := got.StartedAt.String()
 			if firstStart == nil {
@@ -178,6 +185,79 @@ func TestUpdateRunStatus(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 	_, err = f.s.UpdateRunStatus(f.ctx, r.ID, "bogus")
 	require.ErrorIs(t, err, store.ErrInvalid)
+}
+
+func TestRunRenderDue(t *testing.T) {
+	f := newFixture(t)
+	applied := f.run(store.CreateRunParams{SHA: "a", PRNumber: 7, Mode: v1.ModeApply})
+	_, err := f.s.UpdateRunStatus(f.ctx, applied.ID, v1.RunApplied)
+	require.NoError(t, err)
+	failed := f.run(store.CreateRunParams{SHA: "b", PRNumber: 7})
+	_, err = f.s.UpdateRunStatus(f.ctx, failed.ID, v1.RunFailed)
+	require.NoError(t, err)
+	planning := f.run(store.CreateRunParams{SHA: "c", PRNumber: 7, Status: v1.RunPlanning})
+	other := f.addRepo(2, 200, "globex", "globex/infra")
+	suspended := f.run(store.CreateRunParams{RepoID: other.ID, SHA: "d", PRNumber: 3})
+	_, err = f.s.UpdateRunStatus(f.ctx, suspended.ID, v1.RunApplied)
+	require.NoError(t, err)
+	_, err = f.s.SuspendInstallation(f.ctx, 2, true, time.Time{})
+	require.NoError(t, err)
+
+	due := func(id uuid.UUID) *time.Time {
+		t.Helper()
+		got, err := f.s.GetRun(f.ctx, id)
+		require.NoError(t, err)
+		return got.RenderDueAt
+	}
+	ids := func(runs []store.Run) []uuid.UUID {
+		out := make([]uuid.UUID, len(runs))
+		for i, r := range runs {
+			out[i] = r.ID
+		}
+		return out
+	}
+	f.exec(`UPDATE runs SET render_due_at = now() - interval '10 minutes' WHERE id = $1`, failed.ID)
+	f.exec(`UPDATE runs SET render_due_at = now() - interval '5 minutes' WHERE id = $1`, applied.ID)
+
+	listed, err := f.s.RunsWithRenderDue(f.ctx, time.Now().Add(-time.Minute), 10)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{failed.ID, applied.ID}, ids(listed), "oldest mark first, without suspended installations")
+	listed, err = f.s.RunsWithRenderDue(f.ctx, time.Now().Add(-time.Minute), 1)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{failed.ID}, ids(listed))
+	listed, err = f.s.RunsWithRenderDue(f.ctx, time.Now().Add(-7*time.Minute), 10)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{failed.ID}, ids(listed), "a newer mark is not listed yet")
+	n, err := f.s.CountRunsWithRenderDue(f.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+
+	read := due(applied.ID)
+	require.NotNil(t, read)
+	f.exec(`UPDATE runs SET render_due_at = render_due_at + interval '1 second' WHERE id = $1`, applied.ID)
+	require.NoError(t, f.s.ClearRunRenderDue(f.ctx, applied.ID, *read))
+	assert.NotNil(t, due(applied.ID), "a mark set after the read is kept")
+	require.NoError(t, f.s.ClearRunRenderDue(f.ctx, applied.ID, *due(applied.ID)))
+	assert.Nil(t, due(applied.ID))
+
+	require.NoError(t, f.s.MarkRunRenderDue(f.ctx, applied.ID))
+	assert.NotNil(t, due(applied.ID), "a failed render of a finished run marks it")
+	before := *due(failed.ID)
+	require.NoError(t, f.s.MarkRunRenderDue(f.ctx, failed.ID))
+	assert.Equal(t, before, *due(failed.ID), "an earlier mark is kept")
+	require.NoError(t, f.s.MarkRunRenderDue(f.ctx, planning.ID))
+	assert.Nil(t, due(planning.ID), "a run still in progress is never marked")
+	_, err = f.s.UpdateRunStatus(f.ctx, applied.ID, v1.RunSuperseded)
+	require.NoError(t, err)
+	require.NoError(t, f.s.MarkRunRenderDue(f.ctx, applied.ID))
+	assert.Nil(t, due(applied.ID), "a superseded run is never marked")
+
+	_, err = f.s.UpdateRunStatus(f.ctx, planning.ID, v1.RunPlanned)
+	require.NoError(t, err)
+	require.NotNil(t, due(planning.ID))
+	_, err = f.s.SupersedeRuns(f.ctx, f.repo.ID, 7, "head")
+	require.NoError(t, err)
+	assert.Nil(t, due(planning.ID), "superseding a planned run clears its mark")
 }
 
 func TestRunGraphWaveAndWorkflow(t *testing.T) {
