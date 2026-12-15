@@ -575,6 +575,11 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   ones included, merges the ranges that overlap and writes one `***` per
   merged range. A replacer never lets matches overlap, so when the end of one
   value was the start of another it left the rest of the second in clear text.
+  The secret patterns report byte ranges too: when any literal occurs,
+  `Redact` merges the ranges the patterns find in the original text with the
+  literal ones before it runs the patterns again in order, so a merged literal
+  range that takes in a `password` key or the start of an access key id does
+  not stop the pattern from masking the value.
 
 ### Server
 
