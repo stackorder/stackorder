@@ -37,7 +37,10 @@ func NewTokenClient(cfg Config, token string) (*Client, error) {
 // a token client.
 func (c *Client) InstallationID() int64 { return c.installationID }
 
-func (c *Client) login(ctx context.Context) (string, error) {
+// Login returns the client's own account: the App's bot user, such as
+// "stackorder[bot]", for an installation client, the signed-in user for a
+// token client.
+func (c *Client) Login(ctx context.Context) (string, error) {
 	if c.app != nil {
 		return c.app.botLogin(ctx)
 	}

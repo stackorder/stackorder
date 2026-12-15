@@ -126,7 +126,7 @@ func (c *Client) OwnComments(ctx context.Context, repo string, number int, marke
 	if err != nil {
 		return nil, err
 	}
-	self, err := c.login(ctx)
+	self, err := c.Login(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("gh: own comments author: %w", err)
 	}
