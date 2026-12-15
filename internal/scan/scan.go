@@ -137,6 +137,7 @@ type scanner struct {
 	dirOrder  []string
 	dirLinks  map[string]string
 	fileLinks map[string][]fileLink
+	linksRead map[string]bool
 	callLinks map[dirKey][]string
 	links     map[string]string
 	stackDirs map[string]bool
@@ -314,6 +315,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		dirs:      map[string][]string{},
 		dirLinks:  map[string]string{},
 		fileLinks: map[string][]fileLink{},
+		linksRead: map[string]bool{},
 		callLinks: map[dirKey][]string{},
 		links:     map[string]string{},
 		stacks:    map[string]*stackInfo{},
@@ -980,7 +982,7 @@ func (s *scanner) moduleCalls(k dirKey) []*tfconfig.ModuleCall {
 func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 	s.view = k
 	defer func() { s.view = dirKey{} }()
-	s.trackSkippedDirLinks(k.dir)
+	s.trackFullReadLinks(k.dir)
 	names := selectFiles(s.configFiles(k.dir), k.tool)
 	s.hcl.checkTemplates(k.dir, names)
 	if slices.ContainsFunc(names, isTofuFile) {
@@ -1005,16 +1007,18 @@ func (s *scanner) loadModule(k dirKey) *tfconfig.Module {
 	return mod
 }
 
-func (s *scanner) trackSkippedDirLinks(dir string) {
-	if _, walked := s.dirs[dir]; walked || len(s.fileLinks[dir]) > 0 {
+func (s *scanner) trackFullReadLinks(dir string) {
+	if !s.readsInFull(dir) || s.linksRead[dir] {
 		return
 	}
+	s.linksRead[dir] = true
 	entries, err := fs.ReadDir(s.fsys.FS(), path.Clean("./"+dir))
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if e.Type()&fs.ModeSymlink != 0 && configExt(e.Name()) != "" {
+		tracked := slices.ContainsFunc(s.fileLinks[dir], func(l fileLink) bool { return l.name == e.Name() })
+		if e.Type()&fs.ModeSymlink != 0 && configExt(e.Name()) != "" && !tracked {
 			s.trackFileLink(dir, path.Join(dir, e.Name()))
 		}
 	}

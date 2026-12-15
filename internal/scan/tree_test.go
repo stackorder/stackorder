@@ -294,6 +294,41 @@ func testScanReadsAModuleInAnIgnoredDirectory(t *testing.T, trackedReadme bool) 
 	}
 }
 
+func TestScanTracksTheLinksOfAModuleWhoseConfigurationGitIgnores(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".gitignore", "generated/wrap/main.tf\n")
+	writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate")+moduleBlock("wrap", "../../generated/wrap"))
+	writeFile(t, root, "generated/wrap/README.md", "# wrap\n")
+	writeFile(t, root, "shared/a.hcl", "# wrap\n")
+	writeFile(t, root, "shared/b.hcl", "# wrap\n")
+	symlink(t, root, filepath.Join("..", "..", "shared", "a.hcl"), "generated/wrap/main.tf")
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Stacks) != 1 || !slices.Contains(got.Stacks[0].WatchPaths, "shared/a.hcl") {
+		t.Errorf("stacks = %v, want stacks/app watching shared/a.hcl", got.Stacks)
+	}
+	if err := os.Remove(filepath.Join(root, "generated", "wrap", "main.tf")); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, root, filepath.Join("..", "..", "shared", "b.hcl"), "generated/wrap/main.tf")
+	repointed, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repointed.TreeHash == got.TreeHash {
+		t.Error("tree hash unchanged after the module's ignored link moved to an identical file")
+	}
+	if diff := cmp.Diff(scanWithoutGit(t, root, opts), repointed); diff != "" {
+		t.Errorf("graph differs from the scan of the same files outside git (-want +got):\n%s", diff)
+	}
+}
+
 func TestScanReadsAnIgnoredRootConfig(t *testing.T) {
 	isolateGit(t)
 	root := t.TempDir()
