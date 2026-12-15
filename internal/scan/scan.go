@@ -251,7 +251,7 @@ type scanner struct {
 // outside .git, .terraform and node_modules and not ignored by git, and of
 // every other file the scan read to build the graph: backend_config files,
 // var files, from_var_files matches of any name and the configuration files
-// of a local module in a directory git ignores. A file that matched
+// of a local module in a directory the walk skips. A file that matched
 // from_var_files but could not be read contributes its path with an empty
 // digest. The lines "path\x00->destination\n" of every symbolic link
 // outside .git, .terraform and node_modules and not ignored by git, and of
@@ -1008,14 +1008,11 @@ func (s *scanner) configFiles(dir string) []string {
 	if err != nil {
 		return nil
 	}
-	ignored := s.tree.ignored(dir)
 	var names []string
 	for _, e := range entries {
 		if !e.IsDir() && configExt(e.Name()) != "" {
 			names = append(names, e.Name())
-			if ignored {
-				_ = s.hashInput(path.Join(dir, e.Name()))
-			}
+			_ = s.hashInput(path.Join(dir, e.Name()))
 		}
 	}
 	return names
