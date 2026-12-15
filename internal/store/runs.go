@@ -264,6 +264,11 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]Run, string, error
 	return out, next, nil
 }
 
+// RunCursor returns the ListRuns cursor that continues after run.
+func RunCursor(run Run) string {
+	return encodeCursor(run.CreatedAt, run.ID)
+}
+
 // MaxListedStackKeys caps the stack keys RunsToV1 lists per run.
 const MaxListedStackKeys = 5
 

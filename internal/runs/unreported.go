@@ -209,29 +209,34 @@ func (s *Service) closeUnreportedPlans(ctx context.Context, now time.Time) error
 			errs = append(errs, storeErr(err, "%s plan runs", status))
 			continue
 		}
-		s.planSweep.set(status, next)
 		for _, run := range runs {
-			if !openPullPlan(run) || run.WorkflowRunID <= 0 || now.Sub(run.CreatedAt) < unreportedPlanAge {
-				continue
-			}
+			errs = append(errs, s.sweepPullPlan(ctx, repos, run, now))
 			if ctx.Err() != nil {
 				return errors.Join(append(errs, ctx.Err())...)
 			}
-			repo, ok := repos[run.RepoID]
-			if !ok {
-				if repo, err = s.st.GetRepo(ctx, run.RepoID); err != nil {
-					errs = append(errs, storeErr(err, "repository of run %s", run.ID))
-					continue
-				}
-				repos[run.RepoID] = repo
-			}
-			if repo.Suspended {
-				continue
-			}
-			errs = append(errs, s.reconcilePullPlan(ctx, repo, run))
+			s.planSweep.set(status, store.RunCursor(run))
 		}
+		s.planSweep.set(status, next)
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) sweepPullPlan(ctx context.Context, repos map[int64]store.Repo, run store.Run, now time.Time) error {
+	if !openPullPlan(run) || run.WorkflowRunID <= 0 || now.Sub(run.CreatedAt) < unreportedPlanAge {
+		return nil
+	}
+	repo, ok := repos[run.RepoID]
+	if !ok {
+		var err error
+		if repo, err = s.st.GetRepo(ctx, run.RepoID); err != nil {
+			return storeErr(err, "repository of run %s", run.ID)
+		}
+		repos[run.RepoID] = repo
+	}
+	if repo.Suspended {
+		return nil
+	}
+	return s.reconcilePullPlan(ctx, repo, run)
 }
 
 func (s *Service) reconcilePullPlan(ctx context.Context, repo store.Repo, run store.Run) error {
