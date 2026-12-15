@@ -107,7 +107,7 @@ Commands:
   (none)       run the server; configuration comes from the environment
   migrate      apply the embedded migrations to DATABASE_URL and exit
   healthcheck  GET http://127.0.0.1<STACKORDER_LISTEN>/healthz, exit 0 on 200
-  api-key      create, list and revoke API keys (optional scope flags); needs DATABASE_URL
+  api-key      create, list and revoke API keys; needs DATABASE_URL
   version      print the build information
 ```
 
