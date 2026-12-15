@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -2123,6 +2124,131 @@ func TestCrossRepoPlanFollowsTheStacksAFailedApplyApplied(t *testing.T) {
 	var cj runs.CrossRepoPlanJob
 	require.NoError(t, json.Unmarshal(kept[0].Payload, &cj))
 	assert.Equal(t, runs.CrossRepoPlanJob{Repo: downstream, StackKeys: []string{"stacks/api"}, UpstreamRunID: apply.ID}, cj)
+}
+
+func (e *env) crossRepoDownstream(repo string, deps map[string]string) {
+	e.t.Helper()
+	e.gh.SetRepo(repo, gh.Repository{ID: 300, DefaultBranch: "main"})
+	e.gh.AddInstallation(instID, "acme", repo)
+	down, err := e.st.UpsertRepo(e.ctx, store.RepoParams{ID: 300, InstallationID: instID, FullName: repo, DefaultBranch: "main"})
+	require.NoError(e.t, err)
+	g := &v1.Graph{Repo: repo, SHA: baseSHA}
+	for _, from := range slices.Sorted(maps.Keys(deps)) {
+		to := deps[from]
+		g.Stacks = append(g.Stacks, v1.Stack{Key: from, Path: from},
+			v1.Stack{Key: "acme/infra//" + to, Path: to, Repo: repoName, External: true})
+		g.Edges = append(g.Edges, v1.Edge{From: v1.StackRef(from), To: v1.StackRef("acme/infra//" + to), Type: v1.EdgeDependsOn})
+	}
+	_, _, err = e.st.SaveGraph(e.ctx, down.ID, g)
+	require.NoError(e.t, err)
+}
+
+func (e *env) applyReporting(pr int, result func(key string) v1.StackResult) (v1.Run, []queuedJob) {
+	e.t.Helper()
+	e.comment(pr, applier, "stackorder apply")
+	var kept []queuedJob
+	reported := map[int64]bool{}
+	for progressed := true; progressed; {
+		progressed = false
+		for _, d := range e.gh.Dispatches() {
+			if reported[d.RunID] {
+				continue
+			}
+			reported[d.RunID] = true
+			progressed = true
+			for _, en := range entries(e.t, d) {
+				p := e.dispatchJob(d.RunID, en.Environment)
+				_, err := e.svc.GetRunForPrincipal(e.ctx, p, d.Inputs["run_id"])
+				require.NoError(e.t, err)
+				_, err = e.svc.RecordResult(e.ctx, p, d.Inputs["run_id"], en.Key, result(en.Key))
+				require.NoError(e.t, err, "result of %s", en.Key)
+			}
+		}
+		for _, j := range e.queue.take() {
+			if j.Kind != runs.JobDispatchWave {
+				kept = append(kept, j)
+				continue
+			}
+			require.NoError(e.t, e.svc.HandleJob(e.ctx, j.Kind, j.Payload))
+			progressed = true
+		}
+	}
+	apply := e.applyRun(pr)
+	require.Equal(e.t, v1.RunApplied, apply.Status)
+	return apply, kept
+}
+
+func crossRepoPlans(t *testing.T, jobs []queuedJob) []runs.CrossRepoPlanJob {
+	t.Helper()
+	var out []runs.CrossRepoPlanJob
+	for _, j := range jobs {
+		if j.Kind != runs.JobCrossRepoPlan {
+			continue
+		}
+		var cj runs.CrossRepoPlanJob
+		require.NoError(t, json.Unmarshal(j.Payload, &cj))
+		out = append(out, cj)
+	}
+	return out
+}
+
+func unchangedApply() v1.StackResult {
+	return v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, DurationMS: 2000}
+}
+
+func TestCrossRepoPlanSkipsAnApplyThatChangedNothing(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Propagate.CrossRepo = v1.CrossRepoPlan
+	e := newEnv(t, cfg, withQueue())
+	e.crossRepoDownstream("acme/apps", map[string]string{"stacks/api": vpc})
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 0))
+		require.NoError(t, err)
+	}
+
+	apply, kept := e.applyReporting(7, func(string) v1.StackResult { return unchangedApply() })
+	require.Equal(t, v1.StackApplied, stackStatuses(apply)[vpc], "a directly changed stack is applied even when its plan is empty")
+	assert.Empty(t, crossRepoPlans(t, kept), "an apply that changed nothing plans no downstream stack")
+}
+
+func TestCrossRepoPlanFollowsAnApplyThatChangedOnlyOutputs(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Propagate.CrossRepo = v1.CrossRepoPlan
+	e := newEnv(t, cfg, withQueue())
+	e.crossRepoDownstream("acme/apps", map[string]string{"stacks/api": vpc})
+	e.planned(7, headSHA)
+
+	apply, kept := e.applyReporting(7, func(key string) v1.StackResult {
+		res := unchangedApply()
+		if key == vpc {
+			res.Summary.OutputChanges = 1
+		}
+		return res
+	})
+	assert.Equal(t, []runs.CrossRepoPlanJob{{Repo: "acme/apps", StackKeys: []string{"stacks/api"}, UpstreamRunID: apply.ID}},
+		crossRepoPlans(t, kept))
+}
+
+func TestCrossRepoPlanFollowsOnlyTheStacksWhoseApplyChangedSomething(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Propagate.CrossRepo = v1.CrossRepoPlan
+	e := newEnv(t, cfg, withQueue())
+	e.crossRepoDownstream("acme/apps", map[string]string{"stacks/api": vpc, "stacks/web": staging})
+	e.planned(7, headSHA)
+
+	apply, kept := e.applyReporting(7, func(key string) v1.StackResult {
+		if key == staging {
+			return unchangedApply()
+		}
+		return applyResult(true)
+	})
+	statuses := stackStatuses(apply)
+	require.Equal(t, v1.StackApplied, statuses[vpc])
+	require.Equal(t, v1.StackApplied, statuses[staging])
+	assert.Equal(t, []runs.CrossRepoPlanJob{{Repo: "acme/apps", StackKeys: []string{"stacks/api"}, UpstreamRunID: apply.ID}},
+		crossRepoPlans(t, kept))
 }
 
 func TestCrossRepoPlanJob(t *testing.T) {

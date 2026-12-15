@@ -16,10 +16,14 @@ func (s *Service) propagateCrossRepo(ctx context.Context, repo store.Repo, run s
 	if repoConfig(repo).Propagate.CrossRepo != v1.CrossRepoPlan {
 		return nil
 	}
-	applied := map[string]bool{}
+	applied, unchanged := map[string]bool{}, map[string]bool{}
 	for _, rs := range rows {
 		if rs.Status == v1.StackApplied {
-			applied[rs.Key] = true
+			if appliedChanges(rs) {
+				applied[rs.Key] = true
+			} else {
+				unchanged[rs.Key] = true
+			}
 		}
 	}
 	deps, err := s.st.ExternalDependents(ctx, repo.ID)
@@ -27,10 +31,19 @@ func (s *Service) propagateCrossRepo(ctx context.Context, repo store.Repo, run s
 		return storeErr(err, "external dependents of %s", repo.FullName)
 	}
 	byRepo := map[string][]string{}
+	var skipped []string
 	for _, d := range deps {
 		if applied[d.ToKey] && !slices.Contains(byRepo[d.Repo], d.FromKey) {
 			byRepo[d.Repo] = append(byRepo[d.Repo], d.FromKey)
 		}
+		if unchanged[d.ToKey] && !slices.Contains(skipped, d.ToKey) {
+			skipped = append(skipped, d.ToKey)
+		}
+	}
+	if len(skipped) > 0 {
+		slices.Sort(skipped)
+		s.log.InfoContext(ctx, "no cross-repo plan for the dependents of stacks whose apply changed nothing",
+			"run_id", run.ID, "repo", repo.FullName, "stacks", skipped)
 	}
 	repos := make([]string, 0, len(byRepo))
 	for r := range byRepo {
@@ -48,6 +61,10 @@ func (s *Service) propagateCrossRepo(ctx context.Context, repo store.Repo, run s
 		}
 	}
 	return nil
+}
+
+func appliedChanges(rs store.RunStack) bool {
+	return rs.HasChanges || rs.Summary == nil || !rs.Summary.Empty()
 }
 
 // RunCrossRepoPlan dispatches a plan-only run of the named stacks of a
