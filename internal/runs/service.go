@@ -46,15 +46,16 @@ const (
 )
 
 const (
-	unboundGrace      = 60 * time.Second
-	stalledApplyAge   = 2 * time.Minute
-	renderRetryAge    = time.Minute
-	renderRetryBatch  = 20
-	staleLockAge      = 24 * time.Hour
-	commentWindow     = time.Minute
-	artifactTextLimit = 8 << 10
-	driftLabel        = "stackorder-drift"
-	schedulerActor    = store.SystemActor
+	unboundGrace         = 60 * time.Second
+	stalledApplyAge      = 2 * time.Minute
+	renderRetryAge       = time.Minute
+	renderRetryBatch     = 20
+	renderRequeueTimeout = 10 * time.Second
+	staleLockAge         = 24 * time.Hour
+	commentWindow        = time.Minute
+	artifactTextLimit    = 8 << 10
+	driftLabel           = "stackorder-drift"
+	schedulerActor       = store.SystemActor
 )
 
 // Config configures a Service. Zero fields take the Default values.

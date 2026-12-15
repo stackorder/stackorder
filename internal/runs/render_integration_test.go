@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"testing"
@@ -265,5 +266,26 @@ func TestFailedRenderOfAFinishedApplyMarksItDue(t *testing.T) {
 	e.gh.ClearFailures()
 	e.clock.Advance(2 * time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
+}
+
+func TestRenderThatRunsOutOfTimeMovesTheRunBehindTheOthers(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	apply, sha := e.applyFailingLastRender(v1.ApplyBeforeMerge)
+	e.gh.ClearFailures()
+	marked := *e.storedRun(apply.ID).RenderDueAt
+
+	ctx, cancel := context.WithCancel(e.ctx)
+	defer cancel()
+	e.gh.BeforeNext(patchCheckRun, cancel)
+	e.clock.Advance(2 * time.Minute)
+	require.ErrorIs(t, e.svc.Reconcile(ctx), context.Canceled)
+	assert.NotEqual(t, gh.CheckRunCompleted, e.applyCheckOn(sha).Status)
+	due := e.storedRun(apply.ID).RenderDueAt
+	require.NotNil(t, due)
+	assert.True(t, due.After(marked), "the mark moves to the time of the failed render")
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, gh.ConclusionSuccess, e.applyCheckOn(sha).Conclusion)
 	assert.Nil(t, e.storedRun(apply.ID).RenderDueAt)
 }
