@@ -85,6 +85,15 @@ func (r *Registry) SetPendingObjectDeletions(n int) {
 	r.pendingDeletions.Set(float64(n))
 }
 
+// SetPendingRenders sets the number of finished runs whose GitHub checks
+// and comments wait for a render of their final status.
+func (r *Registry) SetPendingRenders(n int) {
+	if r == nil {
+		return
+	}
+	r.pendingRenders.Set(float64(n))
+}
+
 // CommandReceived counts a PR comment command and whether it was accepted.
 // A verb that is not one of the known commands is counted as Other.
 func (r *Registry) CommandReceived(verb string, accepted bool) {

@@ -27,6 +27,7 @@ type runsMetrics interface {
 	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
+	SetPendingRenders(n int)
 	CommandReceived(verb string, accepted bool)
 	ArtifactWrite(ok bool)
 }
@@ -45,6 +46,7 @@ func touchAll(r *metrics.Registry) {
 	r.DriftCheckSkipped("locked")
 	r.SetLocksHeld(2)
 	r.SetPendingObjectDeletions(5)
+	r.SetPendingRenders(1)
 	r.CommandReceived("apply", true)
 	r.WebhookReceived("push")
 	r.WebhookDuplicate()
@@ -95,6 +97,7 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 		"stackorder_jobs_processed_total",
 		"stackorder_locks_held",
 		"stackorder_pending_object_deletions",
+		"stackorder_pending_renders",
 		"stackorder_queue_depth",
 		"stackorder_runs_created_total",
 		"stackorder_runs_total",
@@ -259,6 +262,12 @@ func TestRecording(t *testing.T) {
 			record: func(r *metrics.Registry) { r.SetPendingObjectDeletions(7); r.SetPendingObjectDeletions(3) },
 			series: "stackorder_pending_object_deletions",
 			want:   3,
+		},
+		{
+			name:   "pending renders",
+			record: func(r *metrics.Registry) { r.SetPendingRenders(4); r.SetPendingRenders(2) },
+			series: "stackorder_pending_renders",
+			want:   2,
 		},
 		{
 			name:   "command refused",
