@@ -90,7 +90,8 @@ func maskSnippetLines(text string, s SnippetMasker) string {
 // SnippetMasker masks, one line at a time, the source lines a Terraform or
 // OpenTofu diagnostic quotes from any file other than a .tf, .tf.json, .tofu
 // or .tofu.json configuration file, such as a var file or a backend config
-// file. The zero value is ready to use.
+// file. It leaves the lines under a file name that holds Mask, which an
+// earlier redaction pass already handled. The zero value is ready to use.
 type SnippetMasker struct {
 	quoting bool
 }
@@ -113,7 +114,7 @@ func (s *SnippetMasker) Line(line string) (string, string) {
 		}
 	}
 	m := snippetRef.FindStringSubmatch(body)
-	s.quoting = m != nil && !configFile(m[1])
+	s.quoting = m != nil && !configFile(m[1]) && !strings.Contains(m[1], Mask)
 	return line, ""
 }
 
