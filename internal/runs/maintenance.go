@@ -22,7 +22,9 @@ import (
 // Reconcile catches up with workflow runs whose webhooks were lost. It
 // resends dispatches whose workflow_dispatch call never succeeded and
 // that no workflow run was bound to, except the locked or already skipped
-// stacks of a drift dispatch; when the repository has since been archived
+// stacks of a drift dispatch and the dispatches of an apply a close
+// stopped, which it abandons once no workflow run with their display title
+// may be theirs; when the repository has since been archived
 // it looks for such a dispatch's workflow run by title instead, as GitHub
 // may have accepted the call, and marks its stacks unknown when none is
 // found within UnboundDispatchTimeout and the repository is still archived. It binds dispatches older than a minute to
@@ -325,11 +327,12 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 			if age < unboundGrace {
 				continue
 			}
-			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
+			stopped, err := s.dispatchStopped(ctx, d)
+			if err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			if repo.Archived {
+			if stopped || repo.Archived {
 				unbound = append(unbound, d)
 				continue
 			}
@@ -431,6 +434,12 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		title := formatDisplayTitle(d.Mode, d.RunID.String(), d.Wave)
 		if bound[d.ID] || undecided[title] > 0 {
 			continue
+		}
+		if d.SentAt == nil {
+			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
+				errs = append(errs, err)
+				continue
+			}
 		}
 		if now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
 			continue

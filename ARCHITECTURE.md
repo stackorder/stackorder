@@ -1416,8 +1416,12 @@ close racing the last result still gets the "Apply stopped" comment rather
 than the generic one. `dispatchWave` reads the pull request before it
 dispatches any later wave and stops the run the same way when the `closed`
 webhook was missed. A dispatch of a stopped run that GitHub never accepted,
-left by a crash or a failed send, is not resent: Reconcile, under the same
-lock, completes it `cancelled` through `store.AbandonDispatch`, which
+left by a crash or a failed send, is not resent: Reconcile first looks
+for its workflow run by display title, as for any unbound dispatch, and
+binds it when GitHub accepted it after all, since the send may have
+succeeded before the server recorded it. When no workflow run may be its
+own, Reconcile, under the same lock, completes it `cancelled` through
+`store.AbandonDispatch`, which
 detaches its `planned` stacks so they count as never dispatched, and
 releases their locks the same way. A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
