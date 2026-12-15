@@ -650,7 +650,7 @@ func (s *story) apply(t *testing.T) {
 	var impostor cliResult
 	jobs := s.rn.drive(t, runID, func(t *testing.T, j *dispatchJob) {
 		t.Helper()
-		j.skipDownload = j.entry.Key == prodEKS
+		j.skipDownload = j.entry.Key == stagingVPC
 		if j.entry.Key == prodVPC {
 			impostor = s.rn.applyAs(t, j, v1.DefaultEnvironment)
 			assert.Equal(t, s.serials[prodVPC], s.ls.requireState(t, stateKeys[prodVPC]).Serial, "the refused job applied nothing")
@@ -669,10 +669,13 @@ func (s *story) apply(t *testing.T) {
 	seen := map[int64]bool{}
 	for _, j := range jobs {
 		assert.Equal(t, 0, j.result.code, "apply of %s: %s", j.entry.Key, j.result)
-		if j.entry.Key == prodEKS {
-			assert.Contains(t, j.result.stderr, "planning again", "the artifact of %s expired, so its apply job plans again and reads the outputs of %s", prodEKS, prodVPC)
+		if j.entry.Key == stagingVPC {
+			assert.Contains(t, j.result.stderr, "planning again", "the artifact of %s expired, so its apply job plans again and compares with the recorded plan", stagingVPC)
 		} else {
-			assert.NotContains(t, j.result.stderr, "planning again", "%s applies the saved plan", j.entry.Key)
+			assert.NotContains(t, j.result.stderr, "planning again", "%s applies its saved plan", j.entry.Key)
+		}
+		if j.entry.Key == prodEKS {
+			assert.Contains(t, j.result.stderr, prodVPC+" planned changes to outputs and applied, so "+prodEKS+" is planned again", "%s reads the outputs of %s again in wave 1 and applies the new plan, which makes the same changes as the reviewed one", prodEKS, prodVPC)
 		}
 		assert.Equal(t, "main", j.dispatch.Ref, "%s is dispatched on the default branch", j.entry.Key)
 		assert.Equal(t, pr.head, j.dispatch.Inputs["sha"], "%s applies the head commit of #2 before it merges", j.entry.Key)
