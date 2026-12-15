@@ -17,6 +17,7 @@ import (
 var (
 	errRunFinished    = errors.New("runs: the run finished")
 	errStoppedAlready = errors.New("runs: the run was stopped already")
+	errNotAbandoned   = errors.New("runs: the dispatch was not abandoned")
 )
 
 func closedWarning(pr int) string {
@@ -99,6 +100,11 @@ func (s *Service) stopApply(ctx context.Context, repo store.Repo, run store.Run,
 	target := fmt.Sprintf("pr:%s#%d", repo.FullName, run.PRNumber)
 	s.audit(ctx, actor, "apply_stopped", target, map[string]any{"repo": repo.FullName, "pr": run.PRNumber, "run_id": run.ID.String()})
 	s.audit(ctx, "", "lock_warning", target, map[string]any{"run_id": run.ID.String()})
+	s.auditClosedUnlocks(ctx, repo, run, actor, released)
+	return true, s.settleStopped(ctx, run.ID)
+}
+
+func (s *Service) auditClosedUnlocks(ctx context.Context, repo store.Repo, run store.Run, actor string, released []store.Lock) {
 	for _, l := range released {
 		s.audit(ctx, actor, "unlock", v1.QualifiedStackKey(repo.FullName, l.StackKey), map[string]any{
 			"repo": repo.FullName, "stack": l.StackKey, "stack_id": l.StackID.String(), "pr": run.PRNumber,
@@ -108,6 +114,47 @@ func (s *Service) stopApply(ctx context.Context, repo store.Repo, run store.Run,
 	if len(released) > 0 {
 		s.refreshLocksGauge(ctx)
 	}
+}
+
+// abandonStopped abandons an unsent dispatch of an apply run a close
+// stopped instead of sending it: its stacks count as never dispatched, and
+// the locks of those no apply of the pull request reached are released.
+// It reports false when the run was not stopped or the dispatch may have
+// reached GitHub.
+func (s *Service) abandonStopped(ctx context.Context, repo store.Repo, d store.Dispatch) (bool, error) {
+	if d.Mode != v1.ModeApply {
+		return false, nil
+	}
+	var run store.Run
+	var released []store.Lock
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.LockKey(ctx, dispatchKey(d.RunID)); err != nil {
+			return err
+		}
+		var err error
+		if run, err = tx.GetRun(ctx, d.RunID); err != nil {
+			return err
+		}
+		if !stoppedByClose(run) {
+			return errNotAbandoned
+		}
+		ids, err := tx.AbandonDispatch(ctx, d.ID, "cancelled")
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return errNotAbandoned
+		}
+		released, err = tx.ReleaseUnreachedLocks(ctx, run.ID, ids)
+		return err
+	})
+	if errors.Is(err, errNotAbandoned) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storeErr(err, "abandon dispatch %s", d.ID)
+	}
+	s.auditClosedUnlocks(ctx, repo, run, "", released)
 	return true, s.settleStopped(ctx, run.ID)
 }
 
