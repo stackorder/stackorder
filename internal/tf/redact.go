@@ -110,7 +110,7 @@ type masking struct {
 func (m *masking) track(text string) {
 	m.text, m.orig = text, text
 	m.lo, m.hi = make([]int, len(text)), make([]int, len(text))
-	for i := range text {
+	for i := range len(text) {
 		m.lo[i], m.hi[i] = i, i+1
 	}
 }

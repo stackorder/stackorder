@@ -354,6 +354,11 @@ func TestRedactValues(t *testing.T) {
 		{name: "assigned value holding a literal", in: `password = "correct-horseXYZ"`, want: []string{"correct-horseXYZ"}},
 		{name: "assigned value holding stars", in: `password = "abc***def"`, want: []string{"abc***def"}},
 		{name: "already masked text", in: `x *** y password = "***" postgres://app:***@db`, want: nil},
+		{name: "assigned value ending in a multibyte character", in: `password = "geheimé"`, want: []string{"geheimé"}},
+		{name: "url password of multibyte characters", in: "postgres://app:pässwö€@db/app", want: []string{"pässwö€"}},
+		{name: "multibyte text before a value", in: `ünïcödé € password = "日本語の秘密"`, want: []string{"日本語の秘密"}},
+		{name: "multibyte url password holding a token", in: "postgres://app:€" + testGHP + "€@db/app", want: []string{testGHP, "€" + testGHP + "€"}},
+		{name: "multibyte value holding a literal", in: `password = "é correct-horse ü"`, want: []string{"é correct-horse ü"}},
 		{
 			name: "var file snippet",
 			in:   "  on prod.tfvars line 1:\n   1: db_token = \"tok-123456\"\nDB_PASSWORD=hunter2hunter2\n",
@@ -370,6 +375,27 @@ func TestRedactValues(t *testing.T) {
 	red, values := (*Redactor)(nil).RedactValues("key " + testAccessKey)
 	assert.Equal(t, "key "+Mask, red)
 	assert.Equal(t, []string{testAccessKey}, values)
+}
+
+func FuzzRedactValues(f *testing.F) {
+	for _, seed := range []string{
+		`password = "geheimé"`,
+		"postgres://app:pässwö€@db/app",
+		"postgres://app:€" + testGHP + "€@db/app",
+		"é correct-horse ü AKIAABCDEFGHIJKLMNOP",
+		"  on prod.tfvars line 1:\n   1: token = \"秘密の値\"\n",
+		"-----BEGIN PRIVATE KEY-----\nÄÖÜ\n-----END PRIVATE KEY-----",
+	} {
+		f.Add(seed)
+	}
+	r := NewRedactor([]string{"correct-horse", "ÄÖÜ€"})
+	f.Fuzz(func(t *testing.T, text string) {
+		red, values := r.RedactValues(text)
+		assert.Equal(t, r.Redact(text), red)
+		for _, v := range values {
+			assert.Contains(t, text, v)
+		}
+	})
 }
 
 func TestMaskCommands(t *testing.T) {
