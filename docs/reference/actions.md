@@ -18,7 +18,7 @@ Releases are tagged `vX.Y.Z`, and the major tag `v1` moves to the newest stable 
 | [`.github/workflows/plan.yml`](#plan-yml) | Reusable workflow | Pull request plans: resolve, then one plan job per affected stack |
 | [`.github/workflows/run.yml`](#run-yml) | Reusable workflow | Server-dispatched plan, apply or drift for one wave of stacks |
 
-The composite actions contain no logic beyond passing inputs to the CLI, through environment variables, never interpolated into scripts. They expect `stackorder` on `PATH`, installed by `setup`, and each is replaceable with a direct `run: stackorder …` step; the flags and outputs of each command are in the [CLI reference](/reference/cli).
+The composite actions pass inputs to the CLI through environment variables, never interpolated into scripts, and expect `stackorder` on `PATH`, installed by `setup`. Apart from `drift`, they contain no logic beyond that, so `resolve`, `plan` and `apply` can each be replaced by a direct `run: exec stackorder …` step: `exec` makes the CLI the step's own process, so a cancelled job interrupts it and Terraform can release the state lock (see [Cancelling a job](/reference/cli#cancel)). `drift` also turns exit code 2 into a passing step, which a direct `exec` cannot do, so a step that replaces it has to run the CLI in the background and forward the runner's signal to it, as the action does. The flags and outputs of each command are in the [CLI reference](/reference/cli).
 
 ## `setup` {#setup}
 
