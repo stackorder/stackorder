@@ -78,6 +78,7 @@ type Registry struct {
 	driftSkipped     *prometheus.CounterVec
 	locksHeld        prometheus.Gauge
 	pendingDeletions prometheus.Gauge
+	pendingRenders   prometheus.Gauge
 	commands         *prometheus.CounterVec
 
 	webhookReceived   *prometheus.CounterVec
@@ -142,6 +143,10 @@ func New() *Registry {
 		pendingDeletions: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: Namespace, Name: "pending_object_deletions",
 			Help: "Plan objects waiting to be removed from the artifact store after the last prune.",
+		}),
+		pendingRenders: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "pending_renders",
+			Help: "Finished runs whose GitHub checks and comments wait for a render of their final status, after the last reconcile.",
 		}),
 		commands: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "commands_total",
@@ -214,7 +219,7 @@ func New() *Registry {
 	r.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.commands,
+		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.pendingRenders, r.commands,
 		r.webhookReceived, r.webhookDuplicates, r.webhookLag,
 		r.eventsProcessed, r.eventsDead, r.jobsProcessed, r.queueDepth, r.schedulerLeader,
 		r.artifactOps,
