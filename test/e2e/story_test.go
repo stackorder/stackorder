@@ -916,6 +916,11 @@ func (s *story) driftIssues() []gh.Issue {
 }
 
 func (s *story) drift(t *testing.T) {
+	ws := s.repo.checkout(t, s.main)
+	res := s.rn.local(t, ws, append(append([]string{"unlock"}, vpcChange...), "--reason", "e2e: release the locks #4 kept after its apply failed")...)
+	require.Equal(t, 0, res.code, "%s", res)
+	require.Empty(t, s.locks(t), "a locked stack is not drift-checked, so the locks #4 kept are released first")
+
 	drifted := s.repo.commit(t, "main", s.main, "feat(staging): scale the app to two replicas",
 		replaceIn("stacks/staging/apps/variables.tf", "default     = 1", "default     = 2"))
 	s.pushMain(t, drifted, []string{"stacks/staging/apps/variables.tf"})
