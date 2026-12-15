@@ -193,4 +193,12 @@ func TestDependencyOrderFailures(t *testing.T) {
 	assert.Empty(t, dependencyOrderFailures(deep, intermediate("eks", "apps"), vpcFinished(at.Add(time.Hour)), subsetPredecessors(deep, all, []string{"dns"}), head),
 		"no-op plans made after a predecessor changed its outputs through a no-op stack")
 
+	vpcPlannedAgain := view(map[string]store.RunStack{
+		"vpc": planned(&v1.PlanSummary{}, v1.ReasonChanged),
+		"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+	})
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(vpcPlannedAgain, applied(stale, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
+		"a predecessor planned again after it applied its output changes")
 }

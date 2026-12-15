@@ -33,6 +33,32 @@ func (e *env) plannedWithVPCOutputs(pr int, outputChanges int, adds map[string]i
 	}
 }
 
+func (e *env) applyVPCWithOutputs(pr int) v1.Run {
+	e.t.Helper()
+	from := len(e.gh.Dispatches())
+	e.comment(pr, applier, "stackorder apply "+vpc)
+	apply := e.applyRun(pr)
+	res := applyResult(true)
+	res.Summary.OutputChanges = 1
+	for _, d := range e.dispatchesFrom(from) {
+		e.report(d, vpc, res)
+	}
+	done := e.run(apply.ID)
+	require.Equal(e.t, v1.RunApplied, done.Status)
+	return done
+}
+
+func (e *env) planAgain(pr int, key string, adds int) {
+	e.t.Helper()
+	from := len(e.gh.Dispatches())
+	e.comment(pr, applier, "stackorder plan "+key)
+	ds := e.dispatchesFrom(from)
+	require.Len(e.t, ds, 1)
+	require.NoError(e.t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: ds[0].RunID})))
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment), ds[0].Inputs["run_id"], key, planResult(key, headSHA, adds))
+	require.NoError(e.t, err)
+}
+
 func (e *env) report(d ghfake.Dispatch, key string, res v1.StackResult) {
 	e.t.Helper()
 	for _, en := range entries(e.t, d) {
@@ -263,11 +289,17 @@ func TestSubsetApplyWaitsForAStackThatChangesOutputs(t *testing.T) {
 	assert.Empty(t, e.gh.Dispatches(), "a no-op plan is not applied before the stack whose outputs it reads")
 	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+eks+"`): depends on `"+vpc+"`")
 
-	first := e.applyThrough(7, "stackorder apply "+vpc)
+	first := e.applyVPCWithOutputs(7)
 	e.comment(7, applier, "stackorder apply "+apps)
 	assert.Equal(t, first.ID, e.applyRun(7).ID)
 	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`",
 		"a no-op plan made before its predecessor changed outputs is planned again before the stacks after it apply")
+
+	e.planAgain(7, vpc, 0)
+	e.comment(7, applier, "stackorder apply "+apps)
+	assert.Equal(t, first.ID, e.applyRun(7).ID)
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`",
+		"planning the predecessor again after its apply keeps the output changes that apply made")
 }
 
 func TestApplyRecordsADependentWhosePlanBecomesEmptyAsNoop(t *testing.T) {
