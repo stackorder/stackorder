@@ -1,6 +1,6 @@
 ---
 title: stackorder CLI reference
-description: 'Reference for the stackorder CLI: resolve, plan, apply, drift, check, graph, affected, validate, unlock and version, with global flags, stack keys and local use.'
+description: 'Reference for the stackorder CLI: resolve, plan, apply, drift, check, graph, affected, validate, unlock and version, with its flags, stack keys and local use.'
 ---
 
 # CLI
