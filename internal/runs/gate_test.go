@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -139,4 +140,38 @@ func TestDependencyOrderFailures(t *testing.T) {
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
 	}, run(failedPlan, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a predecessor whose plan failed is not a no-op")
+
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	first, second := uuid.New(), uuid.New()
+	refreshed := view(map[string]store.RunStack{
+		"vpc": planned(outputs, v1.ReasonChanged),
+		"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+	})
+	refreshed.runs = []store.Run{{ID: second, CreatedAt: at.Add(2 * time.Hour)}, {ID: first, CreatedAt: at}}
+	for key, rs := range refreshed.stored {
+		rs.RunID = first
+		if key == "eks" {
+			rs.RunID = second
+		}
+		refreshed.stored[key] = rs
+	}
+	vpcFinished := func(finished time.Time) applyView {
+		v := applied(map[string]v1.StackStatus{"vpc": v1.StackApplied})
+		for i := range v.rows {
+			if v.rows[i].Key == "vpc" {
+				v.rows[i].FinishedAt = &finished
+			}
+		}
+		return v
+	}
+	assert.Empty(t, run(refreshed, vpcFinished(at.Add(time.Hour)), "apps"),
+		"a no-op plan made after a predecessor changed its outputs")
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(refreshed, vpcFinished(at.Add(3*time.Hour)), "apps"),
+		"a no-op plan made before a predecessor applied its output changes")
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(refreshed, vpcFinished(at.Add(time.Hour)), "vpc", "apps"),
+		"a no-op plan that a predecessor named in the same comment changes the outputs of again")
 }

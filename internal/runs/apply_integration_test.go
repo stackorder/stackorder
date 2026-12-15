@@ -1029,6 +1029,29 @@ func TestSubsetApplyPassesThroughAStackWithNothingToApply(t *testing.T) {
 	assert.Equal(t, 1, waves[apps], "the stacks are still ordered through the no-op stack between them")
 }
 
+func TestSubsetApplyTrustsANoopPlanMadeAfterTheStackItDependsOnApplied(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0})
+	e.applyThrough(7, "stackorder apply "+vpc)
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply "+apps)
+	assert.Empty(t, e.dispatchesFrom(from), "the no-op plan of eks predates the new outputs of vpc")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`, "+
+		"which this pull request affects and which is not applied at 3333333; name it in the same comment or apply it first")
+
+	e.comment(7, applier, "stackorder plan "+eks)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, from+1)
+	d := ds[from]
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], eks, planResult(eks, headSHA, 0))
+	require.NoError(t, err)
+
+	done := e.applyThrough(7, "stackorder apply "+apps)
+	assert.Equal(t, v1.StackApplied, stackStatuses(done)[apps], "a no-op plan of eks made after vpc applied lets apps through")
+}
+
 func TestApplyCheckWaitsForEveryAffectedStackAcrossSubsets(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
