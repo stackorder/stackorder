@@ -210,4 +210,19 @@ func TestDependencyOrderFailures(t *testing.T) {
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
 	}, run(vpcChangesOutputsNow, applied(noop, map[string]v1.StackStatus{"vpc": v1.StackApplied}), "vpc", "apps"),
 		"a named predecessor whose new plan changes outputs after an earlier apply that did not")
+
+	firstApply := at.Add(time.Hour)
+	vpcAppliedTwice := replannedLater(view(map[string]store.RunStack{
+		"vpc": planned(&v1.PlanSummary{}, v1.ReasonChanged),
+		"eks": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+	}))
+	reapplied := vpcFinished(at.Add(3 * time.Hour))
+	for i := range reapplied.rows {
+		reapplied.rows[i].Summary = &v1.PlanSummary{}
+	}
+	reapplied.history = []store.RunStack{{Key: "vpc", Status: v1.StackApplied, Summary: outputs, FinishedAt: &firstApply}}
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(vpcAppliedTwice, reapplied, "apps"),
+		"an earlier apply of a predecessor changed outputs after the no-op plan, and a later apply of it did not")
 }

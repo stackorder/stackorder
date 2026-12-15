@@ -550,14 +550,16 @@ func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *g
 	if preds == nil {
 		return nil, nil
 	}
-	if applied == nil {
-		v, err := applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, pull.HeadSHA)
-		if err != nil {
-			return nil, err
-		}
-		applied = &v
+	var v applyView
+	if applied != nil {
+		v = *applied
+	} else if v, err = applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, pull.HeadSHA); err != nil {
+		return nil, err
 	}
-	return dependencyOrderFailures(g, view, *applied, preds, pull.HeadSHA), nil
+	if err := v.loadHistory(ctx, s.st); err != nil {
+		return nil, err
+	}
+	return dependencyOrderFailures(g, view, v, preds, pull.HeadSHA), nil
 }
 
 func namedSubset(all, keys []string) []string {
@@ -607,7 +609,7 @@ func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, pred
 				summaries[p] = s
 			}
 		}
-		for _, rs := range applied.rows {
+		for _, rs := range slices.Concat(applied.rows, applied.history) {
 			if rs.Status == v1.StackApplied && changesOutputs(rs.Summary) && (rs.FinishedAt == nil || !plannedAt.After(*rs.FinishedAt)) {
 				summaries[rs.Key] = rs.Summary
 			}
