@@ -305,7 +305,7 @@ jobs:
       aws-role-arn-map: '{"stacks/prod/": "arn:aws:iam::123456789012:role/stackorder-apply-prod", "stacks/staging/": "arn:aws:iam::123456789012:role/stackorder-apply-staging"}'
 ```
 
-The `run-name` line lets the server recognise the workflow runs it dispatched, and the five inputs must all be declared, because the server sends all five. The `permissions` blocks matter: a called workflow can only narrow the permissions its caller grants. [Workflows](/configuration/workflows) explains each input and permission.
+The `run-name` line lets the server recognise the workflow runs it dispatched, and the five inputs must all be declared, because the server sends all five. The `permissions` blocks matter: a called workflow can only narrow the permissions its caller grants. [Workflows](/configuration/workflows) explains each input and permission, and shows an optional [`validate` job](/configuration/workflows#validate) that annotates configuration problems on the pull request.
 
 Both reusable workflows require `server-url`, the server's base URL. The files above read it from the Actions variable `STACKORDER_SERVER_URL`; if it is empty, the CLI runs in local mode and every check ends up `unconfirmed`. In an organization, set it once for every repository:
 
@@ -382,6 +382,7 @@ tar -xzf stackorder_*_linux_amd64.tar.gz stackorder
 Release archives exist for `linux`, `darwin` and `windows` (as `.zip`) on `amd64` and `arm64`. Then, from the repository root:
 
 ```sh
+stackorder validate
 stackorder affected --base main
 stackorder graph --format dot | dot -Tsvg > graph.svg
 ```

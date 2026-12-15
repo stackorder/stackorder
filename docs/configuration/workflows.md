@@ -35,6 +35,23 @@ jobs:
 - **Concurrency.** One group per PR with `cancel-in-progress: true`, so a new push cancels the plan of the previous one. A cancelled plan that held the state lock can leave it behind; see [Cancelling a job](#cancel).
 - **Jobs.** The reusable `plan.yml` runs a `resolve` job, which checks out the full history, scans the repository, posts the graph and gets the matrix back, and a `plan` job with one matrix entry per affected stack, which checks out the entry's `sha`. Plan jobs declare no `environment`, so planning is never held behind an environment's reviewers. For a pull request from a fork it runs neither; see [Fork pull requests](#forks).
 
+### Validating the configuration {#validate}
+
+The reusable `plan.yml` has no step for [`stackorder validate`](/reference/cli#validate). To have each configuration problem annotated on the pull request's files, add a job of your own beside `plan` in `stackorder-plan.yml`:
+
+```yaml
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: stackorder/actions/setup@v1
+      - run: stackorder validate
+```
+
+It needs no server and no credentials. Pin `setup`'s `version` to the `stackorder-version` the plan job uses, if it pins one.
+
 ### The default-branch graph {#default-graph}
 
 The server's picture of the default branch — the stack lists, the overview counts, which stacks are removed, and what drift checks and cross-repository plans schedule — comes from the graph of the default branch. A merged pull request that had a plan run moves it, but a direct push to the default branch, or a merge of a pull request that had no plan, leaves it stale until the next planned merge.
