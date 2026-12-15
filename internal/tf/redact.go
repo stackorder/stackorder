@@ -144,7 +144,7 @@ func maskAssignments(text string) string {
 // Redactor masks secrets in text bound for the server, the PR comment or the
 // step summary. It is safe for concurrent use, and Redact is idempotent.
 type Redactor struct {
-	literals *strings.Replacer
+	literals []string
 }
 
 // NewRedactor returns a Redactor that masks the built-in secret patterns and
@@ -168,18 +168,7 @@ func NewRedactor(extra []string) *Redactor {
 			add(strings.TrimSuffix(line, "\r"))
 		}
 	}
-	slices.SortFunc(lits, func(a, b string) int {
-		return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
-	})
-	r := &Redactor{}
-	if len(lits) > 0 {
-		pairs := make([]string, 0, 2*len(lits))
-		for _, l := range lits {
-			pairs = append(pairs, l, Mask)
-		}
-		r.literals = strings.NewReplacer(pairs...)
-	}
-	return r
+	return &Redactor{literals: lits}
 }
 
 // Redact returns text with AWS access key ids, AWS secret keys in key=value
@@ -187,7 +176,9 @@ func NewRedactor(extra []string) *Redactor {
 // quoted values assigned to keys ending in password, passwd, secret or token
 // in JSON and HCL, the same keys in upper case KEY=value form, the source
 // lines a diagnostic quotes from a file that is not configuration (see
-// SnippetMasker), and every extra literal replaced by Mask. It also masks
+// SnippetMasker), and every extra literal replaced by Mask. Occurrences of
+// extra literals that overlap, such as two values where the end of one is the
+// start of the other, are replaced together by one Mask. It also masks
 // the source lines under a configuration file whose name it masks, so that a
 // second pass, which no longer sees the name, leaves them as they are. A PEM
 // block with no END line is masked to the end of the text.
@@ -199,13 +190,45 @@ func (r *Redactor) Redact(text string) string {
 }
 
 func (r *Redactor) redactValues(text string) string {
-	if r != nil && r.literals != nil {
-		text = r.literals.Replace(text)
+	if r != nil {
+		text = maskLiterals(text, r.literals)
 	}
 	for _, redact := range redactions {
 		text = redact(text)
 	}
 	return text
+}
+
+func maskLiterals(text string, literals []string) string {
+	var spans [][2]int
+	for _, l := range literals {
+		for off := 0; ; {
+			i := strings.Index(text[off:], l)
+			if i < 0 {
+				break
+			}
+			start := off + i
+			spans = append(spans, [2]int{start, start + len(l)})
+			off = start + 1
+		}
+	}
+	if len(spans) == 0 {
+		return text
+	}
+	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	var b strings.Builder
+	pos := 0
+	for i := 0; i < len(spans); {
+		start, end := spans[i][0], spans[i][1]
+		for i++; i < len(spans) && spans[i][0] < end; i++ {
+			end = max(end, spans[i][1])
+		}
+		b.WriteString(text[pos:start])
+		b.WriteString(Mask)
+		pos = end
+	}
+	b.WriteString(text[pos:])
+	return b.String()
 }
 
 // MaskCommands returns one `::add-mask::` workflow command per distinct
