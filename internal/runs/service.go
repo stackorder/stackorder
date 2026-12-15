@@ -48,6 +48,8 @@ const (
 const (
 	unboundGrace      = 60 * time.Second
 	stalledApplyAge   = 2 * time.Minute
+	renderRetryAge    = time.Minute
+	renderRetryBatch  = 20
 	staleLockAge      = 24 * time.Hour
 	commentWindow     = time.Minute
 	artifactTextLimit = 8 << 10
@@ -95,6 +97,7 @@ type Metrics interface {
 	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
+	SetPendingRenders(n int)
 	CommandReceived(verb string, accepted bool)
 	ArtifactWrite(ok bool)
 }
@@ -125,6 +128,9 @@ func (NopMetrics) SetLocksHeld(int) {}
 
 // SetPendingObjectDeletions implements Metrics.
 func (NopMetrics) SetPendingObjectDeletions(int) {}
+
+// SetPendingRenders implements Metrics.
+func (NopMetrics) SetPendingRenders(int) {}
 
 // CommandReceived implements Metrics.
 func (NopMetrics) CommandReceived(string, bool) {}

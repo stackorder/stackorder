@@ -87,6 +87,7 @@ type recMetrics struct {
 	driftSkipped   map[string]int
 	locks          int
 	pending        int
+	renders        int
 	commands       map[string]int
 	artifactWrites map[bool]int
 }
@@ -159,6 +160,18 @@ func (m *recMetrics) pendingDeletions() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.pending
+}
+
+func (m *recMetrics) SetPendingRenders(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.renders = n
+}
+
+func (m *recMetrics) pendingRenders() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.renders
 }
 
 func (m *recMetrics) CommandReceived(verb string, accepted bool) {
