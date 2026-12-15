@@ -535,14 +535,7 @@ func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.R
 }
 
 func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *gh.PullRequest, view planView, keys []string, applied *applyView) ([]report.GateFailure, error) {
-	all := view.keys()
-	named := map[string]bool{}
-	for _, key := range keys {
-		if slices.Contains(all, key) {
-			named[key] = true
-		}
-	}
-	if len(named) == 0 || len(named) == len(all) {
+	if namedSubset(view.keys(), keys) == nil {
 		return nil, nil
 	}
 	graphID, ok := view.graphID()
@@ -553,12 +546,8 @@ func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *g
 	if err != nil {
 		return nil, storeErr(err, "graph %s", graphID)
 	}
-	preds := subsetPredecessors(g, all, slices.Collect(maps.Keys(named)))
-	waiting := false
-	for _, p := range preds {
-		waiting = waiting || len(p.unselected) > 0
-	}
-	if !waiting {
+	preds := waitingPredecessors(g, view.keys(), keys)
+	if preds == nil {
 		return nil, nil
 	}
 	if applied == nil {
@@ -569,6 +558,33 @@ func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *g
 		applied = &v
 	}
 	return dependencyOrderFailures(g, view, *applied, preds, pull.HeadSHA), nil
+}
+
+func namedSubset(all, keys []string) []string {
+	var named []string
+	for _, key := range all {
+		if slices.Contains(keys, key) {
+			named = append(named, key)
+		}
+	}
+	if len(named) == len(all) {
+		return nil
+	}
+	return named
+}
+
+func waitingPredecessors(g *v1.Graph, all, keys []string) map[string]subsetPreds {
+	named := namedSubset(all, keys)
+	if named == nil {
+		return nil
+	}
+	preds := subsetPredecessors(g, all, named)
+	for _, p := range preds {
+		if len(p.unselected) > 0 {
+			return preds
+		}
+	}
+	return nil
 }
 
 func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, preds map[string]subsetPreds, head string) []report.GateFailure {

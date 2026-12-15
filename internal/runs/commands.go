@@ -440,11 +440,7 @@ type applyRequest struct {
 	requester string
 }
 
-func markReplans(ctx context.Context, db *store.Store, req applyRequest, g *v1.Graph, rows []store.RunStack) error {
-	prior, err := applyViewAt(ctx, db, req.view, req.repo.ID, req.pr, req.sha)
-	if err != nil {
-		return err
-	}
+func markReplans(req applyRequest, g *v1.Graph, prior applyView, rows []store.RunStack) {
 	applied := prior.withStatus(v1.StackApplied)
 	summaries := make(map[string]*v1.PlanSummary, len(req.keys)+len(applied))
 	for _, key := range slices.Concat(req.keys, applied) {
@@ -461,7 +457,6 @@ func markReplans(ctx context.Context, db *store.Store, req applyRequest, g *v1.G
 			rows[i].Status = v1.StackNoop
 		}
 	}
-	return nil
 }
 
 func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, []report.GateFailure, error) {
@@ -508,7 +503,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		run       store.Run
 		conflicts []store.Lock
 		running   store.Run
+		order     []report.GateFailure
 	)
+	preds := waitingPredecessors(g, req.view.keys(), req.keys)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("apply:%d:%d", req.repo.ID, req.pr)); err != nil {
 			return err
@@ -521,9 +518,16 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			running = active
 			return errApplyRunning
 		}
-		if err := markReplans(ctx, tx, req, g, rows); err != nil {
+		prior, err := applyViewAt(ctx, tx, req.view, req.repo.ID, req.pr, req.sha)
+		if err != nil {
 			return err
 		}
+		if preds != nil {
+			if order = dependencyOrderFailures(g, req.view, prior, preds, req.sha); len(order) > 0 {
+				return errDependencyOrder
+			}
+		}
+		markReplans(req, g, prior, rows)
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
 			Trigger: req.trigger, Mode: v1.ModeApply, Status: v1.RunPending, RequestedBy: req.requester,
@@ -546,6 +550,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	if errors.Is(err, errApplyRunning) {
 		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
 			Reason: fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)}}, nil
+	}
+	if errors.Is(err, errDependencyOrder) {
+		return store.Run{}, order, nil
 	}
 	if errors.Is(err, errLockConflict) {
 		failures := make([]report.GateFailure, 0, len(conflicts))
@@ -571,7 +578,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	return run, nil, nil
 }
 
-var errApplyRunning = errors.New("runs: an apply of the pull request is running")
+var (
+	errApplyRunning    = errors.New("runs: an apply of the pull request is running")
+	errDependencyOrder = errors.New("runs: an affected stack the apply depends on is not applied")
+)
 
 func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now time.Time) (store.Run, bool, error) {
 	if pr <= 0 {
