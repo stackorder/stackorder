@@ -1099,6 +1099,11 @@ notice, and a new head that contains the commits clears it.
 Comment commands are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
+A command from a GitHub App (`[bot]`) account is audited as
+`command_ignored` (`bot sender`) and counted as refused, with no reaction or
+reply so two Apps cannot loop; the App's own comments, whose login
+`gh.Client.Login` resolves from `GET /app`, and bot comments that hold no
+command are dropped without a trace.
 
 ## GitHub client
 

@@ -102,6 +102,7 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 ```
 
 - Commands are accepted only from users with push permission on the repository; others are ignored, and audited as `command_ignored`.
+- Commands from GitHub App accounts, whose login ends in `[bot]`, are not accepted: a command acts for the person who posts it, and an App has no push permission or team membership to check. They get no reaction or reply, so two Apps cannot answer each other, and are audited as `command_ignored` with the reason `bot sender`. The App's own comments, and other bots' comments that hold no command, are not audited.
 - Each pull request may send 10 commands a minute, counted from the audit log. The first command over the limit gets a comment asking to wait.
 - The App adds an eyes reaction when it accepts a command and a rocket when it dispatches, so a dropped command is visible. For an apply it then posts the apply comment under the command, edits it as the apply runs, and replies when the apply finishes, whether it succeeded or failed. Every refusal is a comment with the reason.
 - A comment runs at most once, however often GitHub delivers it. A command that fails part way is answered with a comment asking for it to be posted again.
