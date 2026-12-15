@@ -1012,7 +1012,13 @@ protection can pass.
    stopped using it; stacks reached only as dependents are left out. A comparison listing 300 files,
    GitHub's cut-off, refuses every applied stack. The refusal names the
    first five commits the comparison lists and, when there are more, links
-   `compare/{head}...{tip}`.
+   `compare/{head}...{tip}`. When the named stacks are a proper subset of
+   the planned ones, `dependency order` refuses each named stack that
+   reaches, over `depends_on` and `reads_state` edges of the plans' graph
+   and through unnamed affected stacks (`subsetPredecessors`), an unnamed
+   affected stack that is neither a planned no-op (`plannedNoop`, and no
+   predecessor an earlier apply applied changes outputs, by `replanAfter`)
+   nor `applied` or `noop` in the apply view of the head SHA.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight.
