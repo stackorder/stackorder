@@ -363,7 +363,7 @@ stackorder apply
 
 The App adds an eyes reaction when it receives the command and a rocket reaction when it dispatches, so a dropped command is visible. If the [apply gate](/guide/how-it-works#apply-gate) refuses, a comment names the failing check and the reason.
 
-Otherwise the server locks both stacks, dispatches wave 0, `stacks/prod/vpc`, to `stackorder-run.yml` under the `production` environment, and replies under your command with an apply comment that it edits as the waves run. Approve the deployment in the Actions UI; the apply comment links straight to it. When wave 0 is green the server dispatches wave 1, `stacks/prod/apps`, which asks for approval again. A green last wave turns `stackorder/apply` green, and the App replies under the apply comment with what was applied.
+Otherwise the server locks both stacks, dispatches wave 0, `stacks/prod/vpc`, to `stackorder-run.yml` under the `production` environment, and replies under your command with an apply comment that it edits as the waves run. Approve the deployment in the Actions UI; the apply comment links straight to it. `stacks/prod/apps` is affected only through its dependency, so when its plan is empty it is recorded as `noop` and not dispatched. When its plan has changes, or the plan of `stacks/prod/vpc` changes outputs, the server dispatches it as wave 1 once wave 0 is green, and it asks for approval again; in the second case its job [plans it again](/guide/how-it-works#waves) before it applies. Once every stack is `applied` or `noop`, `stackorder/apply` turns green, and the App replies under the apply comment with what was applied.
 
 Merge the pull request. The server releases the locks.
 
