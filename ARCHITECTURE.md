@@ -1017,7 +1017,8 @@ protection can pass.
    reaches, over `depends_on` and `reads_state` edges of the plans' graph
    and through unnamed affected stacks (`subsetPredecessors`), an unnamed
    affected stack that is neither a planned no-op (`plannedNoop`, and no
-   predecessor an earlier apply applied changes outputs, by `replanAfter`)
+   predecessor an earlier apply applied or the comment names changes
+   outputs, by `replanAfter`)
    nor `applied` or `noop` in the apply view of the head SHA.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
