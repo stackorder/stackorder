@@ -589,13 +589,13 @@ func waitingPredecessors(g *v1.Graph, all, keys []string) map[string]subsetPreds
 
 func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, preds map[string]subsetPreds, head string) []report.GateFailure {
 	done := map[string]bool{}
-	finished := map[string]*time.Time{}
+	finished := map[string]store.RunStack{}
 	for _, rs := range applied.rows {
 		if rs.Status == v1.StackApplied || rs.Status == v1.StackNoop {
 			done[rs.Key] = true
 		}
 		if rs.Status == v1.StackApplied {
-			finished[rs.Key] = rs.FinishedAt
+			finished[rs.Key] = rs
 		}
 	}
 	reached := slices.Concat(slices.Collect(maps.Keys(view.stored)), applied.withStatus(v1.StackApplied),
@@ -609,9 +609,9 @@ func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, pred
 		for p := range preds {
 			summaries[p] = view.stored[p].Summary
 		}
-		for p, at := range finished {
-			if at == nil || !plannedAt.After(*at) {
-				summaries[p] = view.stored[p].Summary
+		for p, rs := range finished {
+			if rs.FinishedAt == nil || !plannedAt.After(*rs.FinishedAt) {
+				summaries[p] = rs.Summary
 			}
 		}
 		if len(replanAfter(g, []string{key}, reached, summaries)[key]) == 0 {
