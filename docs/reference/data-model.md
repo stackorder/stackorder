@@ -102,7 +102,7 @@ An hourly `prune` job applies the retention settings:
 | Finished jobs | 7 days after they finished | `STACKORDER_EVENT_RETENTION` |
 | Drift history | 90 days, always keeping the latest result of each stack and its latest result that names a drift issue | `STACKORDER_DRIFT_RETENTION`, default `2160h` |
 | Accepted runner token ids | Until the token expires | |
-| Sessions | Until they expire, 7 days after sign-in | |
+| Sessions | Until they expire, 7 days after sign-in by default | `STACKORDER_SESSION_TTL`, default `168h` |
 | Locks | Until released | |
 | Resource list of a stack | Until a newer list replaces it, or the stack's repository is deleted; it outlives its run | |
 | Runs, stack rows, summaries, checks, graphs, API keys, audit log | Indefinitely | |
