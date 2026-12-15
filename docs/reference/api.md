@@ -1072,7 +1072,7 @@ One module with its released versions and its consumers across repositories. `la
 
 ### `GET /v1/audit` {#audit}
 
-A page of audited actions, newest first: unlocks (`unlock`), re-runs (`rerun`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, cross-repository plans and invalid configuration notices.
+A page of audited actions, newest first: unlocks (`unlock`), re-runs (`rerun`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), cross-repository plans and invalid configuration notices.
 
 ```json
 {

@@ -1272,7 +1272,19 @@ Waves are the longest-path layering of the affected subgraph over
 stacks per dispatch. Wave n+1 is dispatched when every stack of wave n is
 terminal and none failed. Locks are taken on all affected stacks before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
-(`on_merge` and manual runs). A `stackorder plan` comment dispatches
+(`on_merge` and manual runs). A pull request closed without merging stops
+its comment-triggered apply (`runs.stopApply`): under the advisory lock
+`dispatch:<run id>`, which `dispatchStacks` also takes before it records a
+dispatch, it adds the run warning that marks the run stopped and releases,
+through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
+a dispatch that no apply run of the pull request dispatched or ran.
+`advanceApply` then ends the run once no dispatched stack is still running:
+`failed` while a stack was never dispatched, `applied` otherwise, and
+`finishApply` reads the marker from the row its status update returns, so a
+close racing the last result still gets the "Apply stopped" comment rather
+than the generic one. `dispatchWave` reads the pull request before it
+dispatches any later wave and stops the run the same way when the `closed`
+webhook was missed. A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
 to the default branch head. `RunDriftStack` checks `store.GetLock` when the
