@@ -80,7 +80,7 @@ A downgrade is purely additive to undo only when every migration it reverts is a
 | v0.4.0 | 8 |
 | v0.5.0 | 9 |
 | v0.6.0 | 16 |
-| This release | 17 |
+| v0.7.0 | 17 |
 
 Reverting down from version 17 drops, one version at a time:
 
