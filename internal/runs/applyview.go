@@ -8,8 +8,9 @@ import (
 )
 
 type applyView struct {
-	runs []store.Run
-	rows []store.RunStack
+	runs    []store.Run
+	rows    []store.RunStack
+	history []store.RunStack
 }
 
 func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int64, pr int, sha string) (applyView, error) {
@@ -72,6 +73,22 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 		v.rows = append(v.rows, rs)
 	}
 	return v, nil
+}
+
+func (v *applyView) loadHistory(ctx context.Context, db *store.Store) error {
+	v.history = nil
+	for _, r := range v.runs {
+		rows, err := db.GetRunStacks(ctx, r.ID)
+		if err != nil {
+			return storeErr(err, "stacks of run %s", r.ID)
+		}
+		for _, rs := range rows {
+			if rs.Status == v1.StackApplied {
+				v.history = append(v.history, rs)
+			}
+		}
+	}
+	return nil
 }
 
 func covers(r store.Run, rs store.RunStack) bool {

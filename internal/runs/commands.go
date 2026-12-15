@@ -523,6 +523,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			return err
 		}
 		if preds != nil {
+			if err := prior.loadHistory(ctx, tx); err != nil {
+				return err
+			}
 			if order = dependencyOrderFailures(g, req.view, prior, preds, req.sha); len(order) > 0 {
 				return errDependencyOrder
 			}
