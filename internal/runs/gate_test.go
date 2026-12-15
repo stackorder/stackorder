@@ -114,6 +114,12 @@ func TestDependencyOrderFailures(t *testing.T) {
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
 	}, run(stale, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a no-op plan made before a predecessor changed its outputs has to be planned again")
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(stale, applied(nil), "vpc", "apps"),
+		"a no-op plan that a predecessor named in the same comment changes the outputs of has to be planned again")
+	assert.Empty(t, run(stale, applied(nil), "vpc", "eks", "apps"), "naming the no-op stack too replans it in the same apply")
+	assert.Empty(t, run(noop, applied(nil), "vpc", "apps"), "a no-op plan that a predecessor named in the same comment leaves the outputs of")
 
 	deep := chainGraph()
 	deep.Edges = append(deep.Edges, v1.Edge{From: v1.StackRef("dns"), To: v1.StackRef("apps"), Type: v1.EdgeDependsOn})
