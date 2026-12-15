@@ -84,7 +84,7 @@ func (s *Service) closeUnreportedPlan(ctx context.Context, repo store.Repo, run 
 	case err != nil:
 		return err
 	case head != run.SHA:
-		s.supersede(ctx, repo, run.PRNumber, head)
+		s.supersedeRun(ctx, run, head)
 		return nil
 	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)

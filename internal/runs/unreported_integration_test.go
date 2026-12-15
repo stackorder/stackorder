@@ -137,6 +137,21 @@ func TestPullRequestPlanOfAnOlderHeadIsSupersededWhenItsWorkflowRunEnds(t *testi
 	}
 }
 
+func TestPullRequestPlanBehindAFullPageOfNewerPlansIsSuperseded(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, _ := e.startPlan(7, headSHA)
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	for range 500 {
+		_, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: e.repo.ID, SHA: headSHA, PRNumber: 7, Trigger: v1.TriggerComment, Mode: v1.ModePlan, Status: v1.RunFailed})
+		require.NoError(t, err)
+	}
+	e.openPull(7, newHeadSHA)
+
+	e.completePlanWorkflow(wr, gh.ConclusionCancelled)
+	assert.Equal(t, v1.RunSuperseded, e.run(runID).Status, "the run is superseded however many plans of the pull request are newer")
+}
+
 func TestPullRequestPlanWithoutStacksFailsWhenItsWorkflowRunEnds(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
