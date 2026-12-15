@@ -55,7 +55,7 @@ infra/network/workspaces/staging.tfvars.json      ->  infra/network:staging
 ```
 
 - The glob is relative to each stack directory.
-- A file that git ignores, such as a gitignored `local.tfvars`, declares no instance, because it never reaches the resolve job's checkout. Neither does a match whose symbolic links lead into a path git ignores.
+- A file that git ignores, such as a gitignored `local.tfvars`, declares no instance, because it never reaches the resolve job's checkout. Neither does a match reached through a symbolic link that git ignores, or whose links lead into a path git ignores.
 - An instance is named by the file's base name up to its first `.`, so `production.tfvars.json` gives `production`. Instances are sorted by name. Two files that derive the same name, such as `production.tfvars` and `production.tfvars.json`, are an error that names them.
 - The matched file is one of the instance's [var files](#var-files), after the root and stack `var_files`.
 - A stack directory with no matching file falls through to the next rule.

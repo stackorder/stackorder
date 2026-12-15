@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
@@ -82,35 +83,59 @@ func TestScanLeavesOutWhatGitIgnores(t *testing.T) {
 }
 
 func TestScanLeavesOutAnIgnoredVarFileReachedThroughALink(t *testing.T) {
-	isolateGit(t)
-	root := t.TempDir()
-	gitRun(t, root, "init", "-q", "-b", "main")
-	writeFile(t, root, ".gitignore", "local-envs/\n")
-	writeFile(t, root, "stackorder.yaml", "version: 1\nstacks:\n  instances:\n    from_var_files: \"envs/*.tfvars\"\n")
-	writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate"))
-	writeFile(t, root, "local-envs/dev.tfvars", "size = 0\n")
-	if err := os.Symlink(filepath.Join("..", "..", "local-envs"), filepath.Join(root, "stacks", "app", "envs")); err != nil {
-		t.Fatal(err)
-	}
-	gitRun(t, root, "add", "-A")
-	gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "base")
-	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+	for _, tc := range []struct {
+		name      string
+		gitignore string
+		setup     func(t *testing.T, root string)
+		cmpOpts   []cmp.Option
+	}{
+		{
+			name:      "ignored directory",
+			gitignore: "local-envs/\n",
+			setup: func(t *testing.T, root string) {
+				writeFile(t, root, "local-envs/dev.tfvars", "size = 0\n")
+			},
+		},
+		{
+			name:      "ignored link on the way",
+			gitignore: "/local-envs\n",
+			setup: func(t *testing.T, root string) {
+				writeFile(t, root, "tracked-envs/dev.tfvars", "size = 0\n")
+				symlink(t, root, "tracked-envs", "local-envs")
+			},
+			cmpOpts: []cmp.Option{cmpopts.IgnoreFields(v1.Graph{}, "TreeHash")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateGit(t)
+			root := t.TempDir()
+			gitRun(t, root, "init", "-q", "-b", "main")
+			writeFile(t, root, ".gitignore", tc.gitignore)
+			writeFile(t, root, "stackorder.yaml", "version: 1\nstacks:\n  instances:\n    from_var_files: \"envs/*.tfvars\"\n")
+			writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate"))
+			symlink(t, root, filepath.Join("..", "..", "local-envs"), "stacks/app/envs")
+			tc.setup(t, root)
+			gitRun(t, root, "add", "-A")
+			gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "base")
+			opts := Options{Repo: fixtureRepo, SHA: "sha"}
 
-	got, err := Scan(context.Background(), root, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	clone := filepath.Join(t.TempDir(), "clone")
-	gitRun(t, root, "clone", "-q", root, clone)
-	want, err := Scan(context.Background(), clone, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("working tree graph differs from the clean checkout's (-want +got):\n%s", diff)
-	}
-	if len(got.Stacks) != 1 || got.Stacks[0].Key != "stacks/app" {
-		t.Errorf("stacks = %v, want stacks/app only", got.Stacks)
+			got, err := Scan(context.Background(), root, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clone := filepath.Join(t.TempDir(), "clone")
+			gitRun(t, root, "clone", "-q", root, clone)
+			want, err := Scan(context.Background(), clone, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff(want, got, tc.cmpOpts...); diff != "" {
+				t.Errorf("working tree graph differs from the clean checkout's (-want +got):\n%s", diff)
+			}
+			if len(got.Stacks) != 1 || got.Stacks[0].Key != "stacks/app" {
+				t.Errorf("stacks = %v, want stacks/app only", got.Stacks)
+			}
+		})
 	}
 }
 
@@ -336,5 +361,12 @@ func TestScanLeavesOutTheIgnoredFilesOfAnIncludedStack(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("working tree graph differs from the clean checkout's (-want +got):\n%s", diff)
+	}
+}
+
+func symlink(t *testing.T, root, dest, rel string) {
+	t.Helper()
+	if err := os.Symlink(dest, filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		t.Fatal(err)
 	}
 }
