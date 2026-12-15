@@ -570,6 +570,11 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   masks a snippet line it quotes on its own. `Redact` also masks the
   snippet of a configuration file whose name it masks, since a second
   pass can no longer tell that file from a var file.
+- `Redact` masks secret literals by byte range rather than with a
+  `strings.Replacer`: it finds every occurrence of every literal, overlapping
+  ones included, merges the ranges that overlap and writes one `***` per
+  merged range. A replacer never lets matches overlap, so when the end of one
+  value was the start of another it left the rest of the second in clear text.
 
 ### Server
 
