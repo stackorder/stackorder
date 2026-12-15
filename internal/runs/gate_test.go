@@ -115,6 +115,19 @@ func TestDependencyOrderFailures(t *testing.T) {
 	}, run(stale, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied}), "apps"),
 		"a no-op plan made before a predecessor changed its outputs has to be planned again")
 
+	deep := chainGraph()
+	deep.Edges = append(deep.Edges, v1.Edge{From: v1.StackRef("dns"), To: v1.StackRef("apps"), Type: v1.EdgeDependsOn})
+	replanned := view(map[string]store.RunStack{
+		"vpc":  planned(outputs, v1.ReasonChanged),
+		"eks":  planned(&v1.PlanSummary{}, v1.ReasonDependent),
+		"apps": planned(&v1.PlanSummary{}, v1.ReasonDependent),
+	})
+	assert.Equal(t, []report.GateFailure{
+		failure("dns", "depends on `apps`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, dependencyOrderFailures(deep, replanned, applied(map[string]v1.StackStatus{"vpc": v1.StackApplied, "eks": v1.StackNoop}),
+		subsetPredecessors(deep, all, []string{"dns"}), head),
+		"a no-op plan made before a predecessor changed its outputs through a stack replanned to a no-op")
+
 	failedPlan := view(map[string]store.RunStack{"eks": {Status: v1.StackFailed, Reasons: []v1.Reason{v1.ReasonDependent}}})
 	assert.Equal(t, []report.GateFailure{
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
