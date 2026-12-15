@@ -225,4 +225,20 @@ func TestDependencyOrderFailures(t *testing.T) {
 		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
 	}, run(vpcAppliedTwice, reapplied, "apps"),
 		"an earlier apply of a predecessor changed outputs after the no-op plan, and a later apply of it did not")
+
+	eksFailed := func(finished time.Time) applyView {
+		v := vpcFinished(at.Add(time.Hour))
+		for i := range v.rows {
+			if v.rows[i].Key == "eks" {
+				v.rows[i].Status, v.rows[i].FinishedAt = v1.StackFailed, &finished
+			}
+		}
+		return v
+	}
+	assert.Equal(t, []report.GateFailure{
+		failure("apps", "depends on `eks`, which this pull request affects and which is not applied at abc1234; name it in the same comment or apply it first"),
+	}, run(refreshed, eksFailed(at.Add(3*time.Hour)), "apps"),
+		"a no-op plan does not outweigh a later failed apply of the same stack")
+	assert.Empty(t, run(refreshed, eksFailed(at.Add(90*time.Minute)), "apps"),
+		"a no-op plan made after a failed apply of the same stack")
 }

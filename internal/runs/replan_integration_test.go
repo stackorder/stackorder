@@ -302,6 +302,26 @@ func TestSubsetApplyWaitsForAStackThatChangesOutputs(t *testing.T) {
 		"planning the predecessor again after its apply keeps the output changes that apply made")
 }
 
+func TestSubsetApplyWaitsForAFailedApplyOfAStackPlannedAsANoop(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+	e.applyVPCWithOutputs(7)
+	e.planAgain(7, eks, 0)
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply "+eks)
+	failed := e.applyRun(7)
+	for _, d := range e.dispatchesFrom(from) {
+		e.reportAll(d, map[string]bool{eks: false})
+	}
+	require.Equal(t, v1.StackFailed, stackStatuses(e.run(failed.ID))[eks])
+
+	e.comment(7, applier, "stackorder apply "+apps)
+	assert.Equal(t, failed.ID, e.applyRun(7).ID)
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`",
+		"a no-op plan of eks made before its apply failed does not let apps through")
+}
+
 func TestSubsetApplyRemembersOutputsAnEarlierApplyOfTheHeadChanged(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
