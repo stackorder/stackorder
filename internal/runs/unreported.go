@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -12,7 +13,30 @@ import (
 	"github.com/stackorder/stackorder/internal/store"
 )
 
-const unreportedKeysListed = 10
+const (
+	unreportedKeysListed = 10
+	unreportedPlanPage   = 500
+)
+
+type sweepCursors struct {
+	mu   sync.Mutex
+	next map[v1.RunStatus]string
+}
+
+func (c *sweepCursors) get(status v1.RunStatus) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.next[status]
+}
+
+func (c *sweepCursors) set(status v1.RunStatus, cursor string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.next == nil {
+		c.next = map[v1.RunStatus]string{}
+	}
+	c.next[status] = cursor
+}
 
 func (s *Service) pullPlanWorkflowRun(ctx context.Context, ev *gh.WorkflowRunEvent) error {
 	wr := ev.WorkflowRun
@@ -122,11 +146,14 @@ func (s *Service) closeUnreportedPlans(ctx context.Context, now time.Time) error
 	var errs []error
 	repos := map[int64]store.Repo{}
 	for _, status := range []v1.RunStatus{v1.RunPending, v1.RunPlanning} {
-		runs, _, err := s.st.ListRuns(ctx, store.RunFilter{Status: status, Mode: v1.ModePlan, Limit: 500})
+		runs, next, err := s.st.ListRuns(ctx, store.RunFilter{
+			Status: status, Mode: v1.ModePlan, Limit: unreportedPlanPage, Cursor: s.planSweep.get(status),
+		})
 		if err != nil {
 			errs = append(errs, storeErr(err, "%s plan runs", status))
 			continue
 		}
+		s.planSweep.set(status, next)
 		for _, run := range runs {
 			if !openPullPlan(run) || run.WorkflowRunID <= 0 || now.Sub(run.CreatedAt) < unreportedPlanAge {
 				continue

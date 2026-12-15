@@ -223,6 +223,7 @@ type Service struct {
 	artifacts ArtifactStore
 	state     StateReader
 	cache     *ttlCache
+	planSweep sweepCursors
 }
 
 // New returns a Service. A nil logger discards logs and nil metrics are

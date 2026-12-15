@@ -35,7 +35,8 @@ import (
 // failed with a comment on its pull request and its locks released. A
 // pull request plan run still pending or planning two minutes after it was
 // created, whose workflow run GitHub reports completed or no longer has,
-// is closed as closeUnreportedPlan describes. A
+// is closed as closeUnreportedPlan describes; a pass reads 500 open plan
+// runs of each status, newest first, from where the last pass stopped. A
 // finished run whose render to GitHub has been due for over a minute, as
 // after a failed render or a restart between its last transition and its
 // render, is rendered again in full, a batch of the oldest per pass; one
