@@ -255,13 +255,19 @@ func TestApplyKeepsSavedPlansWhenNoStackChangesOutputs(t *testing.T) {
 	assert.Len(t, e.gh.Dispatches(), 2, "noop dependents are not dispatched")
 }
 
-func TestSubsetApplyPlansAgainOnlyAfterStacksItApplies(t *testing.T) {
+func TestSubsetApplyWaitsForAStackThatChangesOutputs(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
 
-	done := e.applyThrough(7, "stackorder apply "+staging+" "+eks+" "+apps)
-	assert.Empty(t, replanned(done), "a stack the subset leaves out changes no outputs in it")
-	assert.Equal(t, v1.StackNoop, stackStatuses(done)[eks])
+	e.comment(7, applier, "stackorder apply "+staging+" "+eks+" "+apps)
+	assert.Empty(t, e.gh.Dispatches(), "a no-op plan is not applied before the stack whose outputs it reads")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+eks+"`): depends on `"+vpc+"`")
+
+	first := e.applyThrough(7, "stackorder apply "+vpc)
+	e.comment(7, applier, "stackorder apply "+apps)
+	assert.Equal(t, first.ID, e.applyRun(7).ID)
+	assert.Contains(t, e.lastComment(7), "**Layer 3, dependency order** (`"+apps+"`): depends on `"+eks+"`",
+		"a no-op plan made before its predecessor changed outputs is planned again before the stacks after it apply")
 }
 
 func TestApplyRecordsADependentWhosePlanBecomesEmptyAsNoop(t *testing.T) {
