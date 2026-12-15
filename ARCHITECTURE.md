@@ -567,7 +567,9 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   The reference must reach the masker intact, so `Redact` masks snippets
   before it replaces secret literals, the error text redacts a failed
   command's whole output before cutting its excerpt, and `ExitError`
-  masks a snippet line it quotes on its own.
+  masks a snippet line it quotes on its own. `Redact` also masks the
+  snippet of a configuration file whose name it masks, since a second
+  pass can no longer tell that file from a var file.
 
 ### Server
 
