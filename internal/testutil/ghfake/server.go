@@ -879,6 +879,14 @@ func (s *Server) FailNext(route string, status, n int) {
 	s.failures = append(s.failures, failure{route: route, status: status, left: n})
 }
 
+// ClearFailures drops the failures FailNext queued that have not fired
+// yet, so GitHub recovers.
+func (s *Server) ClearFailures() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failures = nil
+}
+
 // BeforeNext runs fn once, before the next request matching route is
 // handled, so a test can change state while a caller is between requests.
 // route follows the same matching as FailNext.

@@ -236,6 +236,11 @@ func TestFailureInjection(t *testing.T) {
 	fake.FailNext("", 500, 1)
 	assert.Equal(t, 500, call(t, fake, "GET", "/user", "", "").status)
 
+	fake.FailNext("GET /repos/{owner}/{repo}", 503, 100)
+	assert.Equal(t, 503, call(t, fake, "GET", "/repos/acme/infra", tok, "").status)
+	fake.ClearFailures()
+	assert.Equal(t, 200, call(t, fake, "GET", "/repos/acme/infra", tok, "").status, "cleared failures no longer fire")
+
 	reset := time.Now().Add(time.Minute).Truncate(time.Second)
 	fake.RateLimitNext(reset)
 	r := call(t, fake, "GET", "/repos/acme/infra", tok, "")
