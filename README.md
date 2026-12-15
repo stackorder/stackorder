@@ -13,6 +13,8 @@
   <a href="https://docs.stackorder.io">Docs</a>
   ·
   <a href="https://github.com/stackorder/stackorder/releases">Releases</a>
+  ·
+  <a href="https://www.youtube.com/watch?v=T2ElzqU1ZK0">Watch the 80-second intro</a>
 </p>
 
 <p align="center">
