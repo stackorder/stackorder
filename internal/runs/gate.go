@@ -589,21 +589,31 @@ func waitingPredecessors(g *v1.Graph, all, keys []string) map[string]subsetPreds
 
 func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, preds map[string]subsetPreds, head string) []report.GateFailure {
 	done := map[string]bool{}
-	summaries := map[string]*v1.PlanSummary{}
+	finished := map[string]*time.Time{}
 	for _, rs := range applied.rows {
 		if rs.Status == v1.StackApplied || rs.Status == v1.StackNoop {
 			done[rs.Key] = true
 		}
 		if rs.Status == v1.StackApplied {
-			summaries[rs.Key] = view.stored[rs.Key].Summary
+			finished[rs.Key] = rs.FinishedAt
 		}
-	}
-	for key := range preds {
-		summaries[key] = view.stored[key].Summary
 	}
 	reached := slices.Concat(applied.withStatus(v1.StackApplied), applied.withStatus(v1.StackNoop), slices.Collect(maps.Keys(preds)))
 	for key, rs := range view.stored {
-		if !done[key] && plannedNoop(rs) && len(replanAfter(g, []string{key}, reached, summaries)[key]) == 0 {
+		if done[key] || !plannedNoop(rs) {
+			continue
+		}
+		plannedAt, _ := view.plannedAt(key)
+		summaries := map[string]*v1.PlanSummary{}
+		for p := range preds {
+			summaries[p] = view.stored[p].Summary
+		}
+		for p, at := range finished {
+			if at == nil || !plannedAt.After(*at) {
+				summaries[p] = view.stored[p].Summary
+			}
+		}
+		if len(replanAfter(g, []string{key}, reached, summaries)[key]) == 0 {
 			done[key] = true
 		}
 	}
