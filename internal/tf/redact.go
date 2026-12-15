@@ -248,13 +248,18 @@ func (r *Redactor) literalSpans(text string) [][2]int {
 	}
 	var spans [][2]int
 	for _, l := range r.literals {
+		first := len(spans)
 		for off := 0; ; {
 			i := strings.Index(text[off:], l)
 			if i < 0 {
 				break
 			}
 			start := off + i
-			spans = append(spans, [2]int{start, start + len(l)})
+			if n := len(spans); n > first && start < spans[n-1][1] {
+				spans[n-1][1] = start + len(l)
+			} else {
+				spans = append(spans, [2]int{start, start + len(l)})
+			}
 			off = start + 1
 		}
 	}

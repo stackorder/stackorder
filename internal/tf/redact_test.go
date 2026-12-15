@@ -152,6 +152,7 @@ func TestRedactOverlappingLiterals(t *testing.T) {
 		{name: "start of an access key inside the span", extra: []string{"abcd1234", "1234 AKIA"}, in: "abcd1234 " + testAccessKey + " y", want: "*** y"},
 		{name: "keyword of an env assignment inside the span", extra: []string{"ABCD1234", "1234_TOKEN"}, in: "XYZ_ABCD1234_TOKEN=s3cr3tvalue", want: "XYZ_***=***"},
 		{name: "merged mask forming another value", extra: []string{"abcabc", "a***b"}, in: "aabcabcabcb", want: "***"},
+		{name: "value overlapping itself in a long run", extra: []string{"aaaa"}, in: "<" + strings.Repeat("a", 1<<16) + ">", want: "<***>"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -377,4 +378,11 @@ func TestTruncatePlanTextCap(t *testing.T) {
 	assert.True(t, cut)
 	assert.LessOrEqual(t, len(got), MaxPlanText)
 	assert.Greater(t, len(got), MaxPlanText-200)
+}
+
+func TestLiteralSpansCoalesceSelfOverlap(t *testing.T) {
+	r := NewRedactor([]string{"aaaa", "abcd"})
+	n := 1 << 16
+	got := r.literalSpans(strings.Repeat("a", n) + "bcdabcd")
+	assert.Equal(t, [][2]int{{0, n}, {n - 1, n + 3}, {n + 3, n + 7}}, got)
 }
