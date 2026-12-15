@@ -206,3 +206,33 @@ func TestScanReadsAnIgnoredRootConfig(t *testing.T) {
 		t.Errorf("graph differs from the scan of the same files outside git (-want +got):\n%s", diff)
 	}
 }
+
+func TestScanHashesAModuleInASkippedDirectory(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "stacks/vpc/main.tf", s3Block("acme-state", "vpc.tfstate"))
+	writeFile(t, root, "stacks/db/main.tf", s3Block("acme-state", "db.tfstate"))
+	writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate")+moduleBlock("wrap", "../../node_modules/wrap"))
+	writeFile(t, root, "node_modules/wrap/main.tf", outputsBlock("data", "net", `"stacks/vpc"`))
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+	readsFrom := func(g *v1.Graph, stack string) bool {
+		return slices.ContainsFunc(g.Edges, func(e v1.Edge) bool {
+			return e.From == v1.StackRef("stacks/app") && e.To == v1.StackRef(stack) && e.Type == v1.EdgeReadsState
+		})
+	}
+
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "node_modules/wrap/main.tf", outputsBlock("data", "net", `"stacks/db"`))
+	repointed, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readsFrom(got, "stacks/vpc") || !readsFrom(repointed, "stacks/db") {
+		t.Errorf("edges = %v then %v, want stacks/app reading stacks/vpc then stacks/db", got.Edges, repointed.Edges)
+	}
+	if repointed.TreeHash == got.TreeHash {
+		t.Error("tree hash unchanged after a module in node_modules changed the stack it reads")
+	}
+}

@@ -453,7 +453,8 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   own, sorted and unique. `TreeHash` covers `*.tf`, `*.tf.json`, `*.tofu`
   and `*.tofu.json` files whatever the tool, `*.tfvars`, `*.tfvars.json`
   and `*.tfbackend` files, every backend config file, var file and
-  `from_var_files` match the scan read, whatever its name, and the
+  `from_var_files` match the scan read, whatever its name, the configuration
+  files of a local module in a directory the walk skips, and the
   destination of every symbolic link, so pointing a link elsewhere is never
   a cache hit.
 - `scan.Tree` is the walk the scanner and `validate` share. It skips `.git`,
