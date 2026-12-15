@@ -1727,6 +1727,55 @@ func TestARedeliveredCloseEndsAStoppedApplyItDidNotAdvance(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestClosingThePullRequestAbandonsADispatchGitHubNeverAccepted(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1)
+	require.Equal(t, staging, entries(t, accepted[0])[0].Key, "the production group's send failed and waits for Reconcile")
+
+	e.closePull(7)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a recorded dispatch keeps its stack locked until Reconcile settles it")
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 1, "the unsent dispatch of a stopped run is not sent")
+	assert.Equal(t, map[string]int{staging: 7}, e.locks(), "the stack it carried is unlocked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" {
+			assert.Equal(t, "cancelled", d.Conclusion)
+		}
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, r.Status, "the accepted workflow still runs")
+	assert.Equal(t, v1.StackPlanned, stackStatuses(r)[vpc])
+
+	e.reportAll(accepted[0], nil)
+	r = e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Applied: `stacks/staging/vpc`\n")
+	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	actors := map[string]string{}
+	for _, a := range e.audit("unlock") {
+		assert.Equal(t, "closed", a.Details["via"])
+		actors[fmt.Sprint(a.Details["stack"])] = a.Actor
+	}
+	assert.Equal(t, map[string]string{vpc: store.SystemActor, eks: author, apps: author}, actors)
+
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

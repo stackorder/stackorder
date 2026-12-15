@@ -325,7 +325,7 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	if err != nil {
 		return storeErr(err, "run %s", d.RunID)
 	}
-	if run.Status.Terminal() {
+	if run.Status.Terminal() || stoppedByClose(run) {
 		return nil
 	}
 	repo, err := s.st.GetRepo(ctx, run.RepoID)
