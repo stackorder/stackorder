@@ -62,6 +62,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 }
 
 func (s *Service) recoverRenders(ctx context.Context, now time.Time) error {
+	return errors.Join(s.retryRenders(ctx, now), s.countPendingRenders(ctx))
+}
+
+func (s *Service) retryRenders(ctx context.Context, now time.Time) error {
 	due, err := s.st.RunsWithRenderDue(ctx, now.Add(-renderRetryAge), renderRetryBatch)
 	if err != nil {
 		return storeErr(err, "runs with a render due")
@@ -77,6 +81,12 @@ func (s *Service) recoverRenders(ctx context.Context, now time.Time) error {
 		}
 		s.log.InfoContext(ctx, "rendered finished run again", "run_id", run.ID, "status", run.Status)
 	}
+	return nil
+}
+
+func (s *Service) countPendingRenders(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renderSettleTimeout)
+	defer cancel()
 	n, err := s.st.CountRunsWithRenderDue(ctx)
 	if err != nil {
 		return storeErr(err, "count runs with a render due")
@@ -86,7 +96,7 @@ func (s *Service) recoverRenders(ctx context.Context, now time.Time) error {
 }
 
 func (s *Service) requeueRender(ctx context.Context, id uuid.UUID) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renderRequeueTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renderSettleTimeout)
 	defer cancel()
 	if err := s.st.MarkRunRenderDue(ctx, id); err != nil {
 		s.log.WarnContext(ctx, "requeue render of finished run", "run_id", id, "error", err)

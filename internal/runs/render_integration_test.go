@@ -281,6 +281,7 @@ func TestRenderThatRunsOutOfTimeMovesTheRunBehindTheOthers(t *testing.T) {
 	e.clock.Advance(2 * time.Minute)
 	require.ErrorIs(t, e.svc.Reconcile(ctx), context.Canceled)
 	assert.NotEqual(t, gh.CheckRunCompleted, e.applyCheckOn(sha).Status)
+	assert.Equal(t, 1, e.m.pendingRenders(), "a pass that runs out of time still counts the backlog")
 	due := e.storedRun(apply.ID).RenderDueAt
 	require.NotNil(t, due)
 	assert.True(t, due.After(marked), "the mark moves to the time of the failed render")
