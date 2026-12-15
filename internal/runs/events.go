@@ -489,30 +489,32 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 			carried = append(carried, rs)
 		}
 	}
-	changed, err := s.markUnknown(ctx, run, carried)
+	changed, err := markRowsUnknown(ctx, s.st, run, carried)
+	for range changed {
+		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+	}
 	if err != nil {
 		return err
 	}
 	return s.settleUnknown(ctx, run, changed, warning)
 }
 
-func (s *Service) markUnknown(ctx context.Context, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
+func markRowsUnknown(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
 	var changed []store.RunStack
 	unknown := v1.StackUnknown
 	for _, rs := range rows {
 		if finishedFor(run.Mode, rs.Status) {
 			continue
 		}
-		_, err := s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
+		_, err := st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
 			Status: &unknown, IfStatus: []v1.StackStatus{rs.Status},
 		})
 		switch {
 		case errors.Is(err, store.ErrConflict):
 			continue
 		case err != nil:
-			return nil, storeErr(err, "mark %s unknown", rs.Key)
+			return changed, storeErr(err, "mark %s unknown", rs.Key)
 		}
-		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
 		changed = append(changed, rs)
 	}
 	return changed, nil

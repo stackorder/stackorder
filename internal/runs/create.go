@@ -92,10 +92,6 @@ func (s *Service) createPlanRun(ctx context.Context, c *oidc.Claims, req v1.Crea
 		s.m.RunCreated(run.Trigger, run.Mode)
 		s.m.RunStatusChanged(run.Status, run.Trigger, run.Mode)
 		s.supersede(ctx, repo, pr, head)
-	} else if wr != 0 && (run.WorkflowRunID != wr || run.WorkflowRunAttempt != attempt) {
-		if err := s.st.SetRunWorkflowRun(ctx, run.ID, wr, attempt); err != nil {
-			return nil, storeErr(err, "record workflow run of run %s", run.ID)
-		}
 	}
 	return s.createResponse(ctx, run.ID, !created)
 }
@@ -105,16 +101,18 @@ func (s *Service) findOrCreatePlanRun(ctx context.Context, p store.CreateRunPara
 		out     store.Run
 		created bool
 	)
-	key := fmt.Sprintf("run:%d:%s:%d:%s", p.RepoID, p.SHA, p.PRNumber, p.Mode)
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.LockKey(ctx, key); err != nil {
+		if err := tx.LockKey(ctx, planRunKey(p.RepoID, p.SHA, p.PRNumber, p.Mode)); err != nil {
 			return err
 		}
 		run, err := tx.FindOpenRun(ctx, p.RepoID, p.SHA, p.PRNumber, p.Mode)
 		switch {
 		case err == nil && reusablePlanRun(run, p):
 			out = run
-			return nil
+			if p.WorkflowRunID == 0 || (run.WorkflowRunID == p.WorkflowRunID && run.WorkflowRunAttempt == p.WorkflowRunAttempt) {
+				return nil
+			}
+			return tx.SetRunWorkflowRun(ctx, run.ID, p.WorkflowRunID, p.WorkflowRunAttempt)
 		case err != nil && !errors.Is(err, store.ErrNotFound):
 			return err
 		}

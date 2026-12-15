@@ -121,6 +121,27 @@ func TestPullRequestPlanClosedOnlyByTheAttemptItRecords(t *testing.T) {
 	assert.Equal(t, v1.RunFailed, e.run(runID).Status)
 }
 
+func TestPullRequestPlanReRunRegisteredWhileClosingKeepsTheRunOpen(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, _ := e.startPlan(7, headSHA)
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", func() {
+		_, err := e.svc.CreateRun(e.ctx, withAttempt(job, 2).p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+		assert.NoError(t, err)
+	})
+
+	first := wr
+	first.Status, first.Conclusion, first.RunAttempt = gh.RunStatusCompleted, gh.ConclusionFailure, 1
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, first)))
+	r := e.run(runID)
+	assert.Equal(t, v1.RunPlanning, r.Status, "a re-run registered while the first attempt's completion is handled keeps the run open")
+	assert.Empty(t, r.Warnings)
+	for key, st := range stackStatuses(r) {
+		assert.NotEqual(t, v1.StackUnknown, st, key)
+	}
+}
+
 func TestPullRequestPlanOfAnOlderHeadIsSupersededWhenItsWorkflowRunEnds(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
