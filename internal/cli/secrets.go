@@ -58,45 +58,6 @@ func plainValue(v string) bool {
 	return err == nil
 }
 
-func redactedValues(orig, red string) []string {
-	if orig == red {
-		return nil
-	}
-	parts := strings.Split(red, tf.Mask)
-	if len(parts) < 2 || !strings.HasPrefix(orig, parts[0]) {
-		return nil
-	}
-	pos := len(parts[0])
-	rest := parts[1:]
-	var out []string
-	for len(rest) > 0 {
-		k := 0
-		for k < len(rest)-1 && rest[k] == "" {
-			k++
-		}
-		seg := rest[k]
-		var end int
-		if k == len(rest)-1 {
-			if !strings.HasSuffix(orig, seg) || len(orig)-len(seg) < pos {
-				return out
-			}
-			end = len(orig) - len(seg)
-		} else {
-			j := strings.Index(orig[pos:], seg)
-			if j < 0 {
-				return out
-			}
-			end = pos + j
-		}
-		if end > pos {
-			out = append(out, orig[pos:end])
-		}
-		pos = end + len(seg)
-		rest = rest[k+1:]
-	}
-	return out
-}
-
 type maskWriter struct {
 	mu      sync.Mutex
 	w       io.Writer
@@ -160,7 +121,8 @@ func (m *maskWriter) writeLine(line string) error {
 	}
 	text, source := m.snippet.Line(text)
 	if source != "" {
-		return m.emit(append(redactedValues(source, m.r.Redact(source)), source), text+eol)
+		_, values := m.r.RedactValues(source)
+		return m.emit(append(values, source), text+eol)
 	}
 	var secrets []string
 	if m.inPEM {
@@ -178,8 +140,8 @@ func (m *maskWriter) writeLine(line string) error {
 			return m.emit(secrets, text+eol)
 		}
 	}
-	red := m.r.Redact(text)
-	secrets = append(secrets, redactedValues(text, red)...)
+	red, masked := m.r.RedactValues(text)
+	secrets = append(secrets, masked...)
 	if begins := pemBegin.FindAllStringIndex(red, -1); len(begins) > 0 {
 		last := begins[len(begins)-1]
 		m.inPEM = pemEnd.FindStringIndex(red[last[1]:]) == nil

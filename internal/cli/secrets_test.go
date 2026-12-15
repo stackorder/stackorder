@@ -80,35 +80,6 @@ func TestConfiguredSecrets(t *testing.T) {
 	}
 }
 
-func TestRedactedValues(t *testing.T) {
-	r := tf.NewRedactor([]string{"correct-horse", "abcd1234", "1234wxyz5678"})
-	tests := []struct {
-		name string
-		in   string
-		want []string
-	}{
-		{name: "nothing to redact", in: "plain text", want: nil},
-		{name: "quoted assignment", in: `  + password = "hunter2hunter2"`, want: []string{"hunter2hunter2"}},
-		{name: "change from one secret to another", in: `  ~ token = "old-token-1" -> "new-token-2"`, want: []string{"old-token-1", "new-token-2"}},
-		{name: "literal at the end", in: "value correct-horse", want: []string{"correct-horse"}},
-		{name: "literal at the start", in: "correct-horse is set", want: []string{"correct-horse"}},
-		{name: "overlapping literals", in: "x abcd1234wxyz5678 y", want: []string{"abcd1234wxyz5678"}},
-		{name: "adjacent masks merge", in: "correct-horsecorrect-horse!", want: []string{"correct-horsecorrect-horse"}},
-		{name: "access key", in: "key AKIAABCDEFGHIJKLMNOP used", want: []string{"AKIAABCDEFGHIJKLMNOP"}},
-		{name: "url password", in: `  + value = "postgres://app:hunter2@db/app"`, want: []string{"hunter2"}},
-		{name: "url password with apostrophe", in: `  + value = "postgres://app:hunt'er2@db/app"`, want: []string{"hunt'er2"}},
-		{name: "already masked text", in: "x *** y", want: nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, redactedValues(tt.in, r.Redact(tt.in)))
-		})
-	}
-	assert.Nil(t, redactedValues("abc", "zz***"))
-	assert.Nil(t, redactedValues("abc def", "abc ***x"))
-	assert.Nil(t, redactedValues("abc def ghi", "abc ***Q*** ghi"))
-}
-
 func TestMaskWriter(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -232,6 +203,11 @@ func TestMaskWriter(t *testing.T) {
 			name:   "url password",
 			writes: []string{"Error: git::https://acme-ci:s3cr3t-Pass@git.acme.example/m.git\n"},
 			want:   "::add-mask::s3cr3t-Pass\nError: git::https://acme-ci:***@git.acme.example/m.git\n",
+		},
+		{
+			name:   "url password holding a token",
+			writes: []string{"postgres://app:pre@ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd@ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd\n"},
+			want:   "::add-mask::ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd\n::add-mask::pre@ghp_R4nd0mT0k3nV4lu3F0rT3st1ng0nlyAbCd\npostgres://app:***@***\n",
 		},
 		{
 			name:   "partial last line is flushed",
