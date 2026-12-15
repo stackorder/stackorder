@@ -250,7 +250,8 @@ type scanner struct {
 // .stackorder.yaml file, whatever the tool,
 // outside .git, .terraform and node_modules and not ignored by git, and of
 // every other file the scan read to build the graph: backend_config files,
-// var files and from_var_files matches of any name. A file that matched
+// var files, from_var_files matches of any name and the configuration files
+// of a local module in a directory git ignores. A file that matched
 // from_var_files but could not be read contributes its path with an empty
 // digest. The lines "path\x00->destination\n" of every symbolic link
 // outside .git, .terraform and node_modules and not ignored by git, and of
@@ -1007,10 +1008,14 @@ func (s *scanner) configFiles(dir string) []string {
 	if err != nil {
 		return nil
 	}
+	ignored := s.tree.ignored(dir)
 	var names []string
 	for _, e := range entries {
 		if !e.IsDir() && configExt(e.Name()) != "" {
 			names = append(names, e.Name())
+			if ignored {
+				_ = s.hashInput(path.Join(dir, e.Name()))
+			}
 		}
 	}
 	return names
@@ -1364,7 +1369,7 @@ func (s *scanner) moduleOutputReads(key string, stackDirs map[string][]string) [
 func (s *scanner) outputReadsIn(k dirKey) []outputRead {
 	reads, ok := s.moduleReads[k]
 	if !ok {
-		reads = s.hcl.readModuleOutputReads(k.dir, selectFiles(s.dirs[k.dir], k.tool))
+		reads = s.hcl.readModuleOutputReads(k.dir, selectFiles(s.configFiles(k.dir), k.tool))
 		s.moduleReads[k] = reads
 	}
 	return reads
@@ -1374,7 +1379,7 @@ func (s *scanner) resolveModuleRead(read outputRead, from dirKey, call localCall
 	if !read.literal {
 		args, ok := s.callArgs[from]
 		if !ok {
-			args = s.hcl.readModuleArguments(from.dir, selectFiles(s.dirs[from.dir], from.tool))
+			args = s.hcl.readModuleArguments(from.dir, selectFiles(s.configFiles(from.dir), from.tool))
 			s.callArgs[from] = args
 		}
 		if resolved, ok := read.resolve(args[call.name]); ok {

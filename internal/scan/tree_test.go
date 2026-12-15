@@ -3,7 +3,9 @@ package scan
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -130,5 +132,56 @@ func TestTreeWalk(t *testing.T) {
 				t.Errorf("walked files (-want +got):\n%s", diff)
 			}
 		})
+	}
+}
+
+func scanWithoutGit(t *testing.T, root string, opts Options) *v1.Graph {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func TestScanReadsAModuleInAnIgnoredDirectoryLikeAWalkedOne(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q", "-b", "main")
+	writeFile(t, root, ".gitignore", "generated/\n")
+	writeFile(t, root, "stacks/vpc/main.tf", s3Block("acme-state", "vpc.tfstate"))
+	writeFile(t, root, "stacks/app/main.tf", s3Block("acme-state", "app.tfstate")+moduleBlock("wrap", "../../generated/wrap"))
+	writeFile(t, root, "generated/wrap/main.tf", moduleBlock("one", "../../modules/one")+outputsBlock("data", "vpc", `"stacks/vpc"`))
+	writeFile(t, root, "modules/one/main.tf", "# one\n")
+	opts := Options{Repo: fixtureRepo, SHA: "sha"}
+
+	got, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "generated/wrap/main.tf", moduleBlock("one", "../../modules/two")+outputsBlock("data", "vpc", `"stacks/vpc"`))
+	writeFile(t, root, "modules/two/main.tf", "# one\n")
+	repointed, err := Scan(context.Background(), root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repointed.TreeHash == got.TreeHash {
+		t.Error("tree hash unchanged after a module in an ignored directory changed its source")
+	}
+	if err := os.RemoveAll(filepath.Join(root, "modules", "two")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "generated/wrap/main.tf", moduleBlock("one", "../../modules/one")+outputsBlock("data", "vpc", `"stacks/vpc"`))
+
+	if !slices.ContainsFunc(got.Edges, func(e v1.Edge) bool {
+		return e.From == v1.StackRef("stacks/app") && e.To == v1.StackRef("stacks/vpc") && e.Type == v1.EdgeReadsState
+	}) {
+		t.Errorf("edges = %v, want stacks/app reading stacks/vpc through the ignored module's stackorder_outputs block", got.Edges)
+	}
+	if diff := cmp.Diff(scanWithoutGit(t, root, opts), got); diff != "" {
+		t.Errorf("graph differs from the scan of the same files outside git (-want +got):\n%s", diff)
 	}
 }
