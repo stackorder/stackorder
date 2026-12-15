@@ -70,7 +70,12 @@
 //     the apply run's comment. The last writer therefore always renders the
 //     newest state, and a check run or an apply's comment is never created
 //     twice; an apply's comment lost between its creation and the commit is
-//     found again by its marker.
+//     found again by its marker. A run entering planned or a terminal
+//     status other than superseded is marked render-due in the same
+//     statement, a render of such a run that meets a GitHub error marks it
+//     again, and only a render that succeeds clears the mark it read, so
+//     Reconcile renders a finished run again when its last render failed or
+//     never ran, even though no further event reaches it.
 //
 // Re-delivered events and duplicated result posts find their work done and
 // return nil. Timestamps stored by Postgres are compared with

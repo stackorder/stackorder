@@ -45,7 +45,7 @@ func (s *Service) render(ctx context.Context, id uuid.UUID, o renderOpts) error 
 		return storeErr(err, "run %s", id)
 	}
 	if run.Trigger == v1.TriggerManual || run.Mode == v1.ModeDrift && run.PRNumber == 0 {
-		return nil
+		return settleRenderDue(ctx, s.st, run, false)
 	}
 	repo, err := s.st.GetRepo(ctx, run.RepoID)
 	if err != nil {
@@ -53,15 +53,24 @@ func (s *Service) render(ctx context.Context, id uuid.UUID, o renderOpts) error 
 	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
-		return err
+		return errors.Join(err, settleRenderDue(ctx, s.st, run, true))
 	}
 	var ghErrs []error
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, renderKey(run)); err != nil {
 			return err
 		}
-		ghErrs, err = s.renderLocked(ctx, tx, c, id, o)
-		return err
+		run, err := tx.GetRun(ctx, id)
+		if err != nil {
+			return storeErr(err, "run %s", id)
+		}
+		if ghErrs, err = s.renderLocked(ctx, tx, c, run, o); err != nil {
+			return err
+		}
+		if len(ghErrs) == 0 && o.heldOnly {
+			return nil
+		}
+		return settleRenderDue(ctx, tx, run, len(ghErrs) > 0)
 	})
 	if err != nil {
 		return err
@@ -69,14 +78,24 @@ func (s *Service) render(ctx context.Context, id uuid.UUID, o renderOpts) error 
 	return errors.Join(ghErrs...)
 }
 
-func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Client, id uuid.UUID, o renderOpts) ([]error, error) {
-	run, err := tx.GetRun(ctx, id)
-	if err != nil {
-		return nil, storeErr(err, "run %s", id)
+func settleRenderDue(ctx context.Context, db *store.Store, run store.Run, failed bool) error {
+	var err error
+	switch {
+	case failed:
+		err = db.MarkRunRenderDue(ctx, run.ID)
+	case run.RenderDueAt != nil:
+		err = db.ClearRunRenderDue(ctx, run.ID, *run.RenderDueAt)
 	}
+	if err != nil {
+		return storeErr(err, "render due of run %s", run.ID)
+	}
+	return nil
+}
+
+func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Client, run store.Run, o renderOpts) ([]error, error) {
 	repo, err := tx.GetRepo(ctx, run.RepoID)
 	if err != nil {
-		return nil, storeErr(err, "repository of run %s", id)
+		return nil, storeErr(err, "repository of run %s", run.ID)
 	}
 	w := &checkWriter{s: s, tx: tx, c: c, repo: repo}
 	if run.Status == v1.RunSuperseded {

@@ -32,7 +32,10 @@ import (
 // applying with stacks of its current wave planned, which a failure
 // between its creation and its first dispatch leaves behind, has that
 // wave dispatched while its plans are still current, and is otherwise
-// failed with a comment on its pull request and its locks released.
+// failed with a comment on its pull request and its locks released. A
+// finished run whose render to GitHub has been due for over a minute, as
+// after a failed render or a restart between its last transition and its
+// render, is rendered again in full, a batch of the oldest per pass.
 func (s *Service) Reconcile(ctx context.Context) error {
 	open, err := s.st.OpenDispatches(ctx)
 	if err != nil {
@@ -53,8 +56,28 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, s.recoverStalledApplies(ctx, now))
+	errs = append(errs, s.recoverStalledApplies(ctx, now), s.recoverRenders(ctx, now))
 	return errors.Join(errs...)
+}
+
+func (s *Service) recoverRenders(ctx context.Context, now time.Time) error {
+	due, err := s.st.RunsWithRenderDue(ctx, now.Add(-renderRetryAge), renderRetryBatch)
+	if err != nil {
+		return storeErr(err, "runs with a render due")
+	}
+	for _, run := range due {
+		if err := s.render(ctx, run.ID, renderOpts{allStacks: true}); err != nil {
+			s.log.WarnContext(ctx, "render finished run again", "run_id", run.ID, "status", run.Status, "error", err)
+			continue
+		}
+		s.log.InfoContext(ctx, "rendered finished run again", "run_id", run.ID, "status", run.Status)
+	}
+	n, err := s.st.CountRunsWithRenderDue(ctx)
+	if err != nil {
+		return storeErr(err, "count runs with a render due")
+	}
+	s.m.SetPendingRenders(int(n))
+	return nil
 }
 
 func (s *Service) recoverStalledApplies(ctx context.Context, now time.Time) error {

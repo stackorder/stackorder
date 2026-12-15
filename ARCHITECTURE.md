@@ -1140,6 +1140,19 @@ sticky comment, and closed after, so a retry neither loses nor repeats it. A
 workflow dispatch left unsent is resent once by Reconcile, and run binding
 refuses a surplus workflow run (see Waves and dispatch).
 
+A render whose check-run or comment writes fail leaves GitHub behind the
+database, and a finished run gets no later update to correct it.
+`runs.render_due_at` records the gap: `UpdateRunStatus` stamps it in the
+guarded statement that moves a run to `planned`, `applied`, `failed` or
+`unconfirmed` and clears it on any other status, a render of a run in one of
+those statuses that meets a GitHub error stamps it again, and a render that
+succeeds clears it only if it still holds the value read under the render
+lock, so a newer mark survives. Reconcile renders every stack of up to 20
+runs per pass whose mark is over a minute old, oldest first, leaving out
+suspended installations, keeps a run marked while its render fails, and sets
+the `stackorder_pending_renders` gauge. A completed workflow run that lets
+`advance` finish a run renders it at once.
+
 ## Waves and dispatch
 
 Waves are the longest-path layering of the affected subgraph over
