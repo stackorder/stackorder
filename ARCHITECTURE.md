@@ -1671,6 +1671,7 @@ the PR head SHA from the payload, not `GITHUB_SHA`. Outputs go to
 | `check --stack <key> --run-id <id> --name <n> --status pass\|fail\|warn` | `--summary`, `--details-url`, `--details-file` | |
 | `graph` | `--format` | |
 | `affected --base <ref>` | `--format` | |
+| `validate` | `--strict`, `--format` | |
 | `unlock <key>…` | `--reason`, `--force-state` | |
 | `version` | | |
 
