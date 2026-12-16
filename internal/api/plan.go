@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/stackorder/stackorder/internal/artifacts"
 	"github.com/stackorder/stackorder/internal/store"
@@ -37,10 +38,11 @@ func (s *server) planText(w http.ResponseWriter, r *http.Request, id identity) e
 	case s.artifacts == nil:
 		return notFound("this server has no artifact bucket, so it serves no full plan text")
 	}
-	body, _, err := s.artifacts.Get(r.Context(), store.PlanTextArtifactKey(run.ID, key))
-	if legacy, _, ok := store.LegacyPlanArtifactKeys(run.ID, key); ok && errors.Is(err, artifacts.ErrNotFound) {
-		body, _, err = s.artifacts.Get(r.Context(), legacy)
+	objectKey := store.PlanTextArtifactKey(run.ID, key)
+	if legacy, _, ok := store.LegacyPlanArtifactKeys(run.ID, key); ok && strings.HasSuffix(row.PlanURL, "/"+legacy) {
+		objectKey = legacy
 	}
+	body, _, err := s.artifacts.Get(r.Context(), objectKey)
 	notFoundErr := errors.Is(err, artifacts.ErrNotFound)
 	if s.artifactM != nil {
 		s.artifactM.ArtifactRead(err == nil || notFoundErr)

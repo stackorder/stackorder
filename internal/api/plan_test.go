@@ -188,7 +188,7 @@ func TestPlanTextServesTheArtifactBucketCopy(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "connection reset", "the reader's error stays in the log")
 }
 
-func TestPlanTextReadsALongKeyStoredBeforeTheCut(t *testing.T) {
+func TestPlanTextReadsTheObjectTheRowNames(t *testing.T) {
 	mem := &memArtifacts{items: map[string]string{}}
 	e := newRunnerEnv(t, func(_ *Config, d *Deps) { d.Artifacts = mem })
 	run := uuid.New()
@@ -196,26 +196,27 @@ func TestPlanTextReadsALongKeyStoredBeforeTheCut(t *testing.T) {
 	key := "live/" + strings.Repeat("a", 795)
 	legacy, _, ok := store.LegacyPlanArtifactKeys(run, key)
 	require.True(t, ok)
-	e.db.runStacks[run] = []store.RunStack{
-		{Key: key, PlanText: "Plan:", PlanTextTruncated: true, PlanURL: "s3://bucket/" + legacy},
-	}
+	cut := store.PlanTextArtifactKey(run, key)
 	mem.items[legacy] = "the plan stored before the upgrade"
+	mem.items[cut] = "the plan stored after the upgrade"
 	session := e.session("octocat", "acme")
 
-	rec := e.do(withCookie(newRequest(t, http.MethodGet, planTarget(run, key), nil), session))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "the plan stored before the upgrade", rec.Body.String())
-	assert.Equal(t, []string{store.PlanTextArtifactKey(run, key), legacy}, mem.reads)
-
-	mem.items[store.PlanTextArtifactKey(run, key)] = "the plan stored after the upgrade"
-	rec = e.do(withCookie(newRequest(t, http.MethodGet, planTarget(run, key), nil), session))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, "the plan stored after the upgrade", rec.Body.String())
+	for _, tc := range []struct{ url, want string }{
+		{"s3://bucket/stackorder/" + legacy, "the plan stored before the upgrade"},
+		{"s3://bucket/stackorder/" + cut, "the plan stored after the upgrade"},
+	} {
+		mem.reads = nil
+		e.db.runStacks[run] = []store.RunStack{{Key: key, PlanText: "Plan:", PlanTextTruncated: true, PlanURL: tc.url}}
+		rec := e.do(withCookie(newRequest(t, http.MethodGet, planTarget(run, key), nil), session))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.Equal(t, tc.want, rec.Body.String())
+		assert.Len(t, mem.reads, 1, "only the object the row names is read")
+	}
 
 	delete(mem.items, legacy)
-	delete(mem.items, store.PlanTextArtifactKey(run, key))
-	rec = e.do(withCookie(newRequest(t, http.MethodGet, planTarget(run, key), nil), session))
-	require.Equal(t, http.StatusNotFound, rec.Code)
+	e.db.runStacks[run] = []store.RunStack{{Key: key, PlanText: "Plan:", PlanTextTruncated: true, PlanURL: "s3://bucket/" + legacy}}
+	rec := e.do(withCookie(newRequest(t, http.MethodGet, planTarget(run, key), nil), session))
+	require.Equal(t, http.StatusNotFound, rec.Code, "a missing object is not replaced by another result's")
 }
 
 func TestPlanTextWithoutAnArtifactBucket(t *testing.T) {
