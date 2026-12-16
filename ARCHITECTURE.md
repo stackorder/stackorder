@@ -1410,23 +1410,30 @@ dispatch, it adds the run warning that marks the run stopped and releases,
 through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
 a dispatch that no apply run of the pull request dispatched or ran; a
 `noop` row without a dispatch, a stack `markReplans` found unchanged before
-any wave, counts as never reached.
+any wave, counts as never reached. Dispatch rows `dispatchStacks` committed
+before the close are still sent, and their stacks count as dispatched.
 `advanceApply` then ends the run once no dispatched stack is still running:
-`failed` while a stack was never dispatched, `applied` otherwise, and
+`failed` when a stack failed or a `planned` stack was never dispatched,
+`applied` otherwise, so an undispatched `noop` does not fail it, and
 `finishApply` reads the marker from the row its status update returns, so a
 close racing the last result still gets the "Apply stopped" comment rather
-than the generic one. `dispatchWave` reads the pull request before it
+than the generic one. The comment reads `store.ReachedStacks` to tell an
+undispatched stack the close unlocked from one an earlier apply of the pull
+request reached whose lock was released some other way. `dispatchWave` reads the pull request before it
 dispatches any later wave, and Reconcile before it resends a dispatch whose
 send failed, and both stop the run the same way when the `closed` webhook
 was missed. A dispatch of a stopped run that GitHub never accepted,
 left by a crash or a failed send, is not resent: Reconcile first looks
 for its workflow run by display title, as for any unbound dispatch, and
 binds it when GitHub accepted it after all, since the send may have
-succeeded before the server recorded it. When no workflow run may be its
+succeeded before the server recorded it, and keeps it while a workflow run
+with its title could not be attributed. When no workflow run may be its
 own, Reconcile, under the same lock, completes it `cancelled` through
 `store.AbandonDispatch`, which
 detaches its `planned` stacks so they count as never dispatched, and
-releases their locks the same way. A `stackorder plan` comment dispatches
+releases their locks the same way. `store.SetDispatchWorkflowRun` binds no
+first workflow run to a completed dispatch, so a send that races the
+abandonment starts a workflow run whose claims are refused. A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
 to the default branch head. `RunDriftStack` checks `store.GetLock` when the
