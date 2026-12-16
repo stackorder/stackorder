@@ -834,6 +834,11 @@ func (s *Server) createReaction(w http.ResponseWriter, r *http.Request, c *calle
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+func (s *Server) placeIssue(is *gh.Issue, rs *repoState) {
+	is.HTMLURL = fmt.Sprintf("https://github.com/%s/issues/%d", rs.repo.FullName, is.Number)
+	is.RepositoryURL = s.srv.URL + "/repos/" + rs.repo.FullName
+}
+
 func (s *Server) nextIssueNumber(rs *repoState) int {
 	n := 0
 	for num := range rs.pulls {
@@ -871,7 +876,7 @@ func (s *Server) createIssue(w http.ResponseWriter, r *http.Request, c *caller) 
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	is.HTMLURL = fmt.Sprintf("https://github.com/%s/issues/%d", rs.repo.FullName, is.Number)
+	s.placeIssue(is, rs)
 	rs.issues = append(rs.issues, is)
 	writeJSON(w, http.StatusCreated, is)
 }

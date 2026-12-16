@@ -1074,6 +1074,7 @@ func TestIssues(t *testing.T) {
 	assert.Equal(t, other.Number, got.Number)
 	assert.Equal(t, gh.IssueClosed, got.State)
 	assert.Nil(t, got.PullRequest)
+	assert.True(t, got.InRepo(repo))
 	pull, err := c.GetIssue(ctx, repo, 1)
 	require.NoError(t, err)
 	assert.NotNil(t, pull.PullRequest, "a pull request is an issue too")
