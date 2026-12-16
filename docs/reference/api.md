@@ -362,7 +362,7 @@ An uploaded `config` that fails validation answers `400 invalid` with `details.f
 
 ### `POST /v1/runs/{id}/resolve-failure` {#resolve-failure}
 
-Fails a pull request's plan run whose resolve job failed before it uploaded a graph, such as on an invalid `stackorder.yaml`, a Terraform file that does not parse, a git error or a refused graph upload. Only the resolve job of the pull request that created the run may report, and only while the run is `pending`; a run that has its graph, has finished or was superseded answers `409 conflict`. `error` is the reason, as the job log shows it.
+Fails a pull request's plan run whose resolve job failed before it uploaded a graph, such as on an invalid `stackorder.yaml`, a Terraform file that does not parse, a git error or a refused graph upload. Only the resolve job of the workflow run attempt the run is bound to may report, and only while the run is `pending`; a run that another attempt or workflow run took over, that has its graph, has finished or was superseded answers `409 conflict`. `error` is the reason, as the job log shows it.
 
 ```json
 {
