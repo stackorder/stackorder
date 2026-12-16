@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -98,7 +99,6 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 	var (
 		recorded *v1.PlanSummary
 		upstream []string
-		artifact string
 	)
 	sha := gh.SHA
 	if o.local {
@@ -110,10 +110,10 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 		if err != nil {
 			return err
 		}
-		recorded, upstream, artifact, sha = row.Summary, row.ReplanAfter, row.PlanArtifact, run.SHA
+		recorded, upstream, sha = row.Summary, row.ReplanAfter, run.SHA
 	}
 	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}}
-	oc.err = s.apply(ctx, sha, o.planFile, artifact, o.local, recorded, upstream, oc)
+	oc.err = s.apply(ctx, sha, o.planFile, o.local, recorded, upstream, oc)
 	switch {
 	case oc.err != nil:
 		s.fail(&oc.res, oc.err)
@@ -214,7 +214,7 @@ func (s *session) startLocalRun(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) apply(ctx context.Context, sha, planFlag, planArtifact string, fresh bool, recorded *v1.PlanSummary, upstream []string, oc *applyOutcome) error {
+func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, recorded *v1.PlanSummary, upstream []string, oc *applyOutcome) error {
 	oc.res.Artifact = s.artifact(sha)
 	if err := s.detectTool(ctx); err != nil {
 		return err
@@ -231,8 +231,6 @@ func (s *session) apply(ctx context.Context, sha, planFlag, planArtifact string,
 		if err := os.MkdirAll(filepath.Dir(oc.planFile), 0o750); err != nil {
 			return fmt.Errorf("--plan-file: %w", err)
 		}
-	} else if planArtifact == s.uncutArtifact(sha) {
-		oc.planFile = filepath.Join(dir, planArtifact+".tfplan")
 	}
 	jsonFile := planJSONPath(oc.planFile)
 	replanning := len(upstream) > 0 && !fresh
@@ -252,7 +250,7 @@ func (s *session) apply(ctx context.Context, sha, planFlag, planArtifact string,
 	)
 	switch {
 	case replanning:
-		if p, err = s.replanAfterUpstream(ctx, r, oc, jsonFile, saved, upstream); err != nil {
+		if p, err = s.replanAfterUpstream(ctx, r, oc, sha, jsonFile, saved, upstream); err != nil {
 			return err
 		}
 		jsonFile = planJSONPath(oc.planFile)
@@ -322,7 +320,7 @@ func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile s
 
 const maxFileNameLength = 255
 
-func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *applyOutcome, jsonFile string, saved bool, upstream []string) (*tfjson.Plan, error) {
+func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *applyOutcome, sha, jsonFile string, saved bool, upstream []string) (*tfjson.Plan, error) {
 	var reviewed *tfjson.Plan
 	if saved {
 		var err error
@@ -338,9 +336,10 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 	s.a.warn(fmt.Sprintf("%s planned changes to outputs and applied, so %s is planned again; the new plan is applied only if it is empty or makes the same changes as the reviewed plan", after, s.key))
 	newFile := strings.TrimSuffix(oc.planFile, filepath.Ext(oc.planFile)) + ".replanned.tfplan"
 	if len(filepath.Base(newFile)) > maxFileNameLength {
-		newFile = filepath.Join(filepath.Dir(oc.planFile), oc.res.Artifact+".replanned.tfplan")
+		name := v1.PlanArtifactNameWithin(s.key, cmp.Or(sha, "local"), maxFileNameLength-len(".replanned.tfplan"))
+		newFile = filepath.Join(filepath.Dir(oc.planFile), name+".replanned.tfplan")
 		if newFile == oc.planFile {
-			newFile = filepath.Join(filepath.Dir(oc.planFile), oc.res.Artifact+".replan.tfplan")
+			newFile = filepath.Join(filepath.Dir(oc.planFile), name+".replan.tfplan")
 		}
 	}
 	if _, err := r.Plan(ctx, tf.PlanOptions{Out: newFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {

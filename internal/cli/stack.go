@@ -517,10 +517,6 @@ func (s *session) artifact(sha string) string {
 	return v1.PlanArtifactName(s.key, cmp.Or(sha, "local"))
 }
 
-func (s *session) uncutArtifact(sha string) string {
-	return "stackorder-plan-" + v1.StackKeySlug(s.key) + "-" + cmp.Or(sha, "local")
-}
-
 func planJSONPath(planFile string) string {
 	return strings.TrimSuffix(planFile, filepath.Ext(planFile)) + ".json"
 }

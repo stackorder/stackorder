@@ -328,17 +328,22 @@ type MatrixEntry struct {
 }
 
 // MaxPlanArtifactNameLength is the longest plan artifact name in bytes, so
-// that the longest file named after it, <artifact>.replanned.tfplan, fits
-// in the 255 bytes Linux and macOS allow in a file name.
-const MaxPlanArtifactNameLength = 255 - len(".replanned.tfplan")
+// that the plan file, <artifact>.tfplan, fits in the 255 bytes Linux and
+// macOS allow in a file name.
+const MaxPlanArtifactNameLength = 255 - len(".tfplan")
 
 const planArtifactPrefix = "stackorder-plan-"
 
 // PlanArtifactName builds the workflow artifact name for a stack's plan
-// file: stackorder-plan-<slug>-<sha>, where the slug is BoundedStackKeySlug
-// within MaxPlanArtifactNameLength.
+// file: PlanArtifactNameWithin MaxPlanArtifactNameLength.
 func PlanArtifactName(stackKey, sha string) string {
-	room := MaxPlanArtifactNameLength - len(planArtifactPrefix) - len("-"+sha)
+	return PlanArtifactNameWithin(stackKey, sha, MaxPlanArtifactNameLength)
+}
+
+// PlanArtifactNameWithin builds stackorder-plan-<slug>-<sha>, where the
+// slug is BoundedStackKeySlug, so the name is at most limit bytes.
+func PlanArtifactNameWithin(stackKey, sha string, limit int) string {
+	room := limit - len(planArtifactPrefix) - len("-"+sha)
 	return planArtifactPrefix + BoundedStackKeySlug(stackKey, room) + "-" + sha
 }
 
