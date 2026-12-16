@@ -39,7 +39,7 @@ func (s *Service) eventRepo(ctx context.Context, ev *gh.EventCommon) (store.Repo
 // HandlePullRequest reacts to pull request activity: a fork gets a neutral
 // plan check and nothing runs, a new head commit supersedes older plans, a
 // merge into the default branch releases locks (before_merge) or starts the
-// apply (on_merge) and makes the pull request's graph the default-branch
+// apply (on_merge, unless the repository is archived) and makes the pull request's graph the default-branch
 // graph, and a close without such a merge warns about the locks it keeps.
 func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent) error {
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
@@ -107,7 +107,7 @@ func (s *Service) onMerged(ctx context.Context, repo store.Repo, ev *gh.PullRequ
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return storeErr(err, "default graph of %s", repo.FullName)
 		}
-		if err := s.recordDefaultGraph(ctx, repo, pr); err != nil {
+		if err := s.recordDefaultGraph(ctx, repo, pr); err != nil || repo.Archived {
 			return err
 		}
 		return s.applyOnMerge(ctx, repo, ev, preMerge)
@@ -276,7 +276,7 @@ func (s *Service) HandleCheckSuite(context.Context, *gh.CheckSuiteEvent) error {
 
 // HandleCheckRun re-plans on a "Re-run" click: one stack for a
 // "stackorder/plan: <key>" check, every affected stack for the
-// "stackorder/plan" roll-up.
+// "stackorder/plan" roll-up. An archived repository plans nothing.
 func (s *Service) HandleCheckRun(ctx context.Context, ev *gh.CheckRunEvent) error {
 	if ev.Action != "rerequested" || isBot(ev.Sender) {
 		return nil
@@ -291,7 +291,7 @@ func (s *Service) HandleCheckRun(ctx context.Context, ev *gh.CheckRunEvent) erro
 		return nil
 	}
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
-	if err != nil || !ok {
+	if err != nil || !ok || repo.Archived {
 		return err
 	}
 	pr, err := s.checkRunPR(ctx, repo, ev.CheckRun)
