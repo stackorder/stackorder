@@ -114,7 +114,7 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 
 | Check run | Meaning |
 | --- | --- |
-| `stackorder/resolve` | The graph was resolved; fails on a dependency cycle, with the cycle spelled out, and with the error when the resolve job failed before the graph was resolved, which fails `stackorder/plan` too |
+| `stackorder/resolve` | The graph was resolved; fails on a dependency cycle, with the cycle spelled out, and with the error when the resolve job failed before the graph was resolved. When the server took the job's report, `stackorder/plan` fails too; when the CLI could not report, it posts the failed `stackorder/resolve` with `GITHUB_TOKEN` and no `stackorder/plan`, and a job that failed before the CLI ran posts neither ([`stackorder/plan` never appears](/operations/troubleshooting#plan-missing)) |
 | `stackorder/plan: <key>` | The plan for one stack |
 | `stackorder/plan` | Roll-up of every stack's plan for the head commit |
 | `stackorder/apply: <key>` | The apply for one stack |
