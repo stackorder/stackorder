@@ -117,6 +117,7 @@ func TestConcurrentArchivalDeliveriesLeaveTheCurrentState(t *testing.T) {
 	}
 	hold, err := pool.Begin(e.ctx)
 	require.NoError(t, err)
+	defer func() { _ = hold.Rollback(e.ctx) }()
 	_, err = hold.Exec(e.ctx, `SELECT 1 FROM repos WHERE id = $1 FOR UPDATE`, repoID)
 	require.NoError(t, err)
 
