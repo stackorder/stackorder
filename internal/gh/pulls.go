@@ -80,6 +80,7 @@ type PullRequest struct {
 	User           User       `json:"user"`
 	Labels         Labels     `json:"labels"`
 	MergedAt       *time.Time `json:"merged_at,omitempty"`
+	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	ChangedFiles   int        `json:"changed_files,omitempty"`
 	HeadSHA        string     `json:"-"`
 	HeadRef        string     `json:"-"`
