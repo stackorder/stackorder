@@ -107,5 +107,5 @@ func TestOldServerCannotStartAfter0015(t *testing.T) {
 	err = newMigrator(t, s, migrationsThrough(t, 9)).Up()
 	require.Error(t, err, "a server whose migration source ends at 0009 cannot start once a newer schema is applied")
 	assert.NotErrorIs(t, err, migrate.ErrNoChange)
-	assert.Contains(t, err.Error(), "18")
+	assert.Contains(t, err.Error(), "19")
 }
