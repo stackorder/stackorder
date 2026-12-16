@@ -81,12 +81,13 @@ A downgrade is purely additive to undo only when every migration it reverts is a
 | v0.5.0 | 9 |
 | v0.6.0 | 16 |
 | v0.7.0 | 17 |
-| This release | 18 |
+| This release | 19 |
 
-Reverting down from version 18 drops, one version at a time:
+Reverting down from version 19 drops, one version at a time:
 
 | To version | Reverting drops |
 | --- | --- |
+| 18 | Which repositories are [archived](/configuration/drift#archived) (`repos.archived`); the older release schedules drift checks and cross-repo plans for an archived repository again, which GitHub refuses, so each fails, and counts its stacks as drifted. |
 | 17 | Which finished runs still wait for their checks and comments on GitHub to show their final status (`runs.render_due_at`); a run whose last render failed before the downgrade keeps its checks as they were, `in_progress` included, and the older release does not [render it again](/operations/troubleshooting#lost-webhooks). |
 | 16 | The stacks each apply run [plans again](/guide/how-it-works#waves) after (`run_stacks.replan_after`) and which new plans an apply refused (`run_stacks.replan_refused`), and the plan run each apply row took its plan from (`run_stacks.source_run_id`); a stack of an apply still in flight that was to be planned again after earlier stacks changed outputs applies its saved plan instead, as the older release does. |
 | 15 | **The API-key scopes, and with them every restriction on every key.** `api_keys.read_only`, `api_keys.installation_id` and `api_keys.expires_at` are dropped, so once the schema is below 16 — and under the older release, which never read these columns — every read-only, installation-scoped or expiring key is honoured as a full, installation-wide, never-expiring administrator, including past its expiry. **Revoke every scoped or expiring key _before_ you run `migrate --down` below 16**: list the keys and their scopes with `stackorder-server api-key list` and revoke each restricted one with `stackorder-server api-key revoke <id>`. Unscoped keys are unaffected — they were full administrators already. |
