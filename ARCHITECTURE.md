@@ -1203,9 +1203,10 @@ out-of-order deliveries leave the current state. The scheduler,
 repository as they skip a suspended installation's, `HandleCheckRun`,
 `HandleIssueComment` and `onMerged` start no run for a delivery that
 arrives after the archival, while `eventRepo` still lets the completion
-webhooks of runs dispatched before it through, `Reconcile` drops a
-dispatch left unsent before the archival instead of resending it, marking
-its stacks unknown with a warning that names the archival, and `store.Overview`
+webhooks of runs dispatched before it through, `Reconcile` never resends
+a dispatch left unsent before the archival: it binds the dispatch by title
+to a workflow run GitHub accepted although the call failed, and otherwise
+marks its stacks unknown with a warning that names the archival, and `store.Overview`
 and `store.RepoSummaries` leave its stacks out of the drifted counts and the
 gauge; its runs, drift rows and audit entries are kept.
 
