@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCreateNeutralCheck(t *testing.T) {
+func TestCreateCheck(t *testing.T) {
 	var got checkRunRequest
 	var headers http.Header
 	var path string
@@ -27,7 +27,7 @@ func TestCreateNeutralCheck(t *testing.T) {
 
 	title := strings.Repeat("é", 200)
 	summary := strings.Repeat("line\n", 20000)
-	require.NoError(t, createNeutralCheck(context.Background(), gh, "stackorder/plan: stacks/app", title, summary))
+	require.NoError(t, createCheck(context.Background(), gh, "stackorder/plan: stacks/app", "neutral", title, summary))
 	assert.Equal(t, "/repos/acme/infra/check-runs", path)
 	assert.Equal(t, "Bearer ghs_abc", headers.Get("Authorization"))
 	assert.Equal(t, "application/vnd.github+json", headers.Get("Accept"))
@@ -45,7 +45,7 @@ func TestCreateNeutralCheck(t *testing.T) {
 	assert.Contains(t, got.Output.Summary, "output truncated")
 }
 
-func TestCreateNeutralCheckErrors(t *testing.T) {
+func TestCreateCheckErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 	}))
@@ -63,7 +63,7 @@ func TestCreateNeutralCheckErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := createNeutralCheck(context.Background(), &tt.gh, "stackorder/resolve", "t", "s")
+			err := createCheck(context.Background(), &tt.gh, "stackorder/resolve", "failure", "t", "s")
 			require.ErrorContains(t, err, tt.want)
 		})
 	}
