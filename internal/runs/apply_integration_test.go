@@ -1796,6 +1796,36 @@ func TestALateCloseDoesNotStopAnApplyStartedAfterIt(t *testing.T) {
 	assert.Len(t, e.gh.Dispatches(), 3, "the next wave is dispatched")
 }
 
+func TestACloseInTheSecondAnApplyStartedReadsThePullRequest(t *testing.T) {
+	for _, reopened := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reopened=%v", reopened), func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.planned(7, headSHA)
+			e.comment(7, applier, "stackorder apply")
+			apply := e.applyRun(7)
+			_, err := e.st.Pool().Exec(e.ctx, `UPDATE runs SET created_at = date_trunc('second', created_at) + interval '500 milliseconds' WHERE id = $1`, apply.ID)
+			require.NoError(t, err)
+			run, err := e.st.GetRun(e.ctx, uuid.MustParse(apply.ID))
+			require.NoError(t, err)
+			closedAt := run.CreatedAt.Truncate(time.Second)
+
+			pull := gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}, ClosedAt: &closedAt}
+			closed := e.gh.PullRequestEvent("closed", repoName, pull)
+			if reopened {
+				e.openPull(7, headSHA)
+			}
+			require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+			if reopened {
+				assert.Empty(t, e.audit("apply_stopped"))
+				assert.Len(t, e.locks(), 4)
+				return
+			}
+			assert.Len(t, e.audit("apply_stopped"), 1, "closed_at has whole seconds, so the close may have come after the apply started")
+			assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+		})
+	}
+}
+
 func TestReconcileEndsAStoppedApplyWhoseSettlingFailedAfterTheAbandon(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
