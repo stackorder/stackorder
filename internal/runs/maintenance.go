@@ -406,11 +406,14 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 			continue
 		case !errors.Is(err, store.ErrNotFound):
 			errs = append(errs, storeErr(err, "dispatch of workflow run %d", wr.ID))
+			undecided[wr.DisplayTitle]++
 			continue
 		}
 		d, found, err := s.dispatchForWorkflowRun(ctx, repo, wr, "")
 		if err != nil {
 			errs = append(errs, err)
+			undecided[wr.DisplayTitle]++
+			continue
 		}
 		if !found {
 			if wr.Status != gh.RunStatusCompleted {
