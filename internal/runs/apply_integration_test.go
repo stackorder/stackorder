@@ -1825,6 +1825,43 @@ func TestClosingThePullRequestAbandonsADispatchGitHubNeverAccepted(t *testing.T)
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestReconcileStopsTheApplyOfAClosedPullRequestBeforeItResendsAWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	e.reportAll(wave0[0], nil)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	last := entries(t, wave0[1])
+	require.Len(t, last, 1)
+	p := e.dispatchJob(wave0[1].RunID, last[0].Environment)
+	_, err := e.svc.GetRunForPrincipal(e.ctx, p, apply.ID)
+	require.NoError(t, err)
+	_, err = e.svc.RecordResult(e.ctx, p, apply.ID, last[0].Key, applyResult(true))
+	require.Error(t, err, "the send of wave 1 fails")
+	require.Equal(t, 1, e.run(apply.ID).CurrentWave)
+	require.Len(t, e.gh.Dispatches(), 2, "the send of wave 1 failed and waits for Reconcile")
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2, "the closed pull request is read before the resend")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+
+	e.clock.Advance(time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
+}
+
 func TestClosingThePullRequestKeepsADispatchGitHubAcceptedButNeverMarkedSent(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
