@@ -139,12 +139,14 @@ var reachedApplyStates = []string{
 	string(v1.StackUnconfirmed), string(v1.StackUnknown),
 }
 
-const prReached = `EXISTS (
+func prReached(stack, pr string, states int) string {
+	return fmt.Sprintf(`EXISTS (
 	SELECT 1 FROM run_stacks rs JOIN runs r ON r.id = rs.run_id
 	JOIN stacks rs_s ON rs_s.id = rs.stack_id
-	WHERE rs.stack_id = locks.stack_id AND r.repo_id = rs_s.repo_id
-	  AND r.pr_number = locks.pr_number AND r.mode = 'apply'
-	  AND (rs.dispatch_id IS NOT NULL OR rs.status = ANY($%d::text[])))`
+	WHERE rs.stack_id = %s AND r.repo_id = rs_s.repo_id
+	  AND r.pr_number = %s AND r.mode = 'apply'
+	  AND (rs.dispatch_id IS NOT NULL OR rs.status = ANY($%d::text[])))`, stack, pr, states)
+}
 
 // ReleaseUnreachedLocks releases the locks a pull request run holds on the
 // given stacks when no apply run of that pull request ever dispatched or
@@ -156,7 +158,7 @@ func (s *Store) ReleaseUnreachedLocks(ctx context.Context, runID uuid.UUID, stac
 	out, err := queryAll[Lock](ctx, s.db, `
 		WITH l AS (
 			DELETE FROM locks WHERE run_id = $1 AND stack_id = ANY($2::uuid[]) AND pr_number > 0
-			  AND NOT `+fmt.Sprintf(prReached, 3)+`
+			  AND NOT `+prReached("locks.stack_id", "locks.pr_number", 3)+`
 			RETURNING *
 		)`+lockFromCTE, runID, stackIDs, reachedApplyStates)
 	return out, wrap("release unreached locks", err)
@@ -171,13 +173,29 @@ func (s *Store) ReachedLocks(ctx context.Context, repoID int64, prNumber int) ([
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT locks.stack_id FROM locks JOIN stacks s ON s.id = locks.stack_id
-		WHERE s.repo_id = $1 AND locks.pr_number = $2 AND `+fmt.Sprintf(prReached, 3)+`
+		WHERE s.repo_id = $1 AND locks.pr_number = $2 AND `+prReached("locks.stack_id", "locks.pr_number", 3)+`
 		ORDER BY locks.stack_id`, repoID, prNumber, reachedApplyStates)
 	if err != nil {
 		return nil, wrap("reached locks", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 	return out, wrap("reached locks", err)
+}
+
+// ReachedStacks returns the stack ids among stackIDs whose stack an apply
+// run of the pull request dispatched or ran, whether or not it is locked.
+func (s *Store) ReachedStacks(ctx context.Context, prNumber int, stackIDs []uuid.UUID) ([]uuid.UUID, error) {
+	if prNumber <= 0 || len(stackIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT s.id FROM stacks s WHERE s.id = ANY($1::uuid[]) AND `+prReached("s.id", "$2", 3)+`
+		ORDER BY s.id`, stackIDs, prNumber, reachedApplyStates)
+	if err != nil {
+		return nil, wrap("reached stacks", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	return out, wrap("reached stacks", err)
 }
 
 // ReleaseLock releases the lock on one stack and returns it, or
