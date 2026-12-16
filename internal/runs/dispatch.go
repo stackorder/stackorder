@@ -363,7 +363,7 @@ func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d s
 	for range changed {
 		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
 	}
-	return s.settleUnknown(ctx, run, changed, "workflow not dispatched: "+repo.FullName+" was archived before the dispatch could be sent")
+	return s.settleUnknown(ctx, run, changed, "workflow run not found: "+repo.FullName+" was archived before the failed dispatch could be sent again")
 }
 
 func dispatchWarning(workflow string, err error) string {

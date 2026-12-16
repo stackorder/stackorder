@@ -25,7 +25,7 @@ import (
 // stacks of a drift dispatch; when the repository has since been archived
 // it looks for such a dispatch's workflow run by title instead, as GitHub
 // may have accepted the call, and marks its stacks unknown when none is
-// found. It binds dispatches older than a minute to
+// found within UnboundDispatchTimeout and the repository is still archived. It binds dispatches older than a minute to
 // their workflow run by display title and job names as HandleWorkflowRun
 // does, marks the stacks of dispatches unbound for longer than
 // UnboundDispatchTimeout unknown unless a workflow run with their title
@@ -431,11 +431,11 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		if bound[d.ID] || undecided[title] > 0 {
 			continue
 		}
-		if repo.Archived && d.SentAt == nil {
-			errs = append(errs, s.dropArchivedDispatch(ctx, repo, d))
+		if now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
 			continue
 		}
-		if now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
+		if repo.Archived && d.SentAt == nil {
+			errs = append(errs, s.dropArchivedDispatch(ctx, repo, d))
 			continue
 		}
 		errs = append(errs, s.timeOut(ctx, d))
