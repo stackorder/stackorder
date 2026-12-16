@@ -40,8 +40,9 @@ const stateObjectTimeout = 10 * time.Second
 // unconfirmed result counts as read when its run was created. Invalid
 // items are dropped and the list is marked truncated, and
 // a list that cannot be recorded never fails the result. A plan result's
-// list and a refused result's are ignored. Otherwise posting the same
-// result twice changes nothing.
+// list and a refused result's are ignored. A NUL in the plan or error
+// text is stored, and written to the artifact bucket, as U+FFFD.
+// Otherwise posting the same result twice changes nothing.
 func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID, stackKey string, res v1.StackResult) (*v1.RunStack, error) {
 	run, repo, err := s.loadRun(ctx, runID)
 	if err != nil {
@@ -220,6 +221,7 @@ func duplicateResult(row store.RunStack, target v1.StackStatus, res v1.StackResu
 }
 
 func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunStack, res v1.StackResult, target v1.StackStatus, claimRunID int64) store.RunStackPatch {
+	res.PlanText, res.ErrorText = visibleNUL(res.PlanText), visibleNUL(res.ErrorText)
 	p := store.RunStackPatch{
 		Status:        &target,
 		HasChanges:    &res.HasChanges,
@@ -260,6 +262,11 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 	text = cutUTF8(text, report.MaxPlanText)
 	p.PlanText, p.PlanTextTruncated = &text, &truncated
 	return p
+}
+
+// visibleNUL replaces each NUL, which Postgres text cannot hold, with U+FFFD.
+func visibleNUL(text string) string {
+	return strings.ReplaceAll(text, "\x00", "\uFFFD")
 }
 
 func (s *Service) storeArtifacts(ctx context.Context, run store.Run, key, text string, summary *v1.PlanSummary) (string, bool) {
