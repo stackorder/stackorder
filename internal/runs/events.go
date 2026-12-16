@@ -1007,7 +1007,7 @@ func (s *Service) recordRepos(ctx context.Context, installationID int64, repos [
 		if err != nil {
 			return storeErr(err, "record repository %s", meta.FullName)
 		}
-		if known && meta.Archived != repo.Archived {
+		if !known || meta.Archived != repo.Archived {
 			if err := s.refreshArchival(ctx, repo.ID, repo.FullName); err != nil {
 				return err
 			}

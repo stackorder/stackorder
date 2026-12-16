@@ -153,6 +153,16 @@ func TestRecordedRepositoryKeepsTheArchivalGitHubReports(t *testing.T) {
 	stale.RepositoriesAdded[0].Archived = false
 	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, stale))
 	assert.True(t, e.storedRepo().Archived, "a listing taken before an archival does not undo it")
+
+	e.gh.SetRepo("acme/legacy", gh.Repository{ID: 701, DefaultBranch: "main", Archived: true})
+	added := &gh.InstallationRepositoriesEvent{
+		EventCommon:       stale.EventCommon,
+		RepositoriesAdded: []gh.Repository{{ID: 701, FullName: "acme/legacy", DefaultBranch: "main"}},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, added))
+	legacy, err := e.st.GetRepo(e.ctx, 701)
+	require.NoError(t, err)
+	assert.True(t, legacy.Archived, "a new repository records what GitHub reports after it is stored, not the listing")
 }
 
 func TestArchivedRepositoryGetsNoCrossRepoPlan(t *testing.T) {
