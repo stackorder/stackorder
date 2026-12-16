@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -312,4 +313,38 @@ func TestDispatchAcceptedBeforeTheArchivalKeepsItsWorkflowRun(t *testing.T) {
 	assert.False(t, r.Status.Terminal(), "the run waits for its workflow run")
 	assert.NotEqual(t, v1.StackUnknown, stackStatuses(r)[vpc])
 	assert.NotContains(t, strings.Join(r.Warnings, "\n"), "was archived")
+}
+
+func TestArchivedDispatchIsKeptWhileItsWorkflowRunCannotBeMatched(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.ApplyThenFailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusBadGateway, 2)
+	_ = e.svc.HandleIssueComment(e.ctx, e.gh.IssueCommentEvent(repoName, 7, "stackorder apply", applier))
+	sent := e.gh.Dispatches()
+	require.Len(t, sent, 2, "GitHub accepted both dispatches of the wave before the 502s")
+	for _, d := range sent {
+		e.gh.SetJobs(repoName, d.RunID, matrixJobs(d))
+	}
+	apply := e.applyRun(7)
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	e.clock.Advance(2 * time.Minute)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", http.StatusForbidden, 2)
+	require.Error(t, e.svc.Reconcile(e.ctx))
+	ds, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	require.Len(t, ds, 2)
+	for _, d := range ds {
+		assert.Nil(t, d.CompletedAt, "a dispatch whose workflow run could not be matched is not dropped")
+	}
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	ds, err = e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range ds {
+		assert.NotNil(t, d.WorkflowRunID, "the next reconciliation binds it")
+		assert.Nil(t, d.CompletedAt)
+	}
+	assert.NotContains(t, strings.Join(e.run(apply.ID).Warnings, "\n"), "was archived")
 }
