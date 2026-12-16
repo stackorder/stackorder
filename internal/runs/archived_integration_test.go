@@ -11,6 +11,7 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/runs"
 	"github.com/stackorder/stackorder/internal/store"
 )
@@ -146,4 +147,61 @@ func TestInstallationRepositoriesRecordArchival(t *testing.T) {
 	infra, err = e.st.GetRepo(e.ctx, 700)
 	require.NoError(t, err)
 	assert.True(t, infra.Archived, "the daily sync records an archival the webhook missed")
+}
+
+func TestArchivedRepositoryStartsNoRunFromADelayedWebhook(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	inFlight := e.gh.Dispatches()
+	require.Len(t, inFlight, 2)
+	require.NoError(t, e.st.SetRepoArchived(e.ctx, repoID, true))
+
+	rerequest := e.gh.CheckRunEvent("rerequested", repoName, gh.CheckRun{
+		Name: report.StackCheckName(report.CheckPlan, vpc), HeadSHA: headSHA,
+		PullRequests: []gh.PullRequestRef{{Number: 7}},
+	}, "")
+	rerequest.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandleCheckRun(e.ctx, rerequest))
+	e.comment(7, applier, "stackorder plan")
+	assert.Len(t, e.gh.Dispatches(), 2, "a re-run or comment delivered after the archival dispatches nothing")
+	assert.Equal(t, "stackorder plan", e.lastComment(7), "nothing is posted to an archived repository")
+	planRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	assert.Len(t, planRuns, 1, "no plan run is created")
+
+	var prod int64
+	for _, d := range inFlight {
+		if entries(t, d)[0].Environment == "production" {
+			prod = d.RunID
+		}
+	}
+	_, err = e.svc.GetRunForPrincipal(e.ctx, e.dispatchJob(prod, "production"), apply.ID)
+	require.NoError(t, err)
+	e.gh.CompleteWorkflowRun(repoName, prod, gh.ConclusionFailure)
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: prod})))
+	assert.Equal(t, v1.StackUnknown, stackStatuses(e.run(apply.ID))[vpc], "a run dispatched before the archival still completes")
+}
+
+func TestArchivedRepositoryStartsNoApplyOnADelayedMerge(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	e := newEnv(t, cfg, withQueue())
+	e.planned(7, headSHA)
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	require.NoError(t, e.st.SetRepoArchived(e.ctx, repoID, true))
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+
+	assert.Empty(t, e.gh.Dispatches())
+	applyRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, applyRuns, "a merge delivered after the archival starts no apply")
+	g, _, err := e.st.GetDefaultGraph(e.ctx, repoID)
+	require.NoError(t, err)
+	assert.Equal(t, headSHA, g.SHA, "the merged graph is still recorded")
 }

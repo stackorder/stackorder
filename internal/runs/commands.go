@@ -27,7 +27,8 @@ import (
 // reason. The server's own comments are never treated as commands. A
 // comment is executed at most once, however often it is delivered, so a
 // command that fails part way is answered with a comment asking for it to
-// be posted again instead of being retried.
+// be posted again instead of being retried. Comments on an archived
+// repository are ignored.
 func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEvent) error {
 	if ev.Action != "created" || !ev.IsPullRequest() {
 		return nil
@@ -47,7 +48,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	if err != nil {
 		return storeErr(err, "repository %s", ev.RepoFullName())
 	}
-	if repo.Suspended {
+	if repo.Suspended || repo.Archived {
 		return nil
 	}
 	c, err := s.client(ctx, repo)
