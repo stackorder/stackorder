@@ -435,3 +435,20 @@ func TestPlanArtifactKeysFitAnObjectKey(t *testing.T) {
 		assert.NotEqual(t, PlanJSONArtifactKey(run, key), PlanJSONArtifactKey(run, key+"/b"))
 	}
 }
+
+func TestLegacyPlanArtifactKeysNameObjectsStoredBeforeTheCut(t *testing.T) {
+	run := uuid.New()
+	for _, key := range []string{"stacks/prod/vpc", "live/" + strings.Repeat("a", 702)} {
+		_, _, ok := LegacyPlanArtifactKeys(run, key)
+		assert.False(t, ok, "a key whose object keys did not change has no legacy keys")
+	}
+	for _, n := range []int{708, 800, 963} {
+		key := "live/" + strings.Repeat("a", n-len("live/"))
+		text, json, ok := LegacyPlanArtifactKeys(run, key)
+		require.True(t, ok, n)
+		dir := "runs/" + run.String() + "/" + v1.StackKeySlug(key) + "/"
+		assert.Equal(t, dir+"plan.txt", text, n)
+		assert.Equal(t, dir+"plan.json", json, n)
+		assert.NotEqual(t, PlanTextArtifactKey(run, key), text, n)
+	}
+}

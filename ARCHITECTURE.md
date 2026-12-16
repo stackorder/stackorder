@@ -186,8 +186,12 @@ dependencies.
   `v1.BoundedStackKeySlug` within 716 bytes, so with a
   `STACKORDER_ARTIFACT_PREFIX` of at most `store.MaxArtifactPrefixLength`
   (256) bytes with its slash every object key fits in S3's 1,024 bytes.
-  Keys of up to 707 bytes, which include every key that could be planned
-  before the cut existed, keep their object keys.
+  Keys of up to 707 bytes keep their object keys. A longer key could have
+  objects an earlier server stored under the whole slug, from a drift
+  check or a plan with a short `--out`: `store.LegacyPlanArtifactKeys`
+  names them, the plan text endpoint reads them when the cut key has no
+  object, and object deletion deletes them too. `artifacts.S3Store` answers
+  a key over 1,024 bytes with the prefix as holding no object.
 - Workflow files in user repos: `.github/workflows/stackorder-plan.yml` and
   `.github/workflows/stackorder-run.yml` (id `stackorder-run.yml` is what the
   server dispatches). `stackorder-run.yml` inputs: `run_id`, `mode`
