@@ -22,7 +22,8 @@ import (
 // Reconcile catches up with workflow runs whose webhooks were lost. It
 // resends dispatches whose workflow_dispatch call never succeeded and
 // that no workflow run was bound to, except the locked or already skipped
-// stacks of a drift dispatch, binds dispatches older than a minute to
+// stacks of a drift dispatch, and marks the stacks of such a dispatch
+// unknown instead when the repository has since been archived, binds dispatches older than a minute to
 // their workflow run by display title and job names as HandleWorkflowRun
 // does, marks the stacks of dispatches unbound for longer than
 // UnboundDispatchTimeout unknown unless a workflow run with their title

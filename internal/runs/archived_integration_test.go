@@ -4,7 +4,10 @@ package runs_test
 
 import (
 	"encoding/json"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -204,4 +207,41 @@ func TestArchivedRepositoryStartsNoApplyOnADelayedMerge(t *testing.T) {
 	g, _, err := e.st.GetDefaultGraph(e.ctx, repoID)
 	require.NoError(t, err)
 	assert.Equal(t, headSHA, g.SHA, "the merged graph is still recorded")
+}
+
+func TestUnsentDispatchIsNotResentAfterTheArchival(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	g := testGraph(mainSHA)
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
+	st := e.stack(vpc)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	require.Error(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	driftRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeDrift})
+	require.NoError(t, err)
+	require.Len(t, driftRuns, 1)
+	drift := driftRuns[0]
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	assert.Empty(t, e.gh.Dispatches(), "a dispatch left unsent before the archival is not resent")
+	r := e.run(drift.ID.String())
+	assert.True(t, r.Status.Terminal(), "the run is closed")
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
+	warnings := strings.Join(r.Warnings, "\n")
+	assert.Contains(t, warnings, "was archived")
+	assert.NotContains(t, warnings, "workflow dispatch failed", "the warning names the archival, not a missing workflow")
+	ds, err := e.st.ListDispatches(e.ctx, drift.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.NotNil(t, ds[0].CompletedAt, "the dropped dispatch is not retried again")
+	_, err = e.st.LatestDrift(e.ctx, st.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
 }
