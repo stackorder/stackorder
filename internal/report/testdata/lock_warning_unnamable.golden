@@ -1,0 +1,5 @@
+**Orchestration locks held.** This pull request was closed without merging. No apply of this pull request reached 1 locked stack it holds, so this pull request changed nothing in it:
+
+- `stacks/a,b` is locked by [#42](https://github.com/acme/infra/pull/42) since 2026-09-28 06:00 UTC ([run](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70))
+
+A comment cannot name this stack, so release it in the Stackorder UI, or with the CLI's `stackorder unlock` and its exact stack key.
