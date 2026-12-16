@@ -790,6 +790,8 @@ columns, which cannot hold U+0000. The CLI's `session.planText` and
 `tf.Truncate`, and `runs.resultPatch` does the same for every client
 before the artifact write and `cutUTF8`, so a NUL in the tool's output or
 in an API key holder's result never makes the server refuse the result.
+The replacement is three bytes long, so `resultPatch` sets
+`PlanTextTruncated` whenever its own `cutUTF8` shortens the text.
 `store.UpdateRunStack` still refuses a NUL with `ErrInvalid` (SQLSTATE
 `22021`), for any other caller.
 
