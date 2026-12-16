@@ -822,10 +822,16 @@ func (s *Service) sweepObjectDeletions(ctx context.Context) {
 }
 
 func (s *Service) deleteStackObjects(ctx context.Context, runID uuid.UUID, key string) error {
-	if err := s.artifacts.Delete(ctx, store.PlanTextArtifactKey(runID, key)); err != nil {
-		return err
+	keys := []string{store.PlanTextArtifactKey(runID, key), store.PlanJSONArtifactKey(runID, key)}
+	if text, json, ok := store.LegacyPlanArtifactKeys(runID, key); ok {
+		keys = append(keys, text, json)
 	}
-	return s.artifacts.Delete(ctx, store.PlanJSONArtifactKey(runID, key))
+	for _, k := range keys {
+		if err := s.artifacts.Delete(ctx, k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // CanActOnRepo reports whether login has push permission on the

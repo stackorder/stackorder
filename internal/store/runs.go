@@ -41,6 +41,18 @@ func runStackArtifactDir(runID uuid.UUID, stackKey string) string {
 	return dir + v1.BoundedStackKeySlug(stackKey, room) + "/"
 }
 
+// LegacyPlanArtifactKeys returns the plan text and plan JSON keys under
+// which a server that did not cut the slug stored the objects of stackKey,
+// and false when they are PlanTextArtifactKey and PlanJSONArtifactKey, as
+// for every key of up to 707 bytes.
+func LegacyPlanArtifactKeys(runID uuid.UUID, stackKey string) (text, json string, ok bool) {
+	dir := "runs/" + runID.String() + "/" + v1.StackKeySlug(stackKey) + "/"
+	if dir == runStackArtifactDir(runID, stackKey) {
+		return "", "", false
+	}
+	return dir + "plan.txt", dir + "plan.json", true
+}
+
 // MaxPlanTextBytes caps the plan text stored per stack; longer text is cut
 // at a UTF-8 boundary and flagged as truncated.
 const MaxPlanTextBytes = 256 << 10

@@ -38,6 +38,9 @@ func (s *server) planText(w http.ResponseWriter, r *http.Request, id identity) e
 		return notFound("this server has no artifact bucket, so it serves no full plan text")
 	}
 	body, _, err := s.artifacts.Get(r.Context(), store.PlanTextArtifactKey(run.ID, key))
+	if legacy, _, ok := store.LegacyPlanArtifactKeys(run.ID, key); ok && errors.Is(err, artifacts.ErrNotFound) {
+		body, _, err = s.artifacts.Get(r.Context(), legacy)
+	}
 	notFoundErr := errors.Is(err, artifacts.ErrNotFound)
 	if s.artifactM != nil {
 		s.artifactM.ArtifactRead(err == nil || notFoundErr)
