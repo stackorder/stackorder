@@ -98,6 +98,7 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 	var (
 		recorded *v1.PlanSummary
 		upstream []string
+		artifact string
 	)
 	sha := gh.SHA
 	if o.local {
@@ -109,10 +110,10 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 		if err != nil {
 			return err
 		}
-		recorded, upstream, sha = row.Summary, row.ReplanAfter, run.SHA
+		recorded, upstream, artifact, sha = row.Summary, row.ReplanAfter, row.PlanArtifact, run.SHA
 	}
 	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}}
-	oc.err = s.apply(ctx, sha, o.planFile, o.local, recorded, upstream, oc)
+	oc.err = s.apply(ctx, sha, o.planFile, artifact, o.local, recorded, upstream, oc)
 	switch {
 	case oc.err != nil:
 		s.fail(&oc.res, oc.err)
@@ -213,7 +214,7 @@ func (s *session) startLocalRun(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, recorded *v1.PlanSummary, upstream []string, oc *applyOutcome) error {
+func (s *session) apply(ctx context.Context, sha, planFlag, planArtifact string, fresh bool, recorded *v1.PlanSummary, upstream []string, oc *applyOutcome) error {
 	oc.res.Artifact = s.artifact(sha)
 	if err := s.detectTool(ctx); err != nil {
 		return err
@@ -230,8 +231,8 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		if err := os.MkdirAll(filepath.Dir(oc.planFile), 0o750); err != nil {
 			return fmt.Errorf("--plan-file: %w", err)
 		}
-	} else if uncut := filepath.Join(dir, s.uncutArtifact(sha)+".tfplan"); !fileExists(oc.planFile) && fileExists(uncut) {
-		oc.planFile = uncut
+	} else if planArtifact == s.uncutArtifact(sha) {
+		oc.planFile = filepath.Join(dir, planArtifact+".tfplan")
 	}
 	jsonFile := planJSONPath(oc.planFile)
 	replanning := len(upstream) > 0 && !fresh
