@@ -341,8 +341,15 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int,
 	if err != nil {
 		return storeErr(err, "apply runs of #%d", pr)
 	}
-	if found && stoppable(run) && (closedAt == nil || !run.CreatedAt.After(*closedAt)) {
-		stopped, err := s.stopApply(ctx, repo, run, actor)
+	if found && stoppable(run) {
+		var stopped bool
+		switch {
+		case closedAt == nil || !run.CreatedAt.After(*closedAt):
+			stopped, err = s.stopApply(ctx, repo, run, actor)
+		case !run.CreatedAt.Truncate(time.Second).After(*closedAt):
+			// closed_at has whole seconds, so only the pull request tells a close in the apply's second apart.
+			stopped, err = s.stopIfClosed(ctx, repo, run, actor)
+		}
 		if err != nil || stopped {
 			return err
 		}
