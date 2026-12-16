@@ -247,7 +247,7 @@ Then it runs `init`, with the same backend configuration as `plan`, and chooses 
 | The plan file exists and `apply.from_plan` is `false` | The stack is planned again, and applied only if the new plan's resource address set, the addresses it creates, updates, destroys, replaces or forgets, equals the one recorded in the run. |
 | The plan file is missing, such as an expired artifact | The same re-plan and comparison, with a warning. |
 
-Without `--plan-file`, when the plan directory has no `<artifact>.tfplan` but has the file an earlier CLI named after the uncut artifact name, `stackorder-plan-<slug>-<sha>.tfplan` with the whole key's slug, that file is the plan file, so a plan saved before an upgrade that [cut a long key](#plan) still applies.
+Without `--plan-file`, when the run row's `plan_artifact` is the name an earlier CLI gave the plan before an upgrade that [cut a long key](#plan), `stackorder-plan-<slug>-<sha>` with the whole key's slug, the plan file is `<plan dir>/<that name>.tfplan`, so the plan the run recorded still applies.
 
 A re-plan passes the stack's var files. `apply <plan file>` passes none: the plan file holds the values of every variable, and only [ephemeral variables](/configuration/instances#ephemeral) take their value from the apply's environment.
 

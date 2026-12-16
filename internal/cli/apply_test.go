@@ -579,25 +579,35 @@ func TestApplyLocal(t *testing.T) {
 	})
 }
 
-func TestApplyFindsAPlanSavedUnderTheUncutName(t *testing.T) {
-	h := newHarness(t)
+func TestApplyPicksThePlanFileTheRunRecorded(t *testing.T) {
 	key := "live/" + strings.Repeat("a", 170)
-	writeFile(t, filepath.Join(h.root, filepath.FromSlash(key), "main.tf"), "terraform {\n  backend \"s3\" {}\n}\n")
-	h.sha = initGit(t, h.root)
-	fs := newFakeServer(t)
-	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
-	row := plannedRow()
-	row.Key, row.Path, row.Lock.StackKey = key, key, key
-	fs.setRun(applyRun(h.sha, v1.RunApplying, row))
-	uncut := filepath.Join(h.root, ".stackorder", "plans", "stackorder-plan-"+v1.StackKeySlug(key)+"-"+h.sha+".tfplan")
-	require.NotEqual(t, v1.PlanArtifactName(key, h.sha)+".tfplan", filepath.Base(uncut))
-	writeFile(t, uncut, "saved plan")
+	for _, uncutRecorded := range []bool{true, false} {
+		t.Run(map[bool]string{true: "uncut name recorded", false: "cut name recorded"}[uncutRecorded], func(t *testing.T) {
+			h := newHarness(t)
+			writeFile(t, filepath.Join(h.root, filepath.FromSlash(key), "main.tf"), "terraform {\n  backend \"s3\" {}\n}\n")
+			h.sha = initGit(t, h.root)
+			fs := newFakeServer(t)
+			h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+			dir := filepath.Join(h.root, ".stackorder", "plans")
+			uncutName, cutName := "stackorder-plan-"+v1.StackKeySlug(key)+"-"+h.sha, v1.PlanArtifactName(key, h.sha)
+			require.NotEqual(t, cutName, uncutName)
+			uncut := writeFile(t, filepath.Join(dir, uncutName+".tfplan"), "saved plan")
+			cut := writeFile(t, filepath.Join(dir, cutName+".tfplan"), "saved plan")
+			row := plannedRow()
+			row.Key, row.Path, row.Lock.StackKey, row.PlanArtifact = key, key, key, cutName
+			want := cut
+			if uncutRecorded {
+				row.PlanArtifact, want = uncutName, uncut
+			}
+			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
 
-	r := h.run("apply", "--stack", key)
-	require.Equal(t, 0, r.code, r.stderr)
-	assert.Equal(t, []string{"version", "init", "show", "apply", "show"}, h.tfCommands())
-	assert.Equal(t, []string{"apply", "-input=false", "-no-color", uncut}, h.tfCalls()[3])
-	assert.Equal(t, v1.PlanArtifactName(key, h.sha), fs.lastResult().Result.Artifact)
+			r := h.run("apply", "--stack", key)
+			require.Equal(t, 0, r.code, r.stderr)
+			assert.Equal(t, []string{"version", "init", "show", "apply", "show"}, h.tfCommands())
+			assert.Equal(t, []string{"apply", "-input=false", "-no-color", want}, h.tfCalls()[3])
+			assert.Equal(t, cutName, fs.lastResult().Result.Artifact)
+		})
+	}
 }
 
 func TestApplyReplansAnUncutPlanUnderTheCutName(t *testing.T) {
@@ -612,10 +622,11 @@ func TestApplyReplansAnUncutPlanUnderTheCutName(t *testing.T) {
 			h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), "plan_changes.json")
 			row := plannedRow()
 			row.Key, row.Path, row.Lock.StackKey = key, key, key
+			row.PlanArtifact = "stackorder-plan-" + v1.StackKeySlug(key) + "-" + h.sha
 			row.ReplanAfter = []string{"stacks/vpc"}
 			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
 			dir := filepath.Join(h.root, ".stackorder", "plans")
-			uncut := writeFile(t, filepath.Join(dir, "stackorder-plan-"+v1.StackKeySlug(key)+"-"+h.sha+".tfplan"), "saved plan")
+			uncut := writeFile(t, filepath.Join(dir, row.PlanArtifact+".tfplan"), "saved plan")
 			require.Greater(t, len(filepath.Base(uncut))-len(".tfplan")+len(".replanned.tfplan"), 255)
 			args := []string{"apply", "--stack", key}
 			if given {
