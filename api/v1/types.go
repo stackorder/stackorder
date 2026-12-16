@@ -382,6 +382,13 @@ type GraphUploadRequest struct {
 	Stacks []string `json:"stacks,omitempty"`
 }
 
+// ResolveFailureRequest is the body of POST /v1/runs/{id}/resolve-failure,
+// which the resolve job of a pull request sends when it fails before it can
+// upload a graph. Error is the reason, as the job log shows it.
+type ResolveFailureRequest struct {
+	Error string `json:"error"`
+}
+
 // RecordGraphRequest is the body of PUT /v1/repos/{owner}/{repo}/default-graph.
 // It carries the graph a push-triggered resolve job scanned on the default
 // branch; the graph's SHA must be the pushed commit the token is for, or may

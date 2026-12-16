@@ -60,6 +60,26 @@ func (s *server) uploadGraph(w http.ResponseWriter, r *http.Request, id identity
 	return nil
 }
 
+func (s *server) reportResolveFailure(w http.ResponseWriter, r *http.Request, id identity) error {
+	runID, err := parseID(r.PathValue("id"), "run")
+	if err != nil {
+		return err
+	}
+	var req v1.ResolveFailureRequest
+	if err := decodeJSON(r, &req, true); err != nil {
+		return err
+	}
+	run, err := s.runs.ReportResolveFailure(r.Context(), id.Principal, runID.String(), req)
+	if err != nil {
+		return err
+	}
+	if run.HTMLURL == "" {
+		run.HTMLURL = s.runURL(run.ID)
+	}
+	s.writeJSON(w, r, http.StatusOK, run)
+	return nil
+}
+
 func (s *server) recordDefaultGraph(w http.ResponseWriter, r *http.Request, id identity) error {
 	repo := r.PathValue("owner") + "/" + r.PathValue("repo")
 	var req v1.RecordGraphRequest

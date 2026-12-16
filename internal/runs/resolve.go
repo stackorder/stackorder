@@ -176,6 +176,74 @@ func (s *Service) failResolution(ctx context.Context, run store.Run, cause error
 	}
 }
 
+// ReportResolveFailure fails the pending plan run of a pull request whose
+// resolve job failed before it could upload a graph, such as on an invalid
+// stackorder.yaml or a git error. The reason, cut to maxResolveFailure
+// bytes, becomes a run warning and the text of the failed
+// stackorder/resolve check, and stackorder/plan fails with it.
+func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principal, runID string, req v1.ResolveFailureRequest) (*v1.Run, error) {
+	run, repo, err := s.loadRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := claimsOf(p)
+	if err != nil {
+		return nil, err
+	}
+	if c.EventName != eventPullRequest {
+		return nil, principal.Wrap(principal.ErrForbidden, "only the resolve job of a pull request reports a resolve failure; run %s was resolved by the server", run.ID)
+	}
+	if err := checkRepoClaims(c, repo); err != nil {
+		return nil, err
+	}
+	if err := checkPullClaims(c, run); err != nil {
+		return nil, err
+	}
+	reason := resolveFailureText(req.Error)
+	var after store.Run
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.LockKey(ctx, planRunKey(run.RepoID, run.SHA, run.PRNumber, run.Mode)); err != nil {
+			return err
+		}
+		cur, err := tx.GetRun(ctx, run.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Status != v1.RunPending {
+			return principal.Wrap(principal.ErrConflict, "run %s is in status %s; only a pending run takes a resolve failure", run.ID, cur.Status)
+		}
+		if err := tx.AddRunWarning(ctx, run.ID, "the resolve job failed: "+reason); err != nil {
+			return err
+		}
+		after, err = tx.UpdateRunStatus(ctx, run.ID, v1.RunFailed, v1.RunPending)
+		return err
+	})
+	switch {
+	case errors.Is(err, principal.ErrConflict):
+		return nil, err
+	case err != nil:
+		return nil, storeErr(err, "fail run %s on its resolve failure", run.ID)
+	}
+	s.m.RunStatusChanged(after.Status, after.Trigger, after.Mode)
+	s.log.InfoContext(ctx, "failed a plan run whose resolve job failed", "run_id", run.ID, "repo", repo.FullName, "pr", run.PRNumber)
+	s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
+	detail, err := s.st.RunDetail(ctx, run.ID)
+	if err != nil {
+		return nil, storeErr(err, "run %s", run.ID)
+	}
+	return &detail, nil
+}
+
+const maxResolveFailure = 4096
+
+func resolveFailureText(text string) string {
+	text = strings.TrimSpace(strings.ToValidUTF8(visibleNUL(text), "�"))
+	if text == "" {
+		return "the resolve job gave no reason"
+	}
+	return cutUTF8(text, maxResolveFailure)
+}
+
 func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []store.RunStack, graphID uuid.UUID, waves int, warnings []string, target v1.RunStatus) error {
 	var before, after store.Run
 	err := s.st.InTx(ctx, func(tx *store.Store) error {

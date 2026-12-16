@@ -195,6 +195,7 @@ func authRoutes(s *server) []authRoute {
 	return []authRoute{
 		{"POST /v1/runs", maxBodyBytes, runnerAuth, s.createRun},
 		{"POST /v1/runs/{id}/graph", maxGraphBytes, runnerAuth, s.uploadGraph},
+		{"POST /v1/runs/{id}/resolve-failure", maxBodyBytes, runnerAuth, s.reportResolveFailure},
 		{"PUT /v1/repos/{owner}/{repo}/default-graph", maxGraphBytes, runnerAuth, s.recordDefaultGraph},
 		{"POST /v1/runs/{id}/stacks/{key}/result", maxResultBytes, runnerAuth, s.recordResult},
 		{"POST /v1/runs/{id}/stacks/{key}/checks/{name}", maxBodyBytes, runnerAuth, s.recordCheck},

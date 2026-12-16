@@ -43,6 +43,7 @@ type apiServer struct {
 var routes = []string{
 	"POST /v1/runs",
 	"POST /v1/runs/{id}/graph",
+	"POST /v1/runs/{id}/resolve-failure",
 	"PUT /v1/repos/{owner}/{repo}/default-graph",
 	"POST /v1/runs/{id}/stacks/{key}/result",
 	"POST /v1/runs/{id}/stacks/{key}/checks/{name}",
@@ -152,6 +153,18 @@ func TestMethods(t *testing.T) {
 				Waves:    [][]string{{"stacks/prod/vpc"}},
 				Matrix:   v1.Matrix{Include: []v1.MatrixEntry{{Stack: "stacks/prod/vpc", Key: "stacks/prod/vpc", Environment: v1.DefaultEnvironment}}},
 			},
+		},
+		{
+			name: "ReportResolveFailure",
+			call: func(ctx context.Context, c *Client) (any, error) {
+				return c.ReportResolveFailure(ctx, testRunID, v1.ResolveFailureRequest{Error: "loading stackorder.yaml: unknown key"})
+			},
+			response:    v1.Run{ID: testRunID, Mode: v1.ModePlan, Status: v1.RunFailed},
+			wantPattern: "POST /v1/runs/{id}/resolve-failure",
+			wantPath:    "/v1/runs/" + testRunID + "/resolve-failure",
+			wantValues:  map[string]string{"id": testRunID},
+			wantBody:    v1.ResolveFailureRequest{Error: "loading stackorder.yaml: unknown key"},
+			want:        &v1.Run{ID: testRunID, Mode: v1.ModePlan, Status: v1.RunFailed},
 		},
 		{
 			name: "RecordDefaultGraph",
@@ -552,6 +565,10 @@ func TestRequestValidation(t *testing.T) {
 		want string
 	}{
 		{name: "graph without run", call: func() error { _, err := c.UploadGraph(ctx, "", v1.GraphUploadRequest{}); return err }, want: "run id is required"},
+		{name: "resolve failure without run", call: func() error {
+			_, err := c.ReportResolveFailure(ctx, "", v1.ResolveFailureRequest{})
+			return err
+		}, want: "run id is required"},
 		{name: "result without run", call: func() error { _, err := c.PostResult(ctx, "", "stacks/a", v1.StackResult{}); return err }, want: "run id is required"},
 		{name: "result without stack", call: func() error { _, err := c.PostResult(ctx, testRunID, "", v1.StackResult{}); return err }, want: "stack key is required"},
 		{name: "check without name", call: func() error { _, err := c.PostCheck(ctx, testRunID, "stacks/a", "", v1.CheckVerdict{}); return err }, want: "check name is required"},
