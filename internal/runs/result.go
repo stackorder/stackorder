@@ -259,7 +259,9 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 			p.PlanURL = &url
 		}
 	}
-	text = cutUTF8(text, report.MaxPlanText)
+	if cut := cutUTF8(text, report.MaxPlanText); len(cut) < len(text) {
+		text, truncated = cut, true
+	}
 	p.PlanText, p.PlanTextTruncated = &text, &truncated
 	return p
 }
