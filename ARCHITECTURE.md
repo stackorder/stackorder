@@ -180,7 +180,8 @@ dependencies.
   names; with a 40-character SHA keys of up to 182 bytes, every key that
   could be planned before the cut, keep their names. A re-plan file whose
   `<plan file>.replanned.tfplan` name would be longer than 255 bytes is
-  `<v1.PlanArtifactNameWithin(key, sha, 238)>.replanned.tfplan`. The server
+  `<v1.PlanArtifactNameWithin(key, sha, 238)>.replanned.tfplan` in a new
+  `replanned-*` directory next to the plan file. The server
   stores the name the runner reports (`run_stacks.plan_artifact`) and never
   recomputes it. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
