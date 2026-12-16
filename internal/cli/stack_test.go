@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/tf"
 )
 
 func TestLoadStackInstances(t *testing.T) {
@@ -417,4 +419,18 @@ func TestResultsReportTheStateObject(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFailReplacesNUL(t *testing.T) {
+	s := &session{redactor: tf.NewRedactor(nil)}
+	var res v1.StackResult
+	s.fail(&res, &tf.ExitError{Command: "terraform apply", ExitCode: 1, Output: "Error: provider returned \"\x00\x01\"\n"})
+	assert.Equal(t, v1.ResultFailure, res.Status)
+	assert.Equal(t, 1, res.ExitCode)
+	assert.Contains(t, res.ErrorText, "Error: provider returned \"\uFFFD\x01\"")
+	assert.NotContains(t, res.ErrorText, "\x00")
+
+	res = v1.StackResult{}
+	s.fail(&res, errors.New("hook pre-plan wrote \x00"))
+	assert.Equal(t, "hook pre-plan wrote \uFFFD", res.ErrorText)
 }

@@ -540,7 +540,7 @@ func (s *session) planText(ctx context.Context, r *tf.Runner, planFile string) (
 	if err != nil {
 		return "", false, err
 	}
-	out, cut := tf.Truncate(s.redactor.Redact(text), tf.MaxPlanText)
+	out, cut := tf.Truncate(visibleNUL(s.redactor.Redact(text)), tf.MaxPlanText)
 	return out, cut, nil
 }
 
@@ -601,7 +601,12 @@ func (s *session) fail(res *v1.StackResult, err error) {
 	default:
 		res.ExitCode = ExitFailure
 	}
-	res.ErrorText, _ = tf.Truncate(s.redactor.Redact(text), maxErrorText)
+	res.ErrorText, _ = tf.Truncate(visibleNUL(s.redactor.Redact(text)), maxErrorText)
+}
+
+// visibleNUL replaces each NUL, which the server cannot store, with U+FFFD.
+func visibleNUL(text string) string {
+	return strings.ReplaceAll(text, "\x00", "\uFFFD")
 }
 
 func (s *session) finalize(res *v1.StackResult) {
