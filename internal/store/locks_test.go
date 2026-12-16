@@ -375,6 +375,18 @@ func TestReleaseUnreachedLocks(t *testing.T) {
 	assert.Equal(t, []string{"stacks/b", "stacks/d", "stacks/e", "stacks/f"}, keys,
 		"an apply of another pull request, an undispatched row, a blocked row and an undispatched no-op leave a stack unreached")
 	assert.Equal(t, map[uuid.UUID]uuid.UUID{a: stopped.ID, c: stopped.ID, ranNoop: stopped.ID}, lockedStacks(t, f))
+	_, err = f.s.ReleaseLocksForRun(f.ctx, stopped.ID)
+	require.NoError(t, err)
+	all := []uuid.UUID{a, b, c, d, e, noop, ranNoop}
+	reached, err = f.s.ReachedStacks(f.ctx, 1, all)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []uuid.UUID{a, c, ranNoop}, reached, "reach does not depend on a lock")
+	reached, err = f.s.ReachedStacks(f.ctx, 2, all)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{b}, reached)
+	reached, err = f.s.ReachedStacks(f.ctx, 0, all)
+	require.NoError(t, err)
+	assert.Empty(t, reached)
 
 	released, err = f.s.ReleaseUnreachedLocks(f.ctx, uuid.New(), []uuid.UUID{a})
 	require.NoError(t, err)
