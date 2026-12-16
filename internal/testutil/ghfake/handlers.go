@@ -896,6 +896,9 @@ func (s *Server) getIssue(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	n := int(pathInt(r, "issue_number"))
+	if s.redirectMoved(w, rs, n) {
+		return
+	}
 	for _, is := range rs.issues {
 		if is.Number == n {
 			writeJSON(w, http.StatusOK, is)
@@ -907,6 +910,16 @@ func (s *Server) getIssue(w http.ResponseWriter, r *http.Request, c *caller) {
 		return
 	}
 	writeError(w, http.StatusNotFound, "Not Found")
+}
+
+func (s *Server) redirectMoved(w http.ResponseWriter, rs *repoState, n int) bool {
+	to, ok := rs.moved[n]
+	if !ok {
+		return false
+	}
+	w.Header().Set("Location", s.srv.URL+to)
+	writeError(w, http.StatusMovedPermanently, "Moved Permanently")
+	return true
 }
 
 func (s *Server) updateIssue(w http.ResponseWriter, r *http.Request, c *caller) {
@@ -921,6 +934,9 @@ func (s *Server) updateIssue(w http.ResponseWriter, r *http.Request, c *caller) 
 		return
 	}
 	n := pathInt(r, "issue_number")
+	if s.redirectMoved(w, rs, int(n)) {
+		return
+	}
 	for _, is := range rs.issues {
 		if is.Number != int(n) {
 			continue

@@ -421,6 +421,38 @@ func TestIssueValidation(t *testing.T) {
 	assert.Empty(t, fake.Issues("acme/missing"))
 }
 
+func TestIssueHelpers(t *testing.T) {
+	fake := ghfake.New(t)
+	fake.AddInstallation(1, "acme", repo)
+	tok := "Bearer " + fake.InstallationToken(1)
+	is := fake.AddIssue(repo, "alice", gh.IssueParams{Title: "t", Labels: []string{"ops"}})
+	assert.Equal(t, 1, is.Number)
+	assert.Equal(t, "alice", is.User.Login)
+	assert.Equal(t, gh.IssueOpen, is.State)
+
+	fake.EditIssue(repo, is.Number, func(is *gh.Issue) { is.Title, is.Labels = "renamed", nil })
+	got := fake.Issues(repo)[0]
+	assert.Equal(t, "renamed", got.Title)
+	assert.Empty(t, got.Labels)
+
+	fake.AddIssue("acme/ops", "alice", gh.IssueParams{Title: "already there"})
+	moved := fake.TransferIssue(repo, is.Number, "acme/ops")
+	assert.Equal(t, 2, moved.Number)
+	assert.Empty(t, fake.Issues(repo))
+	r := call(t, fake, "GET", "/repos/acme/infra/issues/1", tok, "")
+	require.Equal(t, 200, r.status, "the client follows the redirect")
+	assert.InDelta(t, 2, r.json(t)["number"], 0)
+	assert.Equal(t, "https://github.com/acme/ops/issues/2", r.json(t)["html_url"])
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPatch, fake.URL()+"/repos/acme/infra/issues/1", strings.NewReader(`{"title":"x"}`))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", tok)
+	resp, err := fake.HTTPClient().Transport.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusMovedPermanently, resp.StatusCode)
+	assert.Equal(t, fake.URL()+"/repos/acme/ops/issues/2", resp.Header.Get("Location"))
+}
+
 func TestDispatchBehaviour(t *testing.T) {
 	fake := ghfake.New(t)
 	fake.AddInstallation(1, "acme", repo)
