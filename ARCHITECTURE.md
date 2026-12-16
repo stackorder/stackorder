@@ -1197,8 +1197,9 @@ the run stack, state object and resource list are recorded as usual.
 `repos.archived` (migration 0019) records a repository GitHub has archived:
 `recordRepos` sets it from the repository metadata on installation events
 and the daily sync, and `HandleRepository` reads it back from
-`GET /repos/{owner}/{repo}` on an `archived` or `unarchived` delivery, so
-out-of-order deliveries leave the current state. The scheduler,
+`GET /repos/{owner}/{repo}` on an `archived` or `unarchived` delivery,
+under the `repo-archival:<id>` advisory lock, so out-of-order or concurrent
+deliveries leave the current state. The scheduler,
 `ScheduleDrift`, `RunDriftStack` and `RunCrossRepoPlan` skip an archived
 repository as they skip a suspended installation's, `HandleCheckRun`,
 `HandleIssueComment` and `onMerged` start no run for a delivery that
