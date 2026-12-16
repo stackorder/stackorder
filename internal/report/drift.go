@@ -17,7 +17,7 @@ const MaxIssueTitle = 256
 // DriftIssueTitle returns the stable title of the drift issue for a stack,
 // which the server searches for to update an existing issue, with key
 // folded onto one line. A title longer than MaxIssueTitle keeps the start
-// of the key, then "… " and the first 8 hex characters of the key's
+// of the key, then "… " and the first 16 hex characters of the key's
 // SHA-256, so it still depends on the key alone.
 func DriftIssueTitle(key string) string {
 	title := "Drift detected in " + oneLine(key)
@@ -25,7 +25,7 @@ func DriftIssueTitle(key string) string {
 		return title
 	}
 	sum := sha256.Sum256([]byte(key))
-	suffix := "… " + hex.EncodeToString(sum[:4])
+	suffix := "… " + hex.EncodeToString(sum[:8])
 	return string([]rune(title)[:MaxIssueTitle-utf8.RuneCountInString(suffix)]) + suffix
 }
 

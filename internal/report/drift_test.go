@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
@@ -110,13 +111,18 @@ func TestDriftIssueTitleFitsGitHub(t *testing.T) {
 			assert.Equal(t, MaxIssueTitle, utf8.RuneCountInString(title), key)
 			assert.True(t, utf8.ValidString(title))
 			sum := sha256.Sum256([]byte(key))
-			assert.True(t, strings.HasSuffix(title, "… "+hex.EncodeToString(sum[:4])), title)
-			assert.True(t, strings.HasPrefix("Drift detected in "+key, strings.TrimSuffix(title, "… "+hex.EncodeToString(sum[:4]))), title)
+			assert.True(t, strings.HasSuffix(title, "… "+hex.EncodeToString(sum[:8])), title)
+			assert.True(t, strings.HasPrefix("Drift detected in "+key, strings.TrimSuffix(title, "… "+hex.EncodeToString(sum[:8]))), title)
 			assert.Equal(t, title, DriftIssueTitle(key), "stable")
 		}
 	})
 	t.Run("long keys that differ after the cut get different titles", func(t *testing.T) {
 		assert.NotEqual(t, DriftIssueTitle(keyOf(300, "a")+":blue"), DriftIssueTitle(keyOf(300, "a")+":green"))
+		prefix := "live/" + strings.Repeat("p/", 120) + "app"
+		a, b := prefix+"/stack-25945", prefix+"/stack-58692"
+		sumA, sumB := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
+		require.Equal(t, sumA[:4], sumB[:4], "same 8-character hash")
+		assert.NotEqual(t, DriftIssueTitle(a), DriftIssueTitle(b))
 	})
 	t.Run("the issue body names the full key", func(t *testing.T) {
 		key := keyOf(300, "a")
