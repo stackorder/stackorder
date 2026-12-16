@@ -19,14 +19,14 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_stack_finished_total` | counter | `mode`, `status` | Stacks reaching a terminal status within a run: `applied`, `planned` for plan runs, `failed`, `blocked`, `noop`, `unconfirmed`, `unknown`, `skipped` |
 | `stackorder_stack_duration_seconds` | histogram | `mode` | Duration of each stack's plan, apply or drift job, from the row's start and finish times or the CLI's reported `duration_ms`; buckets from 5 s to 2 h |
 | `stackorder_dispatches_total` | counter | `mode`, `result` | `workflow_dispatch` calls to `stackorder-run.yml`; `result` is `ok` or `error` |
-| `stackorder_drifted_stacks` | gauge | | Stacks still on the default branch whose latest drift check found drift |
+| `stackorder_drifted_stacks` | gauge | | Stacks still on the default branch whose latest drift check found drift, leaving out those of archived repositories |
 | `stackorder_drift_checks_skipped_total` | counter | `reason` | [Drift checks](/configuration/drift#applied) not dispatched, or drift results not recorded as drift, because Stackorder applied the stack; `reason` is `locked` (the stack holds a lock) or `applied` (an apply of the stack succeeded after the drift run was created) |
 | `stackorder_locks_held` | gauge | | Orchestration locks held |
 | `stackorder_pending_renders` | gauge | | Finished runs whose check runs, apply comment and sticky comment on GitHub wait to be written again with their final status, because the update after the run's last change failed or never ran; the [reconcile job](/operations/troubleshooting#lost-webhooks) retries them every minute, and runs of suspended installations are not counted |
 | `stackorder_pending_object_deletions` | gauge | | Plan objects waiting to be removed from the [artifact bucket](/reference/server-configuration#artifact-bucket) after the last prune; stays above zero when the server's role lacks `s3:DeleteObject` |
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |
 
-`stackorder_drifted_stacks`, `stackorder_locks_held`, `stackorder_pending_object_deletions` and `stackorder_pending_renders` are read from the database by the instance that records a drift result, records a default-branch graph that removes or restores a stack, takes or releases a lock, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
+`stackorder_drifted_stacks`, `stackorder_locks_held`, `stackorder_pending_object_deletions` and `stackorder_pending_renders` are read from the database by the instance that records a drift result, records a default-branch graph that removes or restores a stack, records a repository's archival, unarchival or deletion, takes or releases a lock, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances.
 
 ### Artifact store {#artifacts}
 

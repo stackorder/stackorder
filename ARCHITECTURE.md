@@ -1194,6 +1194,15 @@ drift result skips `recordDrift`, leaving the drift row and issue as they
 were, while the stack is locked or when `store.AppliedSinceRun` finds an
 apply of the stack that finished `applied` after the drift run was created;
 the run stack, state object and resource list are recorded as usual.
+`repos.archived` (migration 0019) records a repository GitHub has archived:
+`recordRepos` sets it from the repository metadata on installation events
+and the daily sync, and `HandleRepository` reads it back from
+`GET /repos/{owner}/{repo}` on an `archived` or `unarchived` delivery, so
+out-of-order deliveries leave the current state. The scheduler,
+`ScheduleDrift`, `RunDriftStack` and `RunCrossRepoPlan` skip an archived
+repository as they skip a suspended installation's, and `store.Overview`
+and `store.RepoSummaries` leave its stacks out of the drifted counts and the
+gauge; its runs, drift rows and audit entries are kept.
 
 Dispatches are unique per (run, wave, environment, mode, chunk), where
 chunks split one (wave, environment) by `apply.max_parallel`; `sent_at`
