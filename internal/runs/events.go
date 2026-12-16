@@ -475,21 +475,7 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 }
 
 func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning string) error {
-	run, err := s.st.GetRun(ctx, d.RunID)
-	if err != nil {
-		return storeErr(err, "run %s", d.RunID)
-	}
-	rows, err := s.st.GetRunStacks(ctx, run.ID)
-	if err != nil {
-		return storeErr(err, "stacks of run %s", run.ID)
-	}
-	var carried []store.RunStack
-	for _, rs := range rows {
-		if carriedBy(rs, d) {
-			carried = append(carried, rs)
-		}
-	}
-	changed, err := markRowsUnknown(ctx, s.st, run, carried)
+	run, changed, err := markCarriedUnknown(ctx, s.st, d)
 	for range changed {
 		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
 	}
@@ -497,6 +483,25 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 		return err
 	}
 	return s.settleUnknown(ctx, run, changed, warning)
+}
+
+func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) (store.Run, []store.RunStack, error) {
+	run, err := st.GetRun(ctx, d.RunID)
+	if err != nil {
+		return run, nil, storeErr(err, "run %s", d.RunID)
+	}
+	rows, err := st.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return run, nil, storeErr(err, "stacks of run %s", run.ID)
+	}
+	var carried []store.RunStack
+	for _, rs := range rows {
+		if carriedBy(rs, d) {
+			carried = append(carried, rs)
+		}
+	}
+	changed, err := markRowsUnknown(ctx, st, run, carried)
+	return run, changed, err
 }
 
 func markRowsUnknown(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
