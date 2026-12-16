@@ -638,6 +638,7 @@ func TestDispatches(t *testing.T) {
 	redone, err := f.s.CompleteDispatch(f.ctx, d.ID, "failure")
 	require.NoError(t, err)
 	assert.Equal(t, *done.CompletedAt, *redone.CompletedAt, "first completion time is kept")
+	require.NoError(t, f.s.SetDispatchWorkflowRun(f.ctx, d.ID, 4242), "a completed dispatch keeps its workflow run")
 	assert.Equal(t, "failure", redone.Conclusion)
 
 	open, err := f.s.OpenDispatches(f.ctx)
@@ -753,6 +754,8 @@ func TestAbandonDispatch(t *testing.T) {
 	again, err := f.s.AbandonDispatch(f.ctx, unsent.ID, "cancelled")
 	require.NoError(t, err)
 	assert.Empty(t, again, "a completed dispatch is left alone")
+	require.ErrorIs(t, f.s.SetDispatchWorkflowRun(f.ctx, unsent.ID, 4242), store.ErrConflict,
+		"no workflow run binds to an abandoned dispatch")
 
 	for _, dp := range []store.Dispatch{sent, running} {
 		kept, err := f.s.AbandonDispatch(f.ctx, dp.ID, "cancelled")
