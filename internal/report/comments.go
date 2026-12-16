@@ -119,8 +119,8 @@ func LockWarningComment(applied, unapplied []v1.LockInfo, o Options) string {
 		} else {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "No apply of this pull request reached %s it holds, so %s deployed state still matches the default branch:\n\n",
-			plural(len(unapplied), "locked stack"), agree(len(unapplied), "its", "their"))
+		fmt.Fprintf(&b, "No apply of this pull request reached %s it holds, so this pull request changed nothing in %s:\n\n",
+			plural(len(unapplied), "locked stack"), agree(len(unapplied), "it", "them"))
 		b.WriteString(lockList(unapplied, o))
 		b.WriteString("\n" + unappliedUnlockAdvice(unapplied, len(applied) > 0))
 	}
