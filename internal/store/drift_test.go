@@ -92,4 +92,27 @@ func TestDrift(t *testing.T) {
 	assert.Equal(t, later.ID, withIssue.ID, "the newest observation naming an issue wins")
 	_, err = f.s.LatestDriftIssue(f.ctx, b)
 	require.ErrorIs(t, err, store.ErrNotFound, "no observation of the stack names an issue")
+
+	prev, err := f.s.PreviousDriftIssue(f.ctx, later)
+	require.NoError(t, err)
+	assert.Equal(t, latestA.ID, prev.ID, "the observation itself is left out although it names an issue")
+	tie, err := f.s.RecordDrift(f.ctx, store.Drift{StackID: a, CheckedAt: later.CheckedAt, Drifted: true})
+	require.NoError(t, err)
+	require.NoError(t, f.s.SetDriftIssue(f.ctx, tie.ID, 13))
+	first, second := later, tie
+	if tie.ID.String() < later.ID.String() {
+		first, second = tie, later
+	}
+	prev, err = f.s.PreviousDriftIssue(f.ctx, second)
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, prev.ID, "an observation checked at the same time is ordered by id")
+	newest, err := f.s.RecordDrift(f.ctx, store.Drift{StackID: a, CheckedAt: now.Add(time.Minute), Drifted: true})
+	require.NoError(t, err)
+	prev, err = f.s.PreviousDriftIssue(f.ctx, newest)
+	require.NoError(t, err)
+	assert.Equal(t, second.ID, prev.ID, "the newest older observation naming an issue wins")
+	_, err = f.s.PreviousDriftIssue(f.ctx, latestA)
+	require.ErrorIs(t, err, store.ErrNotFound, "newer observations naming an issue are never returned")
+	_, err = f.s.PreviousDriftIssue(f.ctx, opened)
+	require.ErrorIs(t, err, store.ErrNotFound, "no older observation of the stack names an issue")
 }

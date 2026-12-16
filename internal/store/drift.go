@@ -74,6 +74,15 @@ func (s *Store) LatestDriftIssue(ctx context.Context, stackID uuid.UUID) (Drift,
 	return out, wrap("latest drift issue", err)
 }
 
+// PreviousDriftIssue returns the newest observation of d's stack older
+// than d that names a GitHub issue, or ErrNotFound when none does.
+func (s *Store) PreviousDriftIssue(ctx context.Context, d Drift) (Drift, error) {
+	out, err := queryOne[Drift](ctx, s.db, driftSelect+`
+		WHERE d.stack_id = $1 AND d.issue_number > 0 AND (d.checked_at, d.id) < ($2, $3)
+		ORDER BY d.checked_at DESC, d.id DESC LIMIT 1`, d.StackID, d.CheckedAt, d.ID)
+	return out, wrap("previous drift issue", err)
+}
+
 // LatestDriftForRepo returns the newest drift observation of every stack
 // of a repository that is not marked removed, ordered by stack key.
 func (s *Store) LatestDriftForRepo(ctx context.Context, repoID int64) ([]Drift, error) {
