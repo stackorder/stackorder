@@ -67,6 +67,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	cfg, err := resolutionConfig(req.Config, repo)
 	if err != nil {
+		s.failResolution(ctx, run, err)
 		return nil, err
 	}
 	base := repoConfig(repo)
@@ -162,6 +163,17 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	resp.Matrix = graph.BuildMatrix(resp.Affected, run.SHA)
 	s.renderQuiet(ctx, run.ID, renderOpts{resolve: resp, stacks: ids})
 	return resp, nil
+}
+
+func (s *Service) failResolution(ctx context.Context, run store.Run, cause error) {
+	moved, err := s.transition(ctx, run, v1.RunFailed, v1.RunPending, v1.RunPlanning)
+	if err != nil {
+		s.log.WarnContext(ctx, "fail a run whose graph was refused", "run_id", run.ID, "error", err)
+		return
+	}
+	if moved {
+		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: cause})
+	}
 }
 
 func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []store.RunStack, graphID uuid.UUID, waves int, warnings []string, target v1.RunStatus) error {
