@@ -172,16 +172,17 @@ dependencies.
   with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters
   of `sha256(key)`, so keys such as `a/b` and `a-b` never share a name
   (the design's name has no hash suffix). The name is at most
-  `v1.MaxPlanArtifactNameLength` (238) bytes, so the longest file named
-  after it, `<artifact name>.replanned.tfplan`, fits in a 255-byte file
-  name: a longer slug, `v1.BoundedStackKeySlug`, loses the end of the key,
-  cut at a UTF-8 boundary, and ends with `-` and the first 16 hex
-  characters of `sha256(key)`, so keys that differ only after the cut keep
-  different names; with a 40-character SHA keys of up to 172 bytes keep the
-  whole key. The server stores the name the runner
-  reports (`run_stacks.plan_artifact`) and never recomputes it, and
-  `stackorder apply` without `--plan-file` applies `<uncut name>.tfplan`
-  when the run row's `plan_artifact` is the uncut name. The plan file
+  `v1.MaxPlanArtifactNameLength` (248) bytes, so the plan file,
+  `<artifact name>.tfplan`, fits in a 255-byte file name: a longer slug,
+  `v1.BoundedStackKeySlug`, loses the end of the key, cut at a UTF-8
+  boundary, and ends with `-` and the first 16 hex characters of
+  `sha256(key)`, so keys that differ only after the cut keep different
+  names; with a 40-character SHA keys of up to 182 bytes, every key that
+  could be planned before the cut, keep their names. A re-plan file whose
+  `<plan file>.replanned.tfplan` name would be longer than 255 bytes is
+  `<v1.PlanArtifactNameWithin(key, sha, 238)>.replanned.tfplan`. The server
+  stores the name the runner reports (`run_stacks.plan_artifact`) and never
+  recomputes it. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
   (default `.stackorder/plans`) and reported as an absolute path. The
   artifact bucket's `runs/<run id>/<slug>/` prefix uses
