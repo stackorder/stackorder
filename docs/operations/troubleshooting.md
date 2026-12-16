@@ -17,7 +17,8 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
-| `stackorder/resolve` failed | [Dependency cycle](#cycle) |
+| `stackorder/resolve` failed with a cycle spelled out | [Dependency cycle](#cycle) |
+| `stackorder/plan` never appears or shows `Expected`, or `stackorder/resolve` failed as `Resolve failed` | [`stackorder/plan` never appears](#plan-missing) |
 | The `resolve` job failed with an error that lists `file:line` syntax errors | [Syntax error in a scanned file](#scan-syntax) |
 | A comment refusing `stackorder plan` because GitHub lists only some of the pull request's files | [Too many changed files to plan](#plan-too-many-files) |
 | API errors `unauthorized` or `forbidden` in a job log | [OIDC rejected](#oidc) |
@@ -50,7 +51,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 1. Check the server: `curl -fsS https://stackorder.example.com/readyz`.
 2. Read the resolve step in the job log. It shows whether the CLI ran in local mode or got an error from the server.
 3. If the CLI ran in local mode, the workflow passed an empty `server-url`: check that the `STACKORDER_SERVER_URL` Actions variable is set for the repository or its organization.
-4. A server that answers `unauthorized` or `forbidden` does not produce an unconfirmed check: the job fails. See [OIDC rejected](#oidc).
+4. A server that answers `unauthorized` or `forbidden` does not produce an unconfirmed check: the job fails, with a failed `stackorder/resolve` check. See [OIDC rejected](#oidc).
 5. Once the cause is fixed, re-plan: push to the PR or comment `stackorder plan`.
 
 ## Apply refused {#apply-refused}
@@ -201,6 +202,20 @@ The command is the first line whose first word is `stackorder` and second word a
 **Why.** A Terraform or OpenTofu file the scan reads, or a `backend_config` file, does not parse. A syntax error can hide the block that makes a directory a stack or creates an edge, so the scan builds no graph; see [Stacks](/guide/concepts#stacks) for the files it reads.
 
 **Fix.** Fix the file and push. Move a template that is not meant to parse out of the scanned paths. `stackorder validate` reports each syntax error locally with its line and column.
+
+## `stackorder/plan` never appears {#plan-missing}
+
+**Symptom.** The `resolve` job of the plan workflow failed and its `plan` jobs were skipped. `stackorder/resolve` failed as `Resolve failed`, or the required `stackorder/plan` check shows `Expected — Waiting for status to be reported`.
+
+**Why.** Only the server reports `stackorder/plan`, and it hears of a head commit from the resolve job. When that job fails before the server resolves the commit:
+
+- **The CLI ran and reached the server.** An invalid `stackorder.yaml` or `.stackorder.yaml`, a [syntax error](#scan-syntax), a git error finding the base or the changed paths, or a refused graph upload. The CLI registers the plan run and reports the error to the server, which fails the run: `stackorder/resolve` fails with the error, `stackorder/plan` fails as `Run failed` with the warning `the resolve job failed: …`, and the sticky comment and the run page show it. `stackorder/apply` stays expected in `before_merge` mode, as after any failed plan.
+- **The CLI ran but could not report.** The server is unreachable, refuses to register the run, as on `unauthorized` or `forbidden` ([OIDC rejected](#oidc)), or predates the report. The CLI creates a failed `stackorder/resolve` check with the job's `GITHUB_TOKEN`, naming the error and why it was not reported, and `stackorder/plan` stays expected: the CLI never creates that check, since a second `stackorder/plan` from another app would compete with the App's once the cause is fixed. Without `GITHUB_TOKEN` or `checks: write` it only warns in the job log.
+- **The CLI never ran.** `actions/checkout` failed, or `stackorder/actions/setup` could not install the CLI. Nothing reaches the server or GitHub, so `stackorder/plan` stays expected and only the job log shows the cause.
+
+A server error the CLI retries past its limit does not fail the run: the job plans [unconfirmed](#unconfirmed), and the run it registered is closed when its workflow run ends ([Plan job ended without reporting](#plan-unreported)).
+
+**Fix.** Read the `resolve` job's log; its error annotation names the cause. Fix it and push, or, when the cause was outside the repository, such as the server or the App installation, re-run the workflow run. The new attempt registers a new plan run, whose checks replace the failed ones. Commenting `stackorder plan` does not help, because the server has no graph of the head commit.
 
 ## Too many changed files to plan {#plan-too-many-files}
 

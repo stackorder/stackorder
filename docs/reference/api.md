@@ -108,6 +108,7 @@ The CLI maps these to [exit codes](/reference/exit-codes#server-answers).
 | --- | --- | --- | --- |
 | [`POST /v1/runs`](#create-run) | Runner; API key for manual runs | `CreateRunRequest` | `201` or `200`, `CreateRunResponse` |
 | [`POST /v1/runs/{id}/graph`](#upload-graph) | Runner | `GraphUploadRequest` | `ResolveResponse` |
+| [`POST /v1/runs/{id}/resolve-failure`](#resolve-failure) | Runner | `ResolveFailureRequest` | `Run` |
 | [`PUT /v1/repos/{owner}/{repo}/default-graph`](#default-graph) | Runner (`push` token) | `RecordGraphRequest` | `RecordGraphResponse` |
 | [`POST /v1/runs/{id}/stacks/{key}/result`](#stack-result) | Runner; API key for manual runs | `StackResult` | `RunStack` |
 | [`POST /v1/runs/{id}/stacks/{key}/checks/{name}`](#check-verdict) | Runner; API key for manual runs | `CheckVerdict` | `Check` |
@@ -356,6 +357,20 @@ The uploaded `config`, the pull request's own `stackorder.yaml` after defaults a
 ```
 
 Other fields: `warnings`; `cycles`, set when resolution failed on a dependency cycle, each entry spelling one cycle (the response is still `200`, and the run fails); `external`, the cross-repository stacks with an ordering edge to a scheduled stack; `unconfirmed`, set only when the CLI produced the response locally; and `locked_by` on an affected stack another pull request holds a lock on. `reasons` are `changed`, `watch_path` (a file outside the stack directory that the stack reads changed), `module`, `reads_state`, `dependent` and `requested`, in that order. Affected stacks and matrix entries carry `instance` next to `workspace`.
+
+An uploaded `config` that fails validation answers `400 invalid` with `details.field` `config`, and fails the run: `stackorder/resolve` fails with the reason, and `stackorder/plan` with it.
+
+### `POST /v1/runs/{id}/resolve-failure` {#resolve-failure}
+
+Fails a pull request's plan run whose resolve job failed before it uploaded a graph, such as on an invalid `stackorder.yaml`, a Terraform file that does not parse, a git error or a refused graph upload. Only the resolve job of the pull request that created the run may report, and only while the run is `pending`; a run that has its graph, has finished or was superseded answers `409 conflict`. `error` is the reason, as the job log shows it.
+
+```json
+{
+  "error": "loading stackorder.yaml: stackorder.yaml: yaml: unmarshal errors:\n  line 2: field tol not found in type v1.RepoConfig"
+}
+```
+
+The server replaces each NUL with U+FFFD, trims the reason and cuts it to 4 KB. The run becomes `failed` with the warning `the resolve job failed: <reason>`, `stackorder/resolve` fails as `Resolve failed` with the reason, `stackorder/plan` fails as `Run failed` with the warning, and the sticky comment shows it. The response is the run, as `GET /v1/runs/{id}` returns it. A server without this endpoint answers `404`; the CLI then posts a failed `stackorder/resolve` check with `GITHUB_TOKEN` instead.
 
 ### `PUT /v1/repos/{owner}/{repo}/default-graph` {#default-graph}
 
