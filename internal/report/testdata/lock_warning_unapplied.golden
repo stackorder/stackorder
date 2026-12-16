@@ -3,4 +3,4 @@
 - `stacks/prod/eks` is locked by [#42](https://github.com/acme/infra/pull/42) since 2026-09-28 06:00 UTC ([run](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70))
 - `stacks/prod/vpc` is locked by [#42](https://github.com/acme/infra/pull/42) since 2026-09-28 06:00 UTC ([run](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70)): apply
 
-Release them by commenting `stackorder unlock` here. Unlocking needs write permission.
+Release them by commenting `stackorder unlock stacks/prod/eks stacks/prod/vpc` here. Unlocking needs write permission.
