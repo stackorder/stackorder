@@ -50,7 +50,7 @@ Only one server instance schedules at a time; the scheduler is elected leader wi
 
 An archived repository is read-only on GitHub: it cannot run a workflow dispatch or take a commit that would turn its `drift.schedule` off. The server keeps it, with its runs, drift results and audit entries, but treats it as read-only:
 
-- No drift check is scheduled or dispatched for it, and a check already queued when it was archived dispatches nothing. A run whose dispatch failed before the archival is not retried: unless GitHub started its workflow run although the call failed, its stacks are marked unknown, with a warning that the repository was archived.
+- No drift check is scheduled or dispatched for it, and a check already queued when it was archived dispatches nothing. A run whose dispatch failed before the archival is not retried: unless GitHub started its workflow run although the call failed, its stacks are marked unknown once no workflow run picked the dispatch up within 30 minutes, with a warning that the repository was archived.
 - No [cross-repo plan](#cross-repo) is dispatched to it.
 - No plan or apply starts from a webhook GitHub delivers after the archival: a check re-run, a `stackorder` comment or, with `apply.mode: on_merge`, a merge. A run dispatched before the archival still completes.
 - Its stacks leave the drifted counts of `GET /v1/overview`, `GET /v1/repos` and the drifted-stacks gauge. `GET /v1/repos` marks it `archived`, the web UI's repository list labels it, and each stack page still shows its latest drift result.
