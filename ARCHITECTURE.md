@@ -171,9 +171,17 @@ dependencies.
   `stackorder-plan-<slug>-<sha>`, where `v1.StackKeySlug(key)` is the key
   with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters
   of `sha256(key)`, so keys such as `a/b` and `a-b` never share a name
-  (the design's name has no hash suffix). The plan file
+  (the design's name has no hash suffix). The name is at most
+  `v1.MaxPlanArtifactNameLength` (238) bytes, so the longest file named
+  after it, `<artifact name>.replanned.tfplan`, fits in a 255-byte file
+  name: a longer slug keeps its hash suffix and loses the end of the key
+  before it, cut at a UTF-8 boundary, so with a 40-character SHA keys of up
+  to 172 bytes keep the whole key. The server stores the name the runner
+  reports (`run_stacks.plan_artifact`) and never recomputes it. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
-  (default `.stackorder/plans`) and reported as an absolute path.
+  (default `.stackorder/plans`) and reported as an absolute path. The
+  artifact bucket's `runs/<run id>/<slug>/` prefix uses the uncut
+  `StackKeySlug`, so objects stored before the cut existed keep their keys.
 - Workflow files in user repos: `.github/workflows/stackorder-plan.yml` and
   `.github/workflows/stackorder-run.yml` (id `stackorder-run.yml` is what the
   server dispatches). `stackorder-run.yml` inputs: `run_id`, `mode`

@@ -556,6 +556,21 @@ func TestPlanOutsideActions(t *testing.T) {
 		assert.FileExists(t, filepath.Join(h.root, ".stackorder", "plans", v1.PlanArtifactName("stacks/app", sha)+".tfplan"))
 		assert.NoFileExists(t, h.output)
 	})
+	t.Run("a stack whose key is longer than a file name", func(t *testing.T) {
+		h := newHarness(t)
+		key := "live/acme-production/eu-west-1/platform/networking/transit-gateway-attachments/shared-services-inspection-vpc/egress-firewall-rule-groups/application-load-balancer-listener-rules-and-target-groups"
+		require.Greater(t, len("stackorder-plan-"+key+"-01234567-")+40+len(".tfplan"), 255)
+		writeFile(t, filepath.Join(h.root, filepath.FromSlash(key), "main.tf"), "terraform {\n  backend \"s3\" {}\n}\n")
+		sha := initGit(t, h.root)
+		r := h.run("--format", "json", "plan", "--stack", key)
+		require.Equal(t, 0, r.code, r.stderr)
+		var out stackOutput
+		require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+		assert.Equal(t, v1.PlanArtifactName(key, sha), out.Result.Artifact)
+		assert.Equal(t, filepath.Join(h.root, ".stackorder", "plans", out.Result.Artifact+".tfplan"), out.PlanFile)
+		assert.FileExists(t, out.PlanFile)
+		assert.FileExists(t, strings.TrimSuffix(out.PlanFile, ".tfplan")+".json")
+	})
 	t.Run("json output keeps stdout clean", func(t *testing.T) {
 		h := newHarness(t)
 		r := h.run("--format", "json", "plan", "--stack", "stacks/app")

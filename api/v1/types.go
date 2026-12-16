@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // NodeKind distinguishes the two node types of the dependency graph.
@@ -326,17 +327,48 @@ type MatrixEntry struct {
 	Artifact  string `json:"artifact,omitempty"`
 }
 
-// PlanArtifactName builds the workflow artifact name for a stack's plan file.
+// MaxPlanArtifactNameLength is the longest plan artifact name in bytes, so
+// that the longest file named after it, <artifact>.replanned.tfplan, fits
+// in the 255 bytes Linux and macOS allow in a file name.
+const MaxPlanArtifactNameLength = 255 - len(".replanned.tfplan")
+
+const planArtifactPrefix = "stackorder-plan-"
+
+// PlanArtifactName builds the workflow artifact name for a stack's plan
+// file: stackorder-plan-<slug>-<sha>, where the slug is StackKeySlug cut
+// to fit MaxPlanArtifactNameLength. The cut keeps the hash suffix of the
+// full key, so keys that share a long prefix still get different names.
 func PlanArtifactName(stackKey, sha string) string {
-	return "stackorder-plan-" + StackKeySlug(stackKey) + "-" + sha
+	room := MaxPlanArtifactNameLength - len(planArtifactPrefix) - len("-"+sha)
+	return planArtifactPrefix + boundedSlug(stackKey, room) + "-" + sha
 }
 
-// StackKeySlug names a stack in artifact names and object keys: the key
-// with / and : replaced by -, then - and the first 8 hex characters of the
-// key's SHA-256, so keys such as a/b and a-b get different slugs.
+// StackKeySlug names a stack in object keys: the key with / and : replaced
+// by -, then - and the first 8 hex characters of the key's SHA-256, so keys
+// such as a/b and a-b get different slugs.
 func StackKeySlug(stackKey string) string {
+	return keySlugBody(stackKey) + keySlugSuffix(stackKey)
+}
+
+func boundedSlug(stackKey string, room int) string {
+	body, suffix := keySlugBody(stackKey), keySlugSuffix(stackKey)
+	if keep := room - len(suffix); len(body) > keep {
+		keep = max(keep, 0)
+		for keep > 0 && !utf8.RuneStart(body[keep]) {
+			keep--
+		}
+		body = body[:keep]
+	}
+	return body + suffix
+}
+
+func keySlugBody(stackKey string) string {
+	return strings.NewReplacer("/", "-", ":", "-").Replace(stackKey)
+}
+
+func keySlugSuffix(stackKey string) string {
 	sum := sha256.Sum256([]byte(stackKey))
-	return strings.NewReplacer("/", "-", ":", "-").Replace(stackKey) + "-" + hex.EncodeToString(sum[:4])
+	return "-" + hex.EncodeToString(sum[:4])
 }
 
 // Matrix is the JSON GitHub Actions expects in a strategy.matrix expression.
