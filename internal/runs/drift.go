@@ -27,13 +27,14 @@ const (
 // ScheduleDrift fans a repository's drift check out into one JobDrift per
 // stack of its current graph, spread evenly across the next hour. The
 // dedupe key carries the hour, so scheduling twice in an hour enqueues
-// nothing new. A repository without drift.schedule is skipped.
+// nothing new. A suspended or archived repository, or one without
+// drift.schedule, is skipped.
 func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(ctx context.Context, kind string, payload any, runAfter time.Time, dedupeKey string) error) error {
 	repo, err := s.st.GetRepo(ctx, repoID)
 	if err != nil {
 		return storeErr(err, "repository %d", repoID)
 	}
-	if repo.Suspended || repoConfig(repo).Drift.Schedule == "" {
+	if repo.Suspended || repo.Archived || repoConfig(repo).Drift.Schedule == "" {
 		return nil
 	}
 	g, _, err := s.currentGraph(ctx, repoID)
@@ -76,7 +77,8 @@ func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(
 // locked stack is skipped, here and again right before the dispatch is
 // sent: what is deployed may come from an apply the default branch does
 // not have yet, and a drift job queued behind the stack's apply job in
-// the same concurrency group would replace it.
+// the same concurrency group would replace it. Nothing is dispatched to a
+// suspended or archived repository.
 func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID string) error {
 	id, err := uuid.Parse(stackID)
 	if err != nil {
@@ -86,7 +88,7 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 	if err != nil {
 		return storeErr(err, "repository %d", repoID)
 	}
-	if repo.Suspended {
+	if repo.Suspended || repo.Archived {
 		return nil
 	}
 	stack, err := s.st.GetStack(ctx, id)

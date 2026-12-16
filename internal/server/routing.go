@@ -16,6 +16,7 @@ import (
 type eventService interface {
 	HandleInstallation(ctx context.Context, ev *gh.InstallationEvent) error
 	HandleInstallationRepositories(ctx context.Context, ev *gh.InstallationRepositoriesEvent) error
+	HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) error
 	HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent) error
 	HandlePullRequestReview(ctx context.Context, ev *gh.PullRequestReviewEvent) error
 	HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEvent) error
@@ -61,6 +62,7 @@ func eventRoutes(svc eventService) map[string]eventRoute {
 	return map[string]eventRoute{
 		gh.EventInstallation:             route(svc.HandleInstallation),
 		gh.EventInstallationRepositories: route(svc.HandleInstallationRepositories),
+		gh.EventRepository:               route(svc.HandleRepository),
 		gh.EventPullRequest:              route(svc.HandlePullRequest),
 		gh.EventPullRequestReview:        route(svc.HandlePullRequestReview),
 		gh.EventIssueComment:             route(svc.HandleIssueComment),

@@ -1,0 +1,149 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/runs"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+func repositoryEvent(action string, archived bool) *gh.RepositoryEvent {
+	return &gh.RepositoryEvent{EventCommon: gh.EventCommon{
+		Action:       action,
+		Installation: &gh.Installation{ID: instID},
+		Repository:   &gh.Repository{ID: repoID, FullName: repoName, DefaultBranch: "main", Private: true, Archived: archived},
+	}}
+}
+
+func (e *env) archiveOnGitHub(archived bool) {
+	e.t.Helper()
+	e.gh.SetRepo(repoName, gh.Repository{ID: repoID, DefaultBranch: "main", Private: true, Archived: archived})
+}
+
+func (e *env) storedRepo() store.Repo {
+	e.t.Helper()
+	r, err := e.st.GetRepo(e.ctx, repoID)
+	require.NoError(e.t, err)
+	return r
+}
+
+func TestArchivedRepositoryGetsNoDriftChecks(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	g := testGraph(mainSHA)
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
+	st := e.stack(vpc)
+	e.reportDrift(e.startDriftCheck(st), vpc, true)
+	_, drifted, _ := e.m.snapshot()
+	require.Equal(t, 1, drifted)
+	dispatched := len(e.gh.Dispatches())
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	assert.True(t, e.storedRepo().Archived)
+	_, drifted, _ = e.m.snapshot()
+	assert.Zero(t, drifted, "an archived repository's stacks leave the drifted gauge")
+
+	q := &jobQueue{keys: map[string]bool{}}
+	require.NoError(t, e.svc.ScheduleDrift(e.ctx, repoID, q.enqueue))
+	assert.Empty(t, q.take(), "no drift check is scheduled for an archived repository")
+	payload, err := json.Marshal(runs.DriftJob{RepoID: repoID, StackID: st.ID.String()})
+	require.NoError(t, err)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobDrift, payload))
+	assert.Len(t, e.gh.Dispatches(), dispatched, "a drift job queued before the archival dispatches nothing")
+	latest, err := e.st.LatestDrift(e.ctx, st.ID)
+	require.NoError(t, err)
+	assert.True(t, latest.Drifted, "the drift history is kept")
+
+	e.archiveOnGitHub(false)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("unarchived", false)))
+	assert.False(t, e.storedRepo().Archived)
+	_, drifted, _ = e.m.snapshot()
+	assert.Equal(t, 1, drifted)
+	require.NoError(t, e.svc.ScheduleDrift(e.ctx, repoID, q.enqueue))
+	assert.Len(t, q.take(), 5, "checks resume once the repository is unarchived")
+}
+
+func TestRepositoryEventRecordsTheArchivalGitHubReports(t *testing.T) {
+	e := newEnv(t, baseConfig())
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("unarchived", false)))
+	assert.True(t, e.storedRepo().Archived, "a late unarchived delivery does not undo a later archival")
+
+	e.archiveOnGitHub(false)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	assert.False(t, e.storedRepo().Archived, "a late archived delivery does not undo a later unarchival")
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("renamed", true)))
+	assert.False(t, e.storedRepo().Archived, "other actions leave the flag to archived and unarchived")
+
+	unknown := repositoryEvent("archived", true)
+	unknown.Repository = &gh.Repository{ID: 999, FullName: "acme/unknown"}
+	require.NoError(t, e.svc.HandleRepository(e.ctx, unknown), "a repository the server does not know is ignored")
+
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("deleted", false)))
+	_, err := e.st.GetRepo(e.ctx, repoID)
+	require.ErrorIs(t, err, store.ErrNotFound, "a deleted repository is forgotten as a removed one is")
+}
+
+func TestArchivedRepositoryGetsNoCrossRepoPlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	const downstream = "acme/apps"
+	archived := true
+	e.gh.SetRepo(downstream, gh.Repository{ID: 300, DefaultBranch: "main", Archived: true})
+	e.gh.AddInstallation(instID, "acme", downstream)
+	e.gh.SetRef(downstream, "heads/main", baseSHA)
+	down, err := e.st.UpsertRepo(e.ctx, store.RepoParams{ID: 300, InstallationID: instID, FullName: downstream, DefaultBranch: "main", Archived: &archived})
+	require.NoError(t, err)
+	_, _, err = e.st.SaveGraph(e.ctx, down.ID, &v1.Graph{Repo: downstream, SHA: baseSHA, Stacks: []v1.Stack{{Key: "stacks/api", Path: "stacks/api"}}})
+	require.NoError(t, err)
+
+	require.NoError(t, e.svc.RunCrossRepoPlan(e.ctx, runs.CrossRepoPlanJob{Repo: downstream, StackKeys: []string{"stacks/api"}, UpstreamRunID: "00000000-0000-0000-0000-000000000001"}))
+	assert.Empty(t, e.gh.Dispatches(), "nothing is dispatched to an archived repository")
+	downRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: down.ID})
+	require.NoError(t, err)
+	assert.Empty(t, downRuns, "no run is created for an archived repository")
+}
+
+func TestInstallationRepositoriesRecordArchival(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.gh.SetRepo("beta/legacy", gh.Repository{ID: 701, DefaultBranch: "main", Archived: true})
+	e.gh.SetRepo("beta/infra", gh.Repository{ID: 700, DefaultBranch: "main"})
+	e.gh.AddInstallation(2, "beta", "beta/legacy", "beta/infra")
+	added := &gh.InstallationRepositoriesEvent{
+		EventCommon:       gh.EventCommon{Action: "added", Installation: &gh.Installation{ID: 2, Account: gh.User{Login: "beta"}}},
+		RepositoriesAdded: []gh.Repository{{ID: 701, FullName: "beta/legacy"}, {ID: 700, FullName: "beta/infra"}},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, added))
+	legacy, err := e.st.GetRepo(e.ctx, 701)
+	require.NoError(t, err)
+	assert.True(t, legacy.Archived, "the flag is read from GitHub when the payload omits it")
+	infra, err := e.st.GetRepo(e.ctx, 700)
+	require.NoError(t, err)
+	assert.False(t, infra.Archived)
+
+	e.gh.SetRepo("beta/legacy", gh.Repository{ID: 701, DefaultBranch: "main"})
+	e.gh.SetRepo("beta/infra", gh.Repository{ID: 700, DefaultBranch: "main", Archived: true})
+	require.NoError(t, e.svc.SyncInstallations(e.ctx))
+	legacy, err = e.st.GetRepo(e.ctx, 701)
+	require.NoError(t, err)
+	assert.False(t, legacy.Archived, "the daily sync records an unarchival")
+	infra, err = e.st.GetRepo(e.ctx, 700)
+	require.NoError(t, err)
+	assert.True(t, infra.Archived, "the daily sync records an archival the webhook missed")
+}

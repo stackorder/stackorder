@@ -63,6 +63,10 @@ func (f *fakeRuns) HandleInstallationRepositories(_ context.Context, ev *gh.Inst
 	return f.record("HandleInstallationRepositories", ev)
 }
 
+func (f *fakeRuns) HandleRepository(_ context.Context, ev *gh.RepositoryEvent) error {
+	return f.record("HandleRepository", ev)
+}
+
 func (f *fakeRuns) HandlePullRequest(_ context.Context, ev *gh.PullRequestEvent) error {
 	return f.record("HandlePullRequest", ev)
 }
@@ -137,6 +141,9 @@ func TestEveryEventKindHasItsHandler(t *testing.T) {
 		}},
 		{gh.EventInstallationRepositories, `{"action":"added","installation":{"id":7},"repositories_added":[{"id":1,"full_name":"acme/infra"}]}`, "HandleInstallationRepositories", func(t *testing.T, ev any) {
 			assert.Equal(t, "acme/infra", ev.(*gh.InstallationRepositoriesEvent).RepositoriesAdded[0].FullName)
+		}},
+		{gh.EventRepository, `{"action":"archived","repository":{"id":1,"full_name":"acme/infra","archived":true}}`, "HandleRepository", func(t *testing.T, ev any) {
+			assert.True(t, ev.(*gh.RepositoryEvent).Repository.Archived)
 		}},
 		{gh.EventPullRequest, `{"action":"opened","number":12}`, "HandlePullRequest", func(t *testing.T, ev any) {
 			assert.Equal(t, 12, ev.(*gh.PullRequestEvent).Number)
