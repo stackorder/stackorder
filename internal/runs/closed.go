@@ -192,6 +192,16 @@ func (s *Service) closedBeforeWave(ctx context.Context, run store.Run, rows []st
 	if err != nil {
 		return false, storeErr(err, "repository of run %s", run.ID)
 	}
+	return s.stopIfClosed(ctx, repo, run)
+}
+
+// stopIfClosed reads the pull request of a comment-triggered apply run and
+// stops the run when it was closed without merging into the default
+// branch.
+func (s *Service) stopIfClosed(ctx context.Context, repo store.Repo, run store.Run) (bool, error) {
+	if !stoppable(run) {
+		return false, nil
+	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
 		return false, err

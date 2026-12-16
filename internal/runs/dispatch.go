@@ -345,6 +345,9 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	if len(carried) == 0 {
 		return nil
 	}
+	if stopped, err := s.stopIfClosed(ctx, repo, run); err != nil || stopped {
+		return err
+	}
 	if run.Mode == v1.ModeDrift {
 		if carried, err = s.skipLockedDrift(ctx, repo, run, d, carried); err != nil || len(carried) == 0 {
 			return err

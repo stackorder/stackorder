@@ -24,7 +24,9 @@ import (
 // that no workflow run was bound to, except the locked or already skipped
 // stacks of a drift dispatch and the dispatches of an apply a close
 // stopped, which it abandons once no workflow run with their display title
-// may be theirs; when the repository has since been archived
+// may be theirs; it reads the pull request of a comment-triggered apply
+// before it resends, and stops the apply when it was closed without
+// merging. When the repository has since been archived
 // it looks for such a dispatch's workflow run by title instead, as GitHub
 // may have accepted the call, and marks its stacks unknown when none is
 // found within UnboundDispatchTimeout and the repository is still archived. It binds dispatches older than a minute to
