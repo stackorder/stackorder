@@ -1203,7 +1203,9 @@ prevented, as with a resent dispatch's workflow run, binding makes it harmless
 (see Waves and dispatch). When a check-run create's outcome
 is unknown, the renderer looks for a check run carrying the run's `external_id`
 and adopts it before giving up. The run comment and sticky comment are found
-again by their marker, a drift issue by its title and a fork notice by its
+again by their marker, a drift issue by the number its stack's previous
+drift result recorded, while GitHub reports it open, or else by its title,
+and a fork notice by its
 check-run name before a create; the stale-lock reminder records its dedup
 audit row, and a resolved drift issue is closed, before the comment is posted,
 so a lost response to either cannot post it twice. The drift issue of a
