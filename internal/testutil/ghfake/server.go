@@ -180,6 +180,7 @@ type repoState struct {
 	artifacts     map[int64][]gh.Artifact
 	pending       map[int64][]gh.PendingDeployment
 	issues        []*gh.Issue
+	moved         map[int]string
 	runNumber     int
 }
 
@@ -1052,6 +1053,73 @@ func (s *Server) Issues(repo string) []gh.Issue {
 		out[i].Labels = slices.Clone(is.Labels)
 	}
 	return out
+}
+
+// AddIssue stores an open issue as if login had opened it, numbered after
+// the repository's issues and pull requests, and returns it.
+func (s *Server) AddIssue(repo, login string, p gh.IssueParams) gh.Issue {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs := s.ensureRepo(repo)
+	now := s.now()
+	is := &gh.Issue{
+		Number:    s.nextIssueNumber(rs),
+		Title:     p.Title,
+		Body:      p.Body,
+		State:     gh.IssueOpen,
+		Labels:    append(gh.Labels{}, p.Labels...),
+		User:      s.user(login),
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	is.HTMLURL = fmt.Sprintf("https://github.com/%s/issues/%d", rs.repo.FullName, is.Number)
+	rs.issues = append(rs.issues, is)
+	return *is
+}
+
+// EditIssue changes an issue in place, as a person editing its title,
+// labels or state on GitHub would.
+func (s *Server) EditIssue(repo string, number int, edit func(*gh.Issue)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repos[strings.ToLower(repo)]
+	if !ok {
+		s.t.Fatalf("ghfake: no repository %s", repo)
+	}
+	for _, is := range rs.issues {
+		if is.Number == number {
+			edit(is)
+			return
+		}
+	}
+	s.t.Fatalf("ghfake: no issue #%d in %s", number, repo)
+}
+
+// TransferIssue moves an issue to another repository, where it gets the
+// next free number, and returns it there. Requests for the old number
+// answer 301 with the new location, as GitHub does.
+func (s *Server) TransferIssue(repo string, number int, to string) gh.Issue {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repos[strings.ToLower(repo)]
+	if !ok {
+		s.t.Fatalf("ghfake: no repository %s", repo)
+	}
+	i := slices.IndexFunc(rs.issues, func(is *gh.Issue) bool { return is.Number == number })
+	if i < 0 {
+		s.t.Fatalf("ghfake: no issue #%d in %s", number, repo)
+	}
+	is := rs.issues[i]
+	rs.issues = slices.Delete(rs.issues, i, i+1)
+	dst := s.ensureRepo(to)
+	is.Number = s.nextIssueNumber(dst)
+	is.HTMLURL = fmt.Sprintf("https://github.com/%s/issues/%d", dst.repo.FullName, is.Number)
+	dst.issues = append(dst.issues, is)
+	if rs.moved == nil {
+		rs.moved = map[int]string{}
+	}
+	rs.moved[number] = fmt.Sprintf("/repos/%s/issues/%d", dst.repo.FullName, is.Number)
+	return *is
 }
 
 // WorkflowRuns returns the repository's workflow runs in creation order.
