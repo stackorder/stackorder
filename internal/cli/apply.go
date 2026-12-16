@@ -320,6 +320,18 @@ func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile s
 
 const maxFileNameLength = 255
 
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
 func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *applyOutcome, sha, jsonFile string, saved bool, upstream []string) (*tfjson.Plan, error) {
 	var reviewed *tfjson.Plan
 	if saved {
@@ -338,7 +350,7 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 	if len(filepath.Base(newFile)) > maxFileNameLength {
 		name := v1.PlanArtifactNameWithin(s.key, cmp.Or(sha, "local"), maxFileNameLength-len(".replanned.tfplan"))
 		newFile = filepath.Join(filepath.Dir(oc.planFile), name+".replanned.tfplan")
-		if newFile == oc.planFile {
+		if sameFile(newFile, oc.planFile) {
 			newFile = filepath.Join(filepath.Dir(oc.planFile), name+".replan.tfplan")
 		}
 	}
