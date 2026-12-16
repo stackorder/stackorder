@@ -163,11 +163,13 @@ func unappliedUnlockAdvice(unapplied []v1.LockInfo, others bool) string {
 
 // ClosedApply describes an apply run that a pull request closed without
 // merging stopped: Run carries its stacks, Locks the orchestration locks
-// the pull request holds once the run ended, and CommentURL the run's
-// apply comment.
+// the pull request holds once the run ended, Reached the keys of the run's
+// stacks an apply of the pull request dispatched or ran, and CommentURL the
+// run's apply comment.
 type ClosedApply struct {
 	Run        v1.Run
 	Locks      []v1.LockInfo
+	Reached    []string
 	CommentURL string
 }
 
@@ -223,24 +225,32 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 	for _, l := range a.Locks {
 		held[lockKey(l)] = true
 	}
-	var released []string
+	var released, unlocked []string
 	for _, k := range undispatched {
-		if !held[k] {
+		switch {
+		case held[k]:
+		case slices.Contains(a.Reached, k):
+			unlocked = append(unlocked, k)
+		default:
 			released = append(released, k)
 		}
 	}
+	var notes []string
 	if len(released) > 0 {
-		b.WriteString("The " + agree(len(released), "lock", "locks") + " of " + codeList(released, maxListItems) + " " + agree(len(released), "was", "were") +
-			" released, because no apply of this pull request reached " + agree(len(released), "it", "them") + ".")
-		if len(a.Locks) > 0 {
-			b.WriteString("\n\n")
-		} else {
-			b.WriteString(" ")
-		}
+		notes = append(notes, "The "+agree(len(released), "lock", "locks")+" of "+codeList(released, maxListItems)+" "+agree(len(released), "was", "were")+
+			" released, because no apply of this pull request reached "+agree(len(released), "it", "them")+".")
+	}
+	if len(unlocked) > 0 {
+		notes = append(notes, "An earlier apply of this pull request reached "+codeList(unlocked, maxListItems)+", which "+agree(len(unlocked), "is", "are")+
+			" no longer locked: bring the default branch in line with what was applied to "+agree(len(unlocked), "it", "them")+".")
 	}
 	if len(a.Locks) == 0 {
-		b.WriteString("This pull request holds no orchestration locks any more, so nothing needs releasing.\n")
+		notes = append(notes, "This pull request holds no orchestration locks any more, so nothing needs releasing.")
+		b.WriteString(strings.Join(notes, " ") + "\n")
 		return b.String()
+	}
+	if len(notes) > 0 {
+		b.WriteString(strings.Join(notes, " ") + "\n\n")
 	}
 	fmt.Fprintf(&b, "**Orchestration locks kept** on %s, because the default branch no longer matches what is deployed:\n\n", plural(len(a.Locks), "stack"))
 	b.WriteString(lockList(a.Locks, o))

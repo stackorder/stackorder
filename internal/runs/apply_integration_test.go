@@ -1918,6 +1918,32 @@ func TestClosingThePullRequestKeepsAnUnsentDispatchWhoseWorkflowRunCouldNotBeAtt
 	}
 }
 
+func TestStoppedApplyCommentTellsAReachedStackUnlockedByHandFromAReleasedOne(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	ids := map[string]uuid.UUID{}
+	for _, rs := range apply.Stacks {
+		ids[rs.Key] = uuid.MustParse(rs.StackID)
+	}
+	earlier, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: "0a1b2c3", PRNumber: 7, Trigger: v1.TriggerComment, Mode: v1.ModeApply, Status: v1.RunFailed})
+	require.NoError(t, err)
+	require.NoError(t, e.st.UpsertRunStacks(e.ctx, earlier.ID, []store.RunStack{{StackID: ids[eks], Mode: v1.ModeApply, Status: v1.StackFailed}}))
+
+	e.closePull(7)
+	require.Equal(t, map[string]int{vpc: 7, staging: 7, eks: 7}, e.locks(), "an earlier apply of the pull request reached eks")
+	_, err = e.st.ReleaseLock(e.ctx, ids[eks])
+	require.NoError(t, err)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	require.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "The lock of `stacks/prod/apps` was released, because no apply of this pull request reached it.")
+	assert.Contains(t, body, "An earlier apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it.")
+}
+
 func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
