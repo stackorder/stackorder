@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,18 +146,38 @@ func TestDriftIssueLookupFailureOpensNothing(t *testing.T) {
 }
 
 func TestDriftIssueTransferredAwayIsReplaced(t *testing.T) {
-	e := newEnv(t, driftIssueConfig())
-	st := e.defaultGraphWithLegacy()
-	num := e.openDriftIssue(st)
-	e.gh.AddIssue("acme/ops", "alice", gh.IssueParams{Title: "Rotate keys"})
-	moved := e.gh.TransferIssue(repoName, num, "acme/ops")
-	require.NotEqual(t, num, moved.Number)
+	for _, tt := range []struct {
+		name       string
+		sameNumber bool
+	}{
+		{"new number", false},
+		{"same number", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t, driftIssueConfig())
+			st := e.defaultGraphWithLegacy()
+			num := e.openDriftIssue(st)
+			for range num - 1 {
+				e.gh.AddIssue("acme/ops", "alice", gh.IssueParams{Title: "Rotate keys"})
+			}
+			if !tt.sameNumber {
+				e.gh.AddIssue("acme/ops", "alice", gh.IssueParams{Title: "Rotate keys"})
+			}
+			moved := e.gh.TransferIssue(repoName, num, "acme/ops")
+			require.Equal(t, tt.sameNumber, moved.Number == num)
 
-	d := e.driftCheck(st, true)
-	open := e.openIssues()
-	require.Len(t, open, 1, "an issue moved to another repository is not followed")
-	assert.Equal(t, open[0].Number, d.IssueNumber)
-	assert.Equal(t, report.DriftIssueTitle(st.Key), open[0].Title)
+			d := e.driftCheck(st, true)
+			open := e.openIssues()
+			require.Len(t, open, 1, "an issue moved to another repository is not followed")
+			assert.Equal(t, open[0].Number, d.IssueNumber)
+			assert.Equal(t, report.DriftIssueTitle(st.Key), open[0].Title)
+			there := e.gh.Issues("acme/ops")
+			i := slices.IndexFunc(there, func(is gh.Issue) bool { return is.Number == moved.Number })
+			require.GreaterOrEqual(t, i, 0)
+			assert.Equal(t, moved.Body, there[i].Body, "the moved issue is left alone")
+			assert.Equal(t, gh.IssueOpen, there[i].State)
+		})
+	}
 }
 
 func TestDriftClearsClosesLeftoverDuplicates(t *testing.T) {
