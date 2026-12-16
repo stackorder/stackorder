@@ -86,6 +86,29 @@ func TestResolveFailureRefusals(t *testing.T) {
 	assert.Equal(t, "the resolve job failed: "+strings.Repeat("é", 2048), stored.Warnings[0], "the reason is cut on a rune boundary")
 }
 
+func TestResolveFailureOfAnotherAttemptIsRefused(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	first := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, first.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	second := withAttempt(first, 2)
+	again, err := e.svc.CreateRun(e.ctx, second.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	require.Equal(t, created.RunID, again.RunID, "the second attempt takes over the pending run")
+
+	_, err = e.svc.ReportResolveFailure(e.ctx, first.p, created.RunID, v1.ResolveFailureRequest{Error: "stale"})
+	require.ErrorIs(t, err, principal.ErrConflict, "an attempt the run no longer belongs to cannot fail it")
+	stored := e.run(created.RunID)
+	assert.Equal(t, v1.RunPending, stored.Status)
+	assert.Empty(t, stored.Warnings)
+	assert.Empty(t, e.checksNamed(report.CheckResolve))
+
+	_, err = e.svc.UploadGraph(e.ctx, second.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"modules/vpc/main.tf"}})
+	require.NoError(t, err)
+	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckResolve).Conclusion)
+}
+
 func TestResolveFailureWithoutReason(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)

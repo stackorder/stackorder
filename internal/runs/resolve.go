@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -178,7 +179,8 @@ func (s *Service) failResolution(ctx context.Context, run store.Run, cause error
 
 // ReportResolveFailure fails the pending plan run of a pull request whose
 // resolve job failed before it could upload a graph, such as on an invalid
-// stackorder.yaml or a git error. The reason, cut to maxResolveFailure
+// stackorder.yaml or a git error. Only the workflow run attempt the run is
+// bound to may report it. The reason, cut to maxResolveFailure
 // bytes, becomes a run warning and the text of the failed
 // stackorder/resolve check, and stackorder/plan fails with it.
 func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principal, runID string, req v1.ResolveFailureRequest) (*v1.Run, error) {
@@ -199,6 +201,8 @@ func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principa
 	if err := checkPullClaims(c, run); err != nil {
 		return nil, err
 	}
+	wr, _ := c.RunIDInt()
+	attempt, _ := strconv.Atoi(c.RunAttempt)
 	reason := resolveFailureText(req.Error)
 	var after store.Run
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
@@ -211,6 +215,9 @@ func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principa
 		}
 		if cur.Status != v1.RunPending {
 			return principal.Wrap(principal.ErrConflict, "run %s is in status %s; only a pending run takes a resolve failure", run.ID, cur.Status)
+		}
+		if cur.WorkflowRunID != wr || cur.WorkflowRunAttempt != attempt {
+			return principal.Wrap(principal.ErrConflict, "run %s belongs to attempt %d of workflow run %d; only its resolve job reports a resolve failure", run.ID, cur.WorkflowRunAttempt, cur.WorkflowRunID)
 		}
 		if err := tx.AddRunWarning(ctx, run.ID, "the resolve job failed: "+reason); err != nil {
 			return err
