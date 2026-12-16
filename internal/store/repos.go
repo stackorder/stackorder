@@ -22,6 +22,7 @@ type Repo struct {
 	ConfigSHA      string         `db:"config_sha"`
 	Private        bool           `db:"private"`
 	Suspended      bool           `db:"suspended"`
+	Archived       bool           `db:"archived"`
 	// DefaultGraphID is the graph of the pull request merged last, which
 	// stands for the default branch; nil until a merge is seen.
 	DefaultGraphID *uuid.UUID `db:"default_graph_id"`
@@ -38,11 +39,13 @@ type RepoParams struct {
 	// "main".
 	DefaultBranch string
 	Private       bool
+	// Archived keeps the stored value when nil; new rows default to false.
+	Archived *bool
 }
 
 const repoSelect = `
 	SELECT r.id, r.installation_id, i.account, r.full_name, r.default_branch, r.config,
-	       r.config_sha, r.private, i.suspended_at IS NOT NULL AS suspended,
+	       r.config_sha, r.private, i.suspended_at IS NOT NULL AS suspended, r.archived,
 	       r.default_graph_id, r.created_at, r.updated_at
 	FROM repos r JOIN installations i ON i.id = r.installation_id`
 
@@ -66,15 +69,16 @@ func (s *Store) UpsertRepo(ctx context.Context, p RepoParams) (Repo, error) {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO repos (id, installation_id, full_name, default_branch, private)
-			VALUES ($1, $2, $3, COALESCE(NULLIF($4, ''), 'main'), $5)
+			INSERT INTO repos (id, installation_id, full_name, default_branch, private, archived)
+			VALUES ($1, $2, $3, COALESCE(NULLIF($4, ''), 'main'), $5, COALESCE($6::boolean, false))
 			ON CONFLICT (id) DO UPDATE SET
 				installation_id = EXCLUDED.installation_id,
 				full_name = EXCLUDED.full_name,
 				default_branch = CASE WHEN $4 = '' THEN repos.default_branch ELSE EXCLUDED.default_branch END,
 				private = EXCLUDED.private,
+				archived = COALESCE($6::boolean, repos.archived),
 				updated_at = now()`,
-			p.ID, p.InstallationID, p.FullName, p.DefaultBranch, p.Private); err != nil {
+			p.ID, p.InstallationID, p.FullName, p.DefaultBranch, p.Private, p.Archived); err != nil {
 			return err
 		}
 		var err error
@@ -104,6 +108,13 @@ func (s *Store) ListRepos(ctx context.Context, accounts ...string) ([]Repo, erro
 		WHERE $1::boolean OR lower(i.account) = ANY($2::text[])
 		ORDER BY r.full_name`, len(accounts) == 0, lowerAll(accounts))
 	return out, wrap("list repos", err)
+}
+
+// SetRepoArchived records whether GitHub has the repository archived; an
+// unknown repository is ErrNotFound.
+func (s *Store) SetRepoArchived(ctx context.Context, id int64, archived bool) error {
+	return s.execOne(ctx, "set repo archived", `
+		UPDATE repos SET archived = $2, updated_at = now() WHERE id = $1`, id, archived)
 }
 
 // UpdateRepoConfig stores the parsed default branch stackorder.yaml and the
