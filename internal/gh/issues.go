@@ -47,17 +47,26 @@ type IssuePullRequest struct {
 
 // Issue is a GitHub issue.
 type Issue struct {
-	Number      int               `json:"number"`
-	Title       string            `json:"title"`
-	Body        string            `json:"body,omitempty"`
-	State       string            `json:"state"`
-	Labels      Labels            `json:"labels"`
-	User        User              `json:"user"`
-	HTMLURL     string            `json:"html_url,omitempty"`
-	CreatedAt   time.Time         `json:"created_at,omitzero"`
-	UpdatedAt   time.Time         `json:"updated_at,omitzero"`
-	ClosedAt    *time.Time        `json:"closed_at,omitempty"`
-	PullRequest *IssuePullRequest `json:"pull_request,omitempty"`
+	Number        int               `json:"number"`
+	Title         string            `json:"title"`
+	Body          string            `json:"body,omitempty"`
+	State         string            `json:"state"`
+	Labels        Labels            `json:"labels"`
+	User          User              `json:"user"`
+	HTMLURL       string            `json:"html_url,omitempty"`
+	RepositoryURL string            `json:"repository_url,omitempty"`
+	CreatedAt     time.Time         `json:"created_at,omitzero"`
+	UpdatedAt     time.Time         `json:"updated_at,omitzero"`
+	ClosedAt      *time.Time        `json:"closed_at,omitempty"`
+	PullRequest   *IssuePullRequest `json:"pull_request,omitempty"`
+}
+
+// InRepo reports whether the issue's repository_url names the repository
+// fullName, which an issue transferred elsewhere and reached through
+// GitHub's redirect no longer does.
+func (is Issue) InRepo(fullName string) bool {
+	_, path, ok := strings.Cut(is.RepositoryURL, "/repos/")
+	return ok && strings.EqualFold(path, fullName)
 }
 
 // IssueParams is the body of an issue create or update. Zero fields are
