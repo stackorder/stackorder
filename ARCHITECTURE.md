@@ -1406,7 +1406,9 @@ when every stack of wave n is terminal and none failed. Locks are taken on all a
 (`on_merge` and manual runs). A pull request closed without merging stops
 its comment-triggered apply (`runs.stopApply`), unless the apply was created
 after the event's `closed_at`, as after a late delivery that follows a
-reopen and a new apply: under the advisory lock
+reopen and a new apply; when both fall in the same second, which
+`closed_at` cannot split, the server reads the pull request and stops the
+apply only while it is still closed. Under the advisory lock
 `dispatch:<run id>`, which `dispatchStacks` also takes before it records a
 dispatch, it adds the run warning that marks the run stopped and releases,
 through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
