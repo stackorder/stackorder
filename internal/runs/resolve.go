@@ -246,6 +246,18 @@ func (s *Service) failResolve(ctx context.Context, run store.Run, repo store.Rep
 
 const resolveFailurePrefix = "the resolve job failed: "
 
+func resolveFailureOf(run store.Run) error {
+	if run.Mode != v1.ModePlan || run.Status != v1.RunFailed || run.GraphID != nil {
+		return nil
+	}
+	for _, w := range run.Warnings {
+		if reason, ok := strings.CutPrefix(w, resolveFailurePrefix); ok {
+			return errors.New(reason)
+		}
+	}
+	return nil
+}
+
 const maxResolveFailure = 4096
 
 func resolveFailureText(text string) string {
