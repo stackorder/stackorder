@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -226,26 +227,25 @@ func (s *Service) closedApplyComment(ctx context.Context, repo store.Repo, run s
 		return "", storeErr(err, "locks of %s", repo.FullName)
 	}
 	view := run.ToV1()
-	ids := make([]uuid.UUID, 0, len(rows))
+	keys := map[uuid.UUID]string{}
 	for _, rs := range rows {
 		view.Stacks = append(view.Stacks, rs.ToV1())
-		ids = append(ids, rs.StackID)
-	}
-	reachedIDs, err := s.st.ReachedStacks(ctx, run.PRNumber, ids)
-	if err != nil {
-		return "", storeErr(err, "stacks #%d reached", run.PRNumber)
-	}
-	var reached []string
-	for _, rs := range rows {
-		if slices.Contains(reachedIDs, rs.StackID) {
-			reached = append(reached, rs.Key)
-		}
+		keys[rs.StackID] = rs.Key
 	}
 	var held []v1.LockInfo
 	for _, l := range locks {
 		if l.PRNumber == run.PRNumber {
 			held = append(held, l.ToV1())
+			keys[l.StackID] = l.StackKey
 		}
+	}
+	reachedIDs, err := s.st.ReachedStacks(ctx, run.PRNumber, slices.Collect(maps.Keys(keys)))
+	if err != nil {
+		return "", storeErr(err, "stacks #%d reached", run.PRNumber)
+	}
+	reached := make([]string, 0, len(reachedIDs))
+	for _, id := range reachedIDs {
+		reached = append(reached, keys[id])
 	}
 	return report.ClosedApplyComment(report.ClosedApply{Run: view, Locks: held, Reached: reached, CommentURL: commentURL(repo, run.PRNumber, run.CommentID)},
 		report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}), nil

@@ -119,12 +119,15 @@ func LockWarningComment(applied, unapplied []v1.LockInfo, o Options) string {
 		} else {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "No apply of this pull request reached %s it holds, so this pull request changed nothing in %s:\n\n",
-			plural(len(unapplied), "locked stack"), agree(len(unapplied), "it", "them"))
-		b.WriteString(lockList(unapplied, o))
-		b.WriteString("\n" + unappliedUnlockAdvice(unapplied, len(applied) > 0))
+		b.WriteString(unreachedLocks(unapplied, len(applied) > 0, o))
 	}
 	return b.String()
+}
+
+func unreachedLocks(unapplied []v1.LockInfo, others bool, o Options) string {
+	return fmt.Sprintf("No apply of this pull request reached %s it holds, so this pull request changed nothing in %s:\n\n",
+		plural(len(unapplied), "locked stack"), agree(len(unapplied), "it", "them")) +
+		lockList(unapplied, o) + "\n" + unappliedUnlockAdvice(unapplied, others)
 }
 
 func agree(n int, one, many string) string {
@@ -163,9 +166,9 @@ func unappliedUnlockAdvice(unapplied []v1.LockInfo, others bool) string {
 
 // ClosedApply describes an apply run that a pull request closed without
 // merging stopped: Run carries its stacks, Locks the orchestration locks
-// the pull request holds once the run ended, Reached the keys of the run's
-// stacks an apply of the pull request dispatched or ran, and CommentURL the
-// run's apply comment.
+// the pull request holds once the run ended, Reached the keys of the
+// stacks among those of the run and of Locks that an apply of the pull
+// request dispatched or ran, and CommentURL the run's apply comment.
 type ClosedApply struct {
 	Run        v1.Run
 	Locks      []v1.LockInfo
@@ -222,17 +225,23 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 	}
 	b.WriteString("\n")
 	held := map[string]bool{}
+	var kept, unreached []v1.LockInfo
 	for _, l := range a.Locks {
 		held[lockKey(l)] = true
+		if slices.Contains(a.Reached, lockKey(l)) {
+			kept = append(kept, l)
+		} else {
+			unreached = append(unreached, l)
+		}
 	}
 	var released, unlocked []string
-	for _, k := range undispatched {
+	for _, rs := range sortedStacks(a.Run.Stacks) {
 		switch {
-		case held[k]:
-		case slices.Contains(a.Reached, k):
-			unlocked = append(unlocked, k)
-		default:
-			released = append(released, k)
+		case held[rs.Key] || rs.Status == v1.StackSkipped:
+		case slices.Contains(a.Reached, rs.Key):
+			unlocked = append(unlocked, rs.Key)
+		case slices.Contains(undispatched, rs.Key):
+			released = append(released, rs.Key)
 		}
 	}
 	var notes []string
@@ -241,7 +250,7 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 			" released, because no apply of this pull request reached "+agree(len(released), "it", "them")+".")
 	}
 	if len(unlocked) > 0 {
-		notes = append(notes, "An earlier apply of this pull request reached "+codeList(unlocked, maxListItems)+", which "+agree(len(unlocked), "is", "are")+
+		notes = append(notes, "An apply of this pull request reached "+codeList(unlocked, maxListItems)+", which "+agree(len(unlocked), "is", "are")+
 			" no longer locked: bring the default branch in line with what was applied to "+agree(len(unlocked), "it", "them")+".")
 	}
 	if len(a.Locks) == 0 {
@@ -252,10 +261,18 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 	if len(notes) > 0 {
 		b.WriteString(strings.Join(notes, " ") + "\n\n")
 	}
-	fmt.Fprintf(&b, "**Orchestration locks kept** on %s, because the default branch no longer matches what is deployed:\n\n", plural(len(a.Locks), "stack"))
-	b.WriteString(lockList(a.Locks, o))
-	b.WriteString("\nBring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, ")
-	b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs write permission.\n")
+	if len(kept) > 0 {
+		fmt.Fprintf(&b, "**Orchestration locks kept** on %s, because the default branch no longer matches what is deployed:\n\n", plural(len(kept), "stack"))
+		b.WriteString(lockList(kept, o))
+		b.WriteString("\nBring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, ")
+		b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs write permission.\n")
+	}
+	if len(unreached) > 0 {
+		if len(kept) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(unreachedLocks(unreached, len(kept) > 0, o))
+	}
 	return b.String()
 }
 

@@ -1918,7 +1918,7 @@ func TestStoppedApplyCommentTellsAReachedStackUnlockedByHandFromAReleasedOne(t *
 	require.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
 	body := e.lastComment(7)
 	assert.Contains(t, body, "The lock of `stacks/prod/apps` was released, because no apply of this pull request reached it.")
-	assert.Contains(t, body, "An earlier apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it.")
+	assert.Contains(t, body, "An apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it.")
 }
 
 func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.T) {

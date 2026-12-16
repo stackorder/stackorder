@@ -56,9 +56,10 @@ func TestCommentsGolden(t *testing.T) {
 		"lock_warning_none":      LockWarningComment(nil, nil, testOpts),
 		"lock_warning_unapplied": LockWarningComment(nil, locks, testOpts),
 		"lock_warning_mixed":     LockWarningComment(locks[:1], locks[1:], testOpts),
-		"closed_apply":           ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks[:1], CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, testOpts),
+		"closed_apply":           ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks[:1], Reached: []string{"stacks/prod/vpc"}, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, testOpts),
 		"closed_apply_unlocked":  ClosedApplyComment(ClosedApply{Run: unreachedRun}, Options{}),
 		"closed_apply_reached":   ClosedApplyComment(ClosedApply{Run: closedRun, Reached: []string{"stacks/prod/vpc", "stacks/prod/eks"}}, Options{}),
+		"closed_apply_unreached": ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks, Reached: []string{"stacks/prod/vpc"}}, testOpts),
 		"unlocked":               UnlockedComment(locks, "alice"),
 		"unlocked_none":          UnlockedComment(nil, "alice"),
 	}
