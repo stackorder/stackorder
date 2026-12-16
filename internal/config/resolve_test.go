@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -602,6 +603,19 @@ func TestResolveErrors(t *testing.T) {
 			want: []string{`stackorder.yaml: environments["stacks/"]: template "{{ .Env }}"`},
 		},
 		{
+			name: "rendered environments value longer than GitHub allows",
+			root: func(c *v1.RepoConfig) {
+				c.Environments = map[string]string{"stacks/": "{{ .Key }}-" + strings.Repeat("x", 250)}
+			},
+			want: []string{`stackorder.yaml: environments["stacks/"]: environment name is 259 characters; GitHub allows 255`},
+		},
+		{
+			name:     "instance environment longer than GitHub allows",
+			stack:    &v1.StackConfig{Instances: v1.Instances{"prod": {Environment: strings.Repeat("é", 256)}}},
+			instance: "prod",
+			want:     []string{"stacks/a/.stackorder.yaml: instances.prod.environment: environment name is 256 characters; GitHub allows 255"},
+		},
+		{
 			name: "root backend_config",
 			root: func(c *v1.RepoConfig) { c.BackendConfig = []string{"ok=1", "key={{ .Nope }}"} },
 			want: []string{"stackorder.yaml: backend_config[1]:"},
@@ -667,6 +681,16 @@ func TestResolveErrors(t *testing.T) {
 				assert.ErrorContains(t, err, want)
 			}
 		})
+	}
+}
+
+func TestResolveAcceptsTheLongestEnvironmentName(t *testing.T) {
+	for _, name := range []string{strings.Repeat("x", 255), strings.Repeat("é", 255)} {
+		root := Default()
+		root.Environments = map[string]string{"stacks/": name}
+		got, err := Resolve(root, "stacks/a", nil, "")
+		require.NoError(t, err)
+		assert.Equal(t, name, got.Environment)
 	}
 }
 

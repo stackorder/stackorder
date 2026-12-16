@@ -116,6 +116,7 @@ The file is parsed strictly. It is rejected when it has:
 - unknown keys, or a `tool`, `plan_output` or `outputs.sensitive` outside its allowed values;
 - an invalid `depends_on` entry, or an empty `ignore_inferred` entry;
 - a `workspace` containing `/`, `:`, a space or a tab, or, on a stack without instances, one that renders to an invalid instance name;
+- an `environment`, here or in an instance, that renders to more than 255 characters, the most GitHub allows in an environment name;
 - an instance name that is not a letter or digit followed by letters, digits, `.`, `_` and `-`, is longer than 64 characters, or is `default` in any letter case, a null item in the `instances` list, or an instance listed twice;
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;

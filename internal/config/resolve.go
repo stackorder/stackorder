@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
 
@@ -335,6 +336,9 @@ func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig
 			continue
 		}
 		if v := r.render(c.file, c.key, c.text); v != "" {
+			if n := utf8.RuneCountInString(v); n > MaxEnvironmentNameLength {
+				r.fail(c.file, c.key, fmt.Errorf("environment name is %d characters; GitHub allows %d", n, MaxEnvironmentNameLength))
+			}
 			e.Environment, e.EnvironmentConfigured = v, true
 			break
 		}
