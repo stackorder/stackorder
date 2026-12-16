@@ -356,7 +356,7 @@ func (s *Service) trackedDriftIssue(ctx context.Context, c *gh.Client, repo stor
 	if err != nil {
 		return nil, fmt.Errorf("runs: drift issue #%d of %s: %w", prev.IssueNumber, repo.FullName, err)
 	}
-	if is.State != gh.IssueOpen || is.PullRequest != nil || is.Number != prev.IssueNumber {
+	if is.State != gh.IssueOpen || is.PullRequest != nil || is.Number != prev.IssueNumber || !is.InRepo(repo.FullName) {
 		return nil, nil
 	}
 	return is, nil
