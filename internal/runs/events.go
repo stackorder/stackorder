@@ -895,8 +895,9 @@ func (s *Service) HandleInstallationRepositories(ctx context.Context, ev *gh.Ins
 // HandleRepository forgets a deleted repository as a removal does, and
 // records whether a stored repository is archived when it is archived or
 // unarchived. The flag is read back from GitHub rather than taken from the
-// payload, so deliveries that arrive out of order still leave the current
-// state; a repository GitHub no longer has is left to the deleted event and
+// payload, under a per-repository lock, so deliveries that arrive out of
+// order or are handled concurrently still leave the current state; a
+// repository GitHub no longer has is left to the deleted event and
 // the daily sync, and one of a suspended installation to the unsuspension,
 // which records its repositories again.
 func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) error {
@@ -914,34 +915,47 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 	default:
 		return nil
 	}
-	repo, err := s.st.GetRepo(ctx, ev.Repository.ID)
-	if errors.Is(err, store.ErrNotFound) {
+	var repo store.Repo
+	var archived, recorded bool
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.LockKey(ctx, fmt.Sprintf("repo-archival:%d", ev.Repository.ID)); err != nil {
+			return err
+		}
+		var err error
+		repo, err = tx.GetRepo(ctx, ev.Repository.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return storeErr(err, "repository %s", ev.Repository.FullName)
+		}
+		if repo.Suspended {
+			return nil
+		}
+		c, err := s.client(ctx, repo)
+		if err != nil {
+			return err
+		}
+		meta, err := c.GetRepository(ctx, ev.Repository.FullName)
+		if errors.Is(err, gh.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("runs: repository %s: %w", ev.Repository.FullName, err)
+		}
+		if meta.ID != repo.ID || meta.Archived == repo.Archived {
+			return nil
+		}
+		if err := tx.SetRepoArchived(ctx, repo.ID, meta.Archived); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return storeErr(err, "record archival of %s", repo.FullName)
+		}
+		archived, recorded = meta.Archived, true
 		return nil
-	}
-	if err != nil {
-		return storeErr(err, "repository %s", ev.Repository.FullName)
-	}
-	if repo.Suspended {
-		return nil
-	}
-	c, err := s.client(ctx, repo)
-	if err != nil {
+	})
+	if err != nil || !recorded {
 		return err
 	}
-	meta, err := c.GetRepository(ctx, ev.Repository.FullName)
-	if errors.Is(err, gh.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("runs: repository %s: %w", ev.Repository.FullName, err)
-	}
-	if meta.ID != repo.ID || meta.Archived == repo.Archived {
-		return nil
-	}
-	if err := s.st.SetRepoArchived(ctx, repo.ID, meta.Archived); err != nil && !errors.Is(err, store.ErrNotFound) {
-		return storeErr(err, "record archival of %s", repo.FullName)
-	}
-	s.log.InfoContext(ctx, "repository archival recorded", "repo", repo.FullName, "archived", meta.Archived)
+	s.log.InfoContext(ctx, "repository archival recorded", "repo", repo.FullName, "archived", archived)
 	s.refreshDriftGauge(ctx)
 	return nil
 }
