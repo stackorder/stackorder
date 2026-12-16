@@ -403,3 +403,14 @@ func TestArchivedDispatchIsDroppedWhenTheWorkflowIsMissing(t *testing.T) {
 	assert.True(t, r.Status.Terminal(), "a workflow GitHub does not have started no run to wait for")
 	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
 }
+
+func TestArchivedRepositoryStillTakesAnUnlockComment(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	require.NotEmpty(t, e.locks())
+	require.NoError(t, e.st.SetRepoArchived(e.ctx, repoID, true))
+
+	e.comment(7, applier, "stackorder unlock")
+	assert.Empty(t, e.locks(), "an unlock starts no run, so it is not ignored")
+}
