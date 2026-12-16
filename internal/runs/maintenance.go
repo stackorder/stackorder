@@ -39,10 +39,12 @@ import (
 // applying with stacks of its current wave planned, which a failure
 // between its creation and its first dispatch leaves behind, has that
 // wave dispatched while its plans are still current, and is otherwise
-// failed with a comment on its pull request and its locks released. A
-// finished run whose render to GitHub has been due for over a minute, as
-// after a failed render or a restart between its last transition and its
-// render, is rendered again in full, a batch of the oldest per pass; one
+// failed with a comment on its pull request and its locks released. An
+// apply run a close stopped is advanced, so it ends even when settling it
+// after its last dispatch was abandoned failed. A finished run whose
+// render to GitHub has been due for over a minute, as after a failed
+// render or a restart between its last transition and its render, is
+// rendered again in full, a batch of the oldest per pass; one
 // whose render fails, even for want of time, is moved behind the others.
 // Last, a pull request plan run still pending or planning two minutes
 // after it was created, whose workflow run GitHub reports completed or no
@@ -124,6 +126,10 @@ func (s *Service) recoverStalledApplies(ctx context.Context, now time.Time) erro
 			continue
 		}
 		for _, run := range runs {
+			if stoppedByClose(run) {
+				errs = append(errs, s.advance(ctx, run.ID))
+				continue
+			}
 			if run.Trigger == v1.TriggerManual || now.Sub(run.CreatedAt) < stalledApplyAge {
 				continue
 			}
