@@ -1280,15 +1280,20 @@ through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
 a dispatch that no apply run of the pull request dispatched or ran; a
 `noop` row without a dispatch, a stack `markReplans` found unchanged before
 any wave, counts as never reached. Dispatch rows `dispatchStacks` committed
-before the close are still sent, and their stacks count as dispatched.
+before the close may still be sent, and their stacks count as dispatched
+unless Reconcile abandons a row GitHub never accepted, as below.
 `advanceApply` then ends the run once no dispatched stack is still running:
-`failed` when a stack failed or a `planned` stack was never dispatched,
-`applied` otherwise, so an undispatched `noop` does not fail it, and
+`failed` when a stack is `failed`, `blocked`, `unknown` or `unconfirmed`, or
+a `planned` stack was never dispatched, `applied` otherwise, so an
+undispatched `noop` does not fail it, and
 `finishApply` reads the marker from the row its status update returns, so a
 close racing the last result still gets the "Apply stopped" comment rather
-than the generic one. The comment reads `store.ReachedStacks` to tell an
-undispatched stack the close unlocked from one an earlier apply of the pull
-request reached whose lock was released some other way. `dispatchWave` reads the pull request before it
+than the generic one. The comment reads `store.ReachedStacks` over the
+run's stacks and the pull request's locks: it tells a stack the close
+unlocked from a reached one whose lock was released some other way, and a
+kept lock on a reached stack from one on a stack no apply of the pull
+request reached. Reconcile advances every stopped apply run on each pass,
+so a run ends even when settling it after an abandon failed. `dispatchWave` reads the pull request before it
 dispatches any later wave, and Reconcile before it resends a dispatch whose
 send failed, and both stop the run the same way when the `closed` webhook
 was missed. A dispatch of a stopped run that GitHub never accepted,
