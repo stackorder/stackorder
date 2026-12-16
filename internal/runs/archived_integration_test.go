@@ -288,7 +288,7 @@ func TestUnsentDispatchIsNotResentAfterTheArchival(t *testing.T) {
 
 	e.archiveOnGitHub(true)
 	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
-	e.clock.Advance(2 * time.Minute)
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout + time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 
 	assert.Empty(t, e.gh.Dispatches(), "a dispatch left unsent before the archival is not resent")
@@ -357,7 +357,7 @@ func TestArchivedDispatchIsKeptWhileItsWorkflowRunCannotBeMatched(t *testing.T) 
 
 	e.archiveOnGitHub(true)
 	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
-	e.clock.Advance(2 * time.Minute)
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout + time.Minute)
 	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", http.StatusForbidden, 2)
 	require.Error(t, e.svc.Reconcile(e.ctx))
 	ds, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
