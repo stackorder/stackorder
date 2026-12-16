@@ -1,17 +1,33 @@
 package report
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
 )
 
+// MaxIssueTitle is the longest issue title GitHub accepts, in characters.
+const MaxIssueTitle = 256
+
 // DriftIssueTitle returns the stable title of the drift issue for a stack,
 // which the server searches for to update an existing issue, with key
-// folded onto one line.
-func DriftIssueTitle(key string) string { return "Drift detected in " + oneLine(key) }
+// folded onto one line. A title longer than MaxIssueTitle keeps the start
+// of the key, then "… " and the first 8 hex characters of the key's
+// SHA-256, so it still depends on the key alone.
+func DriftIssueTitle(key string) string {
+	title := "Drift detected in " + oneLine(key)
+	if utf8.RuneCountInString(title) <= MaxIssueTitle {
+		return title
+	}
+	sum := sha256.Sum256([]byte(key))
+	suffix := "… " + hex.EncodeToString(sum[:4])
+	return string([]rune(title)[:MaxIssueTitle-utf8.RuneCountInString(suffix)]) + suffix
+}
 
 // DriftRemovedMarker is the hidden first line of the comment that closes
 // the drift issue of a stack removed from the default branch.
