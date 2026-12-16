@@ -22,6 +22,7 @@ import (
 	"github.com/stackorder/stackorder/internal/oidc"
 	"github.com/stackorder/stackorder/internal/sched"
 	"github.com/stackorder/stackorder/internal/stateread"
+	"github.com/stackorder/stackorder/internal/store"
 )
 
 // Defaults LoadConfig and New apply to unset values.
@@ -365,6 +366,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	e.oauth(&cfg)
 	if cfg.ArtifactBucket == "" && cfg.ArtifactPrefix != "" {
 		e.fail(EnvArtifactPrefix, "is set without %s", EnvArtifactBucket)
+	}
+	if n := len(strings.Trim(cfg.ArtifactPrefix, "/")); n >= store.MaxArtifactPrefixLength {
+		e.fail(EnvArtifactPrefix, "must be at most %d bytes without its leading and trailing slashes, got %d", store.MaxArtifactPrefixLength-1, n)
 	}
 	stateBuckets := e.str(EnvStateBuckets) != ""
 	e.requires(stateBuckets, EnvStateBuckets, EnvStateRoleARN, EnvStateEndpoint, EnvStateRegion, EnvStateAccessKeyID, EnvStateSecretKey)

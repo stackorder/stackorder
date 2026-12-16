@@ -182,8 +182,12 @@ dependencies.
   reports (`run_stacks.plan_artifact`) and never recomputes it. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
   (default `.stackorder/plans`) and reported as an absolute path. The
-  artifact bucket's `runs/<run id>/<slug>/` prefix uses the uncut
-  `StackKeySlug`, so objects stored before the cut existed keep their keys.
+  artifact bucket's `runs/<run id>/<slug>/` prefix uses
+  `v1.BoundedStackKeySlug` within 716 bytes, so with a
+  `STACKORDER_ARTIFACT_PREFIX` of at most `store.MaxArtifactPrefixLength`
+  (256) bytes with its slash every object key fits in S3's 1,024 bytes.
+  Keys of up to 707 bytes, which include every key that could be planned
+  before the cut existed, keep their object keys.
 - Workflow files in user repos: `.github/workflows/stackorder-plan.yml` and
   `.github/workflows/stackorder-run.yml` (id `stackorder-run.yml` is what the
   server dispatches). `stackorder-run.yml` inputs: `run_id`, `mode`
@@ -1506,7 +1510,7 @@ retentions must be positive durations, as must `STACKORDER_SCHEDULER_CATCH_UP`,
 which is also at most `168h`; `STACKORDER_SESSION_TTL` must be a duration between
 `5m` and `8760h`; `STACKORDER_HSTS_MAX_AGE` set with an `http` base URL, or the
 HSTS sub-settings set without it, are errors; `STACKORDER_ARTIFACT_PREFIX`
-without a bucket is an error; a partial set of the three `GITHUB_APP_*` variables
+without a bucket, or longer than 255 bytes without its slashes, is an error; a partial set of the three `GITHUB_APP_*` variables
 is an error. Without all three it starts in setup mode, runs migrations, and serves
 only `/setup*`, `/healthz` and `/readyz`. Whenever `/setup` can create an
 App, in setup mode or with `STACKORDER_ALLOW_RESETUP`, the server logs

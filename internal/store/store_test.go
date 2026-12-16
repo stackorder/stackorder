@@ -415,3 +415,23 @@ func TestPlanArtifactKeysAreDistinctPerStack(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanArtifactKeysFitAnObjectKey(t *testing.T) {
+	run := uuid.New()
+	prefix := strings.Repeat("p", MaxArtifactPrefixLength-1) + "/"
+	keyOf := func(n int) string { return "live/" + strings.Repeat("a", n-len("live/")) }
+	room := 1024 - MaxArtifactPrefixLength - len("runs/"+run.String()+"/") - len("-01234567/plan.json")
+
+	assert.Equal(t, 707, room)
+	for _, key := range []string{"stacks/prod/vpc", keyOf(182), keyOf(room)} {
+		assert.Equal(t, "runs/"+run.String()+"/"+v1.StackKeySlug(key)+"/plan.txt", PlanTextArtifactKey(run, key), "a key that fits keeps its object key")
+		assert.Equal(t, "runs/"+run.String()+"/"+v1.StackKeySlug(key)+"/plan.json", PlanJSONArtifactKey(run, key), "a key that fits keeps its object key")
+	}
+	assert.Len(t, prefix+PlanJSONArtifactKey(run, keyOf(room)), 1024)
+	for _, n := range []int{room + 1, 1100, 4096} {
+		key := keyOf(n)
+		assert.Len(t, prefix+PlanJSONArtifactKey(run, key), 1024, n)
+		assert.LessOrEqual(t, len(prefix+PlanTextArtifactKey(run, key)), 1024, n)
+		assert.NotEqual(t, PlanJSONArtifactKey(run, key), PlanJSONArtifactKey(run, key+"/b"))
+	}
+}
