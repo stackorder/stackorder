@@ -52,7 +52,7 @@ An archived repository is read-only on GitHub: it cannot run a workflow dispatch
 
 - No drift check is scheduled or dispatched for it, and a check already queued when it was archived dispatches nothing. A run whose dispatch failed before the archival is not retried: unless GitHub started its workflow run although the call failed, its stacks are marked unknown once no workflow run picked the dispatch up within 30 minutes, with a warning that the repository was archived.
 - No [cross-repo plan](#cross-repo) is dispatched to it.
-- No plan or apply starts from a webhook GitHub delivers after the archival: a check re-run, a `stackorder` comment or, with `apply.mode: on_merge`, a merge. A run dispatched before the archival still completes.
+- No plan or apply starts from a webhook GitHub delivers after the archival: a check re-run, a `stackorder` comment or, with `apply.mode: on_merge`, a merge. A run dispatched before the archival still completes, and `stackorder unlock` still releases a pull request's orchestration locks.
 - Its stacks leave the drifted counts of `GET /v1/overview`, `GET /v1/repos` and the drifted-stacks gauge. `GET /v1/repos` marks it `archived`, the web UI's repository list labels it, and each stack page still shows its latest drift result.
 
 Checks resume at the first schedule after the repository is unarchived, with nothing to do on the server. The server learns of an archival from the App's `repository` webhook and from the daily [installation sync](/reference/github-app#install-flow). An App created before the server subscribed to `repository` needs that event turned on in its settings; see [Events](/reference/github-app#events). Until it is, the sync records an archival or an unarchival within a day.

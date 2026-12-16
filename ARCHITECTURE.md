@@ -1205,11 +1205,12 @@ concurrent deliveries and a sync's older listing leave the current state. The sc
 `ScheduleDrift`, `RunDriftStack` and `RunCrossRepoPlan` skip an archived
 repository as they skip a suspended installation's, `HandleCheckRun`,
 `HandleIssueComment` and `onMerged` start no run for a delivery that
-arrives after the archival, while `eventRepo` still lets the completion
+arrives after the archival (an unlock comment is still handled), while `eventRepo` still lets the completion
 webhooks of runs dispatched before it through, `Reconcile` never resends
 a dispatch left unsent before the archival: it binds the dispatch by title
 to a workflow run GitHub accepted although the call failed, keeps it while
-a matching workflow run cannot be looked up, and once it is unbound for
+a matching workflow run cannot be looked up (a workflow file GitHub
+answers 404 for counts as having no runs), and once it is unbound for
 `UnboundDispatchTimeout` and the repository is still archived under the
 `repo-archival:<id>` lock completes it with `AbandonUnsentDispatch`, which
 binding cannot race, and marks its stacks unknown in the same transaction,
