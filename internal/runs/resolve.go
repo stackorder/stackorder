@@ -258,6 +258,21 @@ func resolveFailureOf(run store.Run) error {
 	return nil
 }
 
+func retriedResolveFailure(ctx context.Context, db *store.Store, run store.Run) (error, error) {
+	cause := resolveFailureOf(run)
+	if cause == nil {
+		return nil, nil
+	}
+	newest, _, err := db.ListRuns(ctx, store.RunFilter{RepoID: run.RepoID, PRNumber: run.PRNumber, SHA: run.SHA, Mode: v1.ModePlan, Limit: 1})
+	if err != nil {
+		return nil, storeErr(err, "plan runs of pull request %d", run.PRNumber)
+	}
+	if len(newest) > 0 && newest[0].ID != run.ID {
+		return nil, nil
+	}
+	return cause, nil
+}
+
 const maxResolveFailure = 4096
 
 func resolveFailureText(text string) string {
