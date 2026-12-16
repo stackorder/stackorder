@@ -46,11 +46,21 @@ Drift jobs run in `stackorder-run.yml` under the environment `default`, whatever
 
 Only one server instance schedules at a time; the scheduler is elected leader with a Postgres advisory lock, and any instance can execute the work. A new leader catches up on missed schedules over the [catch-up window](/reference/server-configuration#scheduler-catch-up), `STACKORDER_SCHEDULER_CATCH_UP` and one hour by default, enqueuing only the latest fire of each. Widen it past your longest expected outage to resume a stack's drift checks on recovery rather than at their next scheduled time.
 
+## Archived repositories {#archived}
+
+An archived repository is read-only on GitHub: it cannot run a workflow dispatch or take a commit that would turn its `drift.schedule` off. The server keeps it, with its runs, drift results and audit entries, but treats it as read-only:
+
+- No drift check is scheduled or dispatched for it, and a check already queued when it was archived dispatches nothing.
+- No [cross-repo plan](#cross-repo) is dispatched to it.
+- Its stacks leave the drifted counts of `GET /v1/overview`, `GET /v1/repos` and the drifted-stacks gauge. `GET /v1/repos` marks it `archived`, the web UI's repository list labels it, and each stack page still shows its latest drift result.
+
+Checks resume at the first schedule after the repository is unarchived, with nothing to do on the server. The server learns of an archival from the App's `repository` webhook and from the daily [installation sync](/reference/github-app#install-flow). An App created before the server subscribed to `repository` needs that event turned on in its settings; see [Events](/reference/github-app#events). Until it is, the sync records an archival or an unarchival within a day.
+
 ## Where drift shows up {#where}
 
 - The web UI's org overview counts drifted stacks; each stack page shows its latest drift result, and marks drifted the [resources](/guide/concepts#resources) its plan names.
 - `GET /v1/stacks/{id}` returns the latest observation under `drift`: `checked_at`, `drifted`, the plan `summary`, and the issue number and URL when there is one.
-- `GET /v1/overview` and `GET /v1/repos` report drifted counts.
+- `GET /v1/overview` and `GET /v1/repos` report drifted counts, leaving out [archived repositories](#archived).
 - The drifted-stacks gauge in [metrics](/reference/metrics).
 
 <Screenshot

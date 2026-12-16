@@ -754,7 +754,7 @@ Counts over the repositories the caller sees.
 }
 ```
 
-`runs_by_status` and `stacks_by_status` are always present, `{}` when empty. `recent_runs` has the same [run list fields](#repo-runs) as the runs of a repository. `stacks` and `drifted` count only the stacks the default branch still has: a stack whose directory a merged pull request deletes stops being counted once the merge updates the default-branch graph.
+`runs_by_status` and `stacks_by_status` are always present, `{}` when empty. `recent_runs` has the same [run list fields](#repo-runs) as the runs of a repository. `stacks` and `drifted` count only the stacks the default branch still has: a stack whose directory a merged pull request deletes stops being counted once the merge updates the default-branch graph. `drifted` leaves out the stacks of [archived repositories](/configuration/drift#archived), which are no longer checked.
 
 ### `GET /v1/repos` {#repos}
 
@@ -767,6 +767,7 @@ A page of repositories, ordered by full name.
       "id": 123456789,
       "full_name": "acme/infra",
       "default_branch": "main",
+      "archived": false,
       "stacks": 42,
       "drifted": 1,
       "locks_held": 2,
@@ -776,6 +777,8 @@ A page of repositories, ordered by full name.
   "total": 1
 }
 ```
+
+`archived` is `true` for a repository archived on GitHub. The server dispatches nothing to it and reports `drifted` as `0`; see [Archived repositories](/configuration/drift#archived).
 
 ### `GET /v1/repos/{owner}/{repo}/graph` {#repo-graph}
 
