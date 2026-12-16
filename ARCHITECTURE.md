@@ -704,11 +704,14 @@ attempt uploaded. When the report cannot be made (unreachable server, refused
 `CreateRun`, or a `404` from a server without the route) the CLI posts a failed
 `stackorder/resolve` with `GITHUB_TOKEN` (`cli.failureCheck`), and never
 `stackorder/plan`, which would compete with the App's check of the same name; a
-`409` posts nothing. `UploadGraph` fails and renders the run itself only for an
-uploaded `config` that fails validation: a store error is a `500` the client
-retries, so failing the run there would turn a transient error into a refused
-retry, and such a run is closed by `runs.closeUnreportedPlan` when its workflow
-run ends.
+`409` posts nothing. `UploadGraph` fails the run itself, through the same
+check, only for an uploaded `config` that fails validation, with the warning
+`the resolve job failed: invalid config: …`: a store error is a `500` the
+client retries, so failing the run there would turn a transient error into a
+refused retry, and such a run is closed by `runs.closeUnreportedPlan` when its
+workflow run ends. A due render of a `failed` plan run without a graph rebuilds
+`stackorder/resolve` from that warning, so a check GitHub refused is created
+by `runs.retryRenders`.
 
 `PUT /v1/repos/{owner}/{repo}/default-graph` makes the graph a push-triggered
 resolve job scanned on the default branch the repository's default-branch
