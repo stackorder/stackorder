@@ -422,7 +422,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 			continue
 		}
 		if !found {
-			if wr.Status != gh.RunStatusCompleted {
+			if err != nil || wr.Status != gh.RunStatusCompleted {
 				undecided[wr.DisplayTitle]++
 			}
 			continue
