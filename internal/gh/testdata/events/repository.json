@@ -1,0 +1,6 @@
+{
+  "action": "archived",
+  "repository": {"id": 700001, "name": "infra", "full_name": "acme/infra", "private": true, "archived": true, "default_branch": "main"},
+  "sender": {"login": "octocat", "id": 1001, "type": "User"},
+  "installation": {"id": 51234567}
+}

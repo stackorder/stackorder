@@ -37,6 +37,7 @@ func TestParseEventCommonFields(t *testing.T) {
 	}{
 		{gh.EventInstallation, "installation", "created", "", "octocat", 51234567},
 		{gh.EventInstallationRepositories, "installation_repositories", "added", "", "octocat", 51234567},
+		{gh.EventRepository, "repository", "archived", "acme/infra", "octocat", 51234567},
 		{gh.EventPullRequest, "pull_request", "synchronize", "acme/infra", "alice", 51234567},
 		{gh.EventPullRequest, "pull_request_fork", "opened", "acme/infra", "mallory", 51234567},
 		{gh.EventPullRequest, "pull_request_closed", "closed", "acme/infra", "bob", 51234567},
@@ -84,6 +85,13 @@ func TestParseInstallationEvents(t *testing.T) {
 	require.Len(t, repos.RepositoriesAdded, 1)
 	assert.Equal(t, "acme/modules", repos.RepositoriesAdded[0].FullName)
 	assert.Empty(t, repos.RepositoriesRemoved)
+}
+
+func TestParseRepositoryEvent(t *testing.T) {
+	ev := parse[gh.RepositoryEvent](t, gh.EventRepository, "repository")
+	require.NotNil(t, ev.Repository)
+	assert.Equal(t, int64(700001), ev.Repository.ID)
+	assert.True(t, ev.Repository.Archived)
 }
 
 func TestParsePullRequestEvents(t *testing.T) {
