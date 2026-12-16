@@ -2,6 +2,7 @@ package artifacts_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,4 +81,20 @@ func TestDeleteRejectsEmptyKeyAndReportsUnreachableEndpoint(t *testing.T) {
 	defer cancel()
 	err = s.Delete(ctx, "runs/1/plan.txt")
 	require.ErrorContains(t, err, "artifacts: delete s3://bucket/plans/runs/1/plan.txt")
+}
+
+func TestKeysTooLongForAnObjectHoldNothing(t *testing.T) {
+	s, err := offline(t, "bucket", "plans")
+	require.NoError(t, err)
+	key := strings.Repeat("k", artifacts.MaxObjectKeyLength-len("plans/")+1)
+
+	_, _, err = s.Get(t.Context(), key)
+	require.ErrorIs(t, err, artifacts.ErrNotFound, "no object can have a key S3 rejects, so nothing is asked of the endpoint")
+	require.NoError(t, s.Delete(t.Context(), key))
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, _, err = s.Get(ctx, key[1:])
+	require.ErrorContains(t, err, "artifacts: get s3://bucket/plans/", "a key that fits is read from the endpoint")
+	require.NotErrorIs(t, err, artifacts.ErrNotFound)
 }

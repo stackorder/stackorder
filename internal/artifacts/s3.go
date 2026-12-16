@@ -142,6 +142,9 @@ func (s *S3Store) URL(key string) string {
 	return URLScheme + s.bucket + "/" + s.ObjectKey(key)
 }
 
+// MaxObjectKeyLength is the longest object key S3 allows, in bytes.
+const MaxObjectKeyLength = 1024
+
 func (s *S3Store) validKey(key string) (string, error) {
 	if strings.Trim(key, "/") == "" {
 		return "", errors.New("artifacts: a key is required")
@@ -173,12 +176,17 @@ func (s *S3Store) Put(ctx context.Context, key, contentType string, body []byte)
 
 // Delete removes the object stored under key. S3 treats deleting a missing
 // object as success, so Delete is idempotent and reports no error for a key
-// with no object. A role without s3:DeleteObject fails here with an access
-// error, which the caller treats as a deletion to retry.
+// with no object, nor for a key whose object key is longer than
+// MaxObjectKeyLength, which can hold no object. A role without
+// s3:DeleteObject fails here with an access error, which the caller treats
+// as a deletion to retry.
 func (s *S3Store) Delete(ctx context.Context, key string) error {
 	objectKey, err := s.validKey(key)
 	if err != nil {
 		return err
+	}
+	if len(objectKey) > MaxObjectKeyLength {
+		return nil
 	}
 	if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(objectKey)}); err != nil {
 		return fmt.Errorf("artifacts: delete s3://%s/%s: %w", s.bucket, objectKey, err)
@@ -187,11 +195,15 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 }
 
 // Get returns the body and content type stored under key, and ErrNotFound
-// when there is no such object.
+// when there is no such object, as for a key whose object key is longer
+// than MaxObjectKeyLength.
 func (s *S3Store) Get(ctx context.Context, key string) (body []byte, contentType string, err error) {
 	objectKey, err := s.validKey(key)
 	if err != nil {
 		return nil, "", err
+	}
+	if len(objectKey) > MaxObjectKeyLength {
+		return nil, "", fmt.Errorf("%w: s3://%s/%s", ErrNotFound, s.bucket, objectKey)
 	}
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(objectKey)})
 	if err != nil {
