@@ -245,3 +245,40 @@ func TestUnsentDispatchIsNotResentAfterTheArchival(t *testing.T) {
 	_, err = e.st.LatestDrift(e.ctx, st.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
+
+func TestDispatchAcceptedBeforeTheArchivalKeepsItsWorkflowRun(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	g := testGraph(mainSHA)
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
+	st := e.stack(vpc)
+	e.gh.ApplyThenFailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusBadGateway, 1)
+	require.Error(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	sent := e.gh.Dispatches()
+	require.Len(t, sent, 1, "GitHub accepted the dispatch before the 502")
+	driftRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeDrift})
+	require.NoError(t, err)
+	require.Len(t, driftRuns, 1)
+	drift := driftRuns[0]
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	assert.Len(t, e.gh.Dispatches(), 1, "nothing is resent")
+	ds, err := e.st.ListDispatches(e.ctx, drift.ID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	require.NotNil(t, ds[0].WorkflowRunID, "the dispatch is bound to the workflow run GitHub started")
+	assert.Equal(t, sent[0].RunID, *ds[0].WorkflowRunID)
+	assert.Nil(t, ds[0].CompletedAt)
+	r := e.run(drift.ID.String())
+	assert.False(t, r.Status.Terminal(), "the run waits for its workflow run")
+	assert.NotEqual(t, v1.StackUnknown, stackStatuses(r)[vpc])
+	assert.NotContains(t, strings.Join(r.Warnings, "\n"), "was archived")
+}

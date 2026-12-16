@@ -309,9 +309,6 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	if err != nil {
 		return storeErr(err, "repository of run %s", run.ID)
 	}
-	if repo.Archived {
-		return s.dropArchivedDispatch(ctx, repo, d)
-	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
 		return storeErr(err, "stacks of run %s", run.ID)
