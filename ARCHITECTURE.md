@@ -1198,8 +1198,9 @@ the run stack, state object and resource list are recorded as usual.
 `recordRepos` sets it from the repository metadata when installation events
 and the daily sync record a new repository, and `refreshArchival` reads it
 back from `GET /repos/{owner}/{repo}` under the `repo-archival:<id>`
-advisory lock on an `archived` or `unarchived` delivery and whenever a
-listing disagrees with a stored repository's flag, so out-of-order or
+advisory lock on an `archived` or `unarchived` delivery, after a new
+repository is recorded and whenever a listing disagrees with a stored
+repository's flag, so out-of-order or
 concurrent deliveries and a sync's older listing leave the current state. The scheduler,
 `ScheduleDrift`, `RunDriftStack` and `RunCrossRepoPlan` skip an archived
 repository as they skip a suspended installation's, `HandleCheckRun`,
@@ -1208,10 +1209,11 @@ arrives after the archival, while `eventRepo` still lets the completion
 webhooks of runs dispatched before it through, `Reconcile` never resends
 a dispatch left unsent before the archival: it binds the dispatch by title
 to a workflow run GitHub accepted although the call failed, keeps it while
-a matching workflow run cannot be looked up, and otherwise completes it
-with `AbandonUnsentDispatch`, which binding cannot race, and marks its
-stacks unknown in the same transaction, with a warning that names the
-archival, and `store.Overview`
+a matching workflow run cannot be looked up, and once it is unbound for
+`UnboundDispatchTimeout` and the repository is still archived under the
+`repo-archival:<id>` lock completes it with `AbandonUnsentDispatch`, which
+binding cannot race, and marks its stacks unknown in the same transaction,
+with a warning that names the archival, and `store.Overview`
 and `store.RepoSummaries` leave its stacks out of the drifted counts and the
 gauge; its runs, drift rows and audit entries are kept.
 
