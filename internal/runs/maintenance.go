@@ -377,7 +377,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 	runs, err := c.ListWorkflowRuns(ctx, repo.FullName, gh.ListWorkflowRunsParams{
 		Workflow: s.cfg.WorkflowFile, Event: "workflow_dispatch", CreatedAfter: oldest.Add(-unboundGrace),
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, gh.ErrNotFound) {
 		return fmt.Errorf("runs: workflow runs of %s: %w", repo.FullName, err)
 	}
 	slices.SortStableFunc(runs, func(a, b gh.WorkflowRun) int {

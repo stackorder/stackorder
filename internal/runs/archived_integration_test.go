@@ -376,3 +376,30 @@ func TestArchivedDispatchIsKeptWhileItsWorkflowRunCannotBeMatched(t *testing.T) 
 	}
 	assert.NotContains(t, strings.Join(e.run(apply.ID).Warnings, "\n"), "was archived")
 }
+
+func TestArchivedDispatchIsDroppedWhenTheWorkflowIsMissing(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	g := testGraph(mainSHA)
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
+	st := e.stack(vpc)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	require.Error(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	driftRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeDrift})
+	require.NoError(t, err)
+	require.Len(t, driftRuns, 1)
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)))
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout + time.Minute)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", http.StatusNotFound, 1)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	r := e.run(driftRuns[0].ID.String())
+	assert.True(t, r.Status.Terminal(), "a workflow GitHub does not have started no run to wait for")
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
+}
