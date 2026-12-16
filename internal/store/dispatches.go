@@ -92,13 +92,13 @@ func (s *Store) GetDispatch(ctx context.Context, id uuid.UUID) (Dispatch, error)
 // SetDispatchWorkflowRun links a dispatch to the Actions workflow run it
 // started. A dispatch starts one workflow run and a workflow run belongs to
 // one dispatch, so linking it again to the same run is a no-op, while
-// linking it to a different run, or linking a run already linked to another
-// dispatch, is ErrConflict.
+// linking it to a different run, linking a run already linked to another
+// dispatch, or linking a completed dispatch, is ErrConflict.
 func (s *Store) SetDispatchWorkflowRun(ctx context.Context, id uuid.UUID, workflowRunID int64) error {
 	const op = "set dispatch workflow run"
 	tag, err := s.db.Exec(ctx, `
 		UPDATE dispatches SET workflow_run_id = $2
-		WHERE id = $1 AND (workflow_run_id IS NULL OR workflow_run_id = $2)`, id, workflowRunID)
+		WHERE id = $1 AND ((workflow_run_id IS NULL AND completed_at IS NULL) OR workflow_run_id = $2)`, id, workflowRunID)
 	if err != nil {
 		return wrap(op, err)
 	}
@@ -118,6 +118,23 @@ func (s *Store) CompleteDispatch(ctx context.Context, id uuid.UUID, conclusion s
 			RETURNING *
 		)`+dispatchFromCTE, id, conclusion)
 	return out, wrap("complete dispatch", err)
+}
+
+// AbandonUnsentDispatch records the conclusion of a dispatch that was
+// never sent, bound to a workflow run or completed. A dispatch that no
+// longer is all three is ErrConflict.
+func (s *Store) AbandonUnsentDispatch(ctx context.Context, id uuid.UUID, conclusion string) (Dispatch, error) {
+	const op = "abandon unsent dispatch"
+	out, err := queryOne[Dispatch](ctx, s.db, `
+		WITH d AS (
+			UPDATE dispatches SET completed_at = now(), conclusion = $2
+			WHERE id = $1 AND sent_at IS NULL AND workflow_run_id IS NULL AND completed_at IS NULL
+			RETURNING *
+		)`+dispatchFromCTE, id, conclusion)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Dispatch{}, s.guardError(ctx, op, `SELECT 1 FROM dispatches WHERE id = $1`, id)
+	}
+	return out, wrap(op, err)
 }
 
 // ListDispatches returns the dispatches of a run ordered by wave,

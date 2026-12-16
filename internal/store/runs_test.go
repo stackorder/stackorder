@@ -639,3 +639,36 @@ func TestDispatches(t *testing.T) {
 	_, _, err = f.s.CreateDispatch(f.ctx, uuid.New(), 0, "x", v1.ModeApply)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
+
+func TestAbandonUnsentDispatch(t *testing.T) {
+	f := newFixture(t)
+	r := f.run(store.CreateRunParams{Mode: v1.ModeDrift})
+	unsent, _, err := f.s.CreateDispatch(f.ctx, r.ID, 0, "production", v1.ModeDrift)
+	require.NoError(t, err)
+	sent, _, err := f.s.CreateDispatch(f.ctx, r.ID, 1, "production", v1.ModeDrift)
+	require.NoError(t, err)
+	_, err = f.s.MarkDispatchSent(f.ctx, sent.ID)
+	require.NoError(t, err)
+	bound, _, err := f.s.CreateDispatch(f.ctx, r.ID, 2, "production", v1.ModeDrift)
+	require.NoError(t, err)
+	require.NoError(t, f.s.SetDispatchWorkflowRun(f.ctx, bound.ID, 4242))
+
+	_, err = f.s.AbandonUnsentDispatch(f.ctx, sent.ID, "archived")
+	require.ErrorIs(t, err, store.ErrConflict, "a sent dispatch is not abandoned")
+	_, err = f.s.AbandonUnsentDispatch(f.ctx, bound.ID, "archived")
+	require.ErrorIs(t, err, store.ErrConflict, "a bound dispatch is not abandoned")
+	_, err = f.s.AbandonUnsentDispatch(f.ctx, uuid.New(), "archived")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	done, err := f.s.AbandonUnsentDispatch(f.ctx, unsent.ID, "archived")
+	require.NoError(t, err)
+	require.NotNil(t, done.CompletedAt)
+	assert.Equal(t, "archived", done.Conclusion)
+	_, err = f.s.AbandonUnsentDispatch(f.ctx, unsent.ID, "archived")
+	require.ErrorIs(t, err, store.ErrConflict, "a completed dispatch is not abandoned again")
+	require.ErrorIs(t, f.s.SetDispatchWorkflowRun(f.ctx, unsent.ID, 5151), store.ErrConflict,
+		"an abandoned dispatch is not bound to a workflow run")
+	_, err = f.s.CompleteDispatch(f.ctx, bound.ID, "success")
+	require.NoError(t, err)
+	require.NoError(t, f.s.SetDispatchWorkflowRun(f.ctx, bound.ID, 4242), "relinking a completed dispatch to its own run is still a no-op")
+}
