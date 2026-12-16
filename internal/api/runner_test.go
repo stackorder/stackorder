@@ -233,6 +233,7 @@ func TestRunnerEndpointsRefuseSessions(t *testing.T) {
 	for _, target := range []string{
 		"/v1/runs",
 		"/v1/runs/" + runID + "/graph",
+		"/v1/runs/" + runID + "/resolve-failure",
 		"/v1/runs/" + runID + "/stacks/a/result",
 		"/v1/runs/" + runID + "/stacks/a/checks/policy",
 	} {
@@ -262,6 +263,18 @@ func TestRunnerEndpointsDelegate(t *testing.T) {
 	assert.Equal(t, "UploadGraph", call.method)
 	assert.Equal(t, runID, call.runID)
 	assert.Equal(t, graphReq, call.body)
+	assert.Equal(t, principal.OIDC, call.p.Kind)
+
+	failure := v1.ResolveFailureRequest{Error: "loading stackorder.yaml: unknown key"}
+	rec = e.do(bearer(newRequest(t, http.MethodPost, "/v1/runs/"+runID+"/resolve-failure", failure), e.planToken()))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	failed := decodeBody[v1.Run](t, rec)
+	assert.Equal(t, v1.RunFailed, failed.Status)
+	assert.Equal(t, testBaseURL+"/runs/"+runID, failed.HTMLURL)
+	call = e.runs.last()
+	assert.Equal(t, "ReportResolveFailure", call.method)
+	assert.Equal(t, runID, call.runID)
+	assert.Equal(t, failure, call.body)
 	assert.Equal(t, principal.OIDC, call.p.Kind)
 
 	result := v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultSuccess, HasChanges: true, Summary: &v1.PlanSummary{Adds: 1}}

@@ -165,6 +165,20 @@ func (c *Client) UploadGraph(ctx context.Context, runID string, req v1.GraphUplo
 	return &out, nil
 }
 
+// ReportResolveFailure calls POST /v1/runs/{id}/resolve-failure to fail the
+// pending plan run of a resolve job that could not upload a graph.
+func (c *Client) ReportResolveFailure(ctx context.Context, runID string, req v1.ResolveFailureRequest) (*v1.Run, error) {
+	p, err := runPath(runID, "resolve-failure")
+	if err != nil {
+		return nil, err
+	}
+	var out v1.Run
+	if err := c.do(ctx, http.MethodPost, p, true, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // RecordDefaultGraph calls PUT /v1/repos/{owner}/{repo}/default-graph to make
 // the graph scanned by a push-triggered resolve job the repository's
 // default-branch graph.

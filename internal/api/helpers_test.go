@@ -475,6 +475,13 @@ func (f *fakeRuns) UploadGraph(_ context.Context, p principal.Principal, runID s
 	return &v1.ResolveResponse{RunID: runID, Waves: [][]string{{"stacks/prod/vpc"}}}, nil
 }
 
+func (f *fakeRuns) ReportResolveFailure(_ context.Context, p principal.Principal, runID string, req v1.ResolveFailureRequest) (*v1.Run, error) {
+	if err := f.record(runsCall{method: "ReportResolveFailure", p: p, runID: runID, body: req}); err != nil {
+		return nil, err
+	}
+	return &v1.Run{ID: runID, Mode: v1.ModePlan, Status: v1.RunFailed}, nil
+}
+
 func (f *fakeRuns) RecordDefaultGraph(_ context.Context, p principal.Principal, repo string, req v1.RecordGraphRequest) (*v1.RecordGraphResponse, error) {
 	if err := f.record(runsCall{method: "RecordDefaultGraph", p: p, repo: repo, body: req}); err != nil {
 		return nil, err
