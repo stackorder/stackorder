@@ -14,6 +14,10 @@ import (
 // MaxInstanceNameLength is the longest instance name accepted.
 const MaxInstanceNameLength = 64
 
+// MaxEnvironmentNameLength is the longest GitHub environment name, in
+// characters, that a stack's environment may render to.
+const MaxEnvironmentNameLength = 255
+
 var (
 	instanceNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	envNamePattern      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

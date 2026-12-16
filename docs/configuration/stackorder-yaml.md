@@ -140,7 +140,7 @@ Upgrade the CLI before setting `apply.require_current_base`: v0.6.0 and earlier 
 - Prefixes match whole path segments. `stacks/prod/` matches `stacks/prod/vpc` but not `stacks/production/vpc`. The trailing slash is optional. An empty prefix, as in `:production`, matches every path.
 - The most specific key wins: a key with an instance part before one without, then the longest prefix.
 - A key with an empty prefix needs an instance part, a prefix may not contain `:`, and two keys whose prefixes name the same path (`infra`, `infra/`, `./infra`) with the same instance part are an error.
-- A value is a [template](./instances#templates), such as `"infra-{{ .Instance }}"`.
+- A value is a [template](./instances#templates), such as `"infra-{{ .Instance }}"`. GitHub allows 255 characters in an environment name, so a value that renders longer for a stack, as `"{{ .Key }}"` can for a deep path, fails the `resolve` job and the `stackorder/resolve` check, naming the key that produced it, before anything is dispatched.
 - A stack's own `environment` in `.stackorder.yaml`, or an instance's, overrides the map.
 - A stack that matches nothing runs under the environment of its instance name, and a stack with no instance under `default`, which GitHub creates on first use with no protection rules.
 
@@ -221,7 +221,7 @@ The file is parsed strictly. The CLI and the server reject:
 - a negative `apply.require_approvals`, or an `apply.max_parallel` below 1;
 - a `drift.schedule` that is not a valid five-field cron expression;
 - an `environments` key with an empty prefix (`""`, `/` or `./`) and no instance part, a prefix containing `:`, an instance part that is not a valid [instance name](./instances#keys), or two keys whose prefixes normalise to the same path with the same instance part;
-- an empty environment name;
+- an empty environment name, or one longer than 255 characters, the most GitHub allows, as rendered for a stack, whether it comes from `environments` or from a stack's or instance's `environment`;
 - an empty `stacks.discover` or `stacks.exclude` glob or `apply.allowed_teams` entry;
 - a `stacks.exclude` or `stacks.instances.from_var_files` glob that is absolute or not a valid glob;
 - a `stacks.include` path that is absolute or starts with `..`;
