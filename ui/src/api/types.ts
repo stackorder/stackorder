@@ -491,7 +491,6 @@ export interface RepoSummary {
   id: number;
   full_name: string;
   default_branch: string;
-  /** The repository is archived on GitHub: read-only, no longer checked for drift, and drifted is 0. */
   archived: boolean;
   stacks: number;
   drifted: number;
