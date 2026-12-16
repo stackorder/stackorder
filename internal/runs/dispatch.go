@@ -345,7 +345,17 @@ func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d s
 	var changed []store.RunStack
 	dropped := false
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		_, err := tx.AbandonUnsentDispatch(ctx, d.ID, "archived")
+		if err := tx.LockKey(ctx, fmt.Sprintf("repo-archival:%d", repo.ID)); err != nil {
+			return err
+		}
+		current, err := tx.GetRepo(ctx, repo.ID)
+		if err != nil {
+			return storeErr(err, "repository %s", repo.FullName)
+		}
+		if !current.Archived {
+			return nil
+		}
+		_, err = tx.AbandonUnsentDispatch(ctx, d.ID, "archived")
 		if errors.Is(err, store.ErrConflict) {
 			return nil
 		}
