@@ -696,7 +696,8 @@ refused `CreateRun` or `UploadGraph`: on a `pull_request` event with a server,
 the CLI registers the plan run if it has not and sends the redacted error with
 `POST /v1/runs/{id}/resolve-failure`. `runs.ReportResolveFailure` checks the
 token as `UploadGraph` does and, under the `planRunKey` advisory lock, moves
-only a `pending` run to `failed` with the warning `the resolve job failed: …`,
+only a `pending` run still bound to the token's workflow run attempt (a
+concurrent workflow run may have taken it over in `CreateRun`) to `failed` with the warning `the resolve job failed: …`,
 then renders `stackorder/resolve` with the reason and the
 `stackorder/plan` roll-up. It never fails a `planning` run, whose graph another
 attempt uploaded. When the report cannot be made (unreachable server, refused
