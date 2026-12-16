@@ -238,23 +238,25 @@ func TestResolveCycles(t *testing.T) {
 
 func TestResolveErrors(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup func(t *testing.T, h *harness, fs *fakeServer, d *fakeDeps)
-		args  []string
-		want  int
-		msg   string
+		name   string
+		setup  func(t *testing.T, h *harness, fs *fakeServer, d *fakeDeps)
+		args   []string
+		want   int
+		msg    string
+		report string
+		check  string
 	}{
-		{name: "server refuses", setup: func(_ *testing.T, _ *harness, fs *fakeServer, _ *fakeDeps) { fs.failWith("graph", 403, "forbidden") }, want: ExitRefused, msg: "injected forbidden"},
-		{name: "server rejects", setup: func(_ *testing.T, _ *harness, fs *fakeServer, _ *fakeDeps) { fs.failWith("create", 422, "invalid") }, want: ExitFailure, msg: "injected invalid"},
+		{name: "server refuses", setup: func(_ *testing.T, _ *harness, fs *fakeServer, _ *fakeDeps) { fs.failWith("graph", 403, "forbidden") }, want: ExitRefused, msg: "injected forbidden", report: "resolving with the server: client: POST /v1/runs/run-1/graph: server returned 403 forbidden: injected forbidden"},
+		{name: "server rejects", setup: func(_ *testing.T, _ *harness, fs *fakeServer, _ *fakeDeps) { fs.failWith("create", 422, "invalid") }, want: ExitFailure, msg: "injected invalid", check: "injected invalid"},
 		{name: "no OIDC token", setup: func(t *testing.T, _ *harness, _ *fakeServer, _ *fakeDeps) {
 			t.Setenv("ACTIONS_ID_TOKEN_REQUEST_URL", "")
-		}, want: ExitFailure, msg: "id-token: write"},
-		{name: "scan fails", setup: func(_ *testing.T, _ *harness, _ *fakeServer, d *fakeDeps) { d.scanErr = errors.New("bad hcl") }, want: ExitFailure, msg: "scanning"},
-		{name: "diff fails", setup: func(_ *testing.T, _ *harness, _ *fakeServer, d *fakeDeps) { d.changedErr = errors.New("bad object") }, want: ExitFailure, msg: "listing the paths changed since " + baseSHA},
+		}, want: ExitFailure, msg: "id-token: write", check: "id-token: write"},
+		{name: "scan fails", setup: func(_ *testing.T, _ *harness, _ *fakeServer, d *fakeDeps) { d.scanErr = errors.New("bad hcl") }, want: ExitFailure, msg: "scanning", report: "scanning"},
+		{name: "diff fails", setup: func(_ *testing.T, _ *harness, _ *fakeServer, d *fakeDeps) { d.changedErr = errors.New("bad object") }, want: ExitFailure, msg: "listing the paths changed since " + baseSHA, report: "listing the paths changed since " + baseSHA},
 		{name: "invalid config", setup: func(t *testing.T, h *harness, _ *fakeServer, _ *fakeDeps) {
 			writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "tool: pulumi\n")
-		}, want: ExitFailure, msg: "stackorder.yaml"},
-		{name: "invalid base", args: []string{"--base=-x"}, want: ExitFailure, msg: "invalid git revision"},
+		}, want: ExitFailure, msg: "stackorder.yaml", report: "loading stackorder.yaml"},
+		{name: "invalid base", args: []string{"--base=-x"}, want: ExitFailure, msg: "invalid git revision", report: "invalid git revision"},
 		{name: "invalid event", setup: func(t *testing.T, _ *harness, _ *fakeServer, _ *fakeDeps) {
 			t.Setenv("GITHUB_EVENT_PATH", writeFile(t, filepath.Join(t.TempDir(), "event.json"), "{"))
 		}, want: ExitFailure, msg: "decoding the event payload"},
@@ -271,9 +273,126 @@ func TestResolveErrors(t *testing.T) {
 			r := h.run(append([]string{"resolve"}, tt.args...)...)
 			assert.Equal(t, tt.want, r.code, r.stderr)
 			assert.Contains(t, r.stderr, tt.msg)
+			reports := fs.reportedFailures()
+			if tt.report == "" {
+				assert.Empty(t, reports)
+			} else {
+				require.Len(t, reports, 1)
+				assert.Equal(t, "run-1", reports[0].RunID)
+				assert.Contains(t, reports[0].Request.Error, tt.report)
+				require.NotEmpty(t, fs.creates)
+				assert.Equal(t, v1.ModePlan, fs.creates[0].Mode)
+				assert.Equal(t, 7, fs.creates[0].PRNumber)
+				assert.Equal(t, headSHA, fs.creates[0].SHA)
+				assert.Equal(t, baseSHA, fs.creates[0].BaseSHA)
+			}
+			checks := fs.neutralChecks()
+			if tt.check == "" {
+				assert.Empty(t, checks)
+				return
+			}
+			require.Len(t, checks, 1)
+			assert.Equal(t, "stackorder/resolve", checks[0].Name)
+			assert.Equal(t, "failure", checks[0].Conclusion)
+			assert.Equal(t, "Resolve failed", checks[0].Output.Title)
+			assert.Contains(t, checks[0].Output.Summary, tt.check)
+			assert.Contains(t, checks[0].Output.Summary, "troubleshooting#oidc")
+		})
+	}
+}
+
+func TestResolveFailureFallsBackToAFailedCheck(t *testing.T) {
+	tests := []struct {
+		name       string
+		setup      func(t *testing.T, fs *fakeServer)
+		unreported string
+	}{
+		{name: "server without the endpoint", setup: func(_ *testing.T, fs *fakeServer) { fs.failWith("resolve-failure", 404, "not_found") }, unreported: "server returned 404 not_found"},
+		{name: "server failing the report", setup: func(_ *testing.T, fs *fakeServer) { fs.failWith("resolve-failure", 500, "internal") }, unreported: "server returned 500 internal"},
+		{name: "server unreachable", setup: func(t *testing.T, _ *fakeServer) { t.Setenv(EnvServerURL, deadURL(t)) }, unreported: "connection refused"},
+		{name: "token rejected", setup: func(_ *testing.T, fs *fakeServer) { fs.failWith("create", 401, "unauthorized") }, unreported: "server returned 401 unauthorized"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			fs := newFakeServer(t)
+			h.ci(fs, "pull_request", prPayload())
+			tt.setup(t, fs)
+			installDeps(t, &fakeDeps{graph: sampleGraph(), scanErr: errors.New("stacks/prod/vpc/.stackorder.yaml: unknown key \"tol\"")})
+
+			r := h.run("resolve")
+			assert.Equal(t, ExitFailure, r.code, r.stderr)
+			checks := fs.neutralChecks()
+			require.Len(t, checks, 1)
+			c := checks[0]
+			assert.Equal(t, "stackorder/resolve", c.Name)
+			assert.Equal(t, headSHA, c.HeadSHA)
+			assert.Equal(t, "completed", c.Status)
+			assert.Equal(t, "failure", c.Conclusion)
+			assert.Equal(t, "Resolve failed", c.Output.Title)
+			assert.Contains(t, c.Output.Summary, "    scanning ")
+			assert.Contains(t, c.Output.Summary, `unknown key "tol"`)
+			assert.Contains(t, c.Output.Summary, tt.unreported)
+			assert.Contains(t, c.Output.Summary, "https://docs.stackorder.io/operations/troubleshooting#plan-missing")
+			assert.NotContains(t, checks[0].Name, "stackorder/plan", "only the App reports stackorder/plan")
+		})
+	}
+}
+
+func TestResolveFailureNotReported(t *testing.T) {
+	tests := []struct {
+		name    string
+		event   string
+		payload map[string]any
+		setup   func(t *testing.T, fs *fakeServer)
+		creates int
+	}{
+		{name: "pull request moved on", event: "pull_request", payload: prPayload(), setup: func(_ *testing.T, fs *fakeServer) {
+			fs.failWith("create", 409, "superseded")
+		}, creates: 1},
+		{name: "run already closed", event: "pull_request", payload: prPayload(), setup: func(_ *testing.T, fs *fakeServer) {
+			fs.failWith("resolve-failure", 409, "conflict")
+		}, creates: 1},
+		{name: "no server", event: "pull_request", payload: prPayload(), setup: func(t *testing.T, _ *fakeServer) { t.Setenv(EnvServerURL, "") }},
+		{name: "not a pull request", event: "push", payload: map[string]any{"ref": "refs/heads/feature", "after": headSHA}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			fs := newFakeServer(t)
+			h.ci(fs, tt.event, tt.payload)
+			if tt.setup != nil {
+				tt.setup(t, fs)
+			}
+			installDeps(t, &fakeDeps{graph: sampleGraph(), scanErr: errors.New("bad hcl")})
+
+			r := h.run("resolve")
+			assert.Equal(t, ExitFailure, r.code, r.stderr)
+			assert.Contains(t, r.stderr, "bad hcl")
+			assert.Equal(t, tt.creates, fs.hitCount("create"))
 			assert.Empty(t, fs.neutralChecks())
 		})
 	}
+}
+
+func TestResolveFailureIsRedacted(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	token := os.Getenv("GITHUB_TOKEN")
+	require.NotEmpty(t, token)
+	installDeps(t, &fakeDeps{graph: sampleGraph(), scanErr: errors.New("cannot read https://x-access-token:" + token + "@github.com\x00" + strings.Repeat("x", 5000))})
+
+	r := h.run("resolve")
+	assert.Equal(t, ExitFailure, r.code, r.stderr)
+	reports := fs.reportedFailures()
+	require.Len(t, reports, 1)
+	reason := reports[0].Request.Error
+	assert.NotContains(t, reason, token)
+	assert.Contains(t, reason, "\uFFFD")
+	assert.NotContains(t, reason, "\x00")
+	assert.LessOrEqual(t, len(reason), maxResolveFailure)
+	assert.True(t, strings.HasPrefix(reason, "scanning "), reason)
 }
 
 func TestResolveOutsideActions(t *testing.T) {
