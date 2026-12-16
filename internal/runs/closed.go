@@ -226,8 +226,20 @@ func (s *Service) closedApplyComment(ctx context.Context, repo store.Repo, run s
 		return "", storeErr(err, "locks of %s", repo.FullName)
 	}
 	view := run.ToV1()
+	ids := make([]uuid.UUID, 0, len(rows))
 	for _, rs := range rows {
 		view.Stacks = append(view.Stacks, rs.ToV1())
+		ids = append(ids, rs.StackID)
+	}
+	reachedIDs, err := s.st.ReachedStacks(ctx, run.PRNumber, ids)
+	if err != nil {
+		return "", storeErr(err, "stacks #%d reached", run.PRNumber)
+	}
+	var reached []string
+	for _, rs := range rows {
+		if slices.Contains(reachedIDs, rs.StackID) {
+			reached = append(reached, rs.Key)
+		}
 	}
 	var held []v1.LockInfo
 	for _, l := range locks {
@@ -235,7 +247,7 @@ func (s *Service) closedApplyComment(ctx context.Context, repo store.Repo, run s
 			held = append(held, l.ToV1())
 		}
 	}
-	return report.ClosedApplyComment(report.ClosedApply{Run: view, Locks: held, CommentURL: commentURL(repo, run.PRNumber, run.CommentID)},
+	return report.ClosedApplyComment(report.ClosedApply{Run: view, Locks: held, Reached: reached, CommentURL: commentURL(repo, run.PRNumber, run.CommentID)},
 		report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}), nil
 }
 

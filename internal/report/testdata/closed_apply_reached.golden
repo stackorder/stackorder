@@ -1,0 +1,8 @@
+**Apply stopped.** This pull request was closed without merging while the apply of `3f9a2c1` ran. Stacks already dispatched finished, and no further stack was dispatched.
+
+- Applied: `stacks/prod/vpc`
+- No changes: `stacks/prod/cdn`
+- Not applied: `stacks/prod/eks`, `stacks/prod/apps`
+- Failed, blocked or unconfirmed: `stacks/prod/dns` (failed), `stacks/prod/records` (blocked)
+
+The locks of `stacks/prod/cdn`, `stacks/prod/records`, `stacks/prod/apps` were released, because no apply of this pull request reached them. An earlier apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it. This pull request holds no orchestration locks any more, so nothing needs releasing.
