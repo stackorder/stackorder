@@ -600,6 +600,40 @@ func TestApplyFindsAPlanSavedUnderTheUncutName(t *testing.T) {
 	assert.Equal(t, v1.PlanArtifactName(key, h.sha), fs.lastResult().Result.Artifact)
 }
 
+func TestApplyReplansAnUncutPlanUnderTheCutName(t *testing.T) {
+	for _, given := range []bool{false, true} {
+		t.Run(map[bool]string{false: "found in the plan directory", true: "given with --plan-file"}[given], func(t *testing.T) {
+			h := newHarness(t)
+			key := "live/" + strings.Repeat("a", 170)
+			writeFile(t, filepath.Join(h.root, filepath.FromSlash(key), "main.tf"), "terraform {\n  backend \"s3\" {}\n}\n")
+			h.sha = initGit(t, h.root)
+			fs := newFakeServer(t)
+			h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+			h.tf.NewPlanJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), "plan_changes.json")
+			row := plannedRow()
+			row.Key, row.Path, row.Lock.StackKey = key, key, key
+			row.ReplanAfter = []string{"stacks/vpc"}
+			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+			dir := filepath.Join(h.root, ".stackorder", "plans")
+			uncut := writeFile(t, filepath.Join(dir, "stackorder-plan-"+v1.StackKeySlug(key)+"-"+h.sha+".tfplan"), "saved plan")
+			require.Greater(t, len(filepath.Base(uncut))-len(".tfplan")+len(".replanned.tfplan"), 255)
+			args := []string{"apply", "--stack", key}
+			if given {
+				args = append(args, "--plan-file", uncut)
+			}
+
+			r := h.run(args...)
+			require.Equal(t, 0, r.code, r.stderr)
+			assert.Equal(t, []string{"version", "init", "show", "plan", "show", "apply", "show"}, h.tfCommands())
+			want := filepath.Join(dir, v1.PlanArtifactName(key, h.sha)+".replanned.tfplan")
+			assert.Equal(t, []string{"apply", "-input=false", "-no-color", want}, h.tfCall("apply").args)
+			data, err := os.ReadFile(uncut)
+			require.NoError(t, err)
+			assert.Equal(t, "saved plan", string(data), "the reviewed plan file is kept")
+		})
+	}
+}
+
 func TestApplyKeepsThePlanDirectoryOverride(t *testing.T) {
 	h, fs := newApplyHarness(t)
 	dir := t.TempDir()

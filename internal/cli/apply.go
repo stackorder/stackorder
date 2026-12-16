@@ -319,6 +319,8 @@ func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile s
 	return p, nil
 }
 
+const maxFileNameLength = 255
+
 func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *applyOutcome, jsonFile string, saved bool, upstream []string) (*tfjson.Plan, error) {
 	var reviewed *tfjson.Plan
 	if saved {
@@ -334,6 +336,9 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 	after := strings.Join(upstream, ", ")
 	s.a.warn(fmt.Sprintf("%s planned changes to outputs and applied, so %s is planned again; the new plan is applied only if it is empty or makes the same changes as the reviewed plan", after, s.key))
 	newFile := strings.TrimSuffix(oc.planFile, filepath.Ext(oc.planFile)) + ".replanned.tfplan"
+	if len(filepath.Base(newFile)) > maxFileNameLength {
+		newFile = filepath.Join(filepath.Dir(oc.planFile), oc.res.Artifact+".replanned.tfplan")
+	}
 	if _, err := r.Plan(ctx, tf.PlanOptions{Out: newFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {
 		return nil, err
 	}
