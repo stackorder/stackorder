@@ -1825,6 +1825,26 @@ func TestClosingThePullRequestAbandonsADispatchGitHubNeverAccepted(t *testing.T)
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestALateCloseDoesNotStopAnApplyStartedAfterIt(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	run, err := e.st.GetRun(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	closedAt := run.CreatedAt.Add(-time.Minute)
+
+	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}, ClosedAt: &closedAt})
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+	e.openPull(7, headSHA)
+	assert.Empty(t, e.audit("apply_stopped"), "the close came before the apply started, so a reopen must have come between them")
+	assert.Len(t, e.locks(), 4)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 3, "the next wave is dispatched")
+}
+
 func TestReconcileEndsAStoppedApplyWhoseSettlingFailedAfterTheAbandon(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
