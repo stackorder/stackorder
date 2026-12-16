@@ -28,8 +28,17 @@ func PlanJSONArtifactKey(runID uuid.UUID, stackKey string) string {
 	return runStackArtifactDir(runID, stackKey) + "plan.json"
 }
 
+// MaxArtifactPrefixLength is the longest artifact store key prefix, in
+// bytes with its trailing slash, for which every key the server writes
+// fits in the 1,024 bytes S3 allows in an object key.
+const MaxArtifactPrefixLength = 256
+
+const maxObjectKeyLength = 1024
+
 func runStackArtifactDir(runID uuid.UUID, stackKey string) string {
-	return "runs/" + runID.String() + "/" + v1.StackKeySlug(stackKey) + "/"
+	dir := "runs/" + runID.String() + "/"
+	room := maxObjectKeyLength - MaxArtifactPrefixLength - len(dir) - len("/plan.json")
+	return dir + v1.BoundedStackKeySlug(stackKey, room) + "/"
 }
 
 // MaxPlanTextBytes caps the plan text stored per stack; longer text is cut

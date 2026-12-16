@@ -338,6 +338,7 @@ func TestLoadConfigInvalid(t *testing.T) {
 		{"bucket url", with(minimalEnv(), EnvArtifactBucket, "s3://acme-artifacts"), EnvArtifactBucket + " must be a bucket name"},
 		{"bucket path", with(minimalEnv(), EnvArtifactBucket, "acme-artifacts/plans"), EnvArtifactBucket + " must be a bucket name"},
 		{"prefix without bucket", with(minimalEnv(), EnvArtifactPrefix, "plans"), EnvArtifactPrefix + " is set without " + EnvArtifactBucket},
+		{"prefix too long", with(minimalEnv(), EnvArtifactBucket, "b", EnvArtifactPrefix, "/"+strings.Repeat("p", 256)+"/"), EnvArtifactPrefix + " must be at most 255 bytes without its leading and trailing slashes, got 256"},
 		{"artifact endpoint relative", with(minimalEnv(), EnvArtifactBucket, "b", EnvArtifactEndpoint, "localstack:4566"), EnvArtifactEndpoint + " must be an absolute"},
 		{"shared artifact endpoint relative", with(minimalEnv(), EnvArtifactBucket, "b", EnvS3Endpoint, "localstack:4566"), EnvS3Endpoint + " must be an absolute"},
 		{"artifact endpoint without a bucket", with(minimalEnv(), EnvArtifactEndpoint, "http://localstack:4566"), EnvArtifactEndpoint + " is set without " + EnvArtifactBucket},
