@@ -2,6 +2,7 @@ import { useApi } from '../api/context';
 import { useResource } from '../api/useResource';
 import { ErrorState } from '../components/ErrorState';
 import { Loading } from '../components/Loading';
+import { Badge } from '../components/StatusBadge';
 import { Table } from '../components/Table';
 import { TimeAgo } from '../components/TimeAgo';
 import { repoPath } from '../format';
@@ -24,7 +25,21 @@ export function ReposPage() {
         rowKey={(r) => String(r.id)}
         empty="No repositories yet. Install the GitHub App on a repository to see it here."
         columns={[
-          { key: 'name', header: 'Repository', render: (r) => <a href={repoPath(r.full_name)}>{r.full_name}</a> },
+          {
+            key: 'name',
+            header: 'Repository',
+            render: (r) => (
+              <>
+                <a href={repoPath(r.full_name)}>{r.full_name}</a>
+                {r.archived && (
+                  <>
+                    {' '}
+                    <Badge tone="muted">archived</Badge>
+                  </>
+                )}
+              </>
+            ),
+          },
           { key: 'branch', header: 'Default branch', render: (r) => <code>{r.default_branch}</code> },
           { key: 'stacks', header: 'Stacks', numeric: true, render: (r) => r.stacks },
           {

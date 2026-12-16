@@ -27,11 +27,25 @@ describe('ReposPage', () => {
     expect(within(nth(rows, 2)).getByText('—')).toBeInTheDocument();
   });
 
+  it('marks an archived repository', async () => {
+    const items = [
+      { id: 1, full_name: 'acme/infra', default_branch: 'main', archived: false, stacks: 2, drifted: 1, locks_held: 0 },
+      { id: 2, full_name: 'acme/legacy-infra', default_branch: 'main', archived: true, stacks: 3, drifted: 0, locks_held: 0 },
+    ];
+    renderWithApp(<ReposPage />, { handler: (c) => (c.path === '/v1/repos' ? json({ items }) : undefined) });
+    const table = await screen.findByRole('table', { name: 'Repositories' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(within(nth(rows, 0)).queryByText('archived')).not.toBeInTheDocument();
+    expect(within(nth(rows, 1)).getByText('archived')).toHaveClass('badge', 'badge--muted');
+    expect(within(nth(rows, 1)).getByRole('link')).toHaveAccessibleName('acme/legacy-infra');
+  });
+
   it('lists every repository past the first page', async () => {
     const many = Array.from({ length: 60 }, (_, i) => ({
       id: i + 1,
       full_name: `acme/repo-${String(i).padStart(2, '0')}`,
       default_branch: 'main',
+      archived: false,
       stacks: 1,
       drifted: 0,
       locks_held: 0,
