@@ -1009,6 +1009,27 @@ func TestRunIDFromCallbackURL(t *testing.T) {
 	}
 }
 
+func TestIssueInRepo(t *testing.T) {
+	for _, tt := range []struct {
+		url  string
+		repo string
+		want bool
+	}{
+		{"https://api.github.com/repos/acme/infra", "acme/infra", true},
+		{"https://api.github.com/repos/Acme/Infra", "acme/infra", true},
+		{"https://ghe.acme.example/api/v3/repos/acme/infra", "acme/infra", true},
+		{"https://api.github.com/repos/repos/infra", "repos/infra", true},
+		{"https://api.github.com/repos/acme/ops", "acme/infra", false},
+		{"https://api.github.com/repos/acme/infra-old", "acme/infra", false},
+		{"https://api.github.com/repos/acme/infra/issues", "acme/infra", false},
+		{"", "acme/infra", false},
+	} {
+		t.Run(tt.url+" "+tt.repo, func(t *testing.T) {
+			assert.Equal(t, tt.want, gh.Issue{RepositoryURL: tt.url}.InRepo(tt.repo))
+		})
+	}
+}
+
 func TestIssues(t *testing.T) {
 	fake, c := setup(t)
 	ctx := context.Background()
