@@ -1893,6 +1893,31 @@ func TestClosingThePullRequestKeepsADispatchGitHubAcceptedButNeverMarkedSent(t *
 	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
 }
 
+func TestClosingThePullRequestKeepsAnUnsentDispatchWhoseWorkflowRunCouldNotBeAttributed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE run_id = $1 AND environment = 'production'`, apply.ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+	for _, d := range accepted {
+		e.gh.CompleteWorkflowRun(repoName, d.RunID, "success")
+	}
+
+	e.closePull(7)
+	e.clock.Advance(2 * time.Minute)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", http.StatusServiceUnavailable, 20)
+	require.Error(t, e.svc.Reconcile(e.ctx), "the jobs naming the dispatch of each workflow run could not be read")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a dispatch whose workflow run is unattributed keeps its stack locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.Nil(t, d.CompletedAt, "%s dispatch left for the next pass", d.Environment)
+	}
+}
+
 func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
