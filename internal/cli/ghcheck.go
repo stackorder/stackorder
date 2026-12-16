@@ -41,7 +41,7 @@ type checkRunRequest struct {
 	Output      checkRunOutput `json:"output"`
 }
 
-func createNeutralCheck(ctx context.Context, gh *Context, name, title, summary string) error {
+func createCheck(ctx context.Context, gh *Context, name, conclusion, title, summary string) error {
 	owner, repo, ok := strings.Cut(gh.Repository, "/")
 	if !ok || owner == "" || repo == "" || gh.SHA == "" {
 		return errNoCheckTarget
@@ -52,7 +52,7 @@ func createNeutralCheck(ctx context.Context, gh *Context, name, title, summary s
 		Name:        name,
 		HeadSHA:     gh.SHA,
 		Status:      "completed",
-		Conclusion:  "neutral",
+		Conclusion:  conclusion,
 		CompletedAt: time.Now().UTC().Format(time.RFC3339),
 		DetailsURL:  gh.JobURL(),
 		Output:      checkRunOutput{Title: title, Summary: summary},
@@ -86,20 +86,28 @@ func createNeutralCheck(ctx context.Context, gh *Context, name, title, summary s
 }
 
 func (a *app) neutralCheck(ctx context.Context, gh *Context, name, title, summary string) {
+	a.postCheck(ctx, gh, "neutral", name, title, summary)
+}
+
+func (a *app) failureCheck(ctx context.Context, gh *Context, name, title, summary string) {
+	a.postCheck(ctx, gh, "failure", name, title, summary)
+}
+
+func (a *app) postCheck(ctx context.Context, gh *Context, conclusion, name, title, summary string) {
 	if !gh.CI {
 		return
 	}
 	if gh.Token == "" {
-		msg := fmt.Sprintf("GITHUB_TOKEN is not set, so the neutral %q check was not created", name)
+		msg := fmt.Sprintf("GITHUB_TOKEN is not set, so the %s %q check was not created", conclusion, name)
 		a.log.Warn(msg)
 		a.annotate("warning", msg)
 		return
 	}
-	if err := createNeutralCheck(context.WithoutCancel(ctx), gh, name, title, summary); err != nil {
-		msg := fmt.Sprintf("the neutral %q check was not created: %v", name, err)
+	if err := createCheck(context.WithoutCancel(ctx), gh, name, conclusion, title, summary); err != nil {
+		msg := fmt.Sprintf("the %s %q check was not created: %v", conclusion, name, err)
 		a.log.Warn(msg)
 		a.annotate("warning", msg)
 		return
 	}
-	a.log.Info("created neutral check", "check", name)
+	a.log.Info("created "+conclusion+" check", "check", name)
 }
