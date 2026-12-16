@@ -20,10 +20,10 @@ type statusCount struct {
 	Count  int    `db:"count"`
 }
 
-// Overview counts repositories, live stacks, drifted stacks, held locks
-// (including those on stacks marked removed, as RepoSummaries does), runs by
-// status and stacks by the status of their latest run, and lists the most
-// recent runs. When accounts are given only their installations'
+// Overview counts repositories, live stacks, drifted stacks of repositories
+// that are not archived, held locks (including those on stacks marked
+// removed, as RepoSummaries does), runs by status and stacks by the status
+// of their latest run, and lists the most recent runs. When accounts are given only their installations'
 // repositories are counted; an empty account name matches nothing.
 func (s *Store) Overview(ctx context.Context, accounts ...string) (v1.Overview, error) {
 	const op = "overview"
@@ -35,12 +35,12 @@ func (s *Store) Overview(ctx context.Context, accounts ...string) (v1.Overview, 
 	err := s.db.QueryRow(ctx, `
 		WITH scope AS (`+scopedRepos+`),
 		live AS (
-			SELECT s.id FROM stacks s WHERE s.removed_at IS NULL AND s.repo_id IN (SELECT id FROM scope)
+			SELECT s.id, s.repo_id FROM stacks s WHERE s.removed_at IS NULL AND s.repo_id IN (SELECT id FROM scope)
 		)
 		SELECT
 			(SELECT count(*) FROM scope),
 			(SELECT count(*) FROM live),
-			(SELECT count(*) FROM live l JOIN LATERAL (
+			(SELECT count(*) FROM live l JOIN repos r ON r.id = l.repo_id AND NOT r.archived JOIN LATERAL (
 				SELECT d.drifted FROM drift d WHERE d.stack_id = l.id
 				ORDER BY d.checked_at DESC, d.id DESC LIMIT 1) ld ON true
 			 WHERE ld.drifted),
@@ -90,6 +90,7 @@ type repoSummaryRow struct {
 	ID            int64      `db:"id"`
 	FullName      string     `db:"full_name"`
 	DefaultBranch string     `db:"default_branch"`
+	Archived      bool       `db:"archived"`
 	Stacks        int        `db:"stacks"`
 	Drifted       int        `db:"drifted"`
 	LocksHeld     int        `db:"locks_held"`
@@ -98,16 +99,16 @@ type repoSummaryRow struct {
 
 // RepoSummaries returns one row per repository ordered by full name, with
 // live stack, drifted stack and held lock counts and the time of the last
-// run. When accounts are given only their installations' repositories are
+// run. An archived repository counts no drifted stacks. When accounts are given only their installations' repositories are
 // listed; an empty account name matches nothing.
 func (s *Store) RepoSummaries(ctx context.Context, accounts ...string) ([]v1.RepoSummary, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT r.id, r.full_name, r.default_branch,
+		SELECT r.id, r.full_name, r.default_branch, r.archived,
 		       (SELECT count(*) FROM stacks s WHERE s.repo_id = r.id AND s.removed_at IS NULL) AS stacks,
 		       (SELECT count(*) FROM stacks s JOIN LATERAL (
 		            SELECT d.drifted FROM drift d WHERE d.stack_id = s.id
 		            ORDER BY d.checked_at DESC, d.id DESC LIMIT 1) ld ON true
-		        WHERE s.repo_id = r.id AND s.removed_at IS NULL AND ld.drifted) AS drifted,
+		        WHERE s.repo_id = r.id AND s.removed_at IS NULL AND ld.drifted AND NOT r.archived) AS drifted,
 		       (SELECT count(*) FROM locks l JOIN stacks s ON s.id = l.stack_id
 		        WHERE s.repo_id = r.id) AS locks_held,
 		       (SELECT max(created_at) FROM runs WHERE repo_id = r.id) AS last_run_at
@@ -127,6 +128,7 @@ func (s *Store) RepoSummaries(ctx context.Context, accounts ...string) ([]v1.Rep
 			ID:            r.ID,
 			FullName:      r.FullName,
 			DefaultBranch: r.DefaultBranch,
+			Archived:      r.Archived,
 			Stacks:        r.Stacks,
 			Drifted:       r.Drifted,
 			LocksHeld:     r.LocksHeld,

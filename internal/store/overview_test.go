@@ -129,6 +129,20 @@ func TestOverviewAndRepoSummaries(t *testing.T) {
 	none, err := f.s.RepoSummaries(f.ctx, "")
 	require.NoError(t, err)
 	assert.Empty(t, none, "an empty account name must not widen the scope to every repository")
+
+	require.NoError(t, f.s.SetRepoArchived(f.ctx, other.ID, true))
+	archived, err := f.s.Overview(f.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, archived.Drifted, "an archived repository's stacks no longer count as drifted")
+	assert.Equal(t, 3, archived.Stacks, "an archived repository's stacks are still counted")
+	summaries, err = f.s.RepoSummaries(f.ctx)
+	require.NoError(t, err)
+	require.Len(t, summaries, 2)
+	assert.False(t, summaries[0].Archived)
+	assert.Equal(t, 1, summaries[0].Drifted)
+	assert.True(t, summaries[1].Archived)
+	assert.Equal(t, 0, summaries[1].Drifted, "an archived repository shows no drifted stacks")
+	assert.Equal(t, 1, summaries[1].Stacks)
 }
 
 func TestRunsToV1SumsUpStacks(t *testing.T) {
