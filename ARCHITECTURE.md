@@ -174,9 +174,11 @@ dependencies.
   (the design's name has no hash suffix). The name is at most
   `v1.MaxPlanArtifactNameLength` (238) bytes, so the longest file named
   after it, `<artifact name>.replanned.tfplan`, fits in a 255-byte file
-  name: a longer slug keeps its hash suffix and loses the end of the key
-  before it, cut at a UTF-8 boundary, so with a 40-character SHA keys of up
-  to 172 bytes keep the whole key. The server stores the name the runner
+  name: a longer slug, `v1.BoundedStackKeySlug`, loses the end of the key,
+  cut at a UTF-8 boundary, and ends with `-` and the first 16 hex
+  characters of `sha256(key)`, so keys that differ only after the cut keep
+  different names; with a 40-character SHA keys of up to 172 bytes keep the
+  whole key. The server stores the name the runner
   reports (`run_stacks.plan_artifact`) and never recomputes it. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
   (default `.stackorder/plans`) and reported as an absolute path. The

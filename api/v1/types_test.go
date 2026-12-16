@@ -2,6 +2,8 @@ package v1_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -40,30 +42,32 @@ func TestPlanArtifactNameFitsAFileName(t *testing.T) {
 	const sha = "4f1c0de2b9a8e7d6c5b4a3928170f6e5d4c3b2a1"
 	full := func(key string) string { return "stackorder-plan-" + v1.StackKeySlug(key) + "-" + sha }
 	keyOf := func(n int) string { return "live/" + strings.Repeat("a", n-len("live/")) }
-	room := v1.MaxPlanArtifactNameLength - len("stackorder-plan-") - len("-"+sha) - len("-01234567")
+	slugRoom := v1.MaxPlanArtifactNameLength - len("stackorder-plan-") - len("-"+sha)
+	room := slugRoom - len("-01234567")
+	cutRoom := slugRoom - len("-0123456789abcdef")
 
 	assert.Equal(t, 238, v1.MaxPlanArtifactNameLength)
 	assert.Equal(t, 172, room)
+	assert.Equal(t, 164, cutRoom)
 	t.Run("a key that fits keeps its name", func(t *testing.T) {
 		for _, key := range []string{"stacks/prod/vpc", keyOf(room)} {
 			assert.Equal(t, full(key), v1.PlanArtifactName(key, sha), key)
 		}
 		assert.Len(t, v1.PlanArtifactName(keyOf(room), sha), v1.MaxPlanArtifactNameLength)
 	})
-	t.Run("a longer key is cut and keeps the hash of the full key", func(t *testing.T) {
+	t.Run("a longer key is cut and ends with a longer hash of the full key", func(t *testing.T) {
 		for _, n := range []int{room + 1, 183, 300, 4096} {
 			key := keyOf(n)
 			name := v1.PlanArtifactName(key, sha)
 			assert.Len(t, name, v1.MaxPlanArtifactNameLength, n)
-			slug := v1.StackKeySlug(key)
-			assert.True(t, strings.HasSuffix(name, slug[len(slug)-len("-01234567"):]+"-"+sha), name)
-			assert.True(t, strings.HasPrefix(full(key), strings.TrimSuffix(name, slug[len(slug)-len("-01234567"):]+"-"+sha)), name)
+			sum := sha256.Sum256([]byte(key))
+			assert.Equal(t, "stackorder-plan-live-"+strings.Repeat("a", cutRoom-len("live-"))+"-"+hex.EncodeToString(sum[:8])+"-"+sha, name)
 			assert.LessOrEqual(t, len(name+".replanned.tfplan"), 255)
 		}
 	})
 	t.Run("the cut keeps whole characters", func(t *testing.T) {
 		for shift := range 4 {
-			key := keyOf(room-shift) + strings.Repeat("é", 20)
+			key := keyOf(cutRoom-shift) + strings.Repeat("é", 20)
 			name := v1.PlanArtifactName(key, sha)
 			assert.True(t, utf8.ValidString(name), name)
 			assert.LessOrEqual(t, len(name), v1.MaxPlanArtifactNameLength)
@@ -74,6 +78,10 @@ func TestPlanArtifactNameFitsAFileName(t *testing.T) {
 		a, b := keyOf(250)+"/blue", keyOf(250)+"/green"
 		assert.NotEqual(t, v1.PlanArtifactName(a, sha), v1.PlanArtifactName(b, sha))
 		assert.Equal(t, v1.PlanArtifactName(a, sha), v1.PlanArtifactName(a, sha), "stable")
+		prefix := "live/" + strings.Repeat("p/", 120) + "app"
+		a, b = prefix+"/stack-25945", prefix+"/stack-58692"
+		require.Equal(t, v1.StackKeySlug(a)[len(v1.StackKeySlug(a))-8:], v1.StackKeySlug(b)[len(v1.StackKeySlug(b))-8:], "same 8-character hash")
+		assert.NotEqual(t, v1.PlanArtifactName(a, sha), v1.PlanArtifactName(b, sha))
 	})
 	t.Run("a shorter sha leaves more of the key", func(t *testing.T) {
 		key := keyOf(200)
@@ -81,6 +89,14 @@ func TestPlanArtifactNameFitsAFileName(t *testing.T) {
 		assert.Equal(t, "stackorder-plan-"+v1.StackKeySlug(key)+"-local", name)
 		assert.LessOrEqual(t, len(name), v1.MaxPlanArtifactNameLength)
 	})
+}
+
+func TestBoundedStackKeySlug(t *testing.T) {
+	assert.Equal(t, "stacks-prod-vpc-69df0ef0", v1.BoundedStackKeySlug("stacks/prod/vpc", len("stacks-prod-vpc-69df0ef0")))
+	key := "stacks/prod/vpc"
+	sum := sha256.Sum256([]byte(key))
+	assert.Equal(t, "stacks-"+hex.EncodeToString(sum[:8]), v1.BoundedStackKeySlug(key, 23))
+	assert.Equal(t, "-"+hex.EncodeToString(sum[:8]), v1.BoundedStackKeySlug(key, 3), "no room for the key")
 }
 
 func TestStackKeySlugKeepsTheFullKey(t *testing.T) {

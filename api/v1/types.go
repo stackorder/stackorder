@@ -335,40 +335,43 @@ const MaxPlanArtifactNameLength = 255 - len(".replanned.tfplan")
 const planArtifactPrefix = "stackorder-plan-"
 
 // PlanArtifactName builds the workflow artifact name for a stack's plan
-// file: stackorder-plan-<slug>-<sha>, where the slug is StackKeySlug cut
-// to fit MaxPlanArtifactNameLength. The cut keeps the hash suffix of the
-// full key, so keys that share a long prefix still get different names.
+// file: stackorder-plan-<slug>-<sha>, where the slug is BoundedStackKeySlug
+// within MaxPlanArtifactNameLength.
 func PlanArtifactName(stackKey, sha string) string {
 	room := MaxPlanArtifactNameLength - len(planArtifactPrefix) - len("-"+sha)
-	return planArtifactPrefix + boundedSlug(stackKey, room) + "-" + sha
+	return planArtifactPrefix + BoundedStackKeySlug(stackKey, room) + "-" + sha
 }
 
-// StackKeySlug names a stack in object keys: the key with / and : replaced
-// by -, then - and the first 8 hex characters of the key's SHA-256, so keys
-// such as a/b and a-b get different slugs.
+// StackKeySlug names a stack in artifact names and object keys: the key
+// with / and : replaced by -, then - and the first 8 hex characters of the
+// key's SHA-256, so keys such as a/b and a-b get different slugs.
 func StackKeySlug(stackKey string) string {
-	return keySlugBody(stackKey) + keySlugSuffix(stackKey)
+	return keySlugBody(stackKey) + keySlugSuffix(stackKey, 4)
 }
 
-func boundedSlug(stackKey string, room int) string {
-	body, suffix := keySlugBody(stackKey), keySlugSuffix(stackKey)
-	if keep := room - len(suffix); len(body) > keep {
-		keep = max(keep, 0)
-		for keep > 0 && !utf8.RuneStart(body[keep]) {
-			keep--
-		}
-		body = body[:keep]
+// BoundedStackKeySlug is StackKeySlug when that is at most limit bytes. A
+// longer slug keeps the start of the key, cut at a UTF-8 boundary, and
+// ends with - and the first 16 hex characters of the key's SHA-256, so
+// keys that differ only after the cut get different slugs.
+func BoundedStackKeySlug(stackKey string, limit int) string {
+	if slug := StackKeySlug(stackKey); len(slug) <= limit {
+		return slug
 	}
-	return body + suffix
+	body, suffix := keySlugBody(stackKey), keySlugSuffix(stackKey, 8)
+	keep := min(max(limit-len(suffix), 0), len(body))
+	for keep > 0 && keep < len(body) && !utf8.RuneStart(body[keep]) {
+		keep--
+	}
+	return body[:keep] + suffix
 }
 
 func keySlugBody(stackKey string) string {
 	return strings.NewReplacer("/", "-", ":", "-").Replace(stackKey)
 }
 
-func keySlugSuffix(stackKey string) string {
+func keySlugSuffix(stackKey string, hashBytes int) string {
 	sum := sha256.Sum256([]byte(stackKey))
-	return "-" + hex.EncodeToString(sum[:4])
+	return "-" + hex.EncodeToString(sum[:hashBytes])
 }
 
 // Matrix is the JSON GitHub Actions expects in a strategy.matrix expression.
