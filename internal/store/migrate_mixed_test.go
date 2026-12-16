@@ -74,7 +74,7 @@ func TestMigrate0015OnPopulatedQueue(t *testing.T) {
 
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(18), ver)
+	assert.Equal(t, uint(19), ver)
 	assert.False(t, dirty)
 
 	ev, err := s.GetEvent(ctx, "delivery-1")

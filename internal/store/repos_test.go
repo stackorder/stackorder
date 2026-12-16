@@ -164,6 +164,36 @@ func TestRepos(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
+func TestRepoArchived(t *testing.T) {
+	f := newFixture(t)
+	assert.False(t, f.repo.Archived, "a repository starts unarchived")
+
+	require.NoError(t, f.s.SetRepoArchived(f.ctx, f.repo.ID, true))
+	got, err := f.s.GetRepo(f.ctx, f.repo.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Archived)
+
+	kept, err := f.s.UpsertRepo(f.ctx, store.RepoParams{ID: f.repo.ID, InstallationID: 1, FullName: "acme/infra", DefaultBranch: "trunk"})
+	require.NoError(t, err)
+	assert.True(t, kept.Archived, "an upsert that does not know the flag keeps the stored one")
+
+	no, yes := false, true
+	cleared, err := f.s.UpsertRepo(f.ctx, store.RepoParams{ID: f.repo.ID, InstallationID: 1, FullName: "acme/infra", Archived: &no})
+	require.NoError(t, err)
+	assert.False(t, cleared.Archived, "an upsert from GitHub's metadata records an unarchived repository")
+
+	created, err := f.s.UpsertRepo(f.ctx, store.RepoParams{ID: 500, InstallationID: 1, FullName: "acme/legacy-infra", Archived: &yes})
+	require.NoError(t, err)
+	assert.True(t, created.Archived, "a repository first seen archived is recorded archived")
+	listed, err := f.s.ListRepos(f.ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	assert.Equal(t, "acme/legacy-infra", listed[1].FullName)
+	assert.True(t, listed[1].Archived)
+
+	require.ErrorIs(t, f.s.SetRepoArchived(f.ctx, 404, true), store.ErrNotFound)
+}
+
 func TestUpsertRepoConcurrently(t *testing.T) {
 	f := newFixture(t)
 	const writers = 8
