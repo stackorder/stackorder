@@ -784,6 +784,15 @@ or an apply posted since the stack finished, while a retry whose first
 list write failed still records unless such a list exists. The cost is
 discarding a drift list equal to the apply's.
 
+`v1.StackResult.PlanText` and `ErrorText` end up in Postgres `text`
+columns, which cannot hold U+0000. The CLI's `session.planText` and
+`session.fail` replace each NUL with U+FFFD after redaction and before
+`tf.Truncate`, and `runs.resultPatch` does the same for every client
+before the artifact write and `cutUTF8`, so a NUL in the tool's output or
+in an API key holder's result never makes the server refuse the result.
+`store.UpdateRunStack` still refuses a NUL with `ErrInvalid` (SQLSTATE
+`22021`), for any other caller.
+
 `v1.StackOutputs` carries the root-module outputs of a stack: `repo`,
 `stack`, the state's `serial`, `lineage` and `terraform_version`,
 `outputs` mapping each name to a `v1.StackOutput` (`value` and `type`, the
