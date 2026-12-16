@@ -105,6 +105,37 @@ func TestRepositoryEventRecordsTheArchivalGitHubReports(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound, "a deleted repository is forgotten as a removed one is")
 }
 
+func TestConcurrentArchivalDeliveriesLeaveTheCurrentState(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	pool := e.st.Pool()
+	lockWaiters := func() int {
+		var n int
+		require.NoError(t, pool.QueryRow(e.ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n))
+		return n
+	}
+	hold, err := pool.Begin(e.ctx)
+	require.NoError(t, err)
+	_, err = hold.Exec(e.ctx, `SELECT 1 FROM repos WHERE id = $1 FOR UPDATE`, repoID)
+	require.NoError(t, err)
+
+	e.archiveOnGitHub(true)
+	archivedDone := make(chan error, 1)
+	go func() { archivedDone <- e.svc.HandleRepository(e.ctx, repositoryEvent("archived", true)) }()
+	require.Eventually(t, func() bool { return lockWaiters() == 1 }, 10*time.Second, 10*time.Millisecond,
+		"the archived delivery has read GitHub and waits to record it")
+
+	e.archiveOnGitHub(false)
+	unarchivedDone := make(chan error, 1)
+	go func() { unarchivedDone <- e.svc.HandleRepository(e.ctx, repositoryEvent("unarchived", false)) }()
+	require.Eventually(t, func() bool { return len(unarchivedDone) == 1 || lockWaiters() == 2 }, 10*time.Second, 10*time.Millisecond)
+	require.NoError(t, hold.Commit(e.ctx))
+
+	require.NoError(t, <-archivedDone)
+	require.NoError(t, <-unarchivedDone)
+	assert.False(t, e.storedRepo().Archived, "the unarchival GitHub reports last is what is recorded")
+}
+
 func TestArchivedRepositoryGetsNoCrossRepoPlan(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	const downstream = "acme/apps"
