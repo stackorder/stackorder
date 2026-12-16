@@ -1,10 +1,13 @@
 package report
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -90,6 +93,37 @@ func TestDriftIssueTitle(t *testing.T) {
 	assert.Equal(t, "Drift detected in stacks/prod/vpc", DriftIssueTitle("stacks/prod/vpc"))
 	assert.Equal(t, "Drift detected in stacks/dev/app:green", DriftIssueTitle("stacks/dev/app:green"))
 	assert.Equal(t, "Drift detected in stacks/a b", DriftIssueTitle("stacks/a\nb"))
+}
+
+func TestDriftIssueTitleFitsGitHub(t *testing.T) {
+	keyOf := func(n int, fill string) string { return "live/" + strings.Repeat(fill, n-len("live/")) }
+	t.Run("a key that fits keeps the whole title", func(t *testing.T) {
+		key := keyOf(238, "a")
+		assert.Equal(t, "Drift detected in "+key, DriftIssueTitle(key))
+		assert.Equal(t, MaxIssueTitle, utf8.RuneCountInString(DriftIssueTitle(key)))
+		key = keyOf(238, "é")
+		assert.Equal(t, "Drift detected in "+key, DriftIssueTitle(key), "characters, not bytes")
+	})
+	t.Run("a longer key is cut and ends with its hash", func(t *testing.T) {
+		for _, key := range []string{keyOf(239, "a"), keyOf(239, "é"), keyOf(5000, "a")} {
+			title := DriftIssueTitle(key)
+			assert.Equal(t, MaxIssueTitle, utf8.RuneCountInString(title), key)
+			assert.True(t, utf8.ValidString(title))
+			sum := sha256.Sum256([]byte(key))
+			assert.True(t, strings.HasSuffix(title, "… "+hex.EncodeToString(sum[:4])), title)
+			assert.True(t, strings.HasPrefix("Drift detected in "+key, strings.TrimSuffix(title, "… "+hex.EncodeToString(sum[:4]))), title)
+			assert.Equal(t, title, DriftIssueTitle(key), "stable")
+		}
+	})
+	t.Run("long keys that differ after the cut get different titles", func(t *testing.T) {
+		assert.NotEqual(t, DriftIssueTitle(keyOf(300, "a")+":blue"), DriftIssueTitle(keyOf(300, "a")+":green"))
+	})
+	t.Run("the issue body names the full key", func(t *testing.T) {
+		key := keyOf(300, "a")
+		title, body := DriftIssue(v1.StackDetail{Key: key, Repo: "acme/infra"}, v1.DriftStatus{Drifted: true}, testOpts)
+		assert.Equal(t, DriftIssueTitle(key), title)
+		assert.Contains(t, body, "`"+key+"`")
+	})
 }
 
 func TestDriftIssueStaysWithinTheBodyLimit(t *testing.T) {
