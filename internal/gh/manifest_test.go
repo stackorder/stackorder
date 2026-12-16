@@ -38,6 +38,7 @@ func TestManifest(t *testing.T) {
 			"deployments": "write"
 		},
 		"default_events": [
+			"repository",
 			"pull_request",
 			"pull_request_review",
 			"issue_comment",
@@ -61,8 +62,9 @@ func TestManifestForEnterpriseServer(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, events, gh.EventDeploymentProtectionRule)
 	assert.Contains(t, events, gh.EventWorkflowJob)
+	assert.Contains(t, events, gh.EventRepository)
 	assert.Equal(t, "https://stackorder.corp.example/webhooks/github", got["hook_attributes"].(map[string]any)["url"])
-	assert.Len(t, gh.DefaultEvents, 9)
+	assert.Len(t, gh.DefaultEvents, 10)
 	assert.Len(t, gh.DefaultPermissions, 8)
 }
 

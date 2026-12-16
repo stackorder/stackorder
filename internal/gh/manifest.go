@@ -12,6 +12,7 @@ var (
 	// delivers installation and installation_repositories to every App
 	// without a subscription, so they are not listed.
 	DefaultEvents = []string{
+		EventRepository,
 		EventPullRequest,
 		EventPullRequestReview,
 		EventIssueComment,

@@ -12,6 +12,7 @@ const (
 	EventPing                     = "ping"
 	EventInstallation             = "installation"
 	EventInstallationRepositories = "installation_repositories"
+	EventRepository               = "repository"
 	EventPullRequest              = "pull_request"
 	EventPullRequestReview        = "pull_request_review"
 	EventIssueComment             = "issue_comment"
@@ -77,6 +78,12 @@ type InstallationRepositoriesEvent struct {
 	RepositorySelection string       `json:"repository_selection"`
 	RepositoriesAdded   []Repository `json:"repositories_added"`
 	RepositoriesRemoved []Repository `json:"repositories_removed"`
+}
+
+// RepositoryEvent reports a repository being archived, unarchived,
+// deleted, renamed or otherwise changed; Repository is the repository.
+type RepositoryEvent struct {
+	EventCommon
 }
 
 // Label is a label attached by a labeled or unlabeled action.
@@ -273,6 +280,8 @@ func ParseEvent(name string, body []byte) (any, error) {
 		ev = &InstallationEvent{}
 	case EventInstallationRepositories:
 		ev = &InstallationRepositoriesEvent{}
+	case EventRepository:
+		ev = &RepositoryEvent{}
 	case EventPullRequest:
 		ev = &PullRequestEvent{}
 	case EventPullRequestReview:
