@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/client"
 	"github.com/stackorder/stackorder/internal/config"
 )
 
@@ -90,6 +92,7 @@ func (a *app) runResolve(ctx context.Context, o resolveOptions) error {
 	}
 	sr, err := a.scan(ctx, true, o.base)
 	if err != nil {
+		a.resolveFailed(ctx, gh, a.failureBaseSHA(ctx, gh, o.base), err)
 		return err
 	}
 	requested := normalizeKeys(o.stacks)
@@ -196,17 +199,7 @@ func (a *app) resolveWithServer(ctx context.Context, sr *scanResult, requested [
 		return nil, "", failed("%w", err)
 	}
 	baseSHA := a.baseSHA(ctx, sr.base)
-	cr, err := cl.CreateRun(ctx, v1.CreateRunRequest{
-		Repo:          sr.gh.Repository,
-		SHA:           sr.gh.SHA,
-		BaseSHA:       baseSHA,
-		PRNumber:      sr.gh.PRNumber,
-		Mode:          v1.ModePlan,
-		Trigger:       sr.gh.Trigger(),
-		WorkflowRunID: sr.gh.RunID,
-		Attempt:       sr.gh.RunAttempt,
-		RunID:         sr.gh.DispatchRunID,
-	})
+	cr, err := cl.CreateRun(ctx, planRunRequest(sr.gh, baseSHA))
 	var resp *v1.ResolveResponse
 	if err == nil {
 		resp, err = cl.UploadGraph(ctx, cr.RunID, v1.GraphUploadRequest{
@@ -226,7 +219,102 @@ func (a *app) resolveWithServer(ctx context.Context, sr *scanResult, requested [
 	case isUnreachable(err):
 		return nil, "the server is unreachable: " + err.Error(), nil
 	}
-	return nil, "", fmt.Errorf("resolving with the server: %w", err)
+	err = fmt.Errorf("resolving with the server: %w", err)
+	switch {
+	case !a.reportsResolveFailure(sr.gh, err):
+	case cr == nil:
+		a.resolveFailureUnreported(ctx, sr.gh, err, err)
+	default:
+		a.sendResolveFailure(ctx, sr.gh, cl, cr.RunID, err)
+	}
+	return nil, "", err
+}
+
+func planRunRequest(gh *Context, baseSHA string) v1.CreateRunRequest {
+	return v1.CreateRunRequest{
+		Repo:          gh.Repository,
+		SHA:           gh.SHA,
+		BaseSHA:       baseSHA,
+		PRNumber:      gh.PRNumber,
+		Mode:          v1.ModePlan,
+		Trigger:       gh.Trigger(),
+		WorkflowRunID: gh.RunID,
+		Attempt:       gh.RunAttempt,
+		RunID:         gh.DispatchRunID,
+	}
+}
+
+func (a *app) failureBaseSHA(ctx context.Context, gh *Context, flag string) string {
+	if flag == "" || strings.HasPrefix(flag, "-") {
+		return gh.BaseSHA
+	}
+	return a.baseSHA(ctx, flag)
+}
+
+func (a *app) reportsResolveFailure(gh *Context, cause error) bool {
+	return gh.CI && gh.EventName == "pull_request" && gh.PRNumber > 0 && a.server != "" && !errors.Is(cause, context.Canceled)
+}
+
+func (a *app) resolveFailed(ctx context.Context, gh *Context, baseSHA string, cause error) {
+	if !a.reportsResolveFailure(gh, cause) {
+		return
+	}
+	cl, err := a.newClient(gh, false)
+	if err != nil {
+		return
+	}
+	cr, err := cl.CreateRun(ctx, planRunRequest(gh, baseSHA))
+	if err != nil {
+		a.resolveFailureUnreported(ctx, gh, cause, err)
+		return
+	}
+	a.sendResolveFailure(ctx, gh, cl, cr.RunID, cause)
+}
+
+func (a *app) sendResolveFailure(ctx context.Context, gh *Context, cl *client.Client, runID string, cause error) {
+	_, err := cl.ReportResolveFailure(ctx, runID, v1.ResolveFailureRequest{Error: a.resolveFailureText(cause)})
+	if err != nil {
+		a.resolveFailureUnreported(ctx, gh, cause, err)
+		return
+	}
+	a.log.Info("reported the resolve failure to the server", "run_id", runID)
+}
+
+func (a *app) resolveFailureUnreported(ctx context.Context, gh *Context, cause, err error) {
+	if errors.Is(err, client.ErrConflict) {
+		a.log.Info("the server takes no resolve failure for this commit", "error", a.redactMessage(err.Error()))
+		return
+	}
+	a.log.Warn("the resolve failure was not reported to the server", "error", a.redactMessage(err.Error()))
+	a.failureCheck(ctx, gh, "stackorder/resolve", "Resolve failed", resolveFailureSummary(a.resolveFailureText(cause), a.resolveFailureText(err)))
+}
+
+const maxResolveFailure = 4096
+
+func (a *app) resolveFailureText(err error) string {
+	return clip(visibleNUL(a.redactMessage(err.Error())), maxResolveFailure)
+}
+
+const troubleshootingURL = "https://docs.stackorder.io/operations/troubleshooting"
+
+func resolveFailureSummary(cause, unreported string) string {
+	var b strings.Builder
+	b.WriteString("The `resolve` job failed before the Stackorder server resolved this commit, so no stack was planned and `stackorder/plan` is not reported for it:\n\n")
+	b.WriteString(indentBlock(cause))
+	if unreported != cause {
+		b.WriteString("\nThe failure could not be reported to the server either:\n\n")
+		b.WriteString(indentBlock(unreported))
+	}
+	b.WriteString("\nFix the cause, then re-run the workflow run or push. See [`stackorder/plan` never appears](" + troubleshootingURL + "#plan-missing) and, for `unauthorized` or `forbidden`, [OIDC rejected](" + troubleshootingURL + "#oidc).\n")
+	return b.String()
+}
+
+func indentBlock(text string) string {
+	var b strings.Builder
+	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
+		b.WriteString("    " + line + "\n")
+	}
+	return b.String()
 }
 
 func (a *app) resolveLocally(sr *scanResult, requested []string) (*v1.ResolveResponse, error) {

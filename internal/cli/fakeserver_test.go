@@ -28,6 +28,11 @@ type postedCheck struct {
 	Verdict v1.CheckVerdict
 }
 
+type postedFailure struct {
+	RunID   string
+	Request v1.ResolveFailureRequest
+}
+
 type rejection struct {
 	status int
 	body   v1.Error
@@ -46,6 +51,7 @@ type fakeServer struct {
 	failCode  map[string]string
 	creates   []v1.CreateRunRequest
 	graphs    []v1.GraphUploadRequest
+	failures  []postedFailure
 	records   []v1.RecordGraphRequest
 	recordSet bool
 	record    v1.RecordGraphResponse
@@ -87,6 +93,12 @@ func newFakeServer(t *testing.T) *fakeServer {
 		err := json.NewDecoder(r.Body).Decode(&req)
 		f.graphs = append(f.graphs, req)
 		return f.resolve, err
+	}))
+	mux.HandleFunc("POST /v1/runs/{id}/resolve-failure", f.route("resolve-failure", func(r *http.Request) (any, error) {
+		var req v1.ResolveFailureRequest
+		err := json.NewDecoder(r.Body).Decode(&req)
+		f.failures = append(f.failures, postedFailure{RunID: r.PathValue("id"), Request: req})
+		return v1.Run{ID: r.PathValue("id"), Mode: v1.ModePlan, Status: v1.RunFailed}, err
 	}))
 	mux.HandleFunc("PUT /v1/repos/{owner}/{repo}/default-graph", f.route("default-graph", func(r *http.Request) (any, error) {
 		var req v1.RecordGraphRequest
@@ -259,6 +271,12 @@ func (f *fakeServer) neutralChecks() []checkRunRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]checkRunRequest(nil), f.checkRuns...)
+}
+
+func (f *fakeServer) reportedFailures() []postedFailure {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]postedFailure(nil), f.failures...)
 }
 
 func (f *fakeServer) hitCount(route string) int {
