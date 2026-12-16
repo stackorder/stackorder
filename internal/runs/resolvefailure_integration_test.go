@@ -3,8 +3,10 @@
 package runs_test
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -171,4 +173,28 @@ func TestInvalidUploadedConfigOfAnotherAttemptLeavesTheRun(t *testing.T) {
 	require.ErrorIs(t, err, principal.ErrInvalid)
 	assert.Equal(t, v1.RunPlanning, e.run(created.RunID).Status, "a run with its graph is not failed by a late upload")
 	assert.Equal(t, gh.ConclusionSuccess, e.check(report.CheckResolve).Conclusion)
+}
+
+func TestResolveFailureCheckIsRenderedAgainAfterGitHubFails(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+
+	e.gh.FailNext("POST /repos/{owner}/{repo}/check-runs", http.StatusServiceUnavailable, 1000)
+	_, err = e.svc.ReportResolveFailure(e.ctx, job.p, created.RunID, v1.ResolveFailureRequest{Error: "loading stackorder.yaml: unknown key \"tol\""})
+	require.NoError(t, err)
+	assert.Empty(t, e.checksNamed(report.CheckResolve))
+	require.NotNil(t, e.storedRun(created.RunID).RenderDueAt)
+
+	e.gh.ClearFailures()
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	resolve := e.check(report.CheckResolve)
+	assert.Equal(t, gh.ConclusionFailure, resolve.Conclusion)
+	assert.Equal(t, "Resolve failed", resolve.Output.Title)
+	assert.Contains(t, resolve.Output.Summary, `loading stackorder.yaml: unknown key "tol"`)
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion)
+	assert.Nil(t, e.storedRun(created.RunID).RenderDueAt)
 }

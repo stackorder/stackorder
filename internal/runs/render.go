@@ -66,6 +66,9 @@ func (s *Service) render(ctx context.Context, id uuid.UUID, o renderOpts) error 
 		}
 		if !o.heldOnly && run.RenderDueAt != nil {
 			o.allStacks = true
+			if o.resolve == nil && o.resolveErr == nil {
+				o.resolveErr = resolveFailureOf(run)
+			}
 		}
 		if ghErrs, err = s.renderLocked(ctx, tx, c, run, o); err != nil {
 			return err
