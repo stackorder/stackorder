@@ -341,11 +341,29 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 }
 
 func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d store.Dispatch) error {
-	s.log.InfoContext(ctx, "drop unsent dispatch of archived repository", "repo", repo.FullName, "run_id", d.RunID, "wave", d.Wave)
-	if _, err := s.st.CompleteDispatch(ctx, d.ID, "archived"); err != nil {
-		return storeErr(err, "complete dispatch %s", d.ID)
+	var run store.Run
+	var changed []store.RunStack
+	dropped := false
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		_, err := tx.AbandonUnsentDispatch(ctx, d.ID, "archived")
+		if errors.Is(err, store.ErrConflict) {
+			return nil
+		}
+		if err != nil {
+			return storeErr(err, "complete dispatch %s", d.ID)
+		}
+		run, changed, err = markCarriedUnknown(ctx, tx, d)
+		dropped = err == nil
+		return err
+	})
+	if err != nil || !dropped {
+		return err
 	}
-	return s.markVanished(ctx, d, "workflow not dispatched: "+repo.FullName+" was archived before the dispatch could be sent")
+	s.log.InfoContext(ctx, "drop unsent dispatch of archived repository", "repo", repo.FullName, "run_id", d.RunID, "wave", d.Wave)
+	for range changed {
+		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+	}
+	return s.settleUnknown(ctx, run, changed, "workflow not dispatched: "+repo.FullName+" was archived before the dispatch could be sent")
 }
 
 func dispatchWarning(workflow string, err error) string {
