@@ -338,6 +338,9 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 	newFile := strings.TrimSuffix(oc.planFile, filepath.Ext(oc.planFile)) + ".replanned.tfplan"
 	if len(filepath.Base(newFile)) > maxFileNameLength {
 		newFile = filepath.Join(filepath.Dir(oc.planFile), oc.res.Artifact+".replanned.tfplan")
+		if newFile == oc.planFile {
+			newFile = filepath.Join(filepath.Dir(oc.planFile), oc.res.Artifact+".replan.tfplan")
+		}
 	}
 	if _, err := r.Plan(ctx, tf.PlanOptions{Out: newFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {
 		return nil, err
