@@ -309,6 +309,9 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	if err != nil {
 		return storeErr(err, "repository of run %s", run.ID)
 	}
+	if repo.Archived {
+		return s.dropArchivedDispatch(ctx, repo, d)
+	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
 		return storeErr(err, "stacks of run %s", run.ID)
@@ -338,6 +341,14 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 		return err
 	}
 	return nil
+}
+
+func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d store.Dispatch) error {
+	s.log.InfoContext(ctx, "drop unsent dispatch of archived repository", "repo", repo.FullName, "run_id", d.RunID, "wave", d.Wave)
+	if _, err := s.st.CompleteDispatch(ctx, d.ID, "archived"); err != nil {
+		return storeErr(err, "complete dispatch %s", d.ID)
+	}
+	return s.markVanished(ctx, d, "workflow not dispatched: "+repo.FullName+" was archived before the dispatch could be sent")
 }
 
 func dispatchWarning(workflow string, err error) string {
