@@ -56,6 +56,7 @@ func TestCommentsGolden(t *testing.T) {
 		"lock_warning_none":      LockWarningComment(nil, nil, testOpts),
 		"lock_warning_unapplied": LockWarningComment(nil, locks, testOpts),
 		"lock_warning_mixed":     LockWarningComment(locks[:1], locks[1:], testOpts),
+		"lock_warning_unnamable": LockWarningComment(nil, []v1.LockInfo{{StackKey: "stacks/a,b", RunID: runID, PRNumber: 42, TakenAt: t0}}, testOpts),
 		"closed_apply":           ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks[:1], Reached: []string{"stacks/prod/vpc"}, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, testOpts),
 		"closed_apply_unlocked":  ClosedApplyComment(ClosedApply{Run: unreachedRun}, Options{}),
 		"closed_apply_reached":   ClosedApplyComment(ClosedApply{Run: closedRun, Reached: []string{"stacks/prod/vpc", "stacks/prod/eks"}}, Options{}),

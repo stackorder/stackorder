@@ -154,10 +154,14 @@ func unappliedUnlockAdvice(unapplied []v1.LockInfo) string {
 	}
 	slices.Sort(keys)
 	named := command.Command{Verb: command.Unlock, Stacks: keys}
-	if len(keys) <= maxListItems && named.RoundTrips() {
-		return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(named.String()) + " here. Unlocking needs write permission.\n"
+	switch {
+	case !named.RoundTrips():
+		return "A comment cannot name " + agree(len(keys), "this stack", "these stacks") + ", so release " + agree(len(keys), "it", "them") +
+			" in the Stackorder UI, or with the CLI's " + code("stackorder unlock") + " and " + agree(len(keys), "its exact stack key", "their exact stack keys") + ".\n"
+	case len(keys) > maxListItems:
+		return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
 	}
-	return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
+	return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(named.String()) + " here. Unlocking needs write permission.\n"
 }
 
 // ClosedApply describes an apply run that a pull request closed without
