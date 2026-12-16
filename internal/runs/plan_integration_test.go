@@ -692,6 +692,46 @@ func TestArtifactStoreKeepsFullPlanText(t *testing.T) {
 	assert.Contains(t, string(e.artifacts.items["runs/"+runID+"/stacks-prod-vpc-69df0ef0/plan.json"]), `"adds":1`)
 }
 
+func TestResultTextWithNULIsRecorded(t *testing.T) {
+	t.Run("plan text", func(t *testing.T) {
+		e := newEnv(t, baseConfig(), withArtifacts())
+		e.openPull(7, headSHA)
+		job, runID, _ := e.startPlan(7, headSHA)
+		res := planResult(vpc, headSHA, 1)
+		res.PlanText = "  + value = \"a\x00b\"\n" + strings.Repeat("resource change line\n", 1000)
+		row, err := e.svc.RecordResult(e.ctx, job.p, runID, vpc, res)
+		require.NoError(t, err)
+		assert.Equal(t, v1.StackPlanned, row.Status)
+		full, err := e.st.GetRunStack(e.ctx, uuid.MustParse(runID), uuid.MustParse(row.StackID))
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(full.PlanText, "  + value = \"a�b\"\n"), full.PlanText[:40])
+		assert.Len(t, full.PlanText, 8<<10, "the replaced text is cut to the same limit")
+		assert.NotNil(t, full.Summary)
+		key := "runs/" + runID + "/stacks-prod-vpc-69df0ef0/plan.txt"
+		e.artifacts.mu.Lock()
+		defer e.artifacts.mu.Unlock()
+		assert.Equal(t, strings.ReplaceAll(res.PlanText, "\x00", "�"), string(e.artifacts.items[key]))
+	})
+	t.Run("error text", func(t *testing.T) {
+		e := newEnv(t, baseConfig())
+		e.planned(7, headSHA)
+		e.comment(7, applier, "stackorder apply")
+		apply := e.applyRun(7)
+		d := e.gh.Dispatches()[0]
+		en := entries(t, d)[0]
+		res := applyResult(false)
+		res.ErrorText = "Error: provider returned \"\x00\x01\""
+		row, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, en.Environment), apply.ID, en.Key, res)
+		require.NoError(t, err)
+		assert.Equal(t, v1.StackFailed, row.Status)
+		require.NotNil(t, row.ExitCode)
+		assert.Equal(t, 1, *row.ExitCode)
+		full, err := e.st.GetRunStack(e.ctx, uuid.MustParse(apply.ID), uuid.MustParse(row.StackID))
+		require.NoError(t, err)
+		assert.Equal(t, "Error: provider returned \"�\x01\"", full.ErrorText)
+	})
+}
+
 func TestArtifactWriteFailureFallsBackAndIsCounted(t *testing.T) {
 	e := newEnv(t, baseConfig(), withArtifacts())
 	e.artifacts.setFailPut(errors.New("bucket policy denies PutObject"))
