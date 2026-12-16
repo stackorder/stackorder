@@ -920,19 +920,25 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 	default:
 		return nil
 	}
+	return s.refreshArchival(ctx, ev.Repository.ID, ev.Repository.FullName)
+}
+
+// refreshArchival reads whether GitHub has a stored repository archived and
+// records it, under the per-repository lock every archival write takes.
+func (s *Service) refreshArchival(ctx context.Context, id int64, fullName string) error {
 	var repo store.Repo
 	var archived, recorded bool
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.LockKey(ctx, fmt.Sprintf("repo-archival:%d", ev.Repository.ID)); err != nil {
+		if err := tx.LockKey(ctx, fmt.Sprintf("repo-archival:%d", id)); err != nil {
 			return err
 		}
 		var err error
-		repo, err = tx.GetRepo(ctx, ev.Repository.ID)
+		repo, err = tx.GetRepo(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
-			return storeErr(err, "repository %s", ev.Repository.FullName)
+			return storeErr(err, "repository %s", fullName)
 		}
 		if repo.Suspended {
 			return nil
@@ -941,12 +947,12 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 		if err != nil {
 			return err
 		}
-		meta, err := c.GetRepository(ctx, ev.Repository.FullName)
+		meta, err := c.GetRepository(ctx, fullName)
 		if errors.Is(err, gh.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("runs: repository %s: %w", ev.Repository.FullName, err)
+			return fmt.Errorf("runs: repository %s: %w", fullName, err)
 		}
 		if meta.ID != repo.ID || meta.Archived == repo.Archived {
 			return nil
@@ -977,14 +983,8 @@ func (s *Service) recordRepos(ctx context.Context, installationID int64, repos [
 	if err != nil {
 		return fmt.Errorf("runs: github client for installation %d: %w", installationID, err)
 	}
-	archivalChanged := false
-	defer func() {
-		if archivalChanged {
-			s.refreshDriftGauge(ctx)
-		}
-	}()
 	for _, r := range repos {
-		prev, getErr := s.st.GetRepo(ctx, r.ID)
+		_, getErr := s.st.GetRepo(ctx, r.ID)
 		known := getErr == nil
 		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return storeErr(getErr, "repository %s", r.FullName)
@@ -997,15 +997,20 @@ func (s *Service) recordRepos(ctx context.Context, installationID int64, repos [
 			}
 			meta = *full
 		}
-		repo, err := s.st.UpsertRepo(ctx, store.RepoParams{
+		params := store.RepoParams{
 			ID: meta.ID, InstallationID: installationID, FullName: meta.FullName, DefaultBranch: meta.DefaultBranch, Private: meta.Private,
-			Archived: &meta.Archived,
-		})
+		}
+		if !known {
+			params.Archived = &meta.Archived
+		}
+		repo, err := s.st.UpsertRepo(ctx, params)
 		if err != nil {
 			return storeErr(err, "record repository %s", meta.FullName)
 		}
-		if known && prev.Archived != repo.Archived {
-			archivalChanged = true
+		if known && meta.Archived != repo.Archived {
+			if err := s.refreshArchival(ctx, repo.ID, repo.FullName); err != nil {
+				return err
+			}
 		}
 		if known && !reloadKnown(repo) {
 			continue

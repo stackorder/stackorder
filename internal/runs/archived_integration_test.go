@@ -137,6 +137,23 @@ func TestConcurrentArchivalDeliveriesLeaveTheCurrentState(t *testing.T) {
 	assert.False(t, e.storedRepo().Archived, "the unarchival GitHub reports last is what is recorded")
 }
 
+func TestRecordedRepositoryKeepsTheArchivalGitHubReports(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	stale := &gh.InstallationRepositoriesEvent{
+		EventCommon:       gh.EventCommon{Action: "added", Installation: &gh.Installation{ID: instID, Account: gh.User{Login: "acme"}}},
+		RepositoriesAdded: []gh.Repository{{ID: repoID, FullName: repoName, DefaultBranch: "main", Private: true, Archived: true}},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, stale))
+	assert.False(t, e.storedRepo().Archived, "a listing taken before an unarchival does not undo it")
+
+	e.archiveOnGitHub(true)
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, stale))
+	assert.True(t, e.storedRepo().Archived, "a listing that differs records what GitHub reports now")
+	stale.RepositoriesAdded[0].Archived = false
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, stale))
+	assert.True(t, e.storedRepo().Archived, "a listing taken before an archival does not undo it")
+}
+
 func TestArchivedRepositoryGetsNoCrossRepoPlan(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	const downstream = "acme/apps"
