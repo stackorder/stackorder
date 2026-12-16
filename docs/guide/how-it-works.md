@@ -65,7 +65,7 @@ The file contents are on the [Workflows](/configuration/workflows) page.
 
 The resolve job runs `stackorder resolve`. It scans the `stacks.discover` paths and module directories, parses `module` sources, `terraform_remote_state` blocks and `stackorder_outputs` blocks, diffs base to head, and posts the graph with the changed paths. The server answers with the affected stacks, their waves, any warnings and the plan matrix. The job sends a tree hash of the paths it scanned, so a re-run on the same tree is a cache hit.
 
-A dependency cycle fails the `stackorder/resolve` check with the cycle spelled out. A Terraform or OpenTofu file the scan reads that does not parse fails the resolve job before it posts the graph, with every [syntax error](./concepts#stacks) in one error annotation, so nothing is planned.
+A dependency cycle fails the `stackorder/resolve` check with the cycle spelled out. A Terraform or OpenTofu file the scan reads that does not parse fails the resolve job before it posts the graph, with every [syntax error](./concepts#stacks) in one error annotation, so nothing is planned. A resolve job that fails before the server resolves the commit, on such an error, an invalid `stackorder.yaml` or a refused graph upload, reports the failure to the server, which fails `stackorder/resolve` with the reason and `stackorder/plan` with it, so a required `stackorder/plan` fails instead of waiting. See [`stackorder/plan` never appears](/operations/troubleshooting#plan-missing).
 
 ### Plan
 

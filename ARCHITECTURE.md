@@ -675,6 +675,7 @@ decoded key.
 | --- | --- | --- |
 | `POST /v1/runs` | `v1.CreateRunRequest` | `v1.CreateRunResponse` |
 | `POST /v1/runs/{id}/graph` | `v1.GraphUploadRequest` | `v1.ResolveResponse` (200 with `cycles` set when resolution fails on a cycle) |
+| `POST /v1/runs/{id}/resolve-failure` | `v1.ResolveFailureRequest` | `v1.Run` (the failed run) |
 | `PUT /v1/repos/{owner}/{repo}/default-graph` | `v1.RecordGraphRequest` | `v1.RecordGraphResponse` |
 | `POST /v1/runs/{id}/stacks/{key}/result` | `v1.StackResult` | `v1.RunStack` |
 | `POST /v1/runs/{id}/stacks/{key}/checks/{name}` | `v1.CheckVerdict` | `v1.Check` |
@@ -686,6 +687,27 @@ A manual run (`POST /v1/runs` with an API key, `trigger: manual`, `mode:
 apply` and `stacks`) makes the server take the locks before answering and
 release them when the results arrive; this is how `stackorder apply --local`
 works.
+
+Only the server reports `stackorder/plan`, so a pull request's resolve job
+that fails before its graph is resolved must still reach it, or a required
+`stackorder/plan` waits with no reason. `cli.runResolve` reports a failed scan
+(configuration, scan, base or changed paths) and `cli.resolveWithServer` a
+refused `CreateRun` or `UploadGraph`: on a `pull_request` event with a server,
+the CLI registers the plan run if it has not and sends the redacted error with
+`POST /v1/runs/{id}/resolve-failure`. `runs.ReportResolveFailure` checks the
+token as `UploadGraph` does and, under the `planRunKey` advisory lock, moves
+only a `pending` run to `failed` with the warning `the resolve job failed: …`,
+then renders `stackorder/resolve` with the reason and the
+`stackorder/plan` roll-up. It never fails a `planning` run, whose graph another
+attempt uploaded. When the report cannot be made (unreachable server, refused
+`CreateRun`, or a `404` from a server without the route) the CLI posts a failed
+`stackorder/resolve` with `GITHUB_TOKEN` (`cli.failureCheck`), and never
+`stackorder/plan`, which would compete with the App's check of the same name; a
+`409` posts nothing. `UploadGraph` fails and renders the run itself only for an
+uploaded `config` that fails validation: a store error is a `500` the client
+retries, so failing the run there would turn a transient error into a refused
+retry, and such a run is closed by `runs.closeUnreportedPlan` when its workflow
+run ends.
 
 `PUT /v1/repos/{owner}/{repo}/default-graph` makes the graph a push-triggered
 resolve job scanned on the default branch the repository's default-branch

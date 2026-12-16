@@ -366,6 +366,7 @@ Plan text beyond 256 KB is truncated with a pointer to the Actions job log. An o
 | `POST /webhooks/github` | GitHub | All App events |
 | `POST /v1/runs` | Runner (OIDC) | Find or create the run for this repo, SHA and PR; returns `run_id` |
 | `POST /v1/runs/{id}/graph` | Runner | Upload the scanned graph and changed paths; returns affected stacks, waves, warnings and the matrix JSON |
+| `POST /v1/runs/{id}/resolve-failure` | Runner | Fail the run of a resolve job that could not upload its graph, with the reason |
 | `POST /v1/runs/{id}/stacks/{stack}/result` | Runner | Plan or apply outcome, summary, plan text, artifact name |
 | `POST /v1/runs/{id}/stacks/{stack}/checks/{name}` | Runner | Named policy or cost check verdict from any tool the workflow runs |
 | `GET /v1/repos/{owner}/{repo}/graph?ref=` | Human, automation | Graph as JSON (nodes, edges, waves) for tooling |
