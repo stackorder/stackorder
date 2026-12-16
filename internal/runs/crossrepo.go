@@ -69,7 +69,8 @@ func appliedChanges(rs store.RunStack) bool {
 
 // RunCrossRepoPlan dispatches a plan-only run of the named stacks of a
 // downstream repository on the head of its default branch, once per
-// upstream run.
+// upstream run. Nothing is dispatched to a suspended or archived
+// repository.
 func (s *Service) RunCrossRepoPlan(ctx context.Context, job CrossRepoPlanJob) error {
 	repo, err := s.st.GetRepoByName(ctx, job.Repo)
 	if errors.Is(err, store.ErrNotFound) {
@@ -78,7 +79,7 @@ func (s *Service) RunCrossRepoPlan(ctx context.Context, job CrossRepoPlanJob) er
 	if err != nil {
 		return storeErr(err, "repository %s", job.Repo)
 	}
-	if repo.Suspended || len(job.StackKeys) == 0 {
+	if repo.Suspended || repo.Archived || len(job.StackKeys) == 0 {
 		return nil
 	}
 	g, graphID, err := s.currentGraph(ctx, repo.ID)

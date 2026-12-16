@@ -892,6 +892,60 @@ func (s *Service) HandleInstallationRepositories(ctx context.Context, ev *gh.Ins
 	return s.addRepos(ctx, inst.ID, ev.RepositoriesAdded)
 }
 
+// HandleRepository forgets a deleted repository as a removal does, and
+// records whether a stored repository is archived when it is archived or
+// unarchived. The flag is read back from GitHub rather than taken from the
+// payload, so deliveries that arrive out of order still leave the current
+// state; a repository GitHub no longer has is left to the deleted event and
+// the daily sync, and one of a suspended installation to the unsuspension,
+// which records its repositories again.
+func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) error {
+	if ev.Repository == nil || ev.Repository.ID == 0 {
+		return nil
+	}
+	switch ev.Action {
+	case "deleted":
+		if err := s.st.DeleteRepo(ctx, ev.Repository.ID); err != nil {
+			return storeErr(err, "delete repository %s", ev.Repository.FullName)
+		}
+		s.refreshDriftGauge(ctx)
+		return nil
+	case "archived", "unarchived":
+	default:
+		return nil
+	}
+	repo, err := s.st.GetRepo(ctx, ev.Repository.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return storeErr(err, "repository %s", ev.Repository.FullName)
+	}
+	if repo.Suspended {
+		return nil
+	}
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return err
+	}
+	meta, err := c.GetRepository(ctx, ev.Repository.FullName)
+	if errors.Is(err, gh.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("runs: repository %s: %w", ev.Repository.FullName, err)
+	}
+	if meta.ID != repo.ID || meta.Archived == repo.Archived {
+		return nil
+	}
+	if err := s.st.SetRepoArchived(ctx, repo.ID, meta.Archived); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return storeErr(err, "record archival of %s", repo.FullName)
+	}
+	s.log.InfoContext(ctx, "repository archival recorded", "repo", repo.FullName, "archived", meta.Archived)
+	s.refreshDriftGauge(ctx)
+	return nil
+}
+
 func (s *Service) addRepos(ctx context.Context, installationID int64, repos []gh.Repository) error {
 	return s.recordRepos(ctx, installationID, repos, func(r store.Repo) bool { return r.Config == nil })
 }
@@ -904,8 +958,14 @@ func (s *Service) recordRepos(ctx context.Context, installationID int64, repos [
 	if err != nil {
 		return fmt.Errorf("runs: github client for installation %d: %w", installationID, err)
 	}
+	archivalChanged := false
+	defer func() {
+		if archivalChanged {
+			s.refreshDriftGauge(ctx)
+		}
+	}()
 	for _, r := range repos {
-		_, getErr := s.st.GetRepo(ctx, r.ID)
+		prev, getErr := s.st.GetRepo(ctx, r.ID)
 		known := getErr == nil
 		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return storeErr(getErr, "repository %s", r.FullName)
@@ -920,9 +980,13 @@ func (s *Service) recordRepos(ctx context.Context, installationID int64, repos [
 		}
 		repo, err := s.st.UpsertRepo(ctx, store.RepoParams{
 			ID: meta.ID, InstallationID: installationID, FullName: meta.FullName, DefaultBranch: meta.DefaultBranch, Private: meta.Private,
+			Archived: &meta.Archived,
 		})
 		if err != nil {
 			return storeErr(err, "record repository %s", meta.FullName)
+		}
+		if known && prev.Archived != repo.Archived {
+			archivalChanged = true
 		}
 		if known && !reloadKnown(repo) {
 			continue

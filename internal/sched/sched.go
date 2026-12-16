@@ -241,7 +241,7 @@ func (s *Scheduler) enqueueDue(ctx context.Context, last, now time.Time) error {
 		return errors.Join(append(errs, fmt.Errorf("sched: list repos: %w", err))...)
 	}
 	for _, r := range repos {
-		if r.Suspended || r.Config == nil || r.Config.Drift.Schedule == "" {
+		if r.Suspended || r.Archived || r.Config == nil || r.Config.Drift.Schedule == "" {
 			continue
 		}
 		schedule, ok := s.cron(ctx, r)

@@ -242,12 +242,15 @@ func TestReposWithoutUsableSchedule(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	suspended := repo(4, "* * * * *")
 	suspended.Suspended = true
+	archived := repo(6, "* * * * *")
+	archived.Archived = true
 	rs := &repos{list: []store.Repo{
 		{ID: 1, FullName: "acme/no-config"},
 		repo(2, ""),
 		repo(3, "61 * * * *"),
 		suspended,
 		repo(5, "* * * * *"),
+		archived,
 	}}
 	q := &recorder{}
 	s := newTestScheduler(rs, q, logger)
