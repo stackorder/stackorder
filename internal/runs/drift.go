@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -297,37 +298,90 @@ func (s *Service) syncDriftIssue(ctx context.Context, repo store.Repo, stack sto
 	}
 	opts := report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}
 	title, body := report.DriftIssue(detail, d.ToV1(), opts)
+	tracked, err := s.trackedDriftIssue(ctx, c, repo, stack, d)
+	if err != nil {
+		return err
+	}
+	if d.Drifted && tracked != nil {
+		return s.updateDriftIssue(ctx, c, repo, d, tracked, body)
+	}
 	issues, err := c.ListIssues(ctx, repo.FullName, []string{driftLabel}, gh.IssueOpen)
 	if err != nil {
 		return fmt.Errorf("runs: drift issues of %s: %w", repo.FullName, err)
 	}
-	idx := slices.IndexFunc(issues, func(is gh.Issue) bool { return is.Title == title })
-	switch {
-	case d.Drifted && idx >= 0:
-		if issues[idx].Body != body {
-			if _, err := c.UpdateIssue(ctx, repo.FullName, issues[idx].Number, gh.IssueParams{Body: body}); err != nil {
-				return fmt.Errorf("runs: update drift issue #%d: %w", issues[idx].Number, err)
-			}
+	var titled []gh.Issue
+	for _, is := range issues {
+		if is.Title == title && (tracked == nil || is.Number != tracked.Number) {
+			titled = append(titled, is)
 		}
-		return s.st.SetDriftIssue(ctx, d.ID, issues[idx].Number)
+	}
+	if tracked == nil && len(titled) > 0 {
+		tracked, titled = &titled[0], titled[1:]
+	}
+	switch {
+	case d.Drifted && tracked != nil:
+		return s.updateDriftIssue(ctx, c, repo, d, tracked, body)
 	case d.Drifted:
 		is, err := c.CreateIssue(ctx, repo.FullName, gh.IssueParams{Title: title, Body: body, Labels: []string{driftLabel}})
 		if err != nil {
 			return fmt.Errorf("runs: open drift issue for %s: %w", stack.Key, err)
 		}
 		return s.st.SetDriftIssue(ctx, d.ID, is.Number)
-	case idx >= 0:
-		n := issues[idx].Number
-		if _, err := c.UpdateIssue(ctx, repo.FullName, n, gh.IssueParams{State: gh.IssueClosed}); err != nil {
-			return fmt.Errorf("runs: close drift issue #%d: %w", n, err)
+	case tracked != nil:
+		for i, is := range append([]gh.Issue{*tracked}, titled...) {
+			if err := s.resolveDriftIssue(ctx, c, repo, d, is.Number, body, i == 0); err != nil {
+				return err
+			}
 		}
+	}
+	return nil
+}
+
+// trackedDriftIssue returns the issue a previous observation of the stack
+// recorded while it is still open, whatever its title and labels now, or
+// nil when there is none or it was closed, deleted or transferred.
+func (s *Service) trackedDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, stack store.Stack, d store.Drift) (*gh.Issue, error) {
+	prev, err := s.st.PreviousDriftIssue(ctx, d)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, storeErr(err, "drift issue of %s", stack.Key)
+	}
+	is, err := c.GetIssue(ctx, repo.FullName, prev.IssueNumber)
+	var apiErr *gh.APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusGone) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("runs: drift issue #%d of %s: %w", prev.IssueNumber, repo.FullName, err)
+	}
+	if is.State != gh.IssueOpen || is.PullRequest != nil || is.Number != prev.IssueNumber {
+		return nil, nil
+	}
+	return is, nil
+}
+
+func (s *Service) updateDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, d store.Drift, is *gh.Issue, body string) error {
+	if is.Body != body {
+		if _, err := c.UpdateIssue(ctx, repo.FullName, is.Number, gh.IssueParams{Body: body}); err != nil {
+			return fmt.Errorf("runs: update drift issue #%d: %w", is.Number, err)
+		}
+	}
+	return s.st.SetDriftIssue(ctx, d.ID, is.Number)
+}
+
+func (s *Service) resolveDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, d store.Drift, n int, body string, record bool) error {
+	if _, err := c.UpdateIssue(ctx, repo.FullName, n, gh.IssueParams{State: gh.IssueClosed}); err != nil {
+		return fmt.Errorf("runs: close drift issue #%d: %w", n, err)
+	}
+	if record {
 		if err := s.st.SetDriftIssue(ctx, d.ID, n); err != nil {
 			return err
 		}
-		if _, err := c.CreateIssueComment(ctx, repo.FullName, n, body); err != nil {
-			return fmt.Errorf("runs: comment on drift issue #%d: %w", n, err)
-		}
-		return nil
+	}
+	if _, err := c.CreateIssueComment(ctx, repo.FullName, n, body); err != nil {
+		return fmt.Errorf("runs: comment on drift issue #%d: %w", n, err)
 	}
 	return nil
 }
