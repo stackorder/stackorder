@@ -579,6 +579,27 @@ func TestApplyLocal(t *testing.T) {
 	})
 }
 
+func TestApplyFindsAPlanSavedUnderTheUncutName(t *testing.T) {
+	h := newHarness(t)
+	key := "live/" + strings.Repeat("a", 170)
+	writeFile(t, filepath.Join(h.root, filepath.FromSlash(key), "main.tf"), "terraform {\n  backend \"s3\" {}\n}\n")
+	h.sha = initGit(t, h.root)
+	fs := newFakeServer(t)
+	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+	row := plannedRow()
+	row.Key, row.Path, row.Lock.StackKey = key, key, key
+	fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+	uncut := filepath.Join(h.root, ".stackorder", "plans", "stackorder-plan-"+v1.StackKeySlug(key)+"-"+h.sha+".tfplan")
+	require.NotEqual(t, v1.PlanArtifactName(key, h.sha)+".tfplan", filepath.Base(uncut))
+	writeFile(t, uncut, "saved plan")
+
+	r := h.run("apply", "--stack", key)
+	require.Equal(t, 0, r.code, r.stderr)
+	assert.Equal(t, []string{"version", "init", "show", "apply", "show"}, h.tfCommands())
+	assert.Equal(t, []string{"apply", "-input=false", "-no-color", uncut}, h.tfCalls()[3])
+	assert.Equal(t, v1.PlanArtifactName(key, h.sha), fs.lastResult().Result.Artifact)
+}
+
 func TestApplyKeepsThePlanDirectoryOverride(t *testing.T) {
 	h, fs := newApplyHarness(t)
 	dir := t.TempDir()

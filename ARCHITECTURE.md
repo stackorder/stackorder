@@ -179,7 +179,9 @@ dependencies.
   characters of `sha256(key)`, so keys that differ only after the cut keep
   different names; with a 40-character SHA keys of up to 172 bytes keep the
   whole key. The server stores the name the runner
-  reports (`run_stacks.plan_artifact`) and never recomputes it. The plan file
+  reports (`run_stacks.plan_artifact`) and never recomputes it, and
+  `stackorder apply` without `--plan-file` applies `<uncut name>.tfplan`
+  when `<artifact name>.tfplan` is missing. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
   (default `.stackorder/plans`) and reported as an absolute path. The
   artifact bucket's `runs/<run id>/<slug>/` prefix uses

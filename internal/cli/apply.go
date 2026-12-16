@@ -230,6 +230,8 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		if err := os.MkdirAll(filepath.Dir(oc.planFile), 0o750); err != nil {
 			return fmt.Errorf("--plan-file: %w", err)
 		}
+	} else if uncut := filepath.Join(dir, s.uncutArtifact(sha)+".tfplan"); !fileExists(oc.planFile) && fileExists(uncut) {
+		oc.planFile = uncut
 	}
 	jsonFile := planJSONPath(oc.planFile)
 	replanning := len(upstream) > 0 && !fresh
