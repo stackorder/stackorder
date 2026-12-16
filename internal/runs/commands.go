@@ -28,7 +28,7 @@ import (
 // comment is executed at most once, however often it is delivered, so a
 // command that fails part way is answered with a comment asking for it to
 // be posted again instead of being retried. Comments on an archived
-// repository are ignored.
+// repository are ignored, except unlock, which starts no run.
 func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEvent) error {
 	if ev.Action != "created" || !ev.IsPullRequest() {
 		return nil
@@ -48,7 +48,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	if err != nil {
 		return storeErr(err, "repository %s", ev.RepoFullName())
 	}
-	if repo.Suspended || repo.Archived {
+	if repo.Suspended || (repo.Archived && cmd.Verb != command.Unlock) {
 		return nil
 	}
 	c, err := s.client(ctx, repo)
