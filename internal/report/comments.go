@@ -119,15 +119,15 @@ func LockWarningComment(applied, unapplied []v1.LockInfo, o Options) string {
 		} else {
 			b.WriteString("\n")
 		}
-		b.WriteString(unreachedLocks(unapplied, len(applied) > 0, o))
+		b.WriteString(unreachedLocks(unapplied, o))
 	}
 	return b.String()
 }
 
-func unreachedLocks(unapplied []v1.LockInfo, others bool, o Options) string {
+func unreachedLocks(unapplied []v1.LockInfo, o Options) string {
 	return fmt.Sprintf("No apply of this pull request reached %s it holds, so this pull request changed nothing in %s:\n\n",
 		plural(len(unapplied), "locked stack"), agree(len(unapplied), "it", "them")) +
-		lockList(unapplied, o) + "\n" + unappliedUnlockAdvice(unapplied, others)
+		lockList(unapplied, o) + "\n" + unappliedUnlockAdvice(unapplied)
 }
 
 func agree(n int, one, many string) string {
@@ -147,11 +147,7 @@ func lockList(locks []v1.LockInfo, o Options) string {
 	return bulletList(items, maxListItems)
 }
 
-func unappliedUnlockAdvice(unapplied []v1.LockInfo, others bool) string {
-	bare := command.Command{Verb: command.Unlock}
-	if !others {
-		return "Release " + agree(len(unapplied), "it", "them") + " by commenting " + code(bare.String()) + " here. Unlocking needs write permission.\n"
-	}
+func unappliedUnlockAdvice(unapplied []v1.LockInfo) string {
 	keys := make([]string, 0, len(unapplied))
 	for _, l := range unapplied {
 		keys = append(keys, lockKey(l))
@@ -159,9 +155,9 @@ func unappliedUnlockAdvice(unapplied []v1.LockInfo, others bool) string {
 	slices.Sort(keys)
 	named := command.Command{Verb: command.Unlock, Stacks: keys}
 	if len(keys) <= maxListItems && named.RoundTrips() {
-		return "Release " + agree(len(keys), "it", "them") + " now by commenting " + code(named.String()) + " here. Unlocking needs write permission.\n"
+		return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(named.String()) + " here. Unlocking needs write permission.\n"
 	}
-	return "Release " + agree(len(keys), "it", "them") + " now by commenting " + code(bare.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
+	return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
 }
 
 // ClosedApply describes an apply run that a pull request closed without
@@ -271,7 +267,7 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 		if len(kept) > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(unreachedLocks(unreached, len(kept) > 0, o))
+		b.WriteString(unreachedLocks(unreached, o))
 	}
 	return b.String()
 }
