@@ -284,6 +284,12 @@ func TestPlanText(t *testing.T) {
 			wantShowText: true,
 		},
 		{
+			name:         "a NUL is replaced",
+			showText:     "  + value = \"a\x00b\"\n",
+			wantText:     func(t *testing.T, text string) { assert.Equal(t, "  + value = \"a\uFFFDb\"\n", text) },
+			wantShowText: true,
+		},
+		{
 			name:        "summary output sends no text",
 			stackConfig: "plan_output: summary\n",
 			showText:    "anything\n",
