@@ -92,8 +92,8 @@ func (s *Store) GetDispatch(ctx context.Context, id uuid.UUID) (Dispatch, error)
 // SetDispatchWorkflowRun links a dispatch to the Actions workflow run it
 // started. A dispatch starts one workflow run and a workflow run belongs to
 // one dispatch, so linking it again to the same run is a no-op, while
-// linking it to a different run, linking a run already linked to another
-// dispatch, or linking a completed dispatch, is ErrConflict.
+// linking it to a different run, linking a completed dispatch to a first
+// run, or linking a run already linked to another dispatch, is ErrConflict.
 func (s *Store) SetDispatchWorkflowRun(ctx context.Context, id uuid.UUID, workflowRunID int64) error {
 	const op = "set dispatch workflow run"
 	tag, err := s.db.Exec(ctx, `
