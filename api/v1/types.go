@@ -771,7 +771,8 @@ type GraphView struct {
 	Waves    [][]string      `json:"waves,omitempty"`
 }
 
-// Overview is the body of GET /v1/overview.
+// Overview is the body of GET /v1/overview. Drifted leaves out the stacks
+// of archived repositories.
 type Overview struct {
 	Repos          int                 `json:"repos"`
 	Stacks         int                 `json:"stacks"`
@@ -782,11 +783,13 @@ type Overview struct {
 	RecentRuns     []Run               `json:"recent_runs,omitempty"`
 }
 
-// RepoSummary is one row of GET /v1/repos.
+// RepoSummary is one row of GET /v1/repos. Drifted is 0 for an archived
+// repository, whose drift is no longer checked.
 type RepoSummary struct {
 	ID            int64      `json:"id"`
 	FullName      string     `json:"full_name"`
 	DefaultBranch string     `json:"default_branch"`
+	Archived      bool       `json:"archived"`
 	Stacks        int        `json:"stacks"`
 	Drifted       int        `json:"drifted"`
 	LocksHeld     int        `json:"locks_held"`
