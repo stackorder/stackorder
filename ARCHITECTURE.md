@@ -1200,7 +1200,10 @@ and the daily sync, and `HandleRepository` reads it back from
 `GET /repos/{owner}/{repo}` on an `archived` or `unarchived` delivery, so
 out-of-order deliveries leave the current state. The scheduler,
 `ScheduleDrift`, `RunDriftStack` and `RunCrossRepoPlan` skip an archived
-repository as they skip a suspended installation's, and `store.Overview`
+repository as they skip a suspended installation's, `HandleCheckRun`,
+`HandleIssueComment` and `onMerged` start no run for a delivery that
+arrives after the archival, while `eventRepo` still lets the completion
+webhooks of runs dispatched before it through, and `store.Overview`
 and `store.RepoSummaries` leave its stacks out of the drifted counts and the
 gauge; its runs, drift rows and audit entries are kept.
 
