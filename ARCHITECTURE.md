@@ -189,8 +189,9 @@ dependencies.
   Keys of up to 707 bytes keep their object keys. A longer key could have
   objects an earlier server stored under the whole slug, from a drift
   check or a plan with a short `--out`: `store.LegacyPlanArtifactKeys`
-  names them, the plan text endpoint reads them when the cut key has no
-  object, and object deletion deletes them too. `artifacts.S3Store` answers
+  names them, the plan text endpoint reads the one the row's `plan_url`
+  ends with, so it never serves another result's text, and object deletion
+  deletes them too. `artifacts.S3Store` answers
   a key over 1,024 bytes with the prefix as holding no object.
 - Workflow files in user repos: `.github/workflows/stackorder-plan.yml` and
   `.github/workflows/stackorder-run.yml` (id `stackorder-run.yml` is what the
