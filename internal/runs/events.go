@@ -73,7 +73,7 @@ func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent
 		if pr.Merged && pr.BaseRef == repo.DefaultBranch {
 			return s.onMerged(ctx, repo, ev)
 		}
-		return s.onClosedUnmerged(ctx, repo, pr.Number, ev.Sender.Login)
+		return s.onClosedUnmerged(ctx, repo, pr.Number, pr.ClosedAt, ev.Sender.Login)
 	}
 	return nil
 }
@@ -233,12 +233,12 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	return nil
 }
 
-func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int, actor string) error {
+func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int, closedAt *time.Time, actor string) error {
 	run, found, err := activeApply(ctx, s.st, repo.ID, pr, s.now())
 	if err != nil {
 		return storeErr(err, "apply runs of #%d", pr)
 	}
-	if found && stoppable(run) {
+	if found && stoppable(run) && (closedAt == nil || !run.CreatedAt.After(*closedAt)) {
 		stopped, err := s.stopApply(ctx, repo, run, actor)
 		if err != nil || stopped {
 			return err
