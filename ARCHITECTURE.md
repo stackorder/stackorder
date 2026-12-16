@@ -1416,8 +1416,9 @@ any wave, counts as never reached.
 `finishApply` reads the marker from the row its status update returns, so a
 close racing the last result still gets the "Apply stopped" comment rather
 than the generic one. `dispatchWave` reads the pull request before it
-dispatches any later wave and stops the run the same way when the `closed`
-webhook was missed. A dispatch of a stopped run that GitHub never accepted,
+dispatches any later wave, and Reconcile before it resends a dispatch whose
+send failed, and both stop the run the same way when the `closed` webhook
+was missed. A dispatch of a stopped run that GitHub never accepted,
 left by a crash or a failed send, is not resent: Reconcile first looks
 for its workflow run by display title, as for any unbound dispatch, and
 binds it when GitHub accepted it after all, since the send may have
