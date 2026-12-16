@@ -13,6 +13,7 @@ import (
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/graph"
+	"github.com/stackorder/stackorder/internal/oidc"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/store"
 )
@@ -68,7 +69,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	cfg, err := resolutionConfig(req.Config, repo)
 	if err != nil {
-		s.failResolution(ctx, run, err)
+		s.failResolution(ctx, run, repo, c, err)
 		return nil, err
 	}
 	base := repoConfig(repo)
@@ -166,14 +167,9 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	return resp, nil
 }
 
-func (s *Service) failResolution(ctx context.Context, run store.Run, cause error) {
-	moved, err := s.transition(ctx, run, v1.RunFailed, v1.RunPending, v1.RunPlanning)
-	if err != nil {
+func (s *Service) failResolution(ctx context.Context, run store.Run, repo store.Repo, c *oidc.Claims, cause error) {
+	if err := s.failResolve(ctx, run, repo, c, cause.Error()); err != nil && !errors.Is(err, principal.ErrConflict) {
 		s.log.WarnContext(ctx, "fail a run whose graph was refused", "run_id", run.ID, "error", err)
-		return
-	}
-	if moved {
-		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: cause})
 	}
 }
 
@@ -201,11 +197,22 @@ func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principa
 	if err := checkPullClaims(c, run); err != nil {
 		return nil, err
 	}
+	if err := s.failResolve(ctx, run, repo, c, req.Error); err != nil {
+		return nil, err
+	}
+	detail, err := s.st.RunDetail(ctx, run.ID)
+	if err != nil {
+		return nil, storeErr(err, "run %s", run.ID)
+	}
+	return &detail, nil
+}
+
+func (s *Service) failResolve(ctx context.Context, run store.Run, repo store.Repo, c *oidc.Claims, text string) error {
 	wr, _ := c.RunIDInt()
 	attempt, _ := strconv.Atoi(c.RunAttempt)
-	reason := resolveFailureText(req.Error)
+	reason := resolveFailureText(text)
 	var after store.Run
-	err = s.st.InTx(ctx, func(tx *store.Store) error {
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, planRunKey(run.RepoID, run.SHA, run.PRNumber, run.Mode)); err != nil {
 			return err
 		}
@@ -219,7 +226,7 @@ func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principa
 		if cur.WorkflowRunID != wr || cur.WorkflowRunAttempt != attempt {
 			return principal.Wrap(principal.ErrConflict, "run %s belongs to attempt %d of workflow run %d; only its resolve job reports a resolve failure", run.ID, cur.WorkflowRunAttempt, cur.WorkflowRunID)
 		}
-		if err := tx.AddRunWarning(ctx, run.ID, "the resolve job failed: "+reason); err != nil {
+		if err := tx.AddRunWarning(ctx, run.ID, resolveFailurePrefix+reason); err != nil {
 			return err
 		}
 		after, err = tx.UpdateRunStatus(ctx, run.ID, v1.RunFailed, v1.RunPending)
@@ -227,19 +234,17 @@ func (s *Service) ReportResolveFailure(ctx context.Context, p principal.Principa
 	})
 	switch {
 	case errors.Is(err, principal.ErrConflict):
-		return nil, err
+		return err
 	case err != nil:
-		return nil, storeErr(err, "fail run %s on its resolve failure", run.ID)
+		return storeErr(err, "fail run %s on its resolve failure", run.ID)
 	}
 	s.m.RunStatusChanged(after.Status, after.Trigger, after.Mode)
 	s.log.InfoContext(ctx, "failed a plan run whose resolve job failed", "run_id", run.ID, "repo", repo.FullName, "pr", run.PRNumber)
 	s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
-	detail, err := s.st.RunDetail(ctx, run.ID)
-	if err != nil {
-		return nil, storeErr(err, "run %s", run.ID)
-	}
-	return &detail, nil
+	return nil
 }
+
+const resolveFailurePrefix = "the resolve job failed: "
 
 const maxResolveFailure = 4096
 
