@@ -427,6 +427,7 @@ func TestIssueHelpers(t *testing.T) {
 	tok := "Bearer " + fake.InstallationToken(1)
 	is := fake.AddIssue(repo, "alice", gh.IssueParams{Title: "t", Labels: []string{"ops"}})
 	assert.Equal(t, 1, is.Number)
+	assert.Equal(t, fake.URL()+"/repos/acme/infra", is.RepositoryURL)
 	assert.Equal(t, "alice", is.User.Login)
 	assert.Equal(t, gh.IssueOpen, is.State)
 
@@ -443,6 +444,7 @@ func TestIssueHelpers(t *testing.T) {
 	require.Equal(t, 200, r.status, "the client follows the redirect")
 	assert.InDelta(t, 2, r.json(t)["number"], 0)
 	assert.Equal(t, "https://github.com/acme/ops/issues/2", r.json(t)["html_url"])
+	assert.Equal(t, fake.URL()+"/repos/acme/ops", r.json(t)["repository_url"])
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPatch, fake.URL()+"/repos/acme/infra/issues/1", strings.NewReader(`{"title":"x"}`))
 	require.NoError(t, err)
 	req.Header.Set("Authorization", tok)

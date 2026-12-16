@@ -1072,7 +1072,7 @@ func (s *Server) AddIssue(repo, login string, p gh.IssueParams) gh.Issue {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	is.HTMLURL = fmt.Sprintf("https://github.com/%s/issues/%d", rs.repo.FullName, is.Number)
+	s.placeIssue(is, rs)
 	rs.issues = append(rs.issues, is)
 	return *is
 }
@@ -1113,7 +1113,7 @@ func (s *Server) TransferIssue(repo string, number int, to string) gh.Issue {
 	rs.issues = slices.Delete(rs.issues, i, i+1)
 	dst := s.ensureRepo(to)
 	is.Number = s.nextIssueNumber(dst)
-	is.HTMLURL = fmt.Sprintf("https://github.com/%s/issues/%d", dst.repo.FullName, is.Number)
+	s.placeIssue(is, dst)
 	dst.issues = append(dst.issues, is)
 	if rs.moved == nil {
 		rs.moved = map[int]string{}
