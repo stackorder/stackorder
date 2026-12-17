@@ -393,3 +393,55 @@ func TestRemovedStackCloseClosesALeftoverDuplicate(t *testing.T) {
 	assert.Len(t, e.gh.Comments(repoName, dup.Number), 1)
 	assert.Equal(t, gh.IssueOpen, e.issue(other.Number).State, "another stack's issue is left alone")
 }
+
+func (e *env) removeLegacyWithDuplicate(clean bool) (num, dup int, job queuedJob) {
+	e.t.Helper()
+	gone := e.defaultGraphWithLegacy()
+	num = e.openDriftIssue(gone)
+	if clean {
+		e.reportDrift(e.startDriftCheck(gone), legacy, false)
+		require.Equal(e.t, gh.IssueClosed, e.issue(num).State)
+	}
+	dup = e.gh.AddIssue(repoName, "stackorder-test[bot]", gh.IssueParams{
+		Title: report.DriftIssueTitle(legacy), Labels: []string{"stackorder-drift"},
+	}).Number
+	e.queue.take()
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(e.t, jobs, 1)
+	return num, dup, jobs[0]
+}
+
+func TestRemovedStackCloseRetriesWhenAnyIssueFailsTransiently(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	num, dup, job := e.removeLegacyWithDuplicate(false)
+
+	e.gh.FailNext("GET /repos/{owner}/{repo}/issues/{issue_number}", http.StatusForbidden, 1)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", http.StatusBadGateway, 1)
+	require.Error(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, job.Payload), "a refusal on one issue does not hide a transient failure on another")
+	assert.Equal(t, gh.IssueOpen, e.issue(dup).State)
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, job.Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	assert.Equal(t, gh.IssueClosed, e.issue(dup).State)
+}
+
+func TestRemovedStackCloseClosesItsIssueWhenTheListFails(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	num, dup, job := e.removeLegacyWithDuplicate(false)
+
+	e.gh.FailNext("GET /repos/{owner}/{repo}/issues", http.StatusForbidden, 1)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, job.Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State, "the recorded issue does not wait for the duplicate scan")
+	assert.Equal(t, gh.IssueOpen, e.issue(dup).State)
+}
+
+func TestRemovedStackCloseClosesADuplicateAfterACleanCheck(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	num, dup, job := e.removeLegacyWithDuplicate(true)
+
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, job.Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(dup).State, "a duplicate a clean check failed to close is closed on removal")
+	assert.Len(t, e.gh.Comments(repoName, dup), 1)
+	assert.Len(t, e.gh.Comments(repoName, num), 1, "the issue the clean check closed gets no removal comment")
+}

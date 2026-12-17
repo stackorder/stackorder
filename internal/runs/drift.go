@@ -404,13 +404,14 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 // CloseRemovedDriftIssue closes the drift issue Stackorder opened for a
 // stack that commit job.SHA removed from the default branch at
 // job.RemovedAt, commenting why. It acts only while the stack is still
-// removed by that same removal and the newest drift observation that names
-// an issue found drift. It closes that issue if it is still open and still
-// carries the drift label and title, and every other open issue that does,
-// so an issue a person closed or repurposed, or one a clean drift check
-// already closed, is left alone. drift.open_issue is not consulted, because
-// the issue was opened by Stackorder. A GitHub refusal, such as a missing
-// Issues permission, is logged rather than retried.
+// removed by that same removal and has a drift observation that names an
+// issue. It closes that issue if the newest such observation found drift
+// and the issue is still open with the drift label and title, then every
+// other open issue with them, so an issue a person closed or repurposed,
+// or one a clean drift check already closed, is left alone.
+// drift.open_issue is not consulted, because the issue was opened by
+// Stackorder. A GitHub refusal, such as a missing Issues permission, is
+// logged rather than retried, issue by issue.
 func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssueJob) error {
 	id, err := uuid.Parse(job.StackID)
 	if err != nil {
@@ -443,46 +444,54 @@ func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssu
 	if err != nil {
 		return storeErr(err, "drift issue of %s", stack.Key)
 	}
-	if !d.Drifted {
-		return nil
-	}
-	err = s.closeDriftIssue(ctx, repo, stack, d.IssueNumber, job.SHA)
-	if permanentGitHubError(err) {
-		s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack", stack.Key, "issue", d.IssueNumber, "error", err)
-		return nil
-	}
-	return err
+	return s.closeDriftIssues(ctx, repo, stack, d, job.SHA)
 }
 
-func (s *Service) closeDriftIssue(ctx context.Context, repo store.Repo, stack store.Stack, number int, sha string) error {
+func (s *Service) closeDriftIssues(ctx context.Context, repo store.Repo, stack store.Stack, d store.Drift, sha string) error {
+	var errs []error
+	keep := func(number int, err error) {
+		if permanentGitHubError(err) {
+			s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack", stack.Key, "issue", number, "error", err)
+			return
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
-		return err
+		keep(d.IssueNumber, err)
+		return errors.Join(errs...)
 	}
-	var open []int
-	is, err := c.GetIssue(ctx, repo.FullName, number)
-	switch {
-	case issueGone(err):
-	case err != nil:
-		return fmt.Errorf("runs: drift issue #%d of %s: %w", number, repo.FullName, err)
-	case is.State == gh.IssueOpen && is.PullRequest == nil && is.Number == number && is.InRepo(repo.FullName) && isDriftIssue(is, stack):
-		open = append(open, number)
+	body := report.DriftRemovedComment(repo.FullName, stack.Key, sha, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
+	if d.Drifted {
+		keep(d.IssueNumber, closeRecordedDriftIssue(ctx, c, repo, stack, d.IssueNumber, body))
 	}
 	issues, err := c.ListIssues(ctx, repo.FullName, []string{driftLabel}, gh.IssueOpen)
 	if err != nil {
-		return fmt.Errorf("runs: drift issues of %s: %w", repo.FullName, err)
+		keep(0, fmt.Errorf("runs: drift issues of %s: %w", repo.FullName, err))
+		return errors.Join(errs...)
 	}
 	for _, is := range issues {
-		if is.Number != number && isDriftIssue(&is, stack) {
-			open = append(open, is.Number)
+		if is.Number != d.IssueNumber && isDriftIssue(&is, stack) {
+			keep(is.Number, closeRemovedDriftIssue(ctx, c, repo, is.Number, body))
 		}
 	}
-	body := report.DriftRemovedComment(repo.FullName, stack.Key, sha, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
-	var errs []error
-	for _, n := range open {
-		errs = append(errs, closeRemovedDriftIssue(ctx, c, repo, n, body))
-	}
 	return errors.Join(errs...)
+}
+
+func closeRecordedDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, stack store.Stack, number int, body string) error {
+	is, err := c.GetIssue(ctx, repo.FullName, number)
+	if issueGone(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("runs: drift issue #%d of %s: %w", number, repo.FullName, err)
+	}
+	if is.State != gh.IssueOpen || is.PullRequest != nil || is.Number != number || !is.InRepo(repo.FullName) || !isDriftIssue(is, stack) {
+		return nil
+	}
+	return closeRemovedDriftIssue(ctx, c, repo, number, body)
 }
 
 func closeRemovedDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, number int, body string) error {
