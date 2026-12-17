@@ -1681,7 +1681,8 @@ drifted-stacks gauge if either list is non-empty, and enqueues one
 newest drift row that names an issue (`store.LatestDriftIssue`) and, while
 the stack is still removed by the removal the job carries (its
 `removed_at`), that row found drift and GitHub reports the
-issue open with the drift label and title, comments and closes it whatever `drift.open_issue` now says.
+issue open with the drift label and title, comments and closes it whatever `drift.open_issue` now says,
+along with every other open issue that carries the stack's drift label and title.
 The removal time in the job's dedupe key tells apart two removals by
 the same commit, such as a force push back to it after the stack
 returned. A drift result for a stack already removed is recorded but
