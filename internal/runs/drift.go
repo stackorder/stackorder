@@ -328,11 +328,11 @@ func (s *Service) syncDriftIssue(ctx context.Context, repo store.Repo, stack sto
 		}
 		return s.st.SetDriftIssue(ctx, d.ID, is.Number)
 	case tracked != nil:
+		var errs []error
 		for i, is := range append([]gh.Issue{*tracked}, titled...) {
-			if err := s.resolveDriftIssue(ctx, c, repo, d, is.Number, body, i == 0); err != nil {
-				return err
-			}
+			errs = append(errs, s.resolveDriftIssue(ctx, c, repo, d, is.Number, body, i == 0))
 		}
+		return errors.Join(errs...)
 	}
 	return nil
 }

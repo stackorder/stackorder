@@ -205,3 +205,21 @@ func TestDriftClearsClosesLeftoverDuplicates(t *testing.T) {
 	assert.Equal(t, gh.IssueOpen, e.issue(other.Number).State, "another stack's issue is left alone")
 	assert.Zero(t, e.resolvedComments(other.Number))
 }
+
+func TestDriftClearsClosesDuplicatesWhenTheFollowedIssueFails(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	st := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(st)
+	e.gh.EditIssue(repoName, num, func(is *gh.Issue) { is.Title = "VPC drift, acme-ops investigating" })
+	dup := e.gh.AddIssue(repoName, "stackorder-test[bot]", gh.IssueParams{
+		Title: report.DriftIssueTitle(st.Key), Labels: []string{"stackorder-drift"},
+	})
+	e.driftCheck(st, true)
+
+	e.gh.FailNext("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", http.StatusForbidden, 1)
+	e.driftCheck(st, false)
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	assert.Zero(t, e.resolvedComments(num))
+	assert.Equal(t, gh.IssueClosed, e.issue(dup.Number).State, "a failure on one issue does not stop the others")
+	assert.Equal(t, 1, e.resolvedComments(dup.Number))
+}
