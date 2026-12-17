@@ -453,6 +453,15 @@ func TestIssueHelpers(t *testing.T) {
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusMovedPermanently, resp.StatusCode)
 	assert.Equal(t, fake.URL()+"/repos/acme/ops/issues/2", resp.Header.Get("Location"))
+
+	next := fake.AddIssue(repo, "alice", gh.IssueParams{Title: "after the transfer"})
+	assert.Equal(t, 2, next.Number, "a transferred issue's number is not reused")
+	r = call(t, fake, "POST", "/repos/acme/infra/issues", tok, `{"title":"opened over the API"}`)
+	require.Equal(t, 201, r.status)
+	assert.InDelta(t, 3, r.json(t)["number"], 0)
+	r = call(t, fake, "GET", "/repos/acme/infra/issues/2", tok, "")
+	require.Equal(t, 200, r.status)
+	assert.Equal(t, "after the transfer", r.json(t)["title"])
 }
 
 func TestDispatchBehaviour(t *testing.T) {
