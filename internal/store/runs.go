@@ -587,6 +587,7 @@ type RunStack struct {
 	JobURL            string          `db:"job_url"`
 	PlanArtifact      string          `db:"plan_artifact"`
 	PlanRunID         int64           `db:"plan_run_id"`
+	PlanRunAttempt    int             `db:"plan_run_attempt"`
 	Summary           *v1.PlanSummary `db:"summary"`
 	PlanText          string          `db:"plan_text"`
 	PlanTextTruncated bool            `db:"plan_text_truncated"`
@@ -660,14 +661,15 @@ type RunStackPatch struct {
 	Mode     *v1.RunMode
 	Wave     *int
 	// Environment set to "" stores v1.DefaultEnvironment.
-	Environment   *string
-	Summary       *v1.PlanSummary
-	HasChanges    *bool
-	ExitCode      *int
-	ReplanRefused *bool
-	JobURL        *string
-	PlanArtifact  *string
-	PlanRunID     *int64
+	Environment    *string
+	Summary        *v1.PlanSummary
+	HasChanges     *bool
+	ExitCode       *int
+	ReplanRefused  *bool
+	JobURL         *string
+	PlanArtifact   *string
+	PlanRunID      *int64
+	PlanRunAttempt *int
 	// PlanText replaces the stored text, cut to MaxPlanTextBytes.
 	PlanText *string
 	// PlanTextTruncated says the sender already truncated PlanText.
@@ -686,7 +688,7 @@ type RunStackPatch struct {
 
 const runStackColsHead = `rs.run_id, rs.stack_id, s.key, s.path, s.workspace, rs.wave, rs.mode, rs.status,
 	rs.reasons, rs.environment, rs.adds, rs.changes, rs.destroys, rs.replaces, rs.has_changes,
-	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.summary, `
+	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.plan_run_attempt, rs.summary, `
 
 const runStackColsTail = `, rs.plan_text_truncated, rs.error_text, rs.plan_url, rs.plan_output, rs.blocked_by,
 	rs.via, rs.replan_after, rs.replan_refused, rs.source_run_id, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
@@ -773,6 +775,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				job_url = COALESCE($14::text, job_url),
 				plan_artifact = COALESCE($15::text, plan_artifact),
 				plan_run_id = COALESCE($16::bigint, plan_run_id),
+				plan_run_attempt = COALESCE($28::integer, plan_run_attempt),
 				plan_text = COALESCE($17::text, plan_text),
 				plan_text_truncated = COALESCE($18::boolean, plan_text_truncated),
 				error_text = COALESCE($19::text, error_text),
@@ -796,7 +799,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 		runID, stackID, p.Status, p.Mode, p.Wave, p.Environment, p.Summary,
 		adds, changes, destroys, replaces, p.HasChanges, p.ExitCode, p.JobURL, p.PlanArtifact,
 		p.PlanRunID, text, truncated, p.ErrorText, startedStatuses, finishedStackStates, strs(p.IfStatus),
-		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused)
+		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused, p.PlanRunAttempt)
 	if errors.Is(err, pgx.ErrNoRows) && len(p.IfStatus) > 0 {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM run_stacks WHERE run_id = $1 AND stack_id = $2`, runID, stackID)
 	}
