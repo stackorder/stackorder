@@ -385,15 +385,16 @@ func TestRunStacks(t *testing.T) {
 	summary := &v1.PlanSummary{Adds: 2, Changes: 1, Replaces: 1, Added: []string{"aws_vpc.main"}}
 	text := strings.Repeat("é", store.MaxPlanTextBytes)
 	updated, err := f.s.UpdateRunStack(f.ctx, r.ID, a, store.RunStackPatch{
-		Status:        &planned,
-		Summary:       summary,
-		HasChanges:    ptr(true),
-		ExitCode:      ptr(2),
-		ReplanRefused: ptr(true),
-		JobURL:        ptr("https://github.com/acme/infra/actions/runs/1/job/2"),
-		PlanArtifact:  ptr(v1.PlanArtifactName("stacks/a", "abc123")),
-		PlanRunID:     ptr(int64(1)),
-		PlanText:      &text,
+		Status:         &planned,
+		Summary:        summary,
+		HasChanges:     ptr(true),
+		ExitCode:       ptr(2),
+		ReplanRefused:  ptr(true),
+		JobURL:         ptr("https://github.com/acme/infra/actions/runs/1/job/2"),
+		PlanArtifact:   ptr(v1.PlanArtifactName("stacks/a", "abc123")),
+		PlanRunID:      ptr(int64(1)),
+		PlanRunAttempt: ptr(3),
+		PlanText:       &text,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, v1.StackPlanned, updated.Status)
@@ -404,6 +405,9 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, 2, *updated.ExitCode)
 	assert.True(t, updated.ReplanRefused)
 	assert.False(t, got[0].ReplanRefused)
+	assert.Equal(t, int64(1), updated.PlanRunID)
+	assert.Equal(t, 3, updated.PlanRunAttempt)
+	assert.Zero(t, got[0].PlanRunAttempt)
 	assert.Equal(t, summary, updated.Summary)
 	assert.True(t, updated.PlanTextTruncated)
 	assert.LessOrEqual(t, len(updated.PlanText), store.MaxPlanTextBytes)
