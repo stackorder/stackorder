@@ -1687,6 +1687,30 @@ func rateLimitMembership(e *env) {
 	e.gh.BeforeNext(membershipRoute, func() { e.gh.RateLimitNext(time.Now().Add(time.Hour)) })
 }
 
+func TestApplyCommandReportsARateLimitedTeamCheckAsAFailure(t *testing.T) {
+	for name, limit := range map[string]func(e *env){
+		"primary":   rateLimitMembership,
+		"secondary": func(e *env) { e.gh.BeforeNext(membershipRoute, func() { e.gh.SecondaryRateLimitNext(time.Hour) }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := baseConfig()
+			cfg.Apply.AllowedTeams = []string{"platform"}
+			e := newEnv(t, cfg)
+			e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
+			e.planned(7, headSHA)
+			limit(e)
+			e.comment(7, applier, "stackorder apply")
+			body := e.lastComment(7)
+			assert.Contains(t, body, "**`stackorder apply` failed.** GitHub rate limited the App's installation")
+			assert.NotContains(t, body, "Members: Read")
+			assert.Empty(t, e.gh.Dispatches())
+
+			e.comment(7, applier, "stackorder apply")
+			assert.NotEmpty(t, e.gh.Dispatches(), "the command goes through once the rate limit resets")
+		})
+	}
+}
+
 func TestApplyOnMergeRetriesARateLimitedTeamCheck(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.Mode = v1.ApplyOnMerge

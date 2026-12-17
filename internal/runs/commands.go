@@ -121,8 +121,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		s.log.ErrorContext(ctx, "comment command failed", "repo", repo.FullName, "pr", pr, "command", cmd.String(), "error", err)
 		s.m.CommandReceived(string(cmd.Verb), false)
 		s.audit(ctx, login, "command", target, withDetail(withDetail(details, "accepted", false), "reason", "error: "+err.Error()))
-		s.comment(ctx, repo, pr, "**`"+cmd.String()+"` failed.** Stackorder hit an error while running it and will not retry it; "+
-			"the server log has the details. Comment the command again.\n")
+		s.comment(ctx, repo, pr, commandFailure(cmd.String(), err))
 		return nil
 	}
 	if out.dispatched {
@@ -138,6 +137,15 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	}
 	s.audit(ctx, login, "command", target, details)
 	return nil
+}
+
+func commandFailure(cmd string, err error) string {
+	if errors.Is(err, gh.ErrRateLimited) {
+		return "**`" + cmd + "` failed.** GitHub rate limited the App's installation while Stackorder ran it, and Stackorder will not retry it; " +
+			"comment the command again once the rate limit resets.\n"
+	}
+	return "**`" + cmd + "` failed.** Stackorder hit an error while running it and will not retry it; " +
+		"the server log has the details. Comment the command again.\n"
 }
 
 type commandOutcome struct {
