@@ -1684,7 +1684,8 @@ the stack is still removed by the removal the job carries (its
 issue open with the drift label and title, comments and closes it whatever `drift.open_issue` now says.
 While the stack is still removed, it then closes every other open issue that carries the stack's
 drift label and title, even when that row found no drift, and logs a GitHub refusal per issue
-while any other failure is retried.
+while any other failure is retried. Right before each close it reads the issue and the stack
+again, and stops once the stack is no longer removed by that removal.
 The removal time in the job's dedupe key tells apart two removals by
 the same commit, such as a force push back to it after the stack
 returned. A drift result for a stack already removed is recorded but
