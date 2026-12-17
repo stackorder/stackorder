@@ -14,6 +14,7 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/runs"
 	"github.com/stackorder/stackorder/internal/store"
 	"github.com/stackorder/stackorder/internal/testutil/ghfake"
@@ -363,4 +364,32 @@ func TestRemovedStackCloseLeavesAnIssueNoLongerADriftIssue(t *testing.T) {
 	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
 	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "an issue a person repurposed is not closed")
 	assert.Empty(t, e.gh.Comments(repoName, num))
+}
+
+func TestRemovedStackCloseClosesALeftoverDuplicate(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	gone := e.defaultGraphWithLegacy()
+	num := e.openDriftIssue(gone)
+	e.gh.EditIssue(repoName, num, func(is *gh.Issue) { is.Title = "Retire the legacy DNS zone" })
+	dup := e.gh.AddIssue(repoName, "stackorder-test[bot]", gh.IssueParams{
+		Title: report.DriftIssueTitle(legacy), Labels: []string{"stackorder-drift"},
+	})
+	other := e.gh.AddIssue(repoName, "alice", gh.IssueParams{
+		Title: report.DriftIssueTitle(eks), Labels: []string{"stackorder-drift"},
+	})
+	e.reportDrift(e.startDriftCheck(gone), legacy, true)
+	d, err := e.st.LatestDrift(e.ctx, gone.ID)
+	require.NoError(t, err)
+	require.Equal(t, num, d.IssueNumber)
+	e.queue.take()
+
+	e.pushWithoutLegacy()
+	jobs := e.closeDriftIssueJobs()
+	require.Len(t, jobs, 1)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, jobs[0].Payload))
+	assert.Equal(t, gh.IssueOpen, e.issue(num).State, "the repurposed issue the server followed is left alone")
+	assert.Empty(t, e.gh.Comments(repoName, num))
+	assert.Equal(t, gh.IssueClosed, e.issue(dup.Number).State, "a duplicate with the drift title is closed")
+	assert.Len(t, e.gh.Comments(repoName, dup.Number), 1)
+	assert.Equal(t, gh.IssueOpen, e.issue(other.Number).State, "another stack's issue is left alone")
 }
