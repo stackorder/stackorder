@@ -847,6 +847,9 @@ func (s *Server) nextIssueNumber(rs *repoState) int {
 	for _, is := range rs.issues {
 		n = max(n, is.Number)
 	}
+	for num := range rs.moved {
+		n = max(n, num)
+	}
 	return n + 1
 }
 
