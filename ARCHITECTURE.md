@@ -1085,7 +1085,9 @@ protection can pass.
 1. A requester is required (an empty requester fails; API keys are trusted)
    and may apply every affected stack: `allowed_teams` membership (`active`,
    nested teams count, cached 60 s) or push permission when the list is
-   empty.
+   empty. A membership lookup GitHub refuses with a `403` that is not a rate
+   limit is a refusal quoting GitHub's message; a rate limit or any other
+   lookup failure is an error, so the caller retries or reports it.
 2. The PR is open and not merged, not a draft (`draft` is false and
    `mergeable_state` is not `draft`), `mergeable` is not false and
    `mergeable_state` is not `dirty` (`blocked` is not a refusal, because
