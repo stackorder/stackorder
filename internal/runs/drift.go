@@ -349,8 +349,7 @@ func (s *Service) trackedDriftIssue(ctx context.Context, c *gh.Client, repo stor
 		return nil, storeErr(err, "drift issue of %s", stack.Key)
 	}
 	is, err := c.GetIssue(ctx, repo.FullName, prev.IssueNumber)
-	var apiErr *gh.APIError
-	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusGone) {
+	if issueGone(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -405,13 +404,13 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 // CloseRemovedDriftIssue closes the drift issue Stackorder opened for a
 // stack that commit job.SHA removed from the default branch at
 // job.RemovedAt, commenting why. It acts only while the stack is still
-// removed by that same removal, the newest drift
-// observation that names an issue found drift, and that issue is still
-// open and still carries the drift label and title, so an issue a person
-// closed or repurposed, or one a clean drift check already closed, is left
-// alone. drift.open_issue is not consulted, because the issue was opened
-// by Stackorder. A GitHub refusal, such as a missing Issues permission, is
-// logged rather than retried.
+// removed by that same removal and the newest drift observation that names
+// an issue found drift. It closes that issue if it is still open and still
+// carries the drift label and title, and every other open issue that does,
+// so an issue a person closed or repurposed, or one a clean drift check
+// already closed, is left alone. drift.open_issue is not consulted, because
+// the issue was opened by Stackorder. A GitHub refusal, such as a missing
+// Issues permission, is logged rather than retried.
 func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssueJob) error {
 	id, err := uuid.Parse(job.StackID)
 	if err != nil {
@@ -460,14 +459,33 @@ func (s *Service) closeDriftIssue(ctx context.Context, repo store.Repo, stack st
 	if err != nil {
 		return err
 	}
+	var open []int
 	is, err := c.GetIssue(ctx, repo.FullName, number)
-	if err != nil {
+	switch {
+	case issueGone(err):
+	case err != nil:
 		return fmt.Errorf("runs: drift issue #%d of %s: %w", number, repo.FullName, err)
+	case is.State == gh.IssueOpen && is.PullRequest == nil && is.Number == number && is.InRepo(repo.FullName) && isDriftIssue(is, stack):
+		open = append(open, number)
 	}
-	if is.State != gh.IssueOpen || is.PullRequest != nil || !isDriftIssue(is, stack) {
-		return nil
+	issues, err := c.ListIssues(ctx, repo.FullName, []string{driftLabel}, gh.IssueOpen)
+	if err != nil {
+		return fmt.Errorf("runs: drift issues of %s: %w", repo.FullName, err)
+	}
+	for _, is := range issues {
+		if is.Number != number && isDriftIssue(&is, stack) {
+			open = append(open, is.Number)
+		}
 	}
 	body := report.DriftRemovedComment(repo.FullName, stack.Key, sha, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
+	var errs []error
+	for _, n := range open {
+		errs = append(errs, closeRemovedDriftIssue(ctx, c, repo, n, body))
+	}
+	return errors.Join(errs...)
+}
+
+func closeRemovedDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, number int, body string) error {
 	if _, err := c.UpsertStickyComment(ctx, repo.FullName, number, report.DriftRemovedMarker, body); err != nil {
 		return fmt.Errorf("runs: comment on drift issue #%d: %w", number, err)
 	}
@@ -475,6 +493,11 @@ func (s *Service) closeDriftIssue(ctx context.Context, repo store.Repo, stack st
 		return fmt.Errorf("runs: close drift issue #%d: %w", number, err)
 	}
 	return nil
+}
+
+func issueGone(err error) bool {
+	var apiErr *gh.APIError
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusGone)
 }
 
 func isDriftIssue(is *gh.Issue, stack store.Stack) bool {
