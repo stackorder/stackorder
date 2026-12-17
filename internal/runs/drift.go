@@ -444,28 +444,32 @@ func (s *Service) CloseRemovedDriftIssue(ctx context.Context, job CloseDriftIssu
 	if err != nil {
 		return storeErr(err, "drift issue of %s", stack.Key)
 	}
-	return s.closeDriftIssues(ctx, repo, stack, d, job.SHA)
+	return s.closeDriftIssues(ctx, repo, stack, d, job)
 }
 
-func (s *Service) closeDriftIssues(ctx context.Context, repo store.Repo, stack store.Stack, d store.Drift, sha string) error {
+var errStackRestored = errors.New("runs: stack restored to the default branch")
+
+func (s *Service) closeDriftIssues(ctx context.Context, repo store.Repo, stack store.Stack, d store.Drift, job CloseDriftIssueJob) error {
 	var errs []error
-	keep := func(number int, err error) {
-		if permanentGitHubError(err) {
+	keep := func(number int, err error) bool {
+		switch {
+		case errors.Is(err, errStackRestored):
+			return false
+		case permanentGitHubError(err):
 			s.log.WarnContext(ctx, "close drift issue of removed stack", "repo", repo.FullName, "stack", stack.Key, "issue", number, "error", err)
-			return
-		}
-		if err != nil {
+		case err != nil:
 			errs = append(errs, err)
 		}
+		return true
 	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
 		keep(d.IssueNumber, err)
 		return errors.Join(errs...)
 	}
-	body := report.DriftRemovedComment(repo.FullName, stack.Key, sha, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
-	if d.Drifted {
-		keep(d.IssueNumber, closeRecordedDriftIssue(ctx, c, repo, stack, d.IssueNumber, body))
+	body := report.DriftRemovedComment(repo.FullName, stack.Key, job.SHA, report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)})
+	if d.Drifted && !keep(d.IssueNumber, s.closeOpenDriftIssue(ctx, c, repo, stack, job, d.IssueNumber, body)) {
+		return errors.Join(errs...)
 	}
 	issues, err := c.ListIssues(ctx, repo.FullName, []string{driftLabel}, gh.IssueOpen)
 	if err != nil {
@@ -473,14 +477,17 @@ func (s *Service) closeDriftIssues(ctx context.Context, repo store.Repo, stack s
 		return errors.Join(errs...)
 	}
 	for _, is := range issues {
-		if is.Number != d.IssueNumber && isDriftIssue(&is, stack) {
-			keep(is.Number, closeRemovedDriftIssue(ctx, c, repo, is.Number, body))
+		if is.Number == d.IssueNumber || !isDriftIssue(&is, stack) {
+			continue
+		}
+		if !keep(is.Number, s.closeOpenDriftIssue(ctx, c, repo, stack, job, is.Number, body)) {
+			break
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func closeRecordedDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, stack store.Stack, number int, body string) error {
+func (s *Service) closeOpenDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo, stack store.Stack, job CloseDriftIssueJob, number int, body string) error {
 	is, err := c.GetIssue(ctx, repo.FullName, number)
 	if issueGone(err) {
 		return nil
@@ -490,6 +497,13 @@ func closeRecordedDriftIssue(ctx context.Context, c *gh.Client, repo store.Repo,
 	}
 	if is.State != gh.IssueOpen || is.PullRequest != nil || is.Number != number || !is.InRepo(repo.FullName) || !isDriftIssue(is, stack) {
 		return nil
+	}
+	cur, err := s.st.GetStack(ctx, stack.ID)
+	if err != nil {
+		return storeErr(err, "stack %s", stack.Key)
+	}
+	if cur.RemovedAt == nil || !cur.RemovedAt.Equal(job.RemovedAt) {
+		return errStackRestored
 	}
 	return closeRemovedDriftIssue(ctx, c, repo, number, body)
 }

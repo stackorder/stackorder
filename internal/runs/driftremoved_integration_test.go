@@ -445,3 +445,26 @@ func TestRemovedStackCloseClosesADuplicateAfterACleanCheck(t *testing.T) {
 	assert.Len(t, e.gh.Comments(repoName, dup), 1)
 	assert.Len(t, e.gh.Comments(repoName, num), 1, "the issue the clean check closed gets no removal comment")
 }
+
+func TestRemovedStackCloseStopsOnceTheStackIsRestored(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	num, dup, job := e.removeLegacyWithDuplicate(false)
+
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/issues", e.restoreLegacy)
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, job.Payload))
+	assert.Equal(t, gh.IssueClosed, e.issue(num).State)
+	assert.Equal(t, gh.IssueOpen, e.issue(dup).State, "an issue is not closed once the stack is back on the default branch")
+	assert.Empty(t, e.gh.Comments(repoName, dup))
+}
+
+func TestRemovedStackCloseLeavesADuplicateRepurposedAfterTheList(t *testing.T) {
+	e := newEnv(t, driftIssueConfig(), withQueue())
+	_, dup, job := e.removeLegacyWithDuplicate(true)
+
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/issues/{issue_number}", func() {
+		e.gh.EditIssue(repoName, dup, func(is *gh.Issue) { is.Title = "Retire the legacy DNS zone" })
+	})
+	require.NoError(t, e.svc.HandleJob(e.ctx, runs.JobCloseDriftIssue, job.Payload))
+	assert.Equal(t, gh.IssueOpen, e.issue(dup).State, "each issue is read again before it is closed")
+	assert.Empty(t, e.gh.Comments(repoName, dup))
+}
