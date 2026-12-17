@@ -906,6 +906,14 @@ func (s *Server) FailNext(route string, status, n int) {
 	s.failures = append(s.failures, failure{route: route, status: status, left: n})
 }
 
+// FailNextWithMessage is FailNext with GitHub's error message set to
+// message.
+func (s *Server) FailNextWithMessage(route string, status, n int, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failures = append(s.failures, failure{route: route, status: status, left: n, message: message})
+}
+
 // ClearFailures drops the failures FailNext queued that have not fired
 // yet, so GitHub recovers.
 func (s *Server) ClearFailures() {
