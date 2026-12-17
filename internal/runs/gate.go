@@ -365,9 +365,8 @@ func (s *Service) gateAuthorization(ctx context.Context, in gateInput, cfg *v1.R
 		member, err := s.inAnyTeam(ctx, in.client, owner, teams, in.requester)
 		if err != nil {
 			var apiErr *gh.APIError
-			if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden {
-				out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks,
-					Reason: "team membership could not be checked; the App needs the Members: Read permission for apply.allowed_teams"})
+			if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.RateLimited() {
+				out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks, Reason: membershipRefusal(apiErr)})
 				continue
 			}
 			return nil, err
@@ -383,6 +382,14 @@ func (s *Service) gateAuthorization(ctx context.Context, in gateInput, cfg *v1.R
 		}
 	}
 	return out, nil
+}
+
+func membershipRefusal(apiErr *gh.APIError) string {
+	reason := "team membership could not be checked"
+	if msg := strings.TrimSpace(apiErr.Message); msg != "" {
+		reason += " (GitHub: \"" + report.Escape(msg) + "\")"
+	}
+	return reason + "; the App needs the Members: Read permission for apply.allowed_teams"
 }
 
 func (s *Service) inAnyTeam(ctx context.Context, c *gh.Client, owner string, teams []string, login string) (bool, error) {

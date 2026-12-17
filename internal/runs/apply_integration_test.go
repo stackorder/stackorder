@@ -1681,6 +1681,81 @@ func TestDeploymentProtectionRule(t *testing.T) {
 	assert.Contains(t, decisions[2].Comment, "did not dispatch")
 }
 
+const membershipRoute = "GET /orgs/{org}/teams/{team_slug}/memberships/{username}"
+
+func rateLimitMembership(e *env) {
+	e.gh.BeforeNext(membershipRoute, func() { e.gh.RateLimitNext(time.Now().Add(time.Hour)) })
+}
+
+func TestApplyOnMergeRetriesARateLimitedTeamCheck(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
+	e.planned(7, headSHA)
+	before := len(e.comments(7))
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	rateLimitMembership(e)
+	err := e.svc.HandlePullRequest(e.ctx, merged)
+	require.ErrorIs(t, err, gh.ErrRateLimited, "the queue retries the merge event")
+	assert.Len(t, e.comments(7), before, "no refusal is posted")
+	applyRuns, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, applyRuns)
+
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+	applyRuns, _, err = e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Len(t, applyRuns, 1, "the retried merge event applies")
+}
+
+func TestDeploymentProtectionRuleDefersARateLimitedTeamCheck(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	e.applyRun(7)
+	ds := e.gh.Dispatches()
+	require.NotEmpty(t, ds)
+	for _, d := range ds {
+		e.gh.SetJobs(repoName, d.RunID, nil)
+	}
+	d := ds[0]
+	environment := entries(t, d)[0].Environment
+	e.clock.Advance(61 * time.Second)
+
+	rateLimitMembership(e)
+	err := e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, d.RunID, environment, mainSHA))
+	require.ErrorIs(t, err, gh.ErrRateLimited, "the queue retries the protection rule event")
+	assert.Empty(t, e.gh.ProtectionRuleDecisions(), "no decision is made while the team check is rate limited")
+
+	require.NoError(t, e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, d.RunID, environment, mainSHA)))
+	decisions := e.gh.ProtectionRuleDecisions()
+	require.Len(t, decisions, 1)
+	assert.Equal(t, gh.DeploymentApproved, decisions[0].State)
+}
+
+func TestApplyGateRefusalQuotesGitHubWhenTheTeamCheckIsForbidden(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
+	e.planned(7, headSHA)
+	e.gh.FailNextWithMessage(membershipRoute, http.StatusForbidden, 1, "Resource not accessible by integration")
+	e.comment(7, applier, "stackorder apply")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply` was refused.**")
+	assert.Contains(t, body, `**Layer 1, authorization**`)
+	assert.Contains(t, body, `team membership could not be checked (GitHub: "Resource not accessible by integration"); the App needs the Members: Read permission for apply.allowed_teams`)
+	assert.Empty(t, e.gh.Dispatches())
+}
+
 func TestStacklessFirstContactBindsOnlyTheDispatchItsJobsCarry(t *testing.T) {
 	const dns = "stacks/prod/dns"
 	setup := func(t *testing.T) (*env, string, ghfake.Dispatch, ghfake.Dispatch) {

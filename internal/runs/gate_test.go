@@ -242,3 +242,13 @@ func TestDependencyOrderFailures(t *testing.T) {
 	assert.Empty(t, run(refreshed, eksFailed(at.Add(90*time.Minute)), "apps"),
 		"a no-op plan made after a failed apply of the same stack")
 }
+
+func TestMembershipRefusal(t *testing.T) {
+	const tail = "; the App needs the Members: Read permission for apply.allowed_teams"
+	assert.Equal(t, `team membership could not be checked (GitHub: "Resource not accessible by integration")`+tail,
+		membershipRefusal(&gh.APIError{Status: 403, Message: "Resource not accessible by integration"}))
+	assert.Equal(t, "team membership could not be checked (GitHub: \"Although you appear to have the correct authorization credentials, the \\`acme\\` organization has enabled OAuth App access restrictions\")"+tail,
+		membershipRefusal(&gh.APIError{Status: 403, Message: "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions"}),
+		"GitHub's message is escaped for the comment")
+	assert.Equal(t, "team membership could not be checked"+tail, membershipRefusal(&gh.APIError{Status: 403}))
+}
