@@ -1161,7 +1161,10 @@ request's own changes, so one that changes 300 files or more refuses every
 stack even when the two trees match. The refusal links
 `compare/{head}...{merge}`. The differing paths are resolved over the
 planned graph and the default-branch graph from before the merge, read
-before the merge records the planned graph as the default graph.
+before the merge records the planned graph as the default graph. When a
+retried merge event finds the planned graph already recorded, because an
+earlier attempt failed after recording it, that graph is gone, so any
+differing path refuses every stack.
 Plan checks, the plan roll-up and the sticky comment apply the same layer 3
 rule when they render: an overtaken stack is "Stale" with `action_required`,
 and so is a roll-up that would otherwise succeed or be neutral.
