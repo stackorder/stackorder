@@ -40,7 +40,8 @@ func (s *Service) eventRepo(ctx context.Context, ev *gh.EventCommon) (store.Repo
 // plan check and nothing runs, a new head commit supersedes older plans, a
 // merge into the default branch releases locks (before_merge) or starts the
 // apply (on_merge, unless the repository is archived) and makes the pull request's graph the default-branch
-// graph, and a close without such a merge warns about the locks it keeps.
+// graph, and a close without such a merge stops the pull request's running
+// apply, or warns about the locks it keeps when none runs.
 func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent) error {
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
 	if err != nil || !ok {
@@ -72,7 +73,7 @@ func (s *Service) HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent
 		if pr.Merged && pr.BaseRef == repo.DefaultBranch {
 			return s.onMerged(ctx, repo, ev)
 		}
-		return s.onClosedUnmerged(ctx, repo, pr.Number)
+		return s.onClosedUnmerged(ctx, repo, pr.Number, pr.ClosedAt, ev.Sender.Login)
 	}
 	return nil
 }
@@ -232,15 +233,32 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	return nil
 }
 
-func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int) error {
+func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int, closedAt *time.Time, actor string) error {
+	run, found, err := activeApply(ctx, s.st, repo.ID, pr, s.now())
+	if err != nil {
+		return storeErr(err, "apply runs of #%d", pr)
+	}
+	if found && stoppable(run) {
+		var stopped bool
+		switch {
+		case closedAt == nil || !run.CreatedAt.After(*closedAt):
+			stopped, err = s.stopApply(ctx, repo, run, actor)
+		case !run.CreatedAt.Truncate(time.Second).After(*closedAt):
+			// closed_at has whole seconds, so only the pull request tells a close in the apply's second apart.
+			stopped, err = s.stopIfClosed(ctx, repo, run, actor)
+		}
+		if err != nil || stopped {
+			return err
+		}
+	}
 	locks, err := s.st.ListLocks(ctx, repo.ID)
 	if err != nil {
 		return storeErr(err, "locks of %s", repo.FullName)
 	}
-	var held []v1.LockInfo
+	var held []store.Lock
 	for _, l := range locks {
 		if l.PRNumber == pr {
-			held = append(held, l.ToV1())
+			held = append(held, l)
 		}
 	}
 	if len(held) == 0 {
@@ -255,8 +273,12 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int)
 	if err != nil {
 		return err
 	}
+	body, err := s.lockWarning(ctx, pr, held, opts)
+	if err != nil {
+		return err
+	}
 	s.audit(ctx, "", "lock_warning", target, map[string]any{"locks": len(held)})
-	s.comment(ctx, repo, pr, report.LockWarningComment(held, opts))
+	s.comment(ctx, repo, pr, body)
 	return nil
 }
 
@@ -404,7 +426,7 @@ func (s *Service) dispatchForWorkflowRun(ctx context.Context, repo store.Repo, w
 	case 1:
 		d = titled[0]
 	default:
-		picked, ok, err := s.dispatchByJobs(ctx, repo, run.ID, wr.ID, titled)
+		picked, ok, err := s.dispatchByJobs(ctx, repo, run, wr.ID, titled)
 		if err != nil || !ok {
 			return store.Dispatch{}, false, err
 		}
@@ -423,7 +445,7 @@ func (s *Service) dispatchForWorkflowRun(ctx context.Context, repo store.Repo, w
 	return d, true, nil
 }
 
-func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, runID uuid.UUID, workflowRunID int64, candidates []store.Dispatch) (store.Dispatch, bool, error) {
+func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, run store.Run, workflowRunID int64, candidates []store.Dispatch) (store.Dispatch, bool, error) {
 	c, err := s.client(ctx, repo)
 	if err != nil {
 		return store.Dispatch{}, false, err
@@ -432,19 +454,19 @@ func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, runID uui
 	if err != nil {
 		return store.Dispatch{}, false, fmt.Errorf("runs: jobs of workflow run %d: %w", workflowRunID, err)
 	}
-	rows, err := s.st.GetRunStacks(ctx, runID)
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
-		return store.Dispatch{}, false, storeErr(err, "stacks of run %s", runID)
+		return store.Dispatch{}, false, storeErr(err, "stacks of run %s", run.ID)
 	}
-	d, ok := pickDispatch(jobs, rows, candidates)
+	d, ok := pickDispatch(run, jobs, rows, candidates)
 	return d, ok, nil
 }
 
-func pickDispatch(jobs []gh.WorkflowJob, rows []store.RunStack, candidates []store.Dispatch) (store.Dispatch, bool) {
+func pickDispatch(run store.Run, jobs []gh.WorkflowJob, rows []store.RunStack, candidates []store.Dispatch) (store.Dispatch, bool) {
 	carried := make([][]store.RunStack, len(candidates))
 	for i, d := range candidates {
 		for _, rs := range rows {
-			if carriedBy(rs, d) {
+			if carriedBy(run, rs, d) {
 				carried[i] = append(carried[i], rs)
 			}
 		}
@@ -496,7 +518,7 @@ func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) 
 	}
 	var carried []store.RunStack
 	for _, rs := range rows {
-		if carriedBy(rs, d) {
+		if carriedBy(run, rs, d) {
 			carried = append(carried, rs)
 		}
 	}
@@ -571,14 +593,14 @@ func (s *Service) renderIfFinished(ctx context.Context, before store.Run) error 
 	return s.render(ctx, before.ID, renderOpts{allStacks: true})
 }
 
-func carriedBy(rs store.RunStack, d store.Dispatch) bool {
+func carriedBy(run store.Run, rs store.RunStack, d store.Dispatch) bool {
 	if rs.DispatchID != nil {
 		return *rs.DispatchID == d.ID
 	}
 	if d.Mode != v1.ModeApply {
 		return true
 	}
-	return rs.Status != v1.StackSkipped && rs.Wave == d.Wave && strings.EqualFold(rs.Environment, d.Environment)
+	return !stoppedByClose(run) && rs.Status != v1.StackSkipped && rs.Wave == d.Wave && strings.EqualFold(rs.Environment, d.Environment)
 }
 
 func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
@@ -734,7 +756,7 @@ func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID 
 	}
 	var carried []store.RunStack
 	for _, rs := range rows {
-		if carriedBy(rs, *dispatch) {
+		if carriedBy(run, rs, *dispatch) {
 			carried = append(carried, rs)
 		}
 	}
@@ -1151,7 +1173,7 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 	}
 	var stacks []store.RunStack
 	for _, rs := range rows {
-		if carriedBy(rs, d) {
+		if carriedBy(run, rs, d) {
 			stacks = append(stacks, rs)
 		}
 	}

@@ -22,7 +22,11 @@ import (
 // Reconcile catches up with workflow runs whose webhooks were lost. It
 // resends dispatches whose workflow_dispatch call never succeeded and
 // that no workflow run was bound to, except the locked or already skipped
-// stacks of a drift dispatch; when the repository has since been archived
+// stacks of a drift dispatch and the dispatches of an apply a close
+// stopped, which it abandons once no workflow run with their display title
+// may be theirs and none that completed is left unattributed; it reads
+// the pull request of a comment-triggered apply before it resends, and
+// stops the apply when it was closed without merging. When the repository has since been archived
 // it looks for such a dispatch's workflow run by title instead, as GitHub
 // may have accepted the call, and marks its stacks unknown when none is
 // found within UnboundDispatchTimeout and the repository is still archived. It binds dispatches older than a minute to
@@ -34,11 +38,16 @@ import (
 // without any dispatch two minutes after it was created, still pending or
 // applying with stacks of its current wave planned, which a failure
 // between its creation and its first dispatch leaves behind, has that
-// wave dispatched while its plans are still current, and is otherwise
-// failed with a comment on its pull request and its locks released. A
-// finished run whose render to GitHub has been due for over a minute, as
-// after a failed render or a restart between its last transition and its
-// render, is rendered again in full, a batch of the oldest per pass; one
+// wave dispatched while its plans are still current, unless its pull
+// request was closed without merging, which stops it, and is otherwise
+// failed with a comment on its pull request and its locks released. An
+// applying run with a dispatch whose due wave nothing dispatched, as when
+// every try of its dispatch job failed, has that wave dispatched. An
+// apply run a close stopped is advanced, so it ends even when settling it
+// after its last dispatch was abandoned failed. A finished run whose
+// render to GitHub has been due for over a minute, as after a failed
+// render or a restart between its last transition and its render, is
+// rendered again in full, a batch of the oldest per pass; one
 // whose render fails, even for want of time, is moved behind the others.
 // Last, a pull request plan run still pending or planning two minutes
 // after it was created, whose workflow run GitHub reports completed or no
@@ -120,6 +129,10 @@ func (s *Service) recoverStalledApplies(ctx context.Context, now time.Time) erro
 			continue
 		}
 		for _, run := range runs {
+			if stoppedByClose(run) {
+				errs = append(errs, s.advance(ctx, run.ID))
+				continue
+			}
 			if run.Trigger == v1.TriggerManual || now.Sub(run.CreatedAt) < stalledApplyAge {
 				continue
 			}
@@ -128,12 +141,40 @@ func (s *Service) recoverStalledApplies(ctx context.Context, now time.Time) erro
 				errs = append(errs, err)
 				continue
 			}
-			if stalled {
+			switch {
+			case stalled:
 				errs = append(errs, s.recoverApply(ctx, run))
+			case run.Status == v1.RunApplying:
+				errs = append(errs, s.dispatchReadyWave(ctx, run))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return storeErr(err, "stacks of run %s", run.ID)
+	}
+	waiting := func(w int) bool {
+		return slices.ContainsFunc(rows, func(rs store.RunStack) bool { return rs.Wave == w && undispatched(rs) })
+	}
+	wave := run.CurrentWave
+	if !waiting(wave) {
+		wave++
+		if !waveDone(rows, run.CurrentWave) || applyBroken(rows) || !waiting(wave) {
+			return nil
+		}
+	}
+	repo, err := s.st.GetRepo(ctx, run.RepoID)
+	if err != nil {
+		return storeErr(err, "repository of run %s", run.ID)
+	}
+	if repo.Suspended {
+		return nil
+	}
+	return s.dispatchWave(ctx, run.ID, wave)
 }
 
 func (s *Service) neverDispatched(ctx context.Context, run store.Run) (bool, error) {
@@ -163,6 +204,9 @@ func (s *Service) recoverApply(ctx context.Context, run store.Run) error {
 	}
 	if repo.Suspended {
 		return nil
+	}
+	if stopped, err := s.stopIfClosed(ctx, repo, run, ""); err != nil || stopped {
+		return err
 	}
 	reason, err := s.staleApply(ctx, repo, run)
 	if err != nil {
@@ -328,7 +372,12 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 			if age < unboundGrace {
 				continue
 			}
-			if repo.Archived {
+			stopped, err := s.dispatchStopped(ctx, d)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if stopped || repo.Archived {
 				unbound = append(unbound, d)
 				continue
 			}
@@ -392,7 +441,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		waiting[d.ID] = true
 	}
 	bound := map[uuid.UUID]bool{}
-	undecided := map[string]int{}
+	undecided, unattributed := map[string]int{}, map[string]int{}
 	for _, wr := range runs {
 		if !titles[wr.DisplayTitle] {
 			continue
@@ -418,6 +467,8 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		if !found {
 			if wr.Status != gh.RunStatusCompleted {
 				undecided[wr.DisplayTitle]++
+			} else {
+				unattributed[wr.DisplayTitle]++
 			}
 			continue
 		}
@@ -430,6 +481,12 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		title := formatDisplayTitle(d.Mode, d.RunID.String(), d.Wave)
 		if bound[d.ID] || undecided[title] > 0 {
 			continue
+		}
+		if d.SentAt == nil && unattributed[title] == 0 {
+			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
+				errs = append(errs, err)
+				continue
+			}
 		}
 		if now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
 			continue
@@ -730,10 +787,14 @@ func (s *Service) remind(ctx context.Context, repoID int64, pr int, locks []stor
 	if err != nil {
 		return err
 	}
+	body, err := s.lockWarning(ctx, pr, locks, opts)
+	if err != nil {
+		return err
+	}
 	for _, l := range locks {
 		s.audit(ctx, "", "lock_reminder", reminderTarget(l, s.now()), map[string]any{"repo": repo.FullName, "pr": pr, "stack": l.StackKey})
 	}
-	if _, err := c.CreateIssueComment(ctx, repo.FullName, pr, report.LockWarningComment(lockInfos(locks), opts)); err != nil {
+	if _, err := c.CreateIssueComment(ctx, repo.FullName, pr, body); err != nil {
 		return fmt.Errorf("runs: remind %s#%d of its locks: %w", repo.FullName, pr, err)
 	}
 	return nil

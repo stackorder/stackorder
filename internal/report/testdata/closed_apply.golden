@@ -1,0 +1,16 @@
+**Apply stopped.** This pull request was closed without merging while the apply of `3f9a2c1` ran. Stacks already dispatched finished, and no further stack was dispatched.
+
+- Applied: `stacks/prod/vpc`
+- No changes: `stacks/prod/cdn`
+- Not applied: `stacks/prod/eks`, `stacks/prod/apps`
+- Failed, blocked or unconfirmed: `stacks/prod/dns` (failed), `stacks/prod/records` (blocked)
+
+Per-stack results are in the [apply comment](https://github.com/acme/infra/pull/42#issuecomment-9001).
+
+The locks of `stacks/prod/cdn`, `stacks/prod/eks`, `stacks/prod/records`, `stacks/prod/apps` were released, because no apply of this pull request reached them.
+
+**Orchestration locks kept** on 1 stack, because the default branch no longer matches what is deployed:
+
+- `stacks/prod/vpc` is locked by [#42](https://github.com/acme/infra/pull/42) since 2026-09-28 06:00 UTC ([run](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70)): apply
+
+Bring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, then release the locks by commenting `stackorder unlock` here. Unlocking needs write permission.

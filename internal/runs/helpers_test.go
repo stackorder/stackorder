@@ -134,7 +134,7 @@ func TestPickDispatch(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := pickDispatch(tt.jobs, rows, candidates)
+			got, ok := pickDispatch(store.Run{}, tt.jobs, rows, candidates)
 			assert.Equal(t, tt.ok, ok)
 			assert.Equal(t, tt.want, got.ID)
 		})

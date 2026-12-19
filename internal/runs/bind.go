@@ -148,14 +148,14 @@ func (s *Service) bindDispatch(ctx context.Context, run store.Run, repo store.Re
 				if d.CompletedAt != nil {
 					return principal.Wrap(principal.ErrForbidden, "workflow run %d already completed", wr)
 				}
-				if row != nil && !carriedBy(*row, d) {
+				if row != nil && !carriedBy(run, *row, d) {
 					return notCarried(run, *row, d, wr)
 				}
 				return nil
 			case d.Mode != run.Mode || !strings.EqualFold(d.Environment, env):
 				continue
 			case row != nil:
-				if carriedBy(*row, d) {
+				if carriedBy(run, *row, d) {
 					candidates = append(candidates, d)
 				}
 			case d.Wave == run.CurrentWave || run.Mode != v1.ModeApply:
@@ -164,7 +164,7 @@ func (s *Service) bindDispatch(ctx context.Context, run store.Run, repo store.Re
 		}
 		named := len(candidates) > 1
 		if named {
-			picked, ok, err := s.dispatchByJobs(ctx, repo, run.ID, wr, candidates)
+			picked, ok, err := s.dispatchByJobs(ctx, repo, run, wr, candidates)
 			if err != nil {
 				return err
 			}
@@ -185,7 +185,7 @@ func (s *Service) bindDispatch(ctx context.Context, run store.Run, repo store.Re
 				"claim run_id %d matches no workflow run dispatched for run %s in environment %s", wr, run.ID, env)
 		}
 		if confirm && !named {
-			_, ok, err := s.dispatchByJobs(ctx, repo, run.ID, wr, unbound[:1])
+			_, ok, err := s.dispatchByJobs(ctx, repo, run, wr, unbound[:1])
 			if err != nil {
 				return err
 			}

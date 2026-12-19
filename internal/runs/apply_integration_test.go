@@ -1520,16 +1520,32 @@ func TestApplyOnMergeAppliesASquashOfThePlannedChanges(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "a squash repeats the planned changes, and the base changed only a stack this merge does not apply")
 }
 
+func (e *env) reportEveryWave() {
+	e.t.Helper()
+	for i := 0; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+}
+
+func (e *env) closePull(pr int) *gh.PullRequestEvent {
+	e.t.Helper()
+	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: pr, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
+	require.NoError(e.t, e.svc.HandlePullRequest(e.ctx, closed))
+	return closed
+}
+
 func TestClosedUnmergedKeepsLocks(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
 	e.comment(7, applier, "stackorder apply")
+	e.reportEveryWave()
+	require.Equal(t, v1.RunApplied, e.applyRun(7).Status)
 	require.Len(t, e.locks(), 4)
-	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
-	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+	closed := e.closePull(7)
 	body := e.lastComment(7)
 	assert.Contains(t, body, "**Orchestration locks kept.**")
 	assert.Contains(t, body, "4 stacks stay locked")
+	assert.NotContains(t, body, "No apply of this pull request reached")
 	n := len(e.comments(7))
 	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
 	assert.Len(t, e.comments(7), n, "the warning is posted once")
@@ -1547,6 +1563,697 @@ func TestClosedUnmergedKeepsLocks(t *testing.T) {
 	e.clock.Advance(25 * time.Hour)
 	require.NoError(t, e.svc.RemindStaleLocks(e.ctx))
 	assert.Len(t, e.comments(7), n+2, "and again the next day")
+}
+
+func TestClosingThePullRequestStopsItsApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	before := len(e.comments(7))
+
+	closed := e.closePull(7)
+	assert.Len(t, e.comments(7), before, "the run's end posts the comment, not the close")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the stacks no apply of the pull request reached are unlocked")
+	unlocks := e.audit("unlock")
+	require.Len(t, unlocks, 2)
+	for _, a := range unlocks {
+		assert.Equal(t, "closed", a.Details["via"])
+		assert.Equal(t, author, a.Actor)
+	}
+	stopped := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, stopped.Status, "the dispatched wave still runs")
+	assert.Contains(t, stopped.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched.")
+
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 2, "no later wave is dispatched")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, 0, r.CurrentWave)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the applied stacks stay locked")
+	require.Len(t, e.comments(7), before+1, "one comment when the run ends")
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`, `stacks/staging/vpc`\n")
+	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
+	assert.NotContains(t, body, "**Apply failed**")
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckApply).Conclusion)
+	assert.Equal(t, "Not run: the run ended before this stack's turn", e.check(report.StackCheckName(report.CheckApply, eks)).Output.Title)
+
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+	assert.Len(t, e.comments(7), before+1, "a redelivered close posts no lock warning after the stopped run's comment")
+	require.NoError(t, e.svc.DispatchWave(e.ctx, apply.ID, 1))
+	assert.Len(t, e.gh.Dispatches(), 2, "a stopped run dispatches nothing")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+}
+
+func TestClosingThePullRequestDuringTheLastWaveEndsTheApplyAsApplied(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	e.reportAll(e.gh.Dispatches()[0], nil)
+	e.reportAll(e.gh.Dispatches()[1], nil)
+	e.reportAll(e.gh.Dispatches()[2], nil)
+	last := e.gh.Dispatches()
+	require.Len(t, last, 4)
+	require.Equal(t, 2, e.run(apply.ID).CurrentWave)
+	before := len(e.comments(7))
+
+	e.closePull(7)
+	assert.Len(t, e.comments(7), before)
+	assert.Len(t, e.locks(), 4, "every stack was dispatched")
+	e.reportAll(last[3], nil)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplied, r.Status)
+	require.Len(t, e.comments(7), before+1)
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.NotContains(t, body, "Not applied")
+	assert.Contains(t, body, "**Orchestration locks kept** on 4 stacks")
+	assert.NotContains(t, body, "stay held until this pull request merges")
+}
+
+func TestApplyStopsBeforeTheNextWaveWhenTheCloseWasMissed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
+
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 2, "the closed pull request is read before wave 1")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, 0, r.CurrentWave)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
+	for _, a := range e.audit("unlock") {
+		assert.Equal(t, "closed", a.Details["via"])
+		assert.Equal(t, store.SystemActor, a.Actor)
+	}
+
+	n := len(e.comments(7))
+	e.closePull(7)
+	assert.Len(t, e.comments(7), n, "the late close event posts nothing more")
+}
+
+func TestClosingThePullRequestAfterAFailureReleasesTheBlockedStacks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	var rest []ghfake.Dispatch
+	for _, d := range wave0 {
+		if slices.ContainsFunc(entries(t, d), func(en v1.MatrixEntry) bool { return en.Key == vpc }) {
+			e.reportAll(d, map[string]bool{vpc: false})
+		} else {
+			rest = append(rest, d)
+		}
+	}
+	require.Len(t, rest, 1)
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackFailed, staging: v1.StackPlanned, eks: v1.StackBlocked, apps: v1.StackBlocked}, stackStatuses(e.run(apply.ID)))
+
+	e.closePull(7)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the blocked stacks no apply reached are unlocked")
+	assert.Len(t, e.audit("unlock"), 2)
+
+	e.reportAll(rest[0], nil)
+	assert.Len(t, e.gh.Dispatches(), 2)
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
+}
+
+func TestARedeliveredCloseEndsAStoppedApplyItDidNotAdvance(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	id := uuid.MustParse(apply.ID)
+	require.NoError(t, e.st.AddRunWarning(e.ctx, id, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched."))
+	applied := v1.StackApplied
+	for _, rs := range apply.Stacks {
+		if rs.Wave == 0 {
+			_, err := e.st.UpdateRunStack(e.ctx, id, uuid.MustParse(rs.StackID), store.RunStackPatch{Status: &applied})
+			require.NoError(t, err)
+		}
+	}
+	before := len(e.comments(7))
+
+	e.closePull(7)
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	assert.Len(t, e.gh.Dispatches(), 2)
+	require.Len(t, e.comments(7), before+1)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
+func TestClosingThePullRequestAbandonsADispatchGitHubNeverAccepted(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1)
+	require.Equal(t, staging, entries(t, accepted[0])[0].Key, "the production group's send failed and waits for Reconcile")
+
+	e.closePull(7)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a recorded dispatch keeps its stack locked until Reconcile settles it")
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 1, "the unsent dispatch of a stopped run is not sent")
+	assert.Equal(t, map[string]int{staging: 7}, e.locks(), "the stack it carried is unlocked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" {
+			assert.Equal(t, "cancelled", d.Conclusion)
+		}
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, r.Status, "the accepted workflow still runs")
+	assert.Equal(t, v1.StackPlanned, stackStatuses(r)[vpc])
+
+	e.reportAll(accepted[0], nil)
+	r = e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Applied: `stacks/staging/vpc`\n")
+	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	actors := map[string]string{}
+	for _, a := range e.audit("unlock") {
+		assert.Equal(t, "closed", a.Details["via"])
+		actors[fmt.Sprint(a.Details["stack"])] = a.Actor
+	}
+	assert.Equal(t, map[string]string{vpc: store.SystemActor, eks: author, apps: author}, actors)
+
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
+func TestALateCloseDoesNotStopAnApplyStartedAfterIt(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	run, err := e.st.GetRun(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	closedAt := run.CreatedAt.Add(-time.Minute)
+
+	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}, ClosedAt: &closedAt})
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+	e.openPull(7, headSHA)
+	assert.Empty(t, e.audit("apply_stopped"), "the close came before the apply started, so a reopen must have come between them")
+	assert.Len(t, e.locks(), 4)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 3, "the next wave is dispatched")
+}
+
+func TestACloseInTheSecondAnApplyStartedReadsThePullRequest(t *testing.T) {
+	for _, reopened := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reopened=%v", reopened), func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.planned(7, headSHA)
+			e.comment(7, applier, "stackorder apply")
+			apply := e.applyRun(7)
+			_, err := e.st.Pool().Exec(e.ctx, `UPDATE runs SET created_at = date_trunc('second', created_at) + interval '500 milliseconds' WHERE id = $1`, apply.ID)
+			require.NoError(t, err)
+			run, err := e.st.GetRun(e.ctx, uuid.MustParse(apply.ID))
+			require.NoError(t, err)
+			closedAt := run.CreatedAt.Truncate(time.Second)
+
+			pull := gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}, ClosedAt: &closedAt}
+			closed := e.gh.PullRequestEvent("closed", repoName, pull)
+			if reopened {
+				e.openPull(7, headSHA)
+			}
+			require.NoError(t, e.svc.HandlePullRequest(e.ctx, closed))
+			if reopened {
+				assert.Empty(t, e.audit("apply_stopped"))
+				assert.Len(t, e.locks(), 4)
+				return
+			}
+			assert.Len(t, e.audit("apply_stopped"), 1, "closed_at has whole seconds, so the close may have come after the apply started")
+			assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+		})
+	}
+}
+
+func TestReconcileEndsAStoppedApplyWhoseSettlingFailedAfterTheAbandon(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1)
+	e.reportAll(accepted[0], nil)
+	e.closePull(7)
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" {
+			_, err := e.st.AbandonDispatch(e.ctx, d.ID, "cancelled")
+			require.NoError(t, err, "the abandon committed, and settling the run afterwards failed")
+		}
+	}
+	require.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
+func TestReconcileStopsTheApplyOfAClosedPullRequestBeforeItResendsAWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	e.reportAll(wave0[0], nil)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	last := entries(t, wave0[1])
+	require.Len(t, last, 1)
+	p := e.dispatchJob(wave0[1].RunID, last[0].Environment)
+	_, err := e.svc.GetRunForPrincipal(e.ctx, p, apply.ID)
+	require.NoError(t, err)
+	_, err = e.svc.RecordResult(e.ctx, p, apply.ID, last[0].Key, applyResult(true))
+	require.Error(t, err, "the send of wave 1 fails")
+	require.Equal(t, 1, e.run(apply.ID).CurrentWave)
+	require.Len(t, e.gh.Dispatches(), 2, "the send of wave 1 failed and waits for Reconcile")
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, User: gh.User{Login: author}})
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2, "the closed pull request is read before the resend")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+
+	e.clock.Advance(time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
+}
+
+func TestClosingThePullRequestKeepsADispatchGitHubAcceptedButNeverMarkedSent(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE run_id = $1 AND environment = 'production'`, apply.ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+
+	e.closePull(7)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2, "the dispatch of a stopped run is not sent again")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the stack of a workflow GitHub lists stays locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.NotNil(t, d.WorkflowRunID, "bound to the workflow run GitHub lists for it")
+		assert.Nil(t, d.CompletedAt)
+	}
+
+	for _, d := range accepted {
+		e.reportAll(d, nil)
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackApplied, stackStatuses(r)[vpc])
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+}
+
+func TestClosingThePullRequestKeepsAnUnsentDispatchWhoseWorkflowRunCouldNotBeAttributed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE run_id = $1 AND environment = 'production'`, apply.ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+	for _, d := range accepted {
+		e.gh.CompleteWorkflowRun(repoName, d.RunID, "success")
+	}
+
+	e.closePull(7)
+	e.clock.Advance(2 * time.Minute)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", http.StatusServiceUnavailable, 20)
+	require.Error(t, e.svc.Reconcile(e.ctx), "the jobs naming the dispatch of each workflow run could not be read")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a dispatch whose workflow run is unattributed keeps its stack locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.Nil(t, d.CompletedAt, "%s dispatch left for the next pass", d.Environment)
+	}
+}
+
+func TestStoppedApplyCommentTellsAReachedStackUnlockedByHandFromAReleasedOne(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	ids := map[string]uuid.UUID{}
+	for _, rs := range apply.Stacks {
+		ids[rs.Key] = uuid.MustParse(rs.StackID)
+	}
+	earlier, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: "0a1b2c3", PRNumber: 7, Trigger: v1.TriggerComment, Mode: v1.ModeApply, Status: v1.RunFailed})
+	require.NoError(t, err)
+	require.NoError(t, e.st.UpsertRunStacks(e.ctx, earlier.ID, []store.RunStack{{StackID: ids[eks], Mode: v1.ModeApply, Status: v1.StackFailed}}))
+
+	e.closePull(7)
+	require.Equal(t, map[string]int{vpc: 7, staging: 7, eks: 7}, e.locks(), "an earlier apply of the pull request reached eks")
+	_, err = e.st.ReleaseLock(e.ctx, ids[eks])
+	require.NoError(t, err)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	require.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "The lock of `stacks/prod/apps` was released, because no apply of this pull request reached it.")
+	assert.Contains(t, body, "An apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it.")
+}
+
+func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == apps || a.Key == eks {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	require.Equal(t, v1.StackNoop, stackStatuses(apply)[eks])
+	require.Equal(t, v1.StackNoop, stackStatuses(apply)[apps])
+
+	e.closePull(7)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the no-ops no apply of the pull request dispatched are unlocked")
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 2)
+	assert.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- No changes: `stacks/prod/eks`, `stacks/prod/apps`\n")
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+}
+
+func TestAStoppedApplyWaitsForItsDispatchedStacksWhenGitHubRefusesASiblingSend(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext(route, func() {
+		e.gh.BeforeNext(route, func() {
+			e.closePull(7)
+			e.gh.FailNext(route, http.StatusUnprocessableEntity, 1)
+		})
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1)
+	require.Equal(t, vpc, entries(t, accepted[0])[0].Key)
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, r.Status, "the accepted dispatch still runs")
+	assert.Contains(t, r.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched.")
+	for _, c := range e.comments(7) {
+		assert.NotContains(t, c, "could not start")
+	}
+	assert.Equal(t, map[string]int{vpc: 7}, e.locks(), "the refused stack counts as never dispatched and is unlocked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "staging" {
+			assert.Equal(t, "cancelled", d.Conclusion)
+		}
+	}
+
+	e.reportAll(accepted[0], nil)
+	r = e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackPlanned, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	for _, c := range e.comments(7) {
+		assert.NotContains(t, c, "could not start")
+	}
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
+func TestACloseBetweenTheApplyGateAndTheRunStopsTheApplyBeforeItsFirstWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+		e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+		e.closePull(7)
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+
+	assert.Empty(t, e.gh.Dispatches(), "the first wave is not dispatched")
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	assert.Empty(t, e.locks(), "no apply of the pull request reached a stack")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+}
+
+func TestASiblingDispatchDoesNotCarryTheStackOfARefusedOne(t *testing.T) {
+	const (
+		dns   = "stacks/prod/dns"
+		route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	)
+	cfg := baseConfig()
+	cfg.Apply.MaxParallel = 1
+	e := newEnv(t, cfg)
+	g := testGraph(headSHA)
+	g.Stacks = append(g.Stacks, v1.Stack{Key: dns, Path: dns})
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlanGraph(7, g, "modules/vpc/main.tf", dns+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	e.gh.BeforeNext(route, func() {
+		e.gh.BeforeNext(route, func() {
+			e.closePull(7)
+			e.gh.FailNext(route, http.StatusUnprocessableEntity, 1)
+		})
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1)
+	require.Equal(t, []string{dns}, entryKeys(entries(t, ds[0])), "the production chunk of vpc was refused")
+
+	e.reportAll(ds[0], nil)
+	e.gh.CompleteWorkflowRun(repoName, ds[0].RunID, "success")
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackApplied, stackStatuses(r)[dns])
+	assert.Equal(t, v1.StackPlanned, stackStatuses(r)[vpc], "the dns workflow run never carried the refused vpc stack")
+	assert.NotContains(t, e.locks(), vpc)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
+func TestAStoppedApplyKeepsADispatchWhoseResendGitHubRefused(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.ApplyThenFailNext(route, http.StatusBadGateway, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2, "GitHub accepted the production send it answered with 502")
+
+	e.gh.BeforeNext(route, func() {
+		e.closePull(7)
+		e.gh.FailNext(route, http.StatusUnprocessableEntity, 1)
+	})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a refused resend says nothing of the first send, so its stack stays locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.Nil(t, d.CompletedAt, "%s dispatch kept", d.Environment)
+	}
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	for _, d := range accepted {
+		e.reportAll(d, nil)
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackApplied, stackStatuses(r)[vpc], "the workflow GitHub accepted first applied its stack")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
+func TestAStoppedApplyKeepsAnUnsentDispatchWhileACompletedWorkflowRunIsUnattributed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE run_id = $1 AND environment = 'production'`, apply.ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+	for _, d := range accepted {
+		if entries(t, d)[0].Key == vpc {
+			e.gh.SetJobs(repoName, d.RunID, []gh.WorkflowJob{})
+			e.gh.CompleteWorkflowRun(repoName, d.RunID, "failure")
+		}
+	}
+
+	e.closePull(7)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a completed workflow run no dispatch could claim may be the production one")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" {
+			assert.Nil(t, d.CompletedAt)
+		}
+	}
+
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc], "the dispatch times out instead")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+}
+
+func TestACloseHandledAfterTheNextWaveReadAnOpenPullRequestLeavesTheRunOnItsWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	e.reportAll(wave0[0], nil)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", func() {
+		e.closePull(7)
+		e.openPull(7, headSHA)
+	})
+	e.reportAll(wave0[1], nil)
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, 0, r.CurrentWave, "the stopped run does not move to a wave it never dispatches")
+	assert.Len(t, e.gh.Dispatches(), 2)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
+func TestReconcileDispatchesAWaveWhoseDispatchJobCouldNotReadThePullRequest(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	jobs := e.queue.take()
+	require.Len(t, jobs, 1)
+	require.Equal(t, runs.JobDispatchWave, jobs[0].Kind)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", http.StatusForbidden, 1)
+	require.Error(t, e.svc.HandleJob(e.ctx, jobs[0].Kind, jobs[0].Payload), "the last try of the job could not read the pull request")
+	require.Len(t, e.gh.Dispatches(), 2)
+	require.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(3 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 3)
+	assert.Equal(t, "1", ds[2].Inputs["wave"])
+	assert.Equal(t, 1, e.run(apply.ID).CurrentWave)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 3, "a dispatched wave is not dispatched again")
+}
+
+func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, Merged: true, HeadSHA: headSHA, User: gh.User{Login: author}})
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.gh.Dispatches(), 3, "only a close without a merge stops the apply")
+	assert.Empty(t, e.audit("apply_stopped"))
+}
+
+func TestLockWarningSeparatesStacksNoApplyReached(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	wave0 := e.gh.Dispatches()
+	for _, d := range wave0 {
+		e.reportAll(d, map[string]bool{vpc: false})
+	}
+	require.Equal(t, v1.RunFailed, e.applyRun(7).Status)
+	require.Len(t, e.locks(), 4)
+
+	e.closePull(7)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Orchestration locks kept.**")
+	assert.Contains(t, body, "2 stacks stay locked so no other pull request applies over those changes:\n\n- `stacks/prod/vpc`")
+	assert.Contains(t, body, "No apply of this pull request reached 2 locked stacks it holds")
+	assert.Contains(t, body, "`stackorder unlock stacks/prod/apps stacks/prod/eks`")
+	assert.Len(t, e.locks(), 4, "a close after the apply ended releases nothing")
 }
 
 func TestStaleLockReminderNotDuplicatedAfterUnknownCreate(t *testing.T) {

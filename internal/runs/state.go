@@ -66,17 +66,18 @@ func (s *Service) advanceApply(ctx context.Context, run store.Run, rows []store.
 		return nil
 	}
 	w := run.CurrentWave
-	if !waveDone(rows, w) {
+	stopped := stoppedByClose(run)
+	if stopped && slices.ContainsFunc(rows, inFlight) || !stopped && !waveDone(rows, w) {
 		return nil
 	}
 	repo, err := s.st.GetRepo(ctx, run.RepoID)
 	if err != nil {
 		return storeErr(err, "repository of run %s", run.ID)
 	}
-	if applyBroken(rows) {
+	if applyBroken(rows) || stopped && slices.ContainsFunc(rows, undispatched) {
 		return s.finishApply(ctx, repo, run, rows, v1.RunFailed)
 	}
-	if w >= lastWave(rows) {
+	if stopped || w >= lastWave(rows) {
 		return s.finishApply(ctx, repo, run, rows, v1.RunApplied)
 	}
 	next := w + 1
@@ -86,16 +87,22 @@ func (s *Service) advanceApply(ctx context.Context, run store.Run, rows []store.
 }
 
 func (s *Service) finishApply(ctx context.Context, repo store.Repo, run store.Run, rows []store.RunStack, status v1.RunStatus) error {
-	moved, err := s.transition(ctx, run, status, v1.RunPending, v1.RunPlanned, v1.RunApplying)
+	finished, moved, err := s.transitionRun(ctx, run, status, v1.RunPending, v1.RunPlanned, v1.RunApplying)
 	if err != nil || !moved {
 		return err
 	}
 	s.onFinished(ctx, repo, run, status)
 	if run.PRNumber > 0 {
-		switch status {
-		case v1.RunFailed:
+		switch {
+		case stoppedByClose(finished):
+			if body, err := s.closedApplyComment(ctx, repo, finished); err != nil {
+				s.log.WarnContext(ctx, "closed apply comment", "run_id", run.ID, "error", err)
+			} else {
+				s.comment(ctx, repo, run.PRNumber, body)
+			}
+		case status == v1.RunFailed:
 			s.comment(ctx, repo, run.PRNumber, applyFailedComment(run, rows, releasesOnCompletion(run), commentURL(repo, run.PRNumber, run.CommentID)))
-		case v1.RunApplied:
+		case status == v1.RunApplied:
 			ref := report.ApplyRef{Run: appliedView(run, rows), CommentURL: commentURL(repo, run.PRNumber, run.CommentID)}
 			s.comment(ctx, repo, run.PRNumber, report.AppliedComment(ref, releasesOnCompletion(run),
 				report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}))

@@ -1272,7 +1272,63 @@ Waves are the longest-path layering of the affected subgraph over
 stacks per dispatch. Wave n+1 is dispatched when every stack of wave n is
 terminal and none failed. Locks are taken on all affected stacks before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
-(`on_merge` and manual runs). A `stackorder plan` comment dispatches
+(`on_merge` and manual runs). A pull request closed without merging stops
+its comment-triggered apply (`runs.stopApply`), unless the apply was created
+after the event's `closed_at`, as after a late delivery that follows a
+reopen and a new apply; when both fall in the same second, which
+`closed_at` cannot split, the server reads the pull request and stops the
+apply only while it is still closed. Under the advisory lock
+`dispatch:<run id>`, which `dispatchStacks` also takes before it records a
+dispatch, it adds the run warning that marks the run stopped and releases,
+through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
+a dispatch that no apply run of the pull request dispatched or ran; a
+`noop` row without a dispatch, a stack `markReplans` found unchanged before
+any wave, counts as never reached. Dispatch rows `dispatchStacks` committed
+before the close may still be sent, and their stacks count as dispatched
+unless Reconcile abandons a row GitHub never accepted, as below.
+`advanceApply` then ends the run once no dispatched stack is still running:
+`failed` when a stack is `failed`, `blocked`, `unknown` or `unconfirmed`, or
+a `planned` stack was never dispatched, `applied` otherwise, so an
+undispatched `noop` does not fail it, and
+`finishApply` reads the marker from the row its status update returns, so a
+close racing the last result still gets the "Apply stopped" comment rather
+than the generic one. The comment reads `store.ReachedStacks` over the
+run's stacks and the pull request's locks: it tells a stack the close
+unlocked from a reached one whose lock was released some other way, and a
+kept lock on a reached stack from one on a stack no apply of the pull
+request reached. Reconcile advances every stopped apply run on each pass,
+so a run ends even when settling it after an abandon failed. `dispatchWave` reads the pull request before it
+dispatches any wave, the first included, since a close handled after the
+apply gate read the pull request but before the run existed finds no run
+to stop, and Reconcile before it resends a dispatch whose send failed, and
+both stop the run the same way when the `closed` webhook was missed. `dispatchWave` moves a run to a later wave only under that lock and while
+the run is not stopped, so a close handled after its read leaves the run on
+the wave it reached. Reconcile dispatches the due wave of an applying run
+whose dispatch job gave up, as when every try failed to read the pull
+request, and stops, rather than abandons, a stalled apply whose pull
+request was closed without merging. A send GitHub refuses outright does not
+fail a stopped run with the dispatch error: `failDispatch` checks the
+marker under the same lock and, for a first send, hands the dispatch to
+`abandonStopped`, so the run still waits for its dispatched stacks and ends
+with the "Apply stopped" comment; a refused resend says nothing of the
+first send, which GitHub may have accepted, so the dispatch waits for
+Reconcile's lookup by title, which also keeps it, until
+`UnboundDispatchTimeout`, while a completed workflow run with its title
+could not be attributed. A row of a stopped run without a dispatch counts
+as carried by none (`carriedBy`), rather than by every dispatch of its wave
+and environment, so a sibling chunk's workflow run never claims or marks a
+detached stack. A dispatch of a stopped run that GitHub never accepted,
+left by a crash or a failed send, is not resent: Reconcile first looks
+for its workflow run by display title, as for any unbound dispatch, and
+binds it when GitHub accepted it after all, since the send may have
+succeeded before the server recorded it, and keeps it while a workflow run
+with its title could not be attributed. When no workflow run may be its
+own, Reconcile, under the same lock, completes it `cancelled` through
+`store.AbandonDispatch`, which
+detaches its `planned` stacks so they count as never dispatched, and
+releases their locks the same way. `store.SetDispatchWorkflowRun` binds no
+first workflow run to a completed dispatch, so a send that races the
+abandonment starts a workflow run whose claims are refused. A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
 to the default branch head. `RunDriftStack` checks `store.GetLock` when the

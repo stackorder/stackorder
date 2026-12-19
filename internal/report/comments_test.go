@@ -36,16 +36,33 @@ func TestCommentsGolden(t *testing.T) {
 		stack("stacks/prod/vpc", "production", 0, 201, withStatus(v1.StackApplied), withSummary(1, 0, 0, 0)),
 		stack("stacks/prod/eks", "production", 1, 0, withStatus(v1.StackSkipped), withSummary(0, 2, 0, 0)))
 	subsetRun.Waves = 2
+	closedRun := applyRun(v1.RunFailed,
+		stack("stacks/prod/vpc", "production", 0, 201, withStatus(v1.StackApplied), withSummary(1, 0, 0, 0)),
+		stack("stacks/prod/dns", "production", 0, 202, withStatus(v1.StackFailed)),
+		stack("stacks/prod/eks", "production", 1, 0, withSummary(0, 2, 0, 0)),
+		stack("stacks/prod/apps", "production", 2, 0, withSummary(3, 0, 0, 0)),
+		stack("stacks/prod/records", "production", 1, 0, withStatus(v1.StackBlocked)),
+		stack("stacks/prod/jobs", "production", 0, 0, withStatus(v1.StackSkipped)),
+		stack("stacks/prod/cdn", "production", 0, 0, withStatus(v1.StackNoop), withSummary(0, 0, 0, 0)))
+	closedRun.Waves = 3
+	unreachedRun := applyRun(v1.RunFailed, stack("stacks/prod/vpc", "production", 0, 0, withSummary(1, 0, 0, 0)))
 	tests := map[string]string{
-		"applied":            AppliedComment(ApplyRef{Run: appliedRun, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
-		"applied_no_changes": AppliedComment(ApplyRef{Run: quietRun}, true, testOpts),
-		"applied_subset":     AppliedComment(ApplyRef{Run: subsetRun}, false, Options{}),
-		"refusal":            RefusalComment("stackorder apply", failures, testOpts),
-		"refusal_no_reasons": RefusalComment("stackorder apply stacks/prod/vpc", nil, testOpts),
-		"lock_warning":       LockWarningComment(locks, testOpts),
-		"lock_warning_none":  LockWarningComment(nil, testOpts),
-		"unlocked":           UnlockedComment(locks, "alice"),
-		"unlocked_none":      UnlockedComment(nil, "alice"),
+		"applied":                AppliedComment(ApplyRef{Run: appliedRun, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
+		"applied_no_changes":     AppliedComment(ApplyRef{Run: quietRun}, true, testOpts),
+		"applied_subset":         AppliedComment(ApplyRef{Run: subsetRun}, false, Options{}),
+		"refusal":                RefusalComment("stackorder apply", failures, testOpts),
+		"refusal_no_reasons":     RefusalComment("stackorder apply stacks/prod/vpc", nil, testOpts),
+		"lock_warning":           LockWarningComment(locks, nil, testOpts),
+		"lock_warning_none":      LockWarningComment(nil, nil, testOpts),
+		"lock_warning_unapplied": LockWarningComment(nil, locks, testOpts),
+		"lock_warning_mixed":     LockWarningComment(locks[:1], locks[1:], testOpts),
+		"lock_warning_unnamable": LockWarningComment(nil, []v1.LockInfo{{StackKey: "stacks/a,b", RunID: runID, PRNumber: 42, TakenAt: t0}}, testOpts),
+		"closed_apply":           ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks[:1], Reached: []string{"stacks/prod/vpc"}, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, testOpts),
+		"closed_apply_unlocked":  ClosedApplyComment(ClosedApply{Run: unreachedRun}, Options{}),
+		"closed_apply_reached":   ClosedApplyComment(ClosedApply{Run: closedRun, Reached: []string{"stacks/prod/vpc", "stacks/prod/eks"}}, Options{}),
+		"closed_apply_unreached": ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks, Reached: []string{"stacks/prod/vpc"}}, testOpts),
+		"unlocked":               UnlockedComment(locks, "alice"),
+		"unlocked_none":          UnlockedComment(nil, "alice"),
 	}
 	for name, got := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -67,7 +84,8 @@ func TestRenderedCommentsNeverParseAsCommands(t *testing.T) {
 	locks := []v1.LockInfo{{StackKey: "stacks/a", RunID: runID, PRNumber: 1}}
 	bodies = append(bodies,
 		RefusalComment("stackorder apply", []GateFailure{{Layer: 9, Reason: "custom"}}, testOpts),
-		LockWarningComment(locks, testOpts),
+		LockWarningComment(locks, locks, testOpts),
+		ClosedApplyComment(ClosedApply{Run: applyRun(v1.RunFailed, plannedStacks()...), Locks: locks}, testOpts),
 		UnlockedComment(locks, "someone[bot]"),
 		UnconfirmedNote(""),
 		AppliedComment(ApplyRef{Run: applyRun(v1.RunApplied, plannedStacks()...), CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
