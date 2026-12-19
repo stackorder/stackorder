@@ -591,15 +591,23 @@ func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
 // HandleWorkflowJob records the job URL of a stack and moves it to
 // planning or applying when its matrix job starts, for jobs of a bound
 // dispatch of stackorder-run.yml and for the plan jobs of the pull request
-// workflow run that registered a plan run. Jobs it cannot match to a stack
-// are ignored.
+// workflow run that registered a plan run. A plan job that completes
+// without success fails the plan its stack reported from the same attempt
+// of the workflow run, since a step after the report, such as the plan
+// artifact upload, did not succeed. Jobs it cannot match to a stack are
+// ignored.
 func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent) error {
 	job := ev.WorkflowJob
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
 	if err != nil || !ok {
 		return err
 	}
-	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID)
+	if (job.Status == gh.RunStatusCompleted || ev.Action == "completed") && job.Conclusion != "" && job.Conclusion != gh.ConclusionSuccess {
+		if err := s.failReportedPlan(ctx, repo, job); err != nil {
+			return err
+		}
+	}
+	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID, false)
 	if err != nil || !found {
 		return err
 	}
@@ -630,7 +638,36 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 	return s.render(ctx, run.ID, renderOpts{stacks: []uuid.UUID{rs.StackID}})
 }
 
-func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID int64) (store.Run, []store.RunStack, bool, error) {
+func (s *Service) failReportedPlan(ctx context.Context, repo store.Repo, job gh.WorkflowJob) error {
+	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID, true)
+	if err != nil || !found || run.Mode != v1.ModePlan {
+		return err
+	}
+	rs, ok := matchJobStack(job.Name, carried)
+	if !ok || rs.Status != v1.StackPlanned || rs.PlanRunID != job.RunID || rs.PlanRunAttempt != job.RunAttempt {
+		return nil
+	}
+	failed := v1.StackFailed
+	text := fmt.Sprintf("the plan job ended (%s) after it reported the plan, so the plan artifact may not have been uploaded; "+
+		"comment `stackorder plan` to plan again", job.Conclusion)
+	_, err = s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
+		Status: &failed, IfStatus: []v1.StackStatus{v1.StackPlanned}, ErrorText: &text,
+	})
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		return nil
+	case err != nil:
+		return storeErr(err, "fail the plan of %s", rs.Key)
+	}
+	s.log.InfoContext(ctx, "failed a plan whose job ended without success after reporting it", "run_id", run.ID,
+		"stack", rs.Key, "workflow_run_id", job.RunID, "attempt", job.RunAttempt, "conclusion", job.Conclusion)
+	if err := s.advance(ctx, run.ID); err != nil {
+		return err
+	}
+	return s.render(ctx, run.ID, renderOpts{stacks: []uuid.UUID{rs.StackID}})
+}
+
+func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID int64, finished bool) (store.Run, []store.RunStack, bool, error) {
 	var (
 		run      store.Run
 		dispatch *store.Dispatch
@@ -659,7 +696,7 @@ func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID 
 	default:
 		return store.Run{}, nil, false, storeErr(err, "dispatch of workflow run %d", workflowRunID)
 	}
-	if run.Status.Terminal() {
+	if run.Status == v1.RunSuperseded || run.Status.Terminal() && !finished {
 		return store.Run{}, nil, false, nil
 	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)

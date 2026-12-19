@@ -41,6 +41,9 @@ func (s *Service) advancePlan(ctx context.Context, run store.Run, rows []store.R
 	if target == v1.RunPlanned && run.Mode == v1.ModePlan {
 		from = append(from, v1.RunFailed)
 	}
+	if target == v1.RunFailed && run.Mode == v1.ModePlan {
+		from = append(from, v1.RunPlanned, v1.RunUnconfirmed)
+	}
 	if run.Status.Terminal() && !slices.Contains(from, run.Status) {
 		return nil
 	}

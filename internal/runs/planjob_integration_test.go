@@ -1,0 +1,117 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+func (e *env) endPlanJob(workflowRunID int64, attempt int, name, conclusion string) {
+	e.t.Helper()
+	job := gh.WorkflowJob{
+		ID: workflowRunID*10 + int64(attempt), RunID: workflowRunID, RunAttempt: attempt, Name: name,
+		Status: gh.RunStatusCompleted, Conclusion: conclusion,
+		HTMLURL: fmt.Sprintf("https://github.com/acme/infra/actions/runs/%d/job/%d", workflowRunID, attempt),
+	}
+	require.NoError(e.t, e.svc.HandleWorkflowJob(e.ctx, e.gh.WorkflowJobEvent("completed", repoName, job)))
+}
+
+func (e *env) stackRow(runID, key string) store.RunStack {
+	e.t.Helper()
+	st, err := e.st.GetStackByKey(e.ctx, repoID, key)
+	require.NoError(e.t, err)
+	rs, err := e.st.GetRunStack(e.ctx, uuid.MustParse(runID), st.ID)
+	require.NoError(e.t, err)
+	return rs
+}
+
+func planJobName(key string) string { return "plan " + key }
+
+func TestPlanJobEndingAfterItsReportFailsThePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	var job planJob
+	runID := e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+	require.Equal(t, v1.RunPlanned, e.run(runID).Status)
+
+	e.endPlanJob(wr, 1, planJobName(vpc), gh.ConclusionSuccess)
+	e.endPlanJob(wr, 2, planJobName(vpc), gh.ConclusionFailure)
+	e.endPlanJob(wr+1, 1, planJobName(vpc), gh.ConclusionFailure)
+	assert.Equal(t, v1.StackPlanned, e.stackRow(runID, vpc).Status, "a successful job, another attempt or another workflow run leaves the plan")
+	assert.Equal(t, v1.RunPlanned, e.run(runID).Status)
+
+	e.endPlanJob(wr, 1, planJobName(vpc), gh.ConclusionFailure)
+	row := e.stackRow(runID, vpc)
+	assert.Equal(t, v1.StackFailed, row.Status)
+	assert.Contains(t, row.ErrorText, "the plan job ended (failure) after it reported the plan")
+	r := e.run(runID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackPlanned, stackStatuses(r)[eks], "other stacks keep their plans")
+	c := e.check(report.StackCheckName(report.CheckPlan, vpc))
+	assert.Equal(t, gh.ConclusionFailure, c.Conclusion)
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion)
+
+	e.endPlanJob(wr, 1, planJobName(vpc), gh.ConclusionFailure)
+	assert.Equal(t, v1.StackFailed, e.stackRow(runID, vpc).Status, "a redelivery changes nothing")
+
+	e.comment(7, applier, "stackorder apply")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, "**Layer 3, plans for the head commit** (`stacks/prod/vpc`): the plan did not succeed")
+	assert.Empty(t, e.gh.Dispatches())
+}
+
+func TestPlanJobEndingAfterItsReportFailsThePlanOfAFinishedRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		res := planResult(a.Key, headSHA, 1)
+		if a.Key == apps {
+			res = v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultFailure, ExitCode: 1}
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+		require.NoError(t, err)
+	}
+	require.Equal(t, v1.RunFailed, e.run(runID).Status)
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+
+	e.endPlanJob(wr, 1, planJobName(vpc), gh.ConclusionCancelled)
+	row := e.stackRow(runID, vpc)
+	assert.Equal(t, v1.StackFailed, row.Status)
+	assert.Contains(t, row.ErrorText, "the plan job ended (cancelled)")
+
+	e.comment(7, applier, "stackorder apply "+vpc)
+	assert.Contains(t, e.lastComment(7), "**Layer 3, plans for the head commit** (`stacks/prod/vpc`): the plan did not succeed")
+	assert.Empty(t, e.gh.Dispatches())
+}
+
+func TestDispatchedPlanJobEndingAfterItsReportFailsThePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+eks)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1)
+	d := ds[0]
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
+	runID := d.Inputs["run_id"]
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), runID, eks, planResult(eks, headSHA, 1))
+	require.NoError(t, err)
+	require.Equal(t, v1.RunPlanned, e.run(runID).Status)
+
+	e.endPlanJob(d.RunID, 1, "plan wave 0 "+eks, gh.ConclusionFailure)
+	assert.Equal(t, v1.StackFailed, e.stackRow(runID, eks).Status)
+	assert.Equal(t, v1.RunFailed, e.run(runID).Status)
+}
