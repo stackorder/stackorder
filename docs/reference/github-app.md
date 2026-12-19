@@ -16,7 +16,7 @@ The manifest the server generates, in `internal/gh/manifest.go`, requests these 
 | Contents | Read | Read `stackorder.yaml`, `.stackorder.yaml` files and `CODEOWNERS` at the default branch, and branch heads. GitHub grants it on every file of an installed repository, not only these | Always |
 | Pull requests | Write | The sticky comment, the comment of each apply, refusal comments, reactions to commands, reviews, mergeability and head commits | Always |
 | Checks | Write | One check run per stack per phase, the roll-ups, named checks | Always |
-| Actions | Write | `workflow_dispatch` of `stackorder-run.yml`; reading workflow runs and jobs to reconcile | Always |
+| Actions | Write | `workflow_dispatch` of `stackorder-run.yml`; reading workflow runs and jobs to reconcile, and the plan job and plan artifact of each stack before an apply | Always |
 | Issues | Write | Drift issues | `drift.open_issue: true` |
 | Members | Read | Team membership | `apply.allowed_teams`, or `CODEOWNERS` teams with `apply.require_codeowner_review` |
 | Deployments | Read and write | Answering `deployment_protection_rule` requests | The App is a [custom deployment protection rule](/configuration/environments-and-authorization#layer-4) |
