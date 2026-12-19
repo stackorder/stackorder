@@ -581,7 +581,6 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		case err != nil:
 			return nil, fmt.Errorf("runs: jobs of attempt %d of workflow run %d: %w", a.n, a.run, err)
 		}
-		matched := map[string]bool{}
 		var unsettled *gh.WorkflowJob
 		for i, job := range jobs {
 			rs, ok := matchJobStack(job.Name, rows[a.run])
@@ -591,7 +590,6 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 				}
 				continue
 			}
-			matched[rs.Key] = true
 			if !gated[a][rs.Key] || refused[rs.Key] != "" {
 				continue
 			}
@@ -605,14 +603,14 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		if unsettled == nil {
 			continue
 		}
-		reason := fmt.Sprintf("no job of workflow run %d is named after the stack, and its job `%s`, which may be the plan job, ended (%s); comment `stackorder plan` to plan again",
-			a.run, unsettled.Name, unsettled.Conclusion)
+		reason := fmt.Sprintf("job `%s` of workflow run %d is named after no stack, so it may be the plan job, and it ended (%s); comment `stackorder plan` to plan again",
+			unsettled.Name, a.run, unsettled.Conclusion)
 		if unsettled.Status != gh.RunStatusCompleted {
-			reason = fmt.Sprintf("no job of workflow run %d is named after the stack, and its job `%s`, which may be the plan job, has not finished; wait for it to succeed and try again",
-				a.run, unsettled.Name)
+			reason = fmt.Sprintf("job `%s` of workflow run %d is named after no stack, so it may be the plan job, and it has not finished; wait for it to succeed and try again",
+				unsettled.Name, a.run)
 		}
 		for key := range gated[a] {
-			if !matched[key] && refused[key] == "" {
+			if refused[key] == "" {
 				refused[key] = reason
 			}
 		}
