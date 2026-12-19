@@ -164,24 +164,6 @@ func (s *Store) ReleaseUnreachedLocks(ctx context.Context, runID uuid.UUID, stac
 	return out, wrap("release unreached locks", err)
 }
 
-// ReachedLocks returns the stack ids among the locks of a pull request in
-// a repository whose stack an apply run of that pull request dispatched or
-// ran.
-func (s *Store) ReachedLocks(ctx context.Context, repoID int64, prNumber int) ([]uuid.UUID, error) {
-	if prNumber <= 0 {
-		return nil, nil
-	}
-	rows, err := s.db.Query(ctx, `
-		SELECT locks.stack_id FROM locks JOIN stacks s ON s.id = locks.stack_id
-		WHERE s.repo_id = $1 AND locks.pr_number = $2 AND `+prReached("locks.stack_id", "locks.pr_number", 3)+`
-		ORDER BY locks.stack_id`, repoID, prNumber, reachedApplyStates)
-	if err != nil {
-		return nil, wrap("reached locks", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-	return out, wrap("reached locks", err)
-}
-
 // ReachedStacks returns the stack ids among stackIDs whose stack an apply
 // run of the pull request dispatched or ran, whether or not it is locked.
 func (s *Store) ReachedStacks(ctx context.Context, prNumber int, stackIDs []uuid.UUID) ([]uuid.UUID, error) {
