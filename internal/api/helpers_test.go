@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -277,28 +276,6 @@ func (f *fakeStore) GetRepoByName(_ context.Context, name string) (store.Repo, e
 	return store.Repo{}, store.ErrNotFound
 }
 
-func (f *fakeStore) RenameRepo(_ context.Context, id int64, name string, installationID int64) (store.Repo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	at := -1
-	for i, r := range f.repos {
-		switch {
-		case r.ID == id:
-			at = i
-		case strings.EqualFold(r.FullName, name):
-			f.repos[i].FullName = fmt.Sprintf("%s~%d", r.FullName, r.ID)
-		}
-	}
-	if at < 0 {
-		return store.Repo{}, store.ErrNotFound
-	}
-	f.repos[at].FullName = name
-	if installationID != 0 {
-		f.repos[at].InstallationID = installationID
-	}
-	return f.repos[at], nil
-}
-
 func (f *fakeStore) GetStack(_ context.Context, id uuid.UUID) (store.Stack, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -457,6 +434,7 @@ type fakeRuns struct {
 	outputs    *v1.StackOutputs
 	canAct     bool
 	canActErr  error
+	githubName map[int64]string
 }
 
 func (f *fakeRuns) record(c runsCall) error {
@@ -567,6 +545,16 @@ func (f *fakeRuns) CanActOnRepo(_ context.Context, login string, repoID int64) (
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, runsCall{method: "CanActOnRepo", login: login, repoID: repoID})
 	return f.canAct, f.canActErr
+}
+
+func (f *fakeRuns) FollowRepoName(_ context.Context, repo store.Repo, fullName string) (store.Repo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, runsCall{method: "FollowRepoName", repo: fullName, repoID: repo.ID})
+	if name, ok := f.githubName[repo.ID]; ok {
+		repo.FullName = name
+	}
+	return repo, f.err
 }
 
 func (f *fakeRuns) StackOutputs(_ context.Context, p principal.Principal, repo, key, runID, reader string) (*v1.StackOutputs, error) {

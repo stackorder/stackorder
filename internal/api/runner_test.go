@@ -206,26 +206,31 @@ func TestRunnerAuthentication(t *testing.T) {
 	}
 }
 
-func TestRunnerTokenRecordsARename(t *testing.T) {
+func TestRunnerTokenFollowsARename(t *testing.T) {
 	e := newRunnerEnv(t)
-	e.db.addRepo(200, 2, "globex", "acme/platform-infra")
+	e.runs.githubName = map[int64]string{100: "acme/platform-infra"}
 	token := e.issuer.Token(e.issuer.PlanClaims("acme/platform-infra", "100", 7, testSHA))
 	body := createRunBody()
 	body.Repo = "acme/platform-infra"
 
 	rec := e.do(bearer(newRequest(t, http.MethodPost, "/v1/runs", body), token))
 	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	assert.Equal(t, "acme/platform-infra", e.runs.last().p.Claims.Repository)
-	renamed, err := e.db.GetRepoByName(t.Context(), "acme/platform-infra")
-	require.NoError(t, err)
-	assert.Equal(t, int64(100), renamed.ID, "the token's name is recorded for its repository_id")
-	assert.Equal(t, int64(1), renamed.InstallationID)
-	stale, err := e.db.GetRepo(t.Context(), 200)
-	require.NoError(t, err)
-	assert.Equal(t, "acme/platform-infra~200", stale.FullName, "the stale row holding the name is moved aside")
-	_, err = e.db.GetRepoByName(t.Context(), "acme/infra")
-	require.ErrorIs(t, err, store.ErrNotFound)
-	assert.Contains(t, e.logs.String(), `"msg":"repository renamed"`)
+	require.Len(t, e.runs.calls, 2)
+	assert.Equal(t, runsCall{method: "FollowRepoName", repo: "acme/platform-infra", repoID: 100}, e.runs.calls[0],
+		"a token naming its repository otherwise has the run service follow the rename")
+	assert.Equal(t, "CreateRun", e.runs.last().method)
+}
+
+func TestRunnerTokenIssuedBeforeARenameIsRefused(t *testing.T) {
+	e := newRunnerEnv(t)
+	e.runs.githubName = map[int64]string{100: "acme/infra"}
+	token := e.issuer.Token(e.issuer.PlanClaims("acme/old-infra", "100", 7, testSHA))
+
+	rec := e.do(bearer(newRequest(t, http.MethodPost, "/v1/runs", createRunBody()), token))
+	require.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `repository_id \"100\" is the id of acme/infra, not acme/old-infra`)
+	assert.Equal(t, "FollowRepoName", e.runs.last().method, "the token is refused before anything runs")
+	assert.Equal(t, 1, e.runs.count())
 }
 
 func TestRunnerPrincipals(t *testing.T) {

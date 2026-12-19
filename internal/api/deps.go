@@ -122,6 +122,10 @@ type RunService interface {
 	// reader empty. Refusals are *principal.CodedError values or wrap the
 	// principal sentinels.
 	StackOutputs(ctx context.Context, p principal.Principal, repo, key, runID, reader string) (*v1.StackOutputs, error)
+	// FollowRepoName records the name GitHub now gives a stored repository
+	// that a runner token names fullName, and returns the repository as
+	// stored afterwards, which may still have another name.
+	FollowRepoName(ctx context.Context, repo store.Repo, fullName string) (store.Repo, error)
 }
 
 // ArtifactReader reads what the run service keeps in the optional
@@ -190,7 +194,6 @@ type dataStore interface {
 
 	GetRepo(ctx context.Context, id int64) (store.Repo, error)
 	GetRepoByName(ctx context.Context, fullName string) (store.Repo, error)
-	RenameRepo(ctx context.Context, id int64, fullName string, installationID int64) (store.Repo, error)
 	ListRepos(ctx context.Context, accounts ...string) ([]store.Repo, error)
 	Overview(ctx context.Context, accounts ...string) (v1.Overview, error)
 	RepoSummaries(ctx context.Context, accounts ...string) ([]v1.RepoSummary, error)
