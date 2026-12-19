@@ -180,10 +180,11 @@ func (s *Service) settleStopped(ctx context.Context, id uuid.UUID) error {
 }
 
 // closedBeforeWave reads the pull request of a comment-triggered apply run
-// before a wave after the first dispatches stacks, and stops the run when
-// the pull request was closed without merging into the default branch.
+// before a wave dispatches stacks, the first included, and stops the run
+// when the pull request was closed without merging into the default
+// branch.
 func (s *Service) closedBeforeWave(ctx context.Context, run store.Run, rows []store.RunStack, wave int) (bool, error) {
-	if wave == 0 || !stoppable(run) {
+	if !stoppable(run) {
 		return false, nil
 	}
 	if !slices.ContainsFunc(rows, func(rs store.RunStack) bool { return rs.Wave == wave && undispatched(rs) }) {

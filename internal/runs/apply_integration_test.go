@@ -2046,6 +2046,25 @@ func TestAStoppedApplyWaitsForItsDispatchedStacksWhenGitHubRefusesASiblingSend(t
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestACloseBetweenTheApplyGateAndTheRunStopsTheApplyBeforeItsFirstWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+		e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+		e.closePull(7)
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+
+	assert.Empty(t, e.gh.Dispatches(), "the first wave is not dispatched")
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	assert.Empty(t, e.locks(), "no apply of the pull request reached a stack")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
