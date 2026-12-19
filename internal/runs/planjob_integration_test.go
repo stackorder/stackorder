@@ -152,6 +152,20 @@ func TestApplyGateRefusesAPlanWhoseArtifactIsMissing(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "an expired artifact keeps the re-plan at apply time")
 }
 
+func TestApplyGateRefusesAPlanWhoseWorkflowRunIsDeleted(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	var job planJob
+	e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	wr := e.planWorkflowRun(job, gh.RunStatusCompleted)
+	e.gh.DeleteWorkflowRun(repoName, wr.ID)
+
+	e.comment(7, applier, "stackorder apply")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, fmt.Sprintf("workflow run %d that made the plan no longer exists, and its plan artifact went with it; comment `stackorder plan` to plan again", wr.ID))
+	assert.Empty(t, e.gh.Dispatches())
+}
+
 func TestApplyGateChecksNoArtifactWithoutFromPlan(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.FromPlan = ptr(false)
