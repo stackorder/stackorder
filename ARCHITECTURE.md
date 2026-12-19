@@ -121,13 +121,16 @@ dependencies.
   repository by id only, never by name, so a repository recreated under a
   deleted one's name never reaches the deleted one's row. When the name they
   carry differs from `repos.full_name`, as for the `repository` event's
-  `renamed` and `transferred` actions, `runs.followRename` reads the
-  repository back from GitHub by id under a per-repository advisory lock and
+  `renamed` and `transferred` actions, or a delivery comes from another
+  installation than `repos.installation_id`, `runs.followRename` reads the
+  repository back from GitHub by id, through the delivery's installation,
+  under a per-repository advisory lock and
   records GitHub's current name with `store.RenameRepo`, never the carried
   one, which a delivery or a still-valid runner token from before a later
   rename makes obsolete; the API refuses a runner token still naming it
-  otherwise. `transferred` also moves the repository to the delivery's
-  installation when the store knows it and its account owns the repository
+  otherwise. A delivery from another installation, `transferred` or any
+  other, also moves the repository to that installation when the store
+  knows it and its account owns the repository
   now, and an installation that cannot read the repository changes
   nothing. `RenameRepo` and `UpsertRepo` take
   the same per-name advisory lock and rename a different row holding the
