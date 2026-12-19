@@ -16,10 +16,8 @@ const renamedName = "acme/platform-infra"
 
 func (e *env) renameOnGitHub(installationID int64, account, to string) {
 	e.t.Helper()
-	e.gh.SetRepo(to, gh.Repository{ID: repoID, DefaultBranch: "main", Private: true})
-	e.gh.AddInstallation(installationID, account, to)
-	e.gh.SetRef(to, "heads/main", mainSHA)
-	e.gh.SetCollaboratorPermission(to, applier, "write")
+	e.gh.AddInstallation(installationID, account)
+	e.gh.RenameRepo(repoName, to, installationID)
 }
 
 func (e *env) saveDefaultGraph() {
@@ -72,6 +70,7 @@ func TestRepositoryEventFollowsARenameAndATransfer(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
 
+	e.renameOnGitHub(instID, "acme", renamedName)
 	renamed := repositoryEvent("renamed", false)
 	renamed.Repository.FullName = renamedName
 	require.NoError(t, e.svc.HandleRepository(e.ctx, renamed))
@@ -79,6 +78,8 @@ func TestRepositoryEventFollowsARenameAndATransfer(t *testing.T) {
 
 	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
 	require.NoError(t, err)
+	e.gh.AddInstallation(2, "globex")
+	e.gh.RenameRepo(renamedName, "globex/infra", 2)
 	transferred := repositoryEvent("transferred", false)
 	transferred.Installation = &gh.Installation{ID: 2}
 	transferred.Repository.FullName = "globex/infra"
@@ -90,6 +91,8 @@ func TestRepositoryEventFollowsARenameAndATransfer(t *testing.T) {
 	assert.NotNil(t, got.Config, "a transfer keeps the stored configuration")
 	assert.True(t, e.hasDefaultGraph(), "a transfer keeps the history")
 
+	e.gh.AddInstallation(3, "initech")
+	e.gh.RenameRepo("globex/infra", "initech/infra", 3)
 	unknown := repositoryEvent("transferred", false)
 	unknown.Installation = &gh.Installation{ID: 3}
 	unknown.Repository.FullName = "initech/infra"
@@ -182,6 +185,7 @@ func TestTransferBetweenInstallationsKeepsTheRepository(t *testing.T) {
 	t.Run("a transferred delivery before the removal keeps the history", func(t *testing.T) {
 		e := newEnv(t, baseConfig())
 		e.saveDefaultGraph()
+		e.renameOnGitHub(2, "globex", "globex/infra")
 		_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
 		require.NoError(t, err)
 		transferred := repositoryEvent("transferred", false)
@@ -195,4 +199,74 @@ func TestTransferBetweenInstallationsKeepsTheRepository(t *testing.T) {
 		assert.Equal(t, int64(2), got.InstallationID)
 		assert.True(t, e.hasDefaultGraph())
 	})
+}
+
+func TestStaleDeliveriesAndTokensKeepTheCurrentName(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	const recreatedID = int64(900)
+	e.renameOnGitHub(instID, "acme", renamedName)
+	current := e.gh.PullRequestEvent("closed", renamedName, gh.PullRequest{Number: 7, HeadSHA: headSHA, BaseRef: "main"})
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, current))
+	require.Equal(t, renamedName, e.storedRepo().FullName)
+
+	e.gh.SetRepo(repoName, gh.Repository{ID: recreatedID, DefaultBranch: "main", Private: true})
+	e.gh.AddInstallation(instID, "acme", repoName)
+	_, err := e.st.UpsertRepo(e.ctx, store.RepoParams{ID: recreatedID, InstallationID: instID, FullName: repoName, DefaultBranch: "main", Private: true})
+	require.NoError(t, err)
+
+	stale := e.gh.PullRequestEvent("closed", renamedName, gh.PullRequest{Number: 7, HeadSHA: headSHA, BaseRef: "main"})
+	stale.Repository.FullName = repoName
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, stale))
+	renamed := repositoryEvent("renamed", false)
+	require.NoError(t, e.svc.HandleRepository(e.ctx, renamed))
+	got, err := e.svc.FollowRepoName(e.ctx, e.storedRepo(), repoName)
+	require.NoError(t, err)
+
+	assert.Equal(t, renamedName, got.FullName, "a token issued before the rename does not restore the old name")
+	assert.Equal(t, renamedName, e.storedRepo().FullName, "a delivery sent before the rename does not restore the old name")
+	other, err := e.st.GetRepo(e.ctx, recreatedID)
+	require.NoError(t, err)
+	assert.Equal(t, repoName, other.FullName, "the repository that took the old name keeps it")
+}
+
+func TestRenamesDeliveredOutOfOrderLeaveTheLatestName(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.renameOnGitHub(instID, "acme", renamedName)
+	e.gh.RenameRepo(renamedName, "acme/platform", 0)
+
+	latest := repositoryEvent("renamed", false)
+	latest.Repository.FullName = "acme/platform"
+	earlier := repositoryEvent("renamed", false)
+	earlier.Repository.FullName = renamedName
+	require.NoError(t, e.svc.HandleRepository(e.ctx, latest))
+	require.NoError(t, e.svc.HandleRepository(e.ctx, earlier))
+	assert.Equal(t, "acme/platform", e.storedRepo().FullName)
+
+	e2 := newEnv(t, baseConfig())
+	e2.renameOnGitHub(instID, "acme", "acme/platform")
+	require.NoError(t, e2.svc.HandleRepository(e2.ctx, earlier))
+	assert.Equal(t, "acme/platform", e2.storedRepo().FullName, "a rename is recorded under the name GitHub gives the repository now")
+}
+
+func TestStaleTransferKeepsTheCurrentInstallation(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+	e.gh.AddInstallation(2, "globex")
+
+	transferred := repositoryEvent("transferred", false)
+	transferred.Installation = &gh.Installation{ID: 2}
+	transferred.Repository.FullName = "globex/infra"
+	require.NoError(t, e.svc.HandleRepository(e.ctx, transferred))
+	removed := &gh.InstallationRepositoriesEvent{
+		EventCommon:         gh.EventCommon{Action: "removed", Installation: &gh.Installation{ID: 2, Account: gh.User{Login: "globex", Type: "Organization"}}},
+		RepositoriesRemoved: []gh.Repository{{ID: repoID, FullName: "globex/infra"}},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, removed))
+
+	got := e.storedRepo()
+	assert.Equal(t, repoName, got.FullName, "a transfer the repository has since been moved back from is not recorded")
+	assert.Equal(t, instID, got.InstallationID)
+	assert.True(t, e.hasDefaultGraph(), "the removal from the obsolete installation keeps the history")
 }

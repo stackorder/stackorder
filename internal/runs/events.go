@@ -36,20 +36,95 @@ func (s *Service) eventRepo(ctx context.Context, ev *gh.EventCommon) (store.Repo
 	return repo, !repo.Suspended, nil
 }
 
-// followRename records the full name a delivery or a runner token signed by
-// GitHub gives a stored repository, and the installation a transfer moved
-// it to when installationID is not 0, when they differ from the stored ones.
+// followRename records the full name and installation GitHub now gives a
+// stored repository when a delivery or a runner token names it otherwise,
+// or, when installationID is not 0, comes from another installation. They
+// are read back from GitHub through that installation, or the stored one,
+// under a per-repository lock rather than taken from the caller, which may
+// predate a later rename or transfer; a repository that installation cannot
+// read is left as stored, and the installation is changed only to one of
+// the account that owns the repository now.
 func (s *Service) followRename(ctx context.Context, repo store.Repo, fullName string, installationID int64) (store.Repo, error) {
-	if fullName == "" || (fullName == repo.FullName && (installationID == 0 || installationID == repo.InstallationID)) {
+	if installationID == 0 {
+		installationID = repo.InstallationID
+	}
+	if fullName == "" || (fullName == repo.FullName && installationID == repo.InstallationID) {
 		return repo, nil
 	}
-	renamed, err := s.st.RenameRepo(ctx, repo.ID, fullName, installationID)
-	if err != nil {
-		return repo, storeErr(err, "record the new name %s of repository %s", fullName, repo.FullName)
+	if repo.Suspended && installationID == repo.InstallationID {
+		return repo, nil
 	}
-	s.log.InfoContext(ctx, "repository renamed or transferred", "repo_id", repo.ID,
-		"from", repo.FullName, "to", renamed.FullName, "installation", renamed.InstallationID)
-	return renamed, nil
+	out, from := repo, repo.FullName
+	var changed bool
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.LockKey(ctx, fmt.Sprintf("repo-identity:%d", repo.ID)); err != nil {
+			return err
+		}
+		cur, err := tx.GetRepo(ctx, repo.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return storeErr(err, "repository %s", repo.FullName)
+		}
+		out, from = cur, cur.FullName
+		c, err := s.gh.Client(ctx, installationID)
+		if err != nil {
+			return fmt.Errorf("runs: github client for installation %d: %w", installationID, err)
+		}
+		meta, err := c.GetRepositoryByID(ctx, repo.ID)
+		if errors.Is(err, gh.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("runs: repository %d (%s): %w", repo.ID, fullName, err)
+		}
+		move, err := s.ownerInstallation(ctx, tx, cur, meta.FullName, installationID)
+		if err != nil || meta.FullName == "" || (meta.FullName == cur.FullName && move == 0) {
+			return err
+		}
+		if out, err = tx.RenameRepo(ctx, cur.ID, meta.FullName, move); err != nil {
+			return storeErr(err, "record the new name %s of repository %s", meta.FullName, cur.FullName)
+		}
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return repo, err
+	}
+	if changed {
+		s.log.InfoContext(ctx, "repository renamed or transferred", "repo_id", repo.ID,
+			"from", from, "to", out.FullName, "installation", out.InstallationID)
+	}
+	return out, nil
+}
+
+// ownerInstallation returns installationID when it is not the stored
+// installation of repo and belongs to the account owning fullName, which a
+// public repository readable by any installation does not prove; else 0.
+func (s *Service) ownerInstallation(ctx context.Context, tx *store.Store, repo store.Repo, fullName string, installationID int64) (int64, error) {
+	if installationID == repo.InstallationID {
+		return 0, nil
+	}
+	inst, err := tx.GetInstallation(ctx, installationID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, storeErr(err, "installation %d", installationID)
+	}
+	owner, _, _ := strings.Cut(fullName, "/")
+	if !strings.EqualFold(owner, inst.Account) {
+		return 0, nil
+	}
+	return installationID, nil
+}
+
+// FollowRepoName records the name GitHub now gives a stored repository
+// that a runner token names otherwise, as a delivery would, and returns the
+// repository as stored afterwards.
+func (s *Service) FollowRepoName(ctx context.Context, repo store.Repo, fullName string) (store.Repo, error) {
+	return s.followRename(ctx, repo, fullName, 0)
 }
 
 // HandlePullRequest reacts to pull request activity: a fork gets a neutral
