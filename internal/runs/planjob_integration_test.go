@@ -155,6 +155,50 @@ func TestApplyGateWaitsForThePlanJobThatReportedThePlanToSucceed(t *testing.T) {
 	}
 }
 
+func TestApplyGateWaitsForAPlanJobNamedWithoutItsStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	var job planJob
+	runID := e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	setJobs := func(status, conclusion string) {
+		e.gh.SetJobs(repoName, wr.ID, []gh.WorkflowJob{
+			{Name: "resolve", RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSuccess},
+			{Name: "fork-notice", RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSkipped},
+			{Name: planJobName(eks), RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSuccess},
+			{Name: "Terraform validation", RunAttempt: 1, Status: status, Conclusion: conclusion},
+		})
+	}
+	var unmatched []string
+	for _, rs := range e.run(runID).Stacks {
+		if rs.Key != eks {
+			unmatched = append(unmatched, rs.Key)
+		}
+	}
+	require.Len(t, unmatched, 3)
+
+	setJobs(gh.RunStatusCompleted, gh.ConclusionFailure)
+	e.endPlanJob(wr.ID, 1, "Terraform validation", gh.ConclusionFailure)
+	assert.Equal(t, v1.StackPlanned, e.stackRow(runID, vpc).Status, "a job named without its stack fails no plan")
+	e.comment(7, applier, "stackorder apply")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, fmt.Sprintf("no job of workflow run %d is named after the stack, and its job `Terraform validation`, which may be the plan job, ended (failure); comment `stackorder plan` to plan again", wr.ID))
+	for _, key := range unmatched {
+		assert.Contains(t, body, "`"+key+"`")
+	}
+	assert.NotContains(t, body, "`"+eks+"`", "a stack whose own job succeeded passes")
+	assert.Empty(t, e.gh.Dispatches())
+
+	setJobs(gh.RunStatusInProgress, "")
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), fmt.Sprintf("no job of workflow run %d is named after the stack, and its job `Terraform validation`, which may be the plan job, has not finished; wait for it to succeed and try again", wr.ID))
+	assert.Empty(t, e.gh.Dispatches())
+
+	setJobs(gh.RunStatusCompleted, gh.ConclusionSuccess)
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEmpty(t, e.gh.Dispatches())
+}
+
 func TestApplyGateRefusesAPlanWhoseArtifactIsMissing(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	var job planJob

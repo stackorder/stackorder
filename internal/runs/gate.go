@@ -567,8 +567,10 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		gated[a][key] = true
 	}
 	rows := map[int64][]store.RunStack{}
+	all := make([]store.RunStack, 0, len(view.stored))
 	for _, rs := range view.stored {
 		rows[rs.PlanRunID] = append(rows[rs.PlanRunID], rs)
+		all = append(all, rs)
 	}
 	refused := map[string]string{}
 	for _, a := range attempts {
@@ -579,9 +581,18 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		case err != nil:
 			return nil, fmt.Errorf("runs: jobs of attempt %d of workflow run %d: %w", a.n, a.run, err)
 		}
-		for _, job := range jobs {
+		matched := map[string]bool{}
+		var unsettled *gh.WorkflowJob
+		for i, job := range jobs {
 			rs, ok := matchJobStack(job.Name, rows[a.run])
-			if !ok || !gated[a][rs.Key] || refused[rs.Key] != "" {
+			if !ok {
+				if _, other := matchJobStack(job.Name, all); !other && unsettled == nil && !jobSucceeded(job) {
+					unsettled = &jobs[i]
+				}
+				continue
+			}
+			matched[rs.Key] = true
+			if !gated[a][rs.Key] || refused[rs.Key] != "" {
 				continue
 			}
 			switch {
@@ -589,6 +600,20 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 				refused[rs.Key] = fmt.Sprintf("the plan job in workflow run %d has not finished; wait for it to succeed and try again", a.run)
 			case job.Conclusion != gh.ConclusionSuccess:
 				refused[rs.Key] = fmt.Sprintf("the plan job in workflow run %d ended (%s) after it reported the plan; comment `stackorder plan` to plan again", a.run, job.Conclusion)
+			}
+		}
+		if unsettled == nil {
+			continue
+		}
+		reason := fmt.Sprintf("no job of workflow run %d is named after the stack, and its job `%s`, which may be the plan job, ended (%s); comment `stackorder plan` to plan again",
+			a.run, unsettled.Name, unsettled.Conclusion)
+		if unsettled.Status != gh.RunStatusCompleted {
+			reason = fmt.Sprintf("no job of workflow run %d is named after the stack, and its job `%s`, which may be the plan job, has not finished; wait for it to succeed and try again",
+				a.run, unsettled.Name)
+		}
+		for key := range gated[a] {
+			if !matched[key] && refused[key] == "" {
+				refused[key] = reason
 			}
 		}
 	}
@@ -608,6 +633,10 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		out[i].Stacks = append(out[i].Stacks, key)
 	}
 	return out, nil
+}
+
+func jobSucceeded(job gh.WorkflowJob) bool {
+	return job.Status == gh.RunStatusCompleted && (job.Conclusion == gh.ConclusionSuccess || job.Conclusion == gh.ConclusionSkipped)
 }
 
 func withoutRefused(keys []string, failures []report.GateFailure) []string {
