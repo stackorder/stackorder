@@ -2051,6 +2051,50 @@ func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.
 	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
 }
 
+func TestAStoppedApplyWaitsForItsDispatchedStacksWhenGitHubRefusesASiblingSend(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext(route, func() {
+		e.gh.BeforeNext(route, func() {
+			e.closePull(7)
+			e.gh.FailNext(route, http.StatusUnprocessableEntity, 1)
+		})
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1)
+	require.Equal(t, vpc, entries(t, accepted[0])[0].Key)
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, r.Status, "the accepted dispatch still runs")
+	assert.Contains(t, r.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched.")
+	for _, c := range e.comments(7) {
+		assert.NotContains(t, c, "could not start")
+	}
+	assert.Equal(t, map[string]int{vpc: 7}, e.locks(), "the refused stack counts as never dispatched and is unlocked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "staging" {
+			assert.Equal(t, "cancelled", d.Conclusion)
+		}
+	}
+
+	e.reportAll(accepted[0], nil)
+	r = e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackPlanned, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "- Not applied: `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
+	for _, c := range e.comments(7) {
+		assert.NotContains(t, c, "could not start")
+	}
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
