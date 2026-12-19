@@ -566,10 +566,8 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		}
 		gated[a][key] = true
 	}
-	rows := map[int64][]store.RunStack{}
 	all := make([]store.RunStack, 0, len(view.stored))
 	for _, rs := range view.stored {
-		rows[rs.PlanRunID] = append(rows[rs.PlanRunID], rs)
 		all = append(all, rs)
 	}
 	refused := map[string]string{}
@@ -583,9 +581,9 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 		}
 		var unsettled *gh.WorkflowJob
 		for i, job := range jobs {
-			rs, ok := matchJobStack(job.Name, rows[a.run])
+			rs, ok := matchJobStack(job.Name, all)
 			if !ok {
-				if _, other := matchJobStack(job.Name, all); !other && unsettled == nil && !jobSucceeded(job) {
+				if unsettled == nil && !jobSucceeded(job) {
 					unsettled = &jobs[i]
 				}
 				continue
