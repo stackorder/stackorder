@@ -697,19 +697,6 @@ func (s *Server) SetArtifacts(repo string, runID int64, artifacts []gh.Artifact)
 	s.ensureRepo(repo).artifacts[runID] = out
 }
 
-// AddArtifacts adds artifacts to those of a workflow run.
-func (s *Server) AddArtifacts(repo string, runID int64, artifacts ...gh.Artifact) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rs := s.ensureRepo(repo)
-	for _, a := range artifacts {
-		if a.ID == 0 {
-			a.ID = s.id()
-		}
-		rs.artifacts[runID] = append(rs.artifacts[runID], a)
-	}
-}
-
 // DeleteWorkflowRun removes a workflow run with its jobs, artifacts and
 // pending deployments, so that each of them is not found.
 func (s *Server) DeleteWorkflowRun(repo string, runID int64) {

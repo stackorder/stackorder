@@ -1216,7 +1216,6 @@ func TestApplyCheckReopensWhenANoopStackIsReplannedWithChanges(t *testing.T) {
 		require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
 		_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], eks, planResult(eks, headSHA, adds))
 		require.NoError(t, err)
-		e.uploadPlan(d.RunID, eks)
 	}
 	e.planned(7, headSHA)
 	first := e.applyThrough(7, "stackorder apply")
@@ -1936,7 +1935,6 @@ func TestDeploymentProtectionRuleRefusesFinishedWork(t *testing.T) {
 		"a plan dispatch deploys to the default environment only, even once it is bound")
 	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(plan.RunID, v1.DefaultEnvironment), plan.Inputs["run_id"], eks, planResult(eks, headSHA, 1))
 	require.NoError(t, err)
-	e.uploadPlan(plan.RunID, eks)
 
 	e.comment(7, applier, "stackorder apply")
 	apply := e.applyRun(7)

@@ -57,7 +57,6 @@ func (e *env) planAgain(pr int, key string, adds int) {
 	require.NoError(e.t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: ds[0].RunID})))
 	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment), ds[0].Inputs["run_id"], key, planResult(key, headSHA, adds))
 	require.NoError(e.t, err)
-	e.uploadPlan(ds[0].RunID, key)
 }
 
 func (e *env) report(d ghfake.Dispatch, key string, res v1.StackResult) {
