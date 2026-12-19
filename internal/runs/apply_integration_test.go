@@ -2140,6 +2140,41 @@ func TestAStoppedApplyKeepsADispatchWhoseResendGitHubRefused(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestAStoppedApplyKeepsAnUnsentDispatchWhileACompletedWorkflowRunIsUnattributed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE dispatches SET sent_at = NULL WHERE run_id = $1 AND environment = 'production'`, apply.ID)
+	require.NoError(t, err, "GitHub accepted the dispatch but marking it sent failed")
+	for _, d := range accepted {
+		if entries(t, d)[0].Key == vpc {
+			e.gh.SetJobs(repoName, d.RunID, []gh.WorkflowJob{})
+			e.gh.CompleteWorkflowRun(repoName, d.RunID, "failure")
+		}
+	}
+
+	e.closePull(7)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a completed workflow run no dispatch could claim may be the production one")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" {
+			assert.Nil(t, d.CompletedAt)
+		}
+	}
+
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc], "the dispatch times out instead")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
