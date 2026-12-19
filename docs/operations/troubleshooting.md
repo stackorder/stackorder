@@ -14,6 +14,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | Applies refused with `locked` after a PR was closed | [Locks after a closed PR](#locks-after-close) |
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
 | `stackorder/plan` in progress after the plan workflow run finished, or a plan check titled `Result unknown: the job ended without reporting` | [Plan job ended without reporting](#plan-unreported) |
+| A plan check failed with "the plan job ended (…) after it reported the plan", or an apply refused because "the plan artifact is missing" | [Plan job failed after reporting](#plan-job-failed) |
 | `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
@@ -258,6 +259,14 @@ When the refusal came after the merge, in `on_merge` mode, the pull request can 
 **Why.** With `apply.from_plan: true`, the CLI applies the saved plan file. When the artifact has expired it re-plans, and refuses unless the new plan touches the same resource addresses as the recorded one.
 
 **Fix.** Re-plan the PR (push or comment `stackorder plan`), review the new plan, and apply again. The reusable `plan.yml` keeps plan artifacts for 5 days, so an apply requested later than that always meets an expired artifact; the repository's artifact retention setting cannot extend it.
+
+## Plan job failed after reporting {#plan-job-failed}
+
+**Symptom.** A stack's `stackorder/plan: <key>` check shows a plan but fails with "the plan job ended (failure) after it reported the plan, so the plan artifact may not have been uploaded", or `stackorder apply` is refused at layer 3 with "the plan did not succeed" or "the plan artifact is missing from workflow run 123: the plan job has not uploaded it, or it was deleted".
+
+**Why.** `stackorder plan` reports the plan to the server before the `plan` action uploads the plan file, so a job can report a good plan and still fail afterwards: the artifact storage quota is used up, the artifact service has an error, the job is cancelled, or a step the workflow runs after the `plan` action fails. When such a job ends without success, the server marks its stack `failed`. With `apply.from_plan: true`, the apply gate also checks that the plan's workflow run lists the artifact the stack reported, so a plan whose artifact was never uploaded or was deleted is refused rather than planned again at apply time, where `post-plan.sh` and the policy checks would never see the new plan. This also covers a lost `workflow_job` delivery that would have failed the stack, a workflow that passes `upload-artifact: 'false'`, and an upload that is still running.
+
+**Fix.** Find the failed step in the plan job, which the check links, and fix its cause, such as freeing artifact storage under the repository's or organisation's **Actions** settings. Then comment `stackorder plan`, push, or re-run all jobs of the workflow run, review the new plan, and apply again. Re-running only the failed job does not replace the plan, because the results of a finished plan run are final. If the upload was still running, wait for the job to finish and apply again.
 
 ## OIDC rejected {#oidc}
 

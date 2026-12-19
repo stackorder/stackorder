@@ -1048,7 +1048,14 @@ are added to the commit's graph, and the run warns with the keys that
 differ. Such a stack whose directory the pull request deletes (a changed
 path under it, and the directory gone at the head per the Contents API) is
 left out of the graph and the run warns that it is recorded as removed. `workflow_job` events of the pull-request plan workflow, matched
-through `runs.workflow_run_id`, move stacks to `planning`. A completed
+through `runs.workflow_run_id`, move stacks to `planning`. A plan job of
+that workflow or of a plan dispatch that completes with any conclusion
+but `success` moves its stack from `planned` to `failed`
+(`failReportedPlan`), also in a finished run, when the row's
+`plan_run_id` and `plan_run_attempt`, recorded from the reporting job's
+OIDC `run_id` and `run_attempt`, are the job's run and attempt; the plan
+run then fails too (`advancePlan` moves a plan run from `planned` or
+`unconfirmed` to `failed`). A completed
 `workflow_run` of any workflow but `stackorder-run.yml`, matched the same
 way and of an attempt no older than `runs.workflow_run_attempt`, closes the
 open pull request plan run it registered (`closeUnreportedPlan`): with the
@@ -1081,7 +1088,11 @@ protection can pass.
    `require_codeowner_review` (owner reviews also only from users with push
    permission) when set.
 3. Every affected stack has a `planned` row for the current head SHA, with
-   a plan artifact when `apply.from_plan` is true, that no apply overtook:
+   a plan artifact when `apply.from_plan` is true, that no apply overtook.
+   With `apply.from_plan`, `gateArtifacts` lists the artifacts of each
+   distinct `plan_run_id` once and refuses the rows whose `plan_artifact`
+   the list lacks; an expired artifact passes, for the CLI's re-plan, and
+   so does a workflow run GitHub answers 404 for. The overtaken check:
    the newest `applied` apply row of the stack by a run of another pull
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
@@ -1799,7 +1810,8 @@ the PR head SHA from the payload, not `GITHUB_SHA`. Outputs go to
 to `GITHUB_SHA`) and with the checkout's HEAD, never with `GITHUB_SHA` alone,
 and refuses unless the stack row's `lock` (`store.RunDetail` fills it with
 the stack's current lock) names the run.
-With `--plan-file` missing (an expired artifact) it plans again and applies
+With `--plan-file` missing (an expired artifact; the gate refuses one never
+uploaded) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;
 `apply.from_plan: false` always re-plans and compares. A row with
 `replan_after` (set by `startApply` from `replanAfter`: the stacks of the
