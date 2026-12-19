@@ -24,9 +24,9 @@ import (
 // that no workflow run was bound to, except the locked or already skipped
 // stacks of a drift dispatch and the dispatches of an apply a close
 // stopped, which it abandons once no workflow run with their display title
-// may be theirs; it reads the pull request of a comment-triggered apply
-// before it resends, and stops the apply when it was closed without
-// merging. When the repository has since been archived
+// may be theirs and none that completed is left unattributed; it reads
+// the pull request of a comment-triggered apply before it resends, and
+// stops the apply when it was closed without merging. When the repository has since been archived
 // it looks for such a dispatch's workflow run by title instead, as GitHub
 // may have accepted the call, and marks its stacks unknown when none is
 // found within UnboundDispatchTimeout and the repository is still archived. It binds dispatches older than a minute to
@@ -404,7 +404,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		waiting[d.ID] = true
 	}
 	bound := map[uuid.UUID]bool{}
-	undecided := map[string]int{}
+	undecided, unattributed := map[string]int{}, map[string]int{}
 	for _, wr := range runs {
 		if !titles[wr.DisplayTitle] {
 			continue
@@ -428,8 +428,10 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 			continue
 		}
 		if !found {
-			if err != nil || wr.Status != gh.RunStatusCompleted {
+			if wr.Status != gh.RunStatusCompleted {
 				undecided[wr.DisplayTitle]++
+			} else {
+				unattributed[wr.DisplayTitle]++
 			}
 			continue
 		}
@@ -443,7 +445,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		if bound[d.ID] || undecided[title] > 0 {
 			continue
 		}
-		if d.SentAt == nil {
+		if d.SentAt == nil && unattributed[title] == 0 {
 			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
 				errs = append(errs, err)
 				continue
