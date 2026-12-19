@@ -338,6 +338,7 @@ func newEnv(t *testing.T, cfg *v1.RepoConfig, opts ...envOption) *env {
 	e.gh.SetCollaboratorPermission(repoName, applier, "write")
 	e.gh.SetCollaboratorPermission(repoName, author, "write")
 	e.gh.OnDispatch(e.titleRun)
+	e.gh.OnListArtifacts(e.reportedArtifacts)
 	e.app = e.gh.NewApp()
 	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: instID, Account: "acme", AccountType: "Organization"})
 	require.NoError(t, err)
@@ -507,8 +508,26 @@ func planResult(key, sha string, adds int) v1.StackResult {
 	}
 }
 
-func (e *env) uploadPlan(workflowRunID int64, key string) {
-	e.gh.AddArtifacts(repoName, workflowRunID, gh.Artifact{Name: v1.PlanArtifactName(key, headSHA), SizeInBytes: 1024})
+func (e *env) reportedArtifacts(_ string, workflowRunID int64) []gh.Artifact {
+	rows, err := e.st.Pool().Query(e.ctx, `SELECT DISTINCT plan_artifact FROM run_stacks WHERE plan_run_id = $1 AND plan_artifact <> ''`, workflowRunID)
+	if err != nil {
+		e.t.Errorf("reported artifacts of workflow run %d: %v", workflowRunID, err)
+		return nil
+	}
+	defer rows.Close()
+	var out []gh.Artifact
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			e.t.Errorf("reported artifacts of workflow run %d: %v", workflowRunID, err)
+			return nil
+		}
+		out = append(out, gh.Artifact{Name: name, SizeInBytes: 1024})
+	}
+	if err := rows.Err(); err != nil {
+		e.t.Errorf("reported artifacts of workflow run %d: %v", workflowRunID, err)
+	}
+	return out
 }
 
 func addresses(n int) []string {
