@@ -217,6 +217,45 @@ func TestUpsertRepoConcurrently(t *testing.T) {
 	}
 }
 
+func TestSetMergeDefaultGraphKeepsTheGraphItReplaced(t *testing.T) {
+	f := newFixture(t)
+	graph := func(sha string) uuid.UUID {
+		id, _ := f.saveGraph(f.repo.ID, &v1.Graph{Repo: f.repo.FullName, SHA: sha, Stacks: []v1.Stack{{Key: "a", Path: "a"}}})
+		return id
+	}
+	_, err := f.s.MergePreviousGraph(f.ctx, f.repo.ID, 7, "merge")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	planned, pushed := graph("head"), graph("merge")
+	_, err = f.s.SetMergeDefaultGraph(f.ctx, f.repo.ID, 7, "merge", planned)
+	require.NoError(t, err)
+	prev, err := f.s.MergePreviousGraph(f.ctx, f.repo.ID, 7, "merge")
+	require.NoError(t, err)
+	assert.Nil(t, prev, "there was no default graph before the merge")
+
+	before := graph("before")
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, before)
+	require.NoError(t, err)
+	_, err = f.s.SetMergeDefaultGraph(f.ctx, f.repo.ID, 8, "merge-8", planned)
+	require.NoError(t, err)
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, pushed)
+	require.NoError(t, err)
+	_, err = f.s.SetMergeDefaultGraph(f.ctx, f.repo.ID, 8, "merge-8", planned)
+	require.NoError(t, err)
+	prev, err = f.s.MergePreviousGraph(f.ctx, f.repo.ID, 8, "merge-8")
+	require.NoError(t, err)
+	require.NotNil(t, prev)
+	assert.Equal(t, "before", prev.SHA, "a second recording keeps the graph the first one replaced")
+	_, defID, err := f.s.GetDefaultGraph(f.ctx, f.repo.ID)
+	require.NoError(t, err)
+	assert.Equal(t, planned, defID)
+
+	_, err = f.s.SetMergeDefaultGraph(f.ctx, f.repo.ID, 9, "merge-9", uuid.New())
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.s.MergePreviousGraph(f.ctx, f.repo.ID, 9, "merge-9")
+	require.ErrorIs(t, err, store.ErrNotFound, "a graph of another repository records nothing")
+}
+
 func TestSetDefaultGraphConcurrentTransitions(t *testing.T) {
 	f := newFixture(t)
 	graph := func(sha string, keys ...string) uuid.UUID {

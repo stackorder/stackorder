@@ -165,6 +165,54 @@ func (s *Store) SetDefaultGraph(ctx context.Context, repoID int64, graphID uuid.
 	return change, nil
 }
 
+// SetMergeDefaultGraph records graphID as the default-branch graph for the
+// merge of pull request pr at mergeSHA, as SetDefaultGraph does, and keeps
+// the default graph it replaced against that merge, so a retried merge event
+// can read it with MergePreviousGraph. A second recording of the same merge
+// keeps the graph the first one replaced.
+func (s *Store) SetMergeDefaultGraph(ctx context.Context, repoID int64, pr int, mergeSHA string, graphID uuid.UUID) (DefaultGraphChange, error) {
+	const op = "set merge default graph"
+	var change DefaultGraphChange
+	err := s.InTx(ctx, func(tx *Store) error {
+		var old *uuid.UUID
+		if err := tx.db.QueryRow(ctx, `SELECT default_graph_id FROM repos WHERE id = $1 FOR UPDATE`, repoID).Scan(&old); err != nil {
+			return wrap(op, err)
+		}
+		if _, err := tx.db.Exec(ctx, `
+			INSERT INTO merge_default_graphs (repo_id, pr_number, merge_sha, previous_graph_id)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (repo_id, pr_number, merge_sha) DO NOTHING`,
+			repoID, pr, mergeSHA, old); err != nil {
+			return wrap(op, err)
+		}
+		var err error
+		change, err = tx.SetDefaultGraph(ctx, repoID, graphID)
+		return err
+	})
+	if err != nil {
+		return DefaultGraphChange{}, err
+	}
+	return change, nil
+}
+
+// MergePreviousGraph returns the default-branch graph that SetMergeDefaultGraph
+// replaced for the merge of pull request pr at mergeSHA, nil when there was
+// none, or ErrNotFound when that merge recorded no default graph.
+func (s *Store) MergePreviousGraph(ctx context.Context, repoID int64, pr int, mergeSHA string) (*v1.Graph, error) {
+	const op = "merge previous graph"
+	var id *uuid.UUID
+	err := s.db.QueryRow(ctx, `
+		SELECT previous_graph_id FROM merge_default_graphs
+		WHERE repo_id = $1 AND pr_number = $2 AND merge_sha = $3`, repoID, pr, mergeSHA).Scan(&id)
+	if err != nil {
+		return nil, wrap(op, err)
+	}
+	if id == nil {
+		return nil, nil
+	}
+	return s.GetGraphByID(ctx, *id)
+}
+
 // GetDefaultGraph returns the repository's default-branch graph and its id,
 // or ErrNotFound when none was recorded.
 func (s *Store) GetDefaultGraph(ctx context.Context, repoID int64) (*v1.Graph, uuid.UUID, error) {
