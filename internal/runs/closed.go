@@ -22,7 +22,7 @@ var (
 )
 
 func closedWarning(pr int) string {
-	return fmt.Sprintf("Pull request #%d was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched.", pr)
+	return fmt.Sprintf("Pull request #%d was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched.", pr)
 }
 
 func stoppedByClose(run store.Run) bool {

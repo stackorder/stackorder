@@ -1634,7 +1634,7 @@ func TestClosingThePullRequestStopsItsApply(t *testing.T) {
 	}
 	stopped := e.run(apply.ID)
 	assert.Equal(t, v1.RunApplying, stopped.Status, "the dispatched wave still runs")
-	assert.Contains(t, stopped.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched.")
+	assert.Contains(t, stopped.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched.")
 
 	for _, d := range wave0 {
 		e.reportAll(d, nil)
@@ -1759,7 +1759,7 @@ func TestARedeliveredCloseEndsAStoppedApplyItDidNotAdvance(t *testing.T) {
 	e.comment(7, applier, "stackorder apply")
 	apply := e.applyRun(7)
 	id := uuid.MustParse(apply.ID)
-	require.NoError(t, e.st.AddRunWarning(e.ctx, id, "Pull request #7 was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched."))
+	require.NoError(t, e.st.AddRunWarning(e.ctx, id, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched."))
 	applied := v1.StackApplied
 	for _, rs := range apply.Stacks {
 		if rs.Wave == 0 {
@@ -2069,7 +2069,7 @@ func TestAStoppedApplyWaitsForItsDispatchedStacksWhenGitHubRefusesASiblingSend(t
 
 	r := e.run(apply.ID)
 	assert.Equal(t, v1.RunApplying, r.Status, "the accepted dispatch still runs")
-	assert.Contains(t, r.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finished, and no further stack was dispatched.")
+	assert.Contains(t, r.Warnings, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched.")
 	for _, c := range e.comments(7) {
 		assert.NotContains(t, c, "could not start")
 	}
