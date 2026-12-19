@@ -252,8 +252,12 @@ func (s *Service) closedApplyComment(ctx context.Context, repo store.Repo, run s
 		report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}), nil
 }
 
-func (s *Service) lockWarning(ctx context.Context, repo store.Repo, pr int, locks []store.Lock, opts report.Options) (string, error) {
-	reached, err := s.st.ReachedLocks(ctx, repo.ID, pr)
+func (s *Service) lockWarning(ctx context.Context, pr int, locks []store.Lock, opts report.Options) (string, error) {
+	ids := make([]uuid.UUID, 0, len(locks))
+	for _, l := range locks {
+		ids = append(ids, l.StackID)
+	}
+	reached, err := s.st.ReachedStacks(ctx, pr, ids)
 	if err != nil {
 		return "", storeErr(err, "locks of #%d", pr)
 	}

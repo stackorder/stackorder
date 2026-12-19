@@ -358,13 +358,11 @@ func TestReleaseUnreachedLocks(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, conflicts)
 
-	reached, err := f.s.ReachedLocks(f.ctx, f.repo.ID, 1)
+	all := []uuid.UUID{a, b, c, d, e, noop, ranNoop}
+	reached, err := f.s.ReachedStacks(f.ctx, 1, all)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []uuid.UUID{a, c, ranNoop}, reached,
 		"a was dispatched, c applied and g dispatched by an earlier apply of the pull request, while f was a no-op none dispatched")
-	none, err := f.s.ReachedLocks(f.ctx, f.repo.ID, 0)
-	require.NoError(t, err)
-	assert.Empty(t, none)
 
 	released, err := f.s.ReleaseUnreachedLocks(f.ctx, stopped.ID, []uuid.UUID{b, c, d, e, noop, ranNoop})
 	require.NoError(t, err)
@@ -377,7 +375,6 @@ func TestReleaseUnreachedLocks(t *testing.T) {
 	assert.Equal(t, map[uuid.UUID]uuid.UUID{a: stopped.ID, c: stopped.ID, ranNoop: stopped.ID}, lockedStacks(t, f))
 	_, err = f.s.ReleaseLocksForRun(f.ctx, stopped.ID)
 	require.NoError(t, err)
-	all := []uuid.UUID{a, b, c, d, e, noop, ranNoop}
 	reached, err = f.s.ReachedStacks(f.ctx, 1, all)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []uuid.UUID{a, c, ranNoop}, reached, "reach does not depend on a lock")

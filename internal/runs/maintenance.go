@@ -787,7 +787,7 @@ func (s *Service) remind(ctx context.Context, repoID int64, pr int, locks []stor
 	if err != nil {
 		return err
 	}
-	body, err := s.lockWarning(ctx, repo, pr, locks, opts)
+	body, err := s.lockWarning(ctx, pr, locks, opts)
 	if err != nil {
 		return err
 	}

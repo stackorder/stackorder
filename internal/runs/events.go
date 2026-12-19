@@ -273,7 +273,7 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int,
 	if err != nil {
 		return err
 	}
-	body, err := s.lockWarning(ctx, repo, pr, held, opts)
+	body, err := s.lockWarning(ctx, pr, held, opts)
 	if err != nil {
 		return err
 	}
