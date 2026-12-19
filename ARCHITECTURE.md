@@ -1054,7 +1054,11 @@ but `success` or `skipped` (a skipped job ran no step, so it is another
 job named after the stack) moves its stack from `planned` to `failed`
 (`failReportedPlan`), also in a finished run, when the row's
 `plan_run_id` and `plan_run_attempt`, recorded from the reporting job's
-OIDC `run_id` and `run_attempt`, are the job's run and attempt; the plan
+OIDC `run_id` and `run_attempt`, are the job's run and attempt. It finds
+the plan runs through those rows (partial index `run_stacks_plan_run_idx`)
+rather than `runs.workflow_run_id`, which a later workflow run of the same
+head commit takes over while the run is planning, and its update is guarded
+by the same run and attempt, so a newer attempt's plan is never failed; the plan
 run then fails too (`advancePlan` moves a plan run from `planned` or
 `unconfirmed` to `failed`). A redelivery for a row it already failed
 runs `advance` and the render again, so a failure interrupted between the
