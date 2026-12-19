@@ -38,7 +38,8 @@ import (
 // without any dispatch two minutes after it was created, still pending or
 // applying with stacks of its current wave planned, which a failure
 // between its creation and its first dispatch leaves behind, has that
-// wave dispatched while its plans are still current, and is otherwise
+// wave dispatched while its plans are still current, unless its pull
+// request was closed without merging, which stops it, and is otherwise
 // failed with a comment on its pull request and its locks released. An
 // applying run with a dispatch whose due wave nothing dispatched, as when
 // every try of its dispatch job failed, has that wave dispatched. An
@@ -203,6 +204,9 @@ func (s *Service) recoverApply(ctx context.Context, run store.Run) error {
 	}
 	if repo.Suspended {
 		return nil
+	}
+	if stopped, err := s.stopIfClosed(ctx, repo, run, ""); err != nil || stopped {
+		return err
 	}
 	reason, err := s.staleApply(ctx, repo, run)
 	if err != nil {

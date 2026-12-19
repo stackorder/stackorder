@@ -684,6 +684,32 @@ func TestClosingThePullRequestStopsAnApplyNotDispatchedYet(t *testing.T) {
 	assert.Len(t, e.comments(7), n, "the stopped apply is not abandoned again")
 }
 
+func TestReconcileStopsAnApplyNotDispatchedYetWhoseCloseWasMissed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planRun := e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	first := e.applyRun(7)
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, map[string]bool{vpc: false})
+	}
+	require.Equal(t, v1.RunFailed, e.run(first.ID).Status)
+	dispatched := len(e.gh.Dispatches())
+
+	applyID := e.stalledApply(7, planRun)
+	e.gh.SetPull(repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}})
+	e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	assert.Equal(t, v1.RunFailed, e.run(applyID).Status)
+	assert.Len(t, e.gh.Dispatches(), dispatched)
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(),
+		"the stacks the earlier partial apply reached stay locked, the others are released")
+	body := e.lastComment(7)
+	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
+	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+}
+
 func TestReconcileRecoversAnApplyThatStartedApplyingWithoutDispatch(t *testing.T) {
 	applying := func(e *env, applyID string) {
 		e.t.Helper()
