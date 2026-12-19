@@ -41,14 +41,11 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		}
 		cmd = &command.Command{Verb: command.Help, Raw: "stackorder help"}
 	}
-	repo, err := s.st.GetRepoByName(ctx, ev.RepoFullName())
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
+	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
+	if err != nil || !ok {
+		return err
 	}
-	if err != nil {
-		return storeErr(err, "repository %s", ev.RepoFullName())
-	}
-	if repo.Suspended || (repo.Archived && cmd.Verb != command.Unlock) {
+	if repo.Archived && cmd.Verb != command.Unlock {
 		return nil
 	}
 	c, err := s.client(ctx, repo)
