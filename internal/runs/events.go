@@ -116,18 +116,14 @@ func (s *Service) onMerged(ctx context.Context, repo store.Repo, ev *gh.PullRequ
 }
 
 func (s *Service) recordMergeGraph(ctx context.Context, repo store.Repo, pr *gh.PullRequest) (*v1.Graph, error) {
-	prev, err := s.st.MergePreviousGraph(ctx, repo.ID, pr.Number, firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA))
-	switch {
-	case err == nil:
-		return prev, nil
-	case !errors.Is(err, store.ErrNotFound):
+	m, err := s.st.CaptureMergeGraph(ctx, repo.ID, pr.Number, firstNonEmpty(pr.MergeCommitSHA, pr.HeadSHA))
+	if err != nil {
 		return nil, storeErr(err, "default graph before the merge of #%d", pr.Number)
 	}
-	preMerge, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, storeErr(err, "default graph of %s", repo.FullName)
+	if m.Recorded {
+		return m.Previous, nil
 	}
-	return preMerge, s.recordDefaultGraph(ctx, repo, pr, true)
+	return m.Previous, s.recordDefaultGraph(ctx, repo, pr, true)
 }
 
 func (s *Service) releaseMergeLocks(ctx context.Context, repo store.Repo, ev *gh.PullRequestEvent) error {
