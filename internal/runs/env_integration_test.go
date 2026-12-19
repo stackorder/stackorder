@@ -410,6 +410,14 @@ func matrixJobs(d ghfake.Dispatch) []gh.WorkflowJob {
 	return jobs
 }
 
+func (e *env) succeedJobs(d ghfake.Dispatch) {
+	jobs := matrixJobs(d)
+	for i := range jobs {
+		jobs[i].Status, jobs[i].Conclusion = gh.RunStatusCompleted, gh.ConclusionSuccess
+	}
+	e.gh.SetJobs(d.Repo, d.RunID, jobs)
+}
+
 func (e *env) setNoTitles(v bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

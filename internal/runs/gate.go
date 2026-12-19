@@ -150,8 +150,13 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		jobs, err := gatePlanJobs(ctx, in, res.view, res.keys)
+		if err != nil {
+			return res, err
+		}
+		res.failures = append(res.failures, jobs...)
 		if cfg.Apply.FromPlanEnabled() {
-			f, err := gateArtifacts(ctx, in, res.view, res.keys)
+			f, err := gateArtifacts(ctx, in, res.view, withoutRefused(res.keys, jobs))
 			if err != nil {
 				return res, err
 			}
@@ -539,6 +544,80 @@ func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.R
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: failed, Reason: "the plan did not succeed; fix it and plan again"})
 	}
 	return append(out, overtakenFailures(planned, overtaken, merged)...)
+}
+
+func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []string) ([]report.GateFailure, error) {
+	type attempt struct {
+		run int64
+		n   int
+	}
+	var attempts []attempt
+	gated := map[attempt]map[string]bool{}
+	for _, key := range keys {
+		rs, ok := view.row(key)
+		stored := view.stored[key]
+		if !ok || rs.Status != v1.StackPlanned || stored.PlanRunID <= 0 || stored.PlanRunAttempt <= 0 {
+			continue
+		}
+		a := attempt{stored.PlanRunID, stored.PlanRunAttempt}
+		if gated[a] == nil {
+			attempts = append(attempts, a)
+			gated[a] = map[string]bool{}
+		}
+		gated[a][key] = true
+	}
+	rows := map[int64][]store.RunStack{}
+	for _, rs := range view.stored {
+		rows[rs.PlanRunID] = append(rows[rs.PlanRunID], rs)
+	}
+	refused := map[string]string{}
+	for _, a := range attempts {
+		jobs, err := in.client.ListWorkflowRunAttemptJobs(ctx, in.repo.FullName, a.run, a.n)
+		switch {
+		case errors.Is(err, gh.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("runs: jobs of attempt %d of workflow run %d: %w", a.n, a.run, err)
+		}
+		for _, job := range jobs {
+			rs, ok := matchJobStack(job.Name, rows[a.run])
+			if !ok || !gated[a][rs.Key] || refused[rs.Key] != "" {
+				continue
+			}
+			switch {
+			case job.Status != gh.RunStatusCompleted:
+				refused[rs.Key] = fmt.Sprintf("the plan job in workflow run %d has not finished; wait for it to succeed and try again", a.run)
+			case job.Conclusion != gh.ConclusionSuccess:
+				refused[rs.Key] = fmt.Sprintf("the plan job in workflow run %d ended (%s) after it reported the plan; comment `stackorder plan` to plan again", a.run, job.Conclusion)
+			}
+		}
+	}
+	var out []report.GateFailure
+	at := map[string]int{}
+	for _, key := range keys {
+		reason, ok := refused[key]
+		if !ok {
+			continue
+		}
+		i, seen := at[reason]
+		if !seen {
+			i = len(out)
+			at[reason] = i
+			out = append(out, report.GateFailure{Layer: report.LayerPlans, Reason: reason})
+		}
+		out[i].Stacks = append(out[i].Stacks, key)
+	}
+	return out, nil
+}
+
+func withoutRefused(keys []string, failures []report.GateFailure) []string {
+	refused := map[string]bool{}
+	for _, f := range failures {
+		for _, key := range f.Stacks {
+			refused[key] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return refused[key] })
 }
 
 func gateArtifacts(ctx context.Context, in gateInput, view planView, keys []string) ([]report.GateFailure, error) {
