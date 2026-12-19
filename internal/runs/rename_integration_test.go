@@ -285,3 +285,27 @@ func TestStaleTransferKeepsTheCurrentInstallation(t *testing.T) {
 	assert.Equal(t, instID, got.InstallationID)
 	assert.True(t, e.hasDefaultGraph(), "the removal from the obsolete installation keeps the history")
 }
+
+func TestRenamedDeliveryFromTheReceivingInstallationRecordsTheTransfer(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+	e.renameOnGitHub(2, "globex", "globex/infra")
+	e.gh.RenameRepo("globex/infra", "globex/platform", 0)
+
+	renamed := repositoryEvent("renamed", false)
+	renamed.Installation = &gh.Installation{ID: 2}
+	renamed.Repository.FullName = "globex/platform"
+	require.NoError(t, e.svc.HandleRepository(e.ctx, renamed))
+	removed := &gh.InstallationRepositoriesEvent{
+		EventCommon:         gh.EventCommon{Action: "removed", Installation: &gh.Installation{ID: instID, Account: gh.User{Login: "acme", Type: "Organization"}}},
+		RepositoriesRemoved: []gh.Repository{{ID: repoID, FullName: repoName}},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, removed))
+
+	got := e.storedRepo()
+	assert.Equal(t, "globex/platform", got.FullName)
+	assert.Equal(t, int64(2), got.InstallationID, "the rename is read through the installation that delivered it")
+	assert.True(t, e.hasDefaultGraph(), "the removal from the old installation keeps the history")
+}
