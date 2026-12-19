@@ -72,6 +72,27 @@ func TestPlanJobEndingAfterItsReportFailsThePlan(t *testing.T) {
 	assert.Empty(t, e.gh.Dispatches())
 }
 
+func TestPlanJobFailureRedeliveryFinishesAnInterruptedFailure(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	var job planJob
+	runID := e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	wr, err := job.p.Claims.RunIDInt()
+	require.NoError(t, err)
+	row := e.stackRow(runID, vpc)
+	failed, text := v1.StackFailed, "the plan job ended (failure) after it reported the plan"
+	_, err = e.st.UpdateRunStack(e.ctx, row.RunID, row.StackID, store.RunStackPatch{Status: &failed, ErrorText: &text})
+	require.NoError(t, err)
+	require.Equal(t, v1.RunPlanned, e.run(runID).Status)
+
+	e.endPlanJob(wr, 2, planJobName(vpc), gh.ConclusionFailure)
+	assert.Equal(t, v1.RunPlanned, e.run(runID).Status, "another attempt does not finish the failure")
+
+	e.endPlanJob(wr, 1, planJobName(vpc), gh.ConclusionFailure)
+	assert.Equal(t, v1.RunFailed, e.run(runID).Status)
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.StackCheckName(report.CheckPlan, vpc)).Conclusion)
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion)
+}
+
 func TestPlanJobEndingAfterItsReportFailsThePlanOfAFinishedRun(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
