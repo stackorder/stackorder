@@ -86,6 +86,7 @@ func (s *Server) routes() {
 	s.handle("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", authToken, s.listRuns)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}", authToken, s.getRun)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", authToken, s.listJobs)
+	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs", authToken, s.listAttemptJobs)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts", authToken, s.listArtifacts)
 	s.handle("POST /repos/{owner}/{repo}/actions/runs/{run_id}/deployment_protection_rule", authToken, s.reviewProtectionRule)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments", authToken, s.pendingDeployments)
@@ -1212,6 +1213,21 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, c *caller) {
 	defer s.mu.Unlock()
 	if rs, id, ok := s.runData(w, r, c); ok {
 		jobs := append([]gh.WorkflowJob{}, rs.jobs[id]...)
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(jobs), "jobs": pageOf(s, w, r, jobs)})
+	}
+}
+
+func (s *Server) listAttemptJobs(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rs, id, ok := s.runData(w, r, c); ok {
+		attempt := int(pathInt(r, "attempt_number"))
+		jobs := []gh.WorkflowJob{}
+		for _, j := range rs.jobs[id] {
+			if j.RunAttempt == attempt || j.RunAttempt == 0 && attempt == 1 {
+				jobs = append(jobs, j)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(jobs), "jobs": pageOf(s, w, r, jobs)})
 	}
 }

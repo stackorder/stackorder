@@ -546,6 +546,7 @@ func TestListedArtifactsAndDeletedRuns(t *testing.T) {
 	fake.DeleteWorkflowRun(repo, 5)
 	status, _ = names(5)
 	assert.Equal(t, 404, status)
+	assert.Equal(t, 404, call(t, fake, "GET", "/repos/acme/infra/actions/runs/5/attempts/1/jobs", tok, "").status)
 }
 
 type recorder struct {
