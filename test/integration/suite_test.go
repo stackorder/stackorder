@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -179,6 +180,7 @@ func startSuite(t *testing.T) {
 		g.SetTeamMembership(acmeOrg, "platform-eng", reviewer, gh.MembershipActive)
 		g.SetOAuthClient(OAuthClientID, OAuthClientSecret)
 		g.OnDispatch(func(d ghfake.Dispatch) { titleDispatchedRun(g, d) })
+		g.OnListArtifacts(uploads.list)
 	}))
 	suite.tfDir = faketf.Build(tb)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -189,6 +191,26 @@ func startSuite(t *testing.T) {
 	}
 	suite.apiKey = key
 	suite.env = env
+}
+
+var uploads = &uploaded{byRun: map[string][]gh.Artifact{}}
+
+type uploaded struct {
+	mu    sync.Mutex
+	byRun map[string][]gh.Artifact
+}
+
+func (u *uploaded) add(repo string, runID int64, name string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	key := fmt.Sprintf("%s#%d", repo, runID)
+	u.byRun[key] = append(u.byRun[key], gh.Artifact{Name: name, SizeInBytes: 1024})
+}
+
+func (u *uploaded) list(repo string, runID int64) []gh.Artifact {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return slices.Clone(u.byRun[fmt.Sprintf("%s#%d", repo, runID)])
 }
 
 func titleDispatchedRun(g *ghfake.Server, d ghfake.Dispatch) {
