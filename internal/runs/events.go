@@ -639,29 +639,37 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 	return s.render(ctx, run.ID, renderOpts{stacks: []uuid.UUID{rs.StackID}})
 }
 
+const planJobEndedText = "the plan job ended ("
+
 func (s *Service) failReportedPlan(ctx context.Context, repo store.Repo, job gh.WorkflowJob) error {
 	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID, true)
 	if err != nil || !found || run.Mode != v1.ModePlan {
 		return err
 	}
 	rs, ok := matchJobStack(job.Name, carried)
-	if !ok || rs.Status != v1.StackPlanned || rs.PlanRunID != job.RunID || rs.PlanRunAttempt != job.RunAttempt {
+	if !ok || rs.PlanRunID != job.RunID || rs.PlanRunAttempt != job.RunAttempt {
 		return nil
 	}
-	failed := v1.StackFailed
-	text := fmt.Sprintf("the plan job ended (%s) after it reported the plan, so the plan artifact may not have been uploaded; "+
-		"comment `stackorder plan` to plan again", job.Conclusion)
-	_, err = s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
-		Status: &failed, IfStatus: []v1.StackStatus{v1.StackPlanned}, ErrorText: &text,
-	})
 	switch {
-	case errors.Is(err, store.ErrConflict):
+	case rs.Status == v1.StackFailed && strings.HasPrefix(rs.ErrorText, planJobEndedText):
+	case rs.Status != v1.StackPlanned:
 		return nil
-	case err != nil:
-		return storeErr(err, "fail the plan of %s", rs.Key)
+	default:
+		failed := v1.StackFailed
+		text := fmt.Sprintf(planJobEndedText+"%s) after it reported the plan, so the plan artifact may not have been uploaded; "+
+			"comment `stackorder plan` to plan again", job.Conclusion)
+		_, err = s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
+			Status: &failed, IfStatus: []v1.StackStatus{v1.StackPlanned}, ErrorText: &text,
+		})
+		switch {
+		case errors.Is(err, store.ErrConflict):
+			return nil
+		case err != nil:
+			return storeErr(err, "fail the plan of %s", rs.Key)
+		}
+		s.log.InfoContext(ctx, "failed a plan whose job ended without success after reporting it", "run_id", run.ID,
+			"stack", rs.Key, "workflow_run_id", job.RunID, "attempt", job.RunAttempt, "conclusion", job.Conclusion)
 	}
-	s.log.InfoContext(ctx, "failed a plan whose job ended without success after reporting it", "run_id", run.ID,
-		"stack", rs.Key, "workflow_run_id", job.RunID, "attempt", job.RunAttempt, "conclusion", job.Conclusion)
 	if err := s.advance(ctx, run.ID); err != nil {
 		return err
 	}
