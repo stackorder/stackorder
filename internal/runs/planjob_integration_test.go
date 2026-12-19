@@ -155,6 +155,26 @@ func TestApplyGateWaitsForThePlanJobThatReportedThePlanToSucceed(t *testing.T) {
 	}
 }
 
+func TestSkippedJobNamedAfterAStackLeavesItsPlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	var job planJob
+	runID := e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	wr := e.planWorkflowRun(job, gh.RunStatusCompleted)
+	lint := "lint (" + vpc + ")"
+	e.gh.SetJobs(repoName, wr.ID, []gh.WorkflowJob{
+		{Name: planJobName(vpc), RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSuccess},
+		{Name: lint, RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSkipped},
+	})
+
+	e.endPlanJob(wr.ID, 1, planJobName(vpc), gh.ConclusionSuccess)
+	e.endPlanJob(wr.ID, 1, lint, gh.ConclusionSkipped)
+	assert.Equal(t, v1.StackPlanned, e.stackRow(runID, vpc).Status)
+	assert.Equal(t, v1.RunPlanned, e.run(runID).Status)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEmpty(t, e.gh.Dispatches(), e.lastComment(7))
+}
+
 func TestApplyGateWaitsForAPlanJobNamedAfterNoStack(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	var job planJob

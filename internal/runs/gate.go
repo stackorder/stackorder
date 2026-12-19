@@ -596,7 +596,7 @@ func gatePlanJobs(ctx context.Context, in gateInput, view planView, keys []strin
 			switch {
 			case job.Status != gh.RunStatusCompleted:
 				refused[rs.Key] = fmt.Sprintf("the plan job in workflow run %d has not finished; wait for it to succeed and try again", a.run)
-			case job.Conclusion != gh.ConclusionSuccess:
+			case !jobSucceeded(job):
 				refused[rs.Key] = fmt.Sprintf("the plan job in workflow run %d ended (%s) after it reported the plan; comment `stackorder plan` to plan again", a.run, job.Conclusion)
 			}
 		}
