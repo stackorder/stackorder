@@ -1093,17 +1093,20 @@ protection can pass.
    `plan_run_attempt` once (`actions/runs/{id}/attempts/{n}/jobs`) and
    refuses a row whose plan job, matched by name as `workflow_job` events
    are, has not completed or did not succeed, which covers a job still
-   running steps after its report and a lost failure delivery; a row with
-   `plan_run_attempt` 0, a job it cannot match and a 404 pass. With
-   `apply.from_plan`, `gateArtifacts` then lists the artifacts of each
-   distinct `plan_run_id` once and refuses the other rows whose
-   `plan_artifact` the list lacks, or all of them when GitHub answers 404
-   for the workflow run, since deleting a run deletes its artifacts; an
-   expired artifact passes, for the CLI's re-plan. The overtaken check:
-   the newest `applied` apply row of the stack by a run of another pull
-   request or a manual run (`store.LatestApplies`) must not have finished
-   after the plan row started (`started_at`, else the plan run's
-   `created_at`). A row the apply would mark `noop` is exempt. With
+   running steps after its report and a lost failure delivery. A row no
+   job of its attempt is named after, as with a hand-built job given its
+   own `name`, is refused while any job of the attempt named after no
+   stack has not completed or ended other than `success` or `skipped`,
+   since that job may be its plan job; a row with `plan_run_attempt` 0 and
+   a 404 pass. With `apply.from_plan`, `gateArtifacts` then lists the
+   artifacts of each distinct `plan_run_id` once and refuses the other
+   rows whose `plan_artifact` the list lacks, or all of them when GitHub
+   answers 404 for the workflow run, since deleting a run deletes its
+   artifacts; an expired artifact passes, for the CLI's re-plan. The
+   overtaken check: the newest `applied` apply row of the stack by a run
+   of another pull request or a manual run (`store.LatestApplies`) must
+   not have finished after the plan row started (`started_at`, else the
+   plan run's `created_at`). A row the apply would mark `noop` is exempt. With
    `apply.require_current_base` (default true), `compare/{head}...{tip}`
    against the default branch tip lists no commits the head lacks that
    change an applied stack directly, through a watch path or through a
