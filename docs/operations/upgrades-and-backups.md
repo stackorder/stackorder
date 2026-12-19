@@ -85,12 +85,13 @@ A downgrade is purely additive to undo only when every migration it reverts is a
 | v0.5.0 | 9 |
 | v0.6.0 | 16 |
 | v0.7.0 | 17 |
-| This release | 20 |
+| This release | 21 |
 
-Reverting down from version 20 drops, one version at a time:
+Reverting down from version 21 drops, one version at a time:
 
 | To version | Reverting drops |
 | --- | --- |
+| 20 | The default-branch graph each `on_merge` merge replaced (`merge_default_graphs`); a merge event retried after the downgrade, such as one whose team check GitHub rate limited, checks the [current base](/guide/how-it-works#apply-gate) over the pull request's graph that its first attempt recorded as the default graph, as the older release does, so a change the default branch made after the plan to a module or watch path only the graph from before the merge tied to an applied stack is missed. |
 | 19 | The workflow run attempt whose job reported each plan (`run_stacks.plan_run_attempt` and its index `run_stacks_plan_run_idx`); the older release neither fails a stack whose plan job ended without success after reporting its plan nor makes the [apply gate](/guide/how-it-works#apply-gate) wait for that job to succeed, so a plan whose plan file never uploaded, or whose job was cancelled or failed a later step, passes the gate again. |
 | 18 | Which repositories are [archived](/configuration/drift#archived) (`repos.archived`); the older release schedules drift checks and cross-repo plans for an archived repository again, which GitHub refuses, so each fails, and counts its stacks as drifted. |
 | 17 | Which finished runs still wait for their checks and comments on GitHub to show their final status (`runs.render_due_at`); a run whose last render failed before the downgrade keeps its checks as they were, `in_progress` included, and the older release does not [render it again](/operations/troubleshooting#lost-webhooks). |
