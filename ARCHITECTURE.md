@@ -119,11 +119,17 @@ dependencies.
   transfer keeps. `eventRepo` (every webhook handler, `HandleIssueComment`
   included) and the runner token's `repository_id` claim resolve a
   repository by id only, never by name, so a repository recreated under a
-  deleted one's name never reaches the deleted one's row. Both record the
-  name they carry with `store.RenameRepo` when it differs from
-  `repos.full_name`, as do the `repository` event's `renamed` and
-  `transferred` actions, which also move the repository to the delivery's
-  installation when the store knows it. `RenameRepo` and `UpsertRepo` take
+  deleted one's name never reaches the deleted one's row. When the name they
+  carry differs from `repos.full_name`, as for the `repository` event's
+  `renamed` and `transferred` actions, `runs.followRename` reads the
+  repository back from GitHub by id under a per-repository advisory lock and
+  records GitHub's current name with `store.RenameRepo`, never the carried
+  one, which a delivery or a still-valid runner token from before a later
+  rename makes obsolete; the API refuses a runner token still naming it
+  otherwise. `transferred` also moves the repository to the delivery's
+  installation when the store knows it and its account owns the repository
+  now, and an installation that cannot read the repository changes
+  nothing. `RenameRepo` and `UpsertRepo` take
   the same per-name advisory lock and rename a different row holding the
   name to `full_name~id`. `store.DeleteRepo` deletes a repository only while
   it is stored under the installation that removes it, holding the row lock,
