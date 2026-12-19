@@ -40,6 +40,8 @@ import (
 // between its creation and its first dispatch leaves behind, has that
 // wave dispatched while its plans are still current, and is otherwise
 // failed with a comment on its pull request and its locks released. An
+// applying run with a dispatch whose due wave nothing dispatched, as when
+// every try of its dispatch job failed, has that wave dispatched. An
 // apply run a close stopped is advanced, so it ends even when settling it
 // after its last dispatch was abandoned failed. A finished run whose
 // render to GitHub has been due for over a minute, as after a failed
@@ -138,12 +140,40 @@ func (s *Service) recoverStalledApplies(ctx context.Context, now time.Time) erro
 				errs = append(errs, err)
 				continue
 			}
-			if stalled {
+			switch {
+			case stalled:
 				errs = append(errs, s.recoverApply(ctx, run))
+			case run.Status == v1.RunApplying:
+				errs = append(errs, s.dispatchReadyWave(ctx, run))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return storeErr(err, "stacks of run %s", run.ID)
+	}
+	waiting := func(w int) bool {
+		return slices.ContainsFunc(rows, func(rs store.RunStack) bool { return rs.Wave == w && undispatched(rs) })
+	}
+	wave := run.CurrentWave
+	if !waiting(wave) {
+		wave++
+		if !waveDone(rows, run.CurrentWave) || applyBroken(rows) || !waiting(wave) {
+			return nil
+		}
+	}
+	repo, err := s.st.GetRepo(ctx, run.RepoID)
+	if err != nil {
+		return storeErr(err, "repository of run %s", run.ID)
+	}
+	if repo.Suspended {
+		return nil
+	}
+	return s.dispatchWave(ctx, run.ID, wave)
 }
 
 func (s *Service) neverDispatched(ctx context.Context, run store.Run) (bool, error) {
