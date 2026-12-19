@@ -426,7 +426,7 @@ func (s *Service) dispatchForWorkflowRun(ctx context.Context, repo store.Repo, w
 	case 1:
 		d = titled[0]
 	default:
-		picked, ok, err := s.dispatchByJobs(ctx, repo, run.ID, wr.ID, titled)
+		picked, ok, err := s.dispatchByJobs(ctx, repo, run, wr.ID, titled)
 		if err != nil || !ok {
 			return store.Dispatch{}, false, err
 		}
@@ -445,7 +445,7 @@ func (s *Service) dispatchForWorkflowRun(ctx context.Context, repo store.Repo, w
 	return d, true, nil
 }
 
-func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, runID uuid.UUID, workflowRunID int64, candidates []store.Dispatch) (store.Dispatch, bool, error) {
+func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, run store.Run, workflowRunID int64, candidates []store.Dispatch) (store.Dispatch, bool, error) {
 	c, err := s.client(ctx, repo)
 	if err != nil {
 		return store.Dispatch{}, false, err
@@ -454,19 +454,19 @@ func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, runID uui
 	if err != nil {
 		return store.Dispatch{}, false, fmt.Errorf("runs: jobs of workflow run %d: %w", workflowRunID, err)
 	}
-	rows, err := s.st.GetRunStacks(ctx, runID)
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
-		return store.Dispatch{}, false, storeErr(err, "stacks of run %s", runID)
+		return store.Dispatch{}, false, storeErr(err, "stacks of run %s", run.ID)
 	}
-	d, ok := pickDispatch(jobs, rows, candidates)
+	d, ok := pickDispatch(run, jobs, rows, candidates)
 	return d, ok, nil
 }
 
-func pickDispatch(jobs []gh.WorkflowJob, rows []store.RunStack, candidates []store.Dispatch) (store.Dispatch, bool) {
+func pickDispatch(run store.Run, jobs []gh.WorkflowJob, rows []store.RunStack, candidates []store.Dispatch) (store.Dispatch, bool) {
 	carried := make([][]store.RunStack, len(candidates))
 	for i, d := range candidates {
 		for _, rs := range rows {
-			if carriedBy(rs, d) {
+			if carriedBy(run, rs, d) {
 				carried[i] = append(carried[i], rs)
 			}
 		}
@@ -518,7 +518,7 @@ func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) 
 	}
 	var carried []store.RunStack
 	for _, rs := range rows {
-		if carriedBy(rs, d) {
+		if carriedBy(run, rs, d) {
 			carried = append(carried, rs)
 		}
 	}
@@ -593,14 +593,14 @@ func (s *Service) renderIfFinished(ctx context.Context, before store.Run) error 
 	return s.render(ctx, before.ID, renderOpts{allStacks: true})
 }
 
-func carriedBy(rs store.RunStack, d store.Dispatch) bool {
+func carriedBy(run store.Run, rs store.RunStack, d store.Dispatch) bool {
 	if rs.DispatchID != nil {
 		return *rs.DispatchID == d.ID
 	}
 	if d.Mode != v1.ModeApply {
 		return true
 	}
-	return rs.Status != v1.StackSkipped && rs.Wave == d.Wave && strings.EqualFold(rs.Environment, d.Environment)
+	return !stoppedByClose(run) && rs.Status != v1.StackSkipped && rs.Wave == d.Wave && strings.EqualFold(rs.Environment, d.Environment)
 }
 
 func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
@@ -756,7 +756,7 @@ func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID 
 	}
 	var carried []store.RunStack
 	for _, rs := range rows {
-		if carriedBy(rs, *dispatch) {
+		if carriedBy(run, rs, *dispatch) {
 			carried = append(carried, rs)
 		}
 	}
@@ -1173,7 +1173,7 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 	}
 	var stacks []store.RunStack
 	for _, rs := range rows {
-		if carriedBy(rs, d) {
+		if carriedBy(run, rs, d) {
 			stacks = append(stacks, rs)
 		}
 	}

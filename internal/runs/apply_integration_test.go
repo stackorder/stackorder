@@ -2065,6 +2065,46 @@ func TestACloseBetweenTheApplyGateAndTheRunStopsTheApplyBeforeItsFirstWave(t *te
 	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
 }
 
+func TestASiblingDispatchDoesNotCarryTheStackOfARefusedOne(t *testing.T) {
+	const (
+		dns   = "stacks/prod/dns"
+		route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	)
+	cfg := baseConfig()
+	cfg.Apply.MaxParallel = 1
+	e := newEnv(t, cfg)
+	g := testGraph(headSHA)
+	g.Stacks = append(g.Stacks, v1.Stack{Key: dns, Path: dns})
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlanGraph(7, g, "modules/vpc/main.tf", dns+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	e.gh.BeforeNext(route, func() {
+		e.gh.BeforeNext(route, func() {
+			e.closePull(7)
+			e.gh.FailNext(route, http.StatusUnprocessableEntity, 1)
+		})
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1)
+	require.Equal(t, []string{dns}, entryKeys(entries(t, ds[0])), "the production chunk of vpc was refused")
+
+	e.reportAll(ds[0], nil)
+	e.gh.CompleteWorkflowRun(repoName, ds[0].RunID, "success")
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackApplied, stackStatuses(r)[dns])
+	assert.Equal(t, v1.StackPlanned, stackStatuses(r)[vpc], "the dns workflow run never carried the refused vpc stack")
+	assert.NotContains(t, e.locks(), vpc)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
