@@ -1221,7 +1221,7 @@ A runner authenticates with the job's GitHub Actions OIDC token, requested for t
 | `aud` | Contains `STACKORDER_OIDC_AUDIENCE`, which defaults to the base URL | `401` |
 | `iat`, `exp` | Issued within the last 10 minutes, not expired (60 s clock skew allowed) | `401` |
 | `jti` | Never seen before; every accepted `jti` is recorded until the token expires | `401` |
-| `repository`, `repository_id` | `repository_id` is the GitHub id of a repository the server knows, whose installation is not suspended; when `repository` differs from the name the server has, it records `repository` as the repository's new name | `403` |
+| `repository`, `repository_id` | `repository_id` is the GitHub id of a repository the server knows, whose installation is not suspended; when `repository` differs from the name the server has, the server reads the repository's current name back from GitHub and records it, and refuses a token whose `repository` is still not that name, as one issued before a rename is | `403` |
 | `job_workflow_ref` | Matches `STACKORDER_REQUIRED_WORKFLOW_REF`, when set | `403` |
 
 Then the run service binds the token to the run, according to how the job started:

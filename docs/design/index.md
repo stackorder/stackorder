@@ -526,7 +526,7 @@ The CLI runs the hooks itself, in CI and locally, and also sets `STACKORDER_PLAN
 | Claim | Server check |
 | --- | --- |
 | `aud` | Equals `STACKORDER_OIDC_AUDIENCE` |
-| `repository`, `repository_id` | `repository_id` is a repo of an installation the server knows; a different `repository` is recorded as its new name |
+| `repository`, `repository_id` | `repository_id` is a repo of an installation the server knows; a different `repository` has the server read the current name back from GitHub, and a token still naming it otherwise is refused |
 | `sha` | Matches the run's SHA (a `pull_request` token carries the head SHA) |
 | `run_id`, `run_attempt` | Matches the workflow run the server dispatched, for `stackorder-run.yml`; recorded, for `stackorder-plan.yml` |
 | `event_name`, `ref` | Plans come from `pull_request`; applies come from `workflow_dispatch` on the default branch |
