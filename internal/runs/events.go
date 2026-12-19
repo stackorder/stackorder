@@ -611,13 +611,14 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 }
 
 func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) (store.Run, []store.RunStack, error) {
+	// Rows first: a stack is detached only after its run is marked stopped, so the later run read sees the marker.
+	rows, err := st.GetRunStacks(ctx, d.RunID)
+	if err != nil {
+		return store.Run{}, nil, storeErr(err, "stacks of run %s", d.RunID)
+	}
 	run, err := st.GetRun(ctx, d.RunID)
 	if err != nil {
 		return run, nil, storeErr(err, "run %s", d.RunID)
-	}
-	rows, err := st.GetRunStacks(ctx, run.ID)
-	if err != nil {
-		return run, nil, storeErr(err, "stacks of run %s", run.ID)
 	}
 	var carried []store.RunStack
 	for _, rs := range rows {
