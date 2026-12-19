@@ -328,3 +328,20 @@ func TestTransferDoesNotReuseACachedPermission(t *testing.T) {
 	assert.Equal(t, int64(2), e.storedRepo().InstallationID)
 	assert.Empty(t, e.gh.Reactions(after.Comment.ID), "the permission is checked again under the receiving installation")
 }
+
+func TestStaleTransferOfAPublicRepositoryKeepsTheCurrentInstallation(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.gh.SetRepo(repoName, gh.Repository{ID: repoID, DefaultBranch: "main"})
+	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+	e.gh.AddInstallation(2, "globex")
+
+	transferred := repositoryEvent("transferred", false)
+	transferred.Installation = &gh.Installation{ID: 2}
+	transferred.Repository.FullName = "globex/infra"
+	require.NoError(t, e.svc.HandleRepository(e.ctx, transferred))
+
+	got := e.storedRepo()
+	assert.Equal(t, repoName, got.FullName)
+	assert.Equal(t, instID, got.InstallationID, "an installation that can read a public repository but whose account does not own it is not recorded")
+}
