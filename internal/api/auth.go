@@ -230,9 +230,10 @@ func (s *server) runnerIdentity(ctx context.Context, raw string) (identity, erro
 	return identity{Principal: principal.Principal{Kind: principal.OIDC, Login: claims.Actor, Claims: claims}}, nil
 }
 
-// runnerRepo finds a runner token's repository by its repository_id claim
-// and records the repository claim as its name, since GitHub signs both
-// together and a rename or transfer reaches the server no sooner.
+// runnerRepo finds a runner token's repository by its repository_id claim.
+// A repository claim naming it otherwise has the run service record the
+// name GitHub gives it now, and a token still naming it otherwise was
+// issued before a rename or transfer and is refused.
 func (s *server) runnerRepo(ctx context.Context, claims *oidc.Claims) (store.Repo, error) {
 	id, err := strconv.ParseInt(claims.RepositoryID, 10, 64)
 	if err != nil || id <= 0 {
@@ -249,15 +250,16 @@ func (s *server) runnerRepo(ctx context.Context, claims *oidc.Claims) (store.Rep
 	if err != nil {
 		return store.Repo{}, fmt.Errorf("look up runner repository: %w", err)
 	}
-	if claims.Repository == "" || claims.Repository == repo.FullName {
+	if claims.Repository == "" || strings.EqualFold(claims.Repository, repo.FullName) {
 		return repo, nil
 	}
-	renamed, err := s.db.RenameRepo(ctx, repo.ID, claims.Repository, 0)
-	if err != nil {
-		return store.Repo{}, fmt.Errorf("record the new name %s of repository %s: %w", claims.Repository, repo.FullName, err)
+	if repo, err = s.runs.FollowRepoName(ctx, repo, claims.Repository); err != nil {
+		return store.Repo{}, fmt.Errorf("follow the rename of repository %d to %s: %w", id, claims.Repository, err)
 	}
-	s.log.InfoContext(ctx, "repository renamed", "repo_id", repo.ID, "from", repo.FullName, "to", renamed.FullName)
-	return renamed, nil
+	if !strings.EqualFold(claims.Repository, repo.FullName) {
+		return store.Repo{}, forbidden(fmt.Sprintf("repository_id %q is the id of %s, not %s", claims.RepositoryID, repo.FullName, claims.Repository))
+	}
+	return repo, nil
 }
 
 func (s *server) sessionIdentity(ctx context.Context, value string) (identity, error) {
