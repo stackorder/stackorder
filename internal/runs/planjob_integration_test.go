@@ -93,6 +93,25 @@ func TestPlanJobFailureRedeliveryFinishesAnInterruptedFailure(t *testing.T) {
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion)
 }
 
+func TestPlanJobFailureReachesItsPlanAfterAnotherWorkflowRunTakesOverTheRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	first, runID, _ := e.startPlan(7, headSHA)
+	_, err := e.svc.RecordResult(e.ctx, first.p, runID, vpc, planResult(vpc, headSHA, 1))
+	require.NoError(t, err)
+	second := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, second.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	require.Equal(t, runID, created.RunID, "the second workflow run takes over the planning run")
+	wr, err := first.p.Claims.RunIDInt()
+	require.NoError(t, err)
+
+	e.endPlanJob(wr, 1, planJobName(vpc), gh.ConclusionFailure)
+	row := e.stackRow(runID, vpc)
+	assert.Equal(t, v1.StackFailed, row.Status)
+	assert.Contains(t, row.ErrorText, "the plan job ended (failure) after it reported the plan")
+}
+
 func TestPlanJobEndingAfterItsReportFailsThePlanOfAFinishedRun(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
