@@ -116,6 +116,45 @@ func TestDispatchedPlanJobEndingAfterItsReportFailsThePlan(t *testing.T) {
 	assert.Equal(t, v1.RunFailed, e.run(runID).Status)
 }
 
+func TestApplyGateWaitsForThePlanJobThatReportedThePlanToSucceed(t *testing.T) {
+	for _, fromPlan := range []bool{true, false} {
+		t.Run(fmt.Sprintf("from_plan=%t", fromPlan), func(t *testing.T) {
+			cfg := baseConfig()
+			cfg.Apply.FromPlan = ptr(fromPlan)
+			e := newEnv(t, cfg)
+			var job planJob
+			e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+			wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+			setJob := func(status, conclusion string) {
+				e.gh.SetJobs(repoName, wr.ID, []gh.WorkflowJob{
+					{Name: planJobName(vpc), RunAttempt: 1, Status: status, Conclusion: conclusion},
+					{Name: planJobName(eks), RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSuccess},
+					{Name: planJobName(vpc), RunAttempt: 2, Status: gh.RunStatusInProgress},
+				})
+			}
+
+			setJob(gh.RunStatusInProgress, "")
+			e.comment(7, applier, "stackorder apply")
+			body := e.lastComment(7)
+			assert.Contains(t, body, "**`stackorder apply` was refused.** Nothing was dispatched.")
+			assert.Contains(t, body, fmt.Sprintf("(`stacks/prod/vpc`): the plan job in workflow run %d has not finished; wait for it to succeed and try again", wr.ID))
+			assert.NotContains(t, body, "the plan artifact is missing")
+			assert.NotContains(t, body, "`"+eks+"`")
+			assert.Empty(t, e.gh.Dispatches())
+
+			setJob(gh.RunStatusCompleted, gh.ConclusionFailure)
+			e.comment(7, applier, "stackorder apply")
+			assert.Contains(t, e.lastComment(7), fmt.Sprintf("(`stacks/prod/vpc`): the plan job in workflow run %d ended (failure) after it reported the plan; comment `stackorder plan` to plan again", wr.ID),
+				"a plan job whose failure webhook was lost")
+			assert.Empty(t, e.gh.Dispatches())
+
+			setJob(gh.RunStatusCompleted, gh.ConclusionSuccess)
+			e.comment(7, applier, "stackorder apply")
+			assert.NotEmpty(t, e.gh.Dispatches())
+		})
+	}
+}
+
 func TestApplyGateRefusesAPlanWhoseArtifactIsMissing(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	var job planJob
