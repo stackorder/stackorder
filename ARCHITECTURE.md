@@ -1161,13 +1161,14 @@ request's own changes, so one that changes 300 files or more refuses every
 stack even when the two trees match. The refusal links
 `compare/{head}...{merge}`. The differing paths are resolved over the
 planned graph and the default-branch graph from before the merge, read
-before the merge records the planned graph as the default graph. The
-transaction that records it also keeps the graph it replaced in
+before the merge records the planned graph as the default graph. The first
+attempt to handle the merge event captures that graph in
 `merge_default_graphs` (migration 0021), keyed by pull request and merge
-commit. A merge event the queue retries after a later failure, such as a
-rate-limited team check, reads the graph from before the merge from that row.
-It does not record the planned graph again, so a graph a push recorded for the
-merge commit in between stays the default graph.
+commit, whether or not the merge commit is still the branch head, and every
+attempt gates over the captured graph. Recording the planned graph sets the
+row's `recorded` flag in the same transaction, so a merge event the queue
+retries after a later failure, such as a rate-limited team check, does not
+record it again over a graph a push recorded in between.
 Plan checks, the plan roll-up and the sticky comment apply the same layer 3
 rule when they render: an overtaken stack is "Stale" with `action_required`,
 and so is a roll-up that would otherwise succeed or be neutral.
