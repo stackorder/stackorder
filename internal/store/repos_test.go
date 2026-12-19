@@ -159,9 +159,97 @@ func TestRepos(t *testing.T) {
 	_, err = f.s.UpsertRepo(f.ctx, store.RepoParams{})
 	require.ErrorIs(t, err, store.ErrInvalid)
 
-	require.NoError(t, f.s.DeleteRepo(f.ctx, 300))
+	deleted, err := f.s.DeleteRepo(f.ctx, 1, 300)
+	require.NoError(t, err)
+	assert.False(t, deleted, "a removal from another installation keeps the repository")
+	_, err = f.s.GetRepo(f.ctx, 300)
+	require.NoError(t, err)
+	deleted, err = f.s.DeleteRepo(f.ctx, 2, 300)
+	require.NoError(t, err)
+	assert.True(t, deleted)
 	_, err = f.s.GetRepo(f.ctx, 300)
 	require.ErrorIs(t, err, store.ErrNotFound)
+	deleted, err = f.s.DeleteRepo(f.ctx, 2, 300)
+	require.NoError(t, err)
+	assert.False(t, deleted, "deleting an unknown repository is not an error")
+}
+
+func TestRenameRepo(t *testing.T) {
+	f := newFixture(t)
+	stale := f.addRepo(2, 200, "globex", "globex/platform")
+	cfg := config.Default()
+	require.NoError(t, f.s.UpdateRepoConfig(f.ctx, f.repo.ID, cfg, "cfgsha"))
+	require.NoError(t, f.s.SetRepoArchived(f.ctx, f.repo.ID, true))
+
+	renamed, err := f.s.RenameRepo(f.ctx, f.repo.ID, "acme/platform-infra", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "acme/platform-infra", renamed.FullName)
+	assert.Equal(t, int64(1), renamed.InstallationID, "installation 0 keeps the stored one")
+	assert.Equal(t, "cfgsha", renamed.ConfigSHA, "a rename keeps the stored configuration")
+	assert.True(t, renamed.Archived)
+	assert.Equal(t, "main", renamed.DefaultBranch)
+	byName, err := f.s.GetRepoByName(f.ctx, "acme/platform-infra")
+	require.NoError(t, err)
+	assert.Equal(t, f.repo.ID, byName.ID)
+
+	moved, err := f.s.RenameRepo(f.ctx, f.repo.ID, "globex/platform", 2)
+	require.NoError(t, err)
+	assert.Equal(t, "globex/platform", moved.FullName)
+	assert.Equal(t, int64(2), moved.InstallationID, "a transfer moves the repository to a known installation")
+	assert.Equal(t, "globex", moved.Account)
+	old, err := f.s.GetRepo(f.ctx, stale.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "globex/platform~200", old.FullName, "a stale row holding the name is moved aside")
+
+	kept, err := f.s.RenameRepo(f.ctx, f.repo.ID, "initech/platform", 404)
+	require.NoError(t, err)
+	assert.Equal(t, "initech/platform", kept.FullName)
+	assert.Equal(t, int64(2), kept.InstallationID, "an unknown installation keeps the stored one")
+
+	_, err = f.s.RenameRepo(f.ctx, 404, "acme/ghost", 0)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.s.GetRepoByName(f.ctx, "acme/ghost")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.s.RenameRepo(f.ctx, f.repo.ID, "", 0)
+	require.ErrorIs(t, err, store.ErrInvalid)
+}
+
+func TestDeleteRepoWaitsForATransfer(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.s.UpsertInstallation(f.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+
+	conn, err := f.s.Pool().Acquire(f.ctx)
+	require.NoError(t, err)
+	defer conn.Release()
+	tx, err := conn.Begin(f.ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(f.ctx, `UPDATE repos SET installation_id = 2 WHERE id = $1`, f.repo.ID)
+	require.NoError(t, err)
+
+	type result struct {
+		deleted bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		deleted, err := f.s.DeleteRepo(f.ctx, 1, f.repo.ID)
+		done <- result{deleted, err}
+	}()
+	require.Eventually(t, func() bool {
+		var blocked int
+		require.NoError(t, f.s.Pool().QueryRow(f.ctx,
+			`SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&blocked))
+		return blocked > 0
+	}, 10*time.Second, 10*time.Millisecond, "delete should wait for the concurrent transfer")
+	require.NoError(t, tx.Commit(f.ctx))
+
+	got := <-done
+	require.NoError(t, got.err)
+	assert.False(t, got.deleted, "a removal that lost the race to a transfer keeps the repository")
+	repo, err := f.s.GetRepo(f.ctx, f.repo.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), repo.InstallationID)
 }
 
 func TestRepoArchived(t *testing.T) {

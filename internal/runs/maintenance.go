@@ -659,8 +659,12 @@ func (s *Service) forgetUnlistedRepos(ctx context.Context, l installationListing
 		if !l.listed[r.InstallationID] || l.repos[r.ID] || degraded[r.InstallationID] {
 			continue
 		}
-		if err := s.st.DeleteRepo(ctx, r.ID); err != nil {
+		deleted, err := s.st.DeleteRepo(ctx, r.InstallationID, r.ID)
+		if err != nil {
 			return forgotten, storeErr(err, "forget repository %s", r.FullName)
+		}
+		if !deleted {
+			continue
 		}
 		forgotten++
 		s.log.InfoContext(ctx, "forgot a repository its installation no longer lists", "repo", r.FullName, "installation", r.InstallationID)

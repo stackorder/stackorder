@@ -68,9 +68,11 @@ func TestDeleteRepoQueuesPlanObjects(t *testing.T) {
 	f.planned(run.ID, ids["stacks/a"], "s3://bucket/runs/"+run.ID.String()+"/stacks-a/plan.txt")
 	f.planned(run.ID, ids["stacks/b"], "")
 
-	require.NoError(t, f.s.DeleteRepo(f.ctx, f.repo.ID))
+	deleted, err := f.s.DeleteRepo(f.ctx, f.repo.InstallationID, f.repo.ID)
+	require.NoError(t, err)
+	require.True(t, deleted)
 
-	_, err := f.s.GetRepo(f.ctx, f.repo.ID)
+	_, err = f.s.GetRepo(f.ctx, f.repo.ID)
 	assert.ErrorIs(t, err, store.ErrNotFound)
 
 	pending, err := f.s.ClaimObjectDeletions(f.ctx, 10)
@@ -97,7 +99,10 @@ func TestDeleteRepoCapturesConcurrentPlanURL(t *testing.T) {
 	require.NoError(t, err)
 
 	done := make(chan error, 1)
-	go func() { done <- f.s.DeleteRepo(f.ctx, f.repo.ID) }()
+	go func() {
+		_, err := f.s.DeleteRepo(f.ctx, f.repo.InstallationID, f.repo.ID)
+		done <- err
+	}()
 
 	require.Eventually(t, func() bool {
 		var blocked int

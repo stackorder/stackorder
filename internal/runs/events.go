@@ -955,8 +955,8 @@ func (s *Service) HandleInstallationRepositories(ctx context.Context, ev *gh.Ins
 		return nil
 	}
 	for _, r := range ev.RepositoriesRemoved {
-		if err := s.st.DeleteRepo(ctx, r.ID); err != nil {
-			return storeErr(err, "delete repository %s", r.FullName)
+		if err := s.forgetRepo(ctx, inst.ID, r); err != nil {
+			return err
 		}
 	}
 	if len(ev.RepositoriesAdded) == 0 {
@@ -970,6 +970,20 @@ func (s *Service) HandleInstallationRepositories(ctx context.Context, ev *gh.Ins
 		return storeErr(err, "installation %d", inst.ID)
 	}
 	return s.addRepos(ctx, inst.ID, ev.RepositoriesAdded)
+}
+
+// forgetRepo deletes a repository an installation lost, unless it is stored
+// under another installation, which a transfer recorded first.
+func (s *Service) forgetRepo(ctx context.Context, installationID int64, r gh.Repository) error {
+	deleted, err := s.st.DeleteRepo(ctx, installationID, r.ID)
+	if err != nil {
+		return storeErr(err, "delete repository %s", r.FullName)
+	}
+	if !deleted {
+		s.log.InfoContext(ctx, "kept a removed repository that is not stored under the installation it was removed from",
+			"repo", r.FullName, "repo_id", r.ID, "installation", installationID)
+	}
+	return nil
 }
 
 // HandleRepository forgets a deleted repository as a removal does, and
@@ -986,8 +1000,8 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 	}
 	switch ev.Action {
 	case "deleted":
-		if err := s.st.DeleteRepo(ctx, ev.Repository.ID); err != nil {
-			return storeErr(err, "delete repository %s", ev.Repository.FullName)
+		if err := s.forgetRepo(ctx, ev.InstallationID(), *ev.Repository); err != nil {
+			return err
 		}
 		s.refreshDriftGauge(ctx)
 		return nil

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -60,12 +61,7 @@ func (s *Store) UpsertRepo(ctx context.Context, p RepoParams) (Repo, error) {
 	}
 	var out Repo
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('repo:' || lower($1), 0))`, p.FullName); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE repos SET full_name = full_name || '~' || id::text, updated_at = now()
-			WHERE lower(full_name) = lower($2) AND id <> $1`, p.ID, p.FullName); err != nil {
+		if err := claimRepoName(ctx, tx, p.ID, p.FullName); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -83,6 +79,51 @@ func (s *Store) UpsertRepo(ctx context.Context, p RepoParams) (Repo, error) {
 		}
 		var err error
 		out, err = queryOne[Repo](ctx, tx, repoSelect+` WHERE r.id = $1`, p.ID)
+		return err
+	})
+	return out, wrap(op, err)
+}
+
+// claimRepoName takes the lock UpsertRepo and RenameRepo hold on a full
+// name and moves aside a stale row of a different repository holding it.
+func claimRepoName(ctx context.Context, tx pgx.Tx, id int64, fullName string) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('repo:' || lower($1), 0))`, fullName); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE repos SET full_name = full_name || '~' || id::text, updated_at = now()
+		WHERE lower(full_name) = lower($2) AND id <> $1`, id, fullName)
+	return err
+}
+
+// RenameRepo records the full name GitHub now gives a stored repository,
+// keeping every other field, as UpsertRepo would move a stale row holding
+// the name aside. When installationID is not 0 and names an installation
+// the store knows, the repository is also moved to it; an unknown one
+// keeps the stored installation. An unknown repository is ErrNotFound.
+func (s *Store) RenameRepo(ctx context.Context, id int64, fullName string, installationID int64) (Repo, error) {
+	const op = "rename repo"
+	if id == 0 || fullName == "" {
+		return Repo{}, invalid(op, "id and full name are required")
+	}
+	var out Repo
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := claimRepoName(ctx, tx, id, fullName); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE repos SET
+				full_name = $2,
+				installation_id = COALESCE((SELECT i.id FROM installations i WHERE i.id = $3), installation_id),
+				updated_at = now()
+			WHERE id = $1`, id, fullName, installationID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		out, err = queryOne[Repo](ctx, tx, repoSelect+` WHERE r.id = $1`, id)
 		return err
 	})
 	return out, wrap(op, err)
@@ -240,9 +281,19 @@ func (s *Store) GetDefaultGraph(ctx context.Context, repoID int64) (*v1.Graph, u
 // same transaction. The stack rows are deleted explicitly first and their
 // objects queued from the deleted rows, so a plan_url a concurrent result
 // records up to the moment of deletion is captured rather than escaping
-// through the cascade. Deleting an unknown repository is not an error.
-func (s *Store) DeleteRepo(ctx context.Context, id int64) error {
+// through the cascade. Only a repository stored under installationID is
+// deleted, so a removal from the installation a repository was transferred
+// away from leaves it under its new one; it reports whether one was.
+func (s *Store) DeleteRepo(ctx context.Context, installationID, id int64) (bool, error) {
+	var deleted bool
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT true FROM repos WHERE id = $1 AND installation_id = $2 FOR UPDATE`, id, installationID).Scan(&deleted)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			WITH deleted AS (
 				DELETE FROM run_stacks rs
@@ -255,10 +306,13 @@ func (s *Store) DeleteRepo(ctx context.Context, id int64) error {
 			ON CONFLICT (run_id, stack_key) DO NOTHING`, id); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `DELETE FROM repos WHERE id = $1`, id)
+		_, err = tx.Exec(ctx, `DELETE FROM repos WHERE id = $1`, id)
 		return err
 	})
-	return wrap("delete repo", err)
+	if err != nil {
+		return false, wrap("delete repo", err)
+	}
+	return deleted, nil
 }
 
 func lowerAll(in []string) []string {
