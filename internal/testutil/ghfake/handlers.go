@@ -472,7 +472,7 @@ func (s *Server) getRepoByID(w http.ResponseWriter, r *http.Request, c *caller) 
 	id, err := strconv.ParseInt(r.PathValue("repository_id"), 10, 64)
 	if err == nil {
 		for _, rs := range s.repos {
-			if rs.repo.ID == id && (c.kind != "installation" || rs.installation == 0 || rs.installation == c.installationID) {
+			if rs.repo.ID == id && (c.kind != "installation" || !rs.repo.Private || rs.installation == 0 || rs.installation == c.installationID) {
 				writeJSON(w, http.StatusOK, rs.repo)
 				return
 			}
