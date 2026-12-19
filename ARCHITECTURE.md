@@ -1056,7 +1056,9 @@ job named after the stack) moves its stack from `planned` to `failed`
 `plan_run_id` and `plan_run_attempt`, recorded from the reporting job's
 OIDC `run_id` and `run_attempt`, are the job's run and attempt; the plan
 run then fails too (`advancePlan` moves a plan run from `planned` or
-`unconfirmed` to `failed`). A completed
+`unconfirmed` to `failed`). A redelivery for a row it already failed
+runs `advance` and the render again, so a failure interrupted between the
+row update and the run's status still finishes the run. A completed
 `workflow_run` of any workflow but `stackorder-run.yml`, matched the same
 way and of an attempt no older than `runs.workflow_run_attempt`, closes the
 open pull request plan run it registered (`closeUnreportedPlan`): with the
@@ -1093,7 +1095,8 @@ protection can pass.
    `gatePlanJobs` lists the jobs of each distinct `plan_run_id` and
    `plan_run_attempt` once (`actions/runs/{id}/attempts/{n}/jobs`) and
    refuses a row whose plan job, matched by name as `workflow_job` events
-   are, has not completed or ended other than `success` or `skipped`, which covers a job still
+   are against every row of the plan view and then kept only when it
+   matches a row of that attempt, has not completed or ended other than `success` or `skipped`, which covers a job still
    running steps after its report and a lost failure delivery. Every row
    of the attempt is also refused while any job of the attempt named after
    no stack, as with a hand-built job given its own `name`, has not
