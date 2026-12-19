@@ -134,7 +134,10 @@ dependencies.
   now, and an installation that cannot read the repository changes
   nothing. `RenameRepo` and `UpsertRepo` take
   the same per-name advisory lock and rename a different row holding the
-  name to `full_name~id`. `store.DeleteRepo` deletes a repository only while
+  name to `full_name~id`. A default branch change in a delivery is recorded
+  with `store.SetRepoDefaultBranch`, which leaves the name and installation
+  alone, so it never writes back an identity read before a rename or
+  transfer. `store.DeleteRepo` deletes a repository only while
   it is stored under the installation that removes it, holding the row lock,
   so a `removed` delivery from the installation a transfer left never
   deletes it once the new installation recorded it. Names a person or

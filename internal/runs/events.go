@@ -848,9 +848,7 @@ func (s *Service) syncDefaultBranch(ctx context.Context, repo store.Repo, branch
 	if branch == "" || branch == repo.DefaultBranch {
 		return repo, nil
 	}
-	updated, err := s.st.UpsertRepo(ctx, store.RepoParams{
-		ID: repo.ID, InstallationID: repo.InstallationID, FullName: repo.FullName, DefaultBranch: branch, Private: repo.Private,
-	})
+	updated, err := s.st.SetRepoDefaultBranch(ctx, repo.ID, branch)
 	if err != nil {
 		return repo, storeErr(err, "update default branch of %s", repo.FullName)
 	}
