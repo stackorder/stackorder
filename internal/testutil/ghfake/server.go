@@ -116,6 +116,7 @@ type Server struct {
 	applyFailures  []failure
 	beforeNext     []hook
 	onDispatch     func(Dispatch)
+	artifactsOf    func(repo string, runID int64) []gh.Artifact
 	nextID         int64
 	nextRepoID     int64
 	nextAccountID  int64
@@ -179,6 +180,7 @@ type repoState struct {
 	jobs          map[int64][]gh.WorkflowJob
 	artifacts     map[int64][]gh.Artifact
 	pending       map[int64][]gh.PendingDeployment
+	deletedRuns   map[int64]bool
 	issues        []*gh.Issue
 	moved         map[int]string
 	runNumber     int
@@ -413,6 +415,7 @@ func (s *Server) ensureRepo(full string) *repoState {
 		jobs:          map[int64][]gh.WorkflowJob{},
 		artifacts:     map[int64][]gh.Artifact{},
 		pending:       map[int64][]gh.PendingDeployment{},
+		deletedRuns:   map[int64]bool{},
 	}
 	s.repos[k] = rs
 	return rs
@@ -707,6 +710,19 @@ func (s *Server) AddArtifacts(repo string, runID int64, artifacts ...gh.Artifact
 	}
 }
 
+// DeleteWorkflowRun removes a workflow run with its jobs, artifacts and
+// pending deployments, so that each of them is not found.
+func (s *Server) DeleteWorkflowRun(repo string, runID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs := s.ensureRepo(repo)
+	rs.runs = slices.DeleteFunc(rs.runs, func(r *gh.WorkflowRun) bool { return r.ID == runID })
+	delete(rs.jobs, runID)
+	delete(rs.artifacts, runID)
+	delete(rs.pending, runID)
+	rs.deletedRuns[runID] = true
+}
+
 // SetPendingDeployments replaces the environments a run waits on.
 func (s *Server) SetPendingDeployments(repo string, runID int64, pending []gh.PendingDeployment) {
 	s.mu.Lock()
@@ -830,6 +846,16 @@ func (s *Server) OnDispatch(fn func(Dispatch)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onDispatch = fn
+}
+
+// OnListArtifacts registers a function that lists the artifacts of a
+// workflow run whose artifacts no test has set, for tests that simulate the
+// runner uploading them. A run it lists artifacts for exists even when no
+// test added it.
+func (s *Server) OnListArtifacts(fn func(repo string, runID int64) []gh.Artifact) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.artifactsOf = fn
 }
 
 // AddComment stores a comment on an issue or pull request as if login had
