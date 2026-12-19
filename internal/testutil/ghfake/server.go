@@ -448,6 +448,40 @@ func (s *Server) SetRepo(fullName string, repo gh.Repository) {
 	rs.repo = repo
 }
 
+// RenameRepo gives a repository a new full name, keeping its id and
+// everything recorded under it, so the old name no longer resolves. When
+// installationID is not 0 the repository also moves to that installation,
+// which must exist, as a transfer to another account does.
+func (s *Server) RenameRepo(from, to string, installationID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repos[strings.ToLower(from)]
+	if !ok {
+		s.t.Fatalf("ghfake: rename of unknown repository %s", from)
+	}
+	if _, taken := s.repos[strings.ToLower(to)]; taken && !strings.EqualFold(from, to) {
+		s.t.Fatalf("ghfake: rename of %s to %s, which exists", from, to)
+	}
+	delete(s.repos, strings.ToLower(from))
+	owner, name, _ := strings.Cut(to, "/")
+	rs.repo.FullName, rs.repo.Name = to, name
+	rs.repo.Owner = gh.User{Login: owner, Type: "Organization"}
+	rs.repo.HTMLURL = "https://github.com/" + to
+	s.repos[strings.ToLower(to)] = rs
+	if installationID != 0 {
+		if _, ok := s.installations[installationID]; !ok {
+			s.t.Fatalf("ghfake: transfer of %s to unknown installation %d", from, installationID)
+		}
+		rs.installation = installationID
+	}
+	for id, in := range s.installations {
+		in.repos = slices.DeleteFunc(in.repos, func(r string) bool { return strings.EqualFold(r, from) })
+		if id == rs.installation {
+			in.repos = append(in.repos, to)
+		}
+	}
+}
+
 // SetPull creates or replaces a pull request. Missing head and base
 // repositories default to the repository itself, the state to open and the
 // base branch to the default branch.

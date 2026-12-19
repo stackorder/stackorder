@@ -146,3 +146,16 @@ func (c *Client) GetRepository(ctx context.Context, repo string) (*Repository, e
 	}
 	return &r, nil
 }
+
+// GetRepositoryByID returns a repository's metadata by its GitHub id, under
+// the name and owner GitHub gives it now.
+func (c *Client) GetRepositoryByID(ctx context.Context, id int64) (*Repository, error) {
+	if id <= 0 {
+		return nil, fmt.Errorf("gh: repository id %d is not valid", id)
+	}
+	var r Repository
+	if err := c.get(ctx, "/repositories/{repository_id}", "/repositories/"+strconv.FormatInt(id, 10), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
