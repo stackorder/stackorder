@@ -214,6 +214,24 @@ func TestRenameRepo(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrInvalid)
 }
 
+func TestSetRepoDefaultBranchKeepsTheIdentity(t *testing.T) {
+	f := newFixture(t)
+	f.addRepo(2, 200, "globex", "globex/platform")
+	_, err := f.s.RenameRepo(f.ctx, f.repo.ID, "globex/infra", 2)
+	require.NoError(t, err)
+
+	got, err := f.s.SetRepoDefaultBranch(f.ctx, f.repo.ID, "trunk")
+	require.NoError(t, err)
+	assert.Equal(t, "trunk", got.DefaultBranch)
+	assert.Equal(t, "globex/infra", got.FullName, "a default branch change keeps the name recorded since it was read")
+	assert.Equal(t, int64(2), got.InstallationID)
+
+	_, err = f.s.SetRepoDefaultBranch(f.ctx, 404, "trunk")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = f.s.SetRepoDefaultBranch(f.ctx, f.repo.ID, "")
+	require.ErrorIs(t, err, store.ErrInvalid)
+}
+
 func TestDeleteRepoWaitsForATransfer(t *testing.T) {
 	f := newFixture(t)
 	_, err := f.s.UpsertInstallation(f.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})

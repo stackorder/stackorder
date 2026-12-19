@@ -129,6 +129,29 @@ func (s *Store) RenameRepo(ctx context.Context, id int64, fullName string, insta
 	return out, wrap(op, err)
 }
 
+// SetRepoDefaultBranch records a repository's default branch, keeping its
+// name and installation, which only UpsertRepo and RenameRepo write. An
+// unknown repository is ErrNotFound.
+func (s *Store) SetRepoDefaultBranch(ctx context.Context, id int64, branch string) (Repo, error) {
+	const op = "set repo default branch"
+	if id == 0 || branch == "" {
+		return Repo{}, invalid(op, "id and branch are required")
+	}
+	var out Repo
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE repos SET default_branch = $2, updated_at = now() WHERE id = $1`, id, branch)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return pgx.ErrNoRows
+		}
+		out, err = queryOne[Repo](ctx, tx, repoSelect+` WHERE r.id = $1`, id)
+		return err
+	})
+	return out, wrap(op, err)
+}
+
 // GetRepo returns one repository by GitHub id.
 func (s *Store) GetRepo(ctx context.Context, id int64) (Repo, error) {
 	out, err := queryOne[Repo](ctx, s.db, repoSelect+` WHERE r.id = $1`, id)
