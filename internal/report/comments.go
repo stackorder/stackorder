@@ -156,8 +156,9 @@ func unappliedUnlockAdvice(unapplied []v1.LockInfo) string {
 	named := command.Command{Verb: command.Unlock, Stacks: keys}
 	switch {
 	case !named.RoundTrips():
-		return "A comment cannot name " + agree(len(keys), "this stack", "these stacks") + ", so release " + agree(len(keys), "it", "them") +
-			" in the Stackorder UI, or with the CLI's " + code("stackorder unlock") + " and " + agree(len(keys), "its exact stack key", "their exact stack keys") + ".\n"
+		return "A comment cannot name " + agree(len(keys), "this stack", "these stacks") + ". The Stackorder UI and the CLI's " + code("stackorder unlock") +
+			" release a stack's lock whoever holds it, so first check on the stack's page in the UI that this pull request still holds " + agree(len(keys), "it", "each one") +
+			", then release " + agree(len(keys), "it", "them") + " there, or with " + code("stackorder unlock") + " and " + agree(len(keys), "its exact stack key", "their exact stack keys") + ".\n"
 	case len(keys) > maxListItems:
 		return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
 	}
