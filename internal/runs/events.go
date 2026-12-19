@@ -24,16 +24,32 @@ func (s *Service) eventRepo(ctx context.Context, ev *gh.EventCommon) (store.Repo
 		return store.Repo{}, false, nil
 	}
 	repo, err := s.st.GetRepo(ctx, ev.Repository.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		repo, err = s.st.GetRepoByName(ctx, ev.Repository.FullName)
-	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return store.Repo{}, false, nil
 	case err != nil:
 		return store.Repo{}, false, storeErr(err, "repository %s", ev.Repository.FullName)
 	}
+	if repo, err = s.followRename(ctx, repo, ev.Repository.FullName, 0); err != nil {
+		return store.Repo{}, false, err
+	}
 	return repo, !repo.Suspended, nil
+}
+
+// followRename records the full name a delivery or a runner token signed by
+// GitHub gives a stored repository, and the installation a transfer moved
+// it to when installationID is not 0, when they differ from the stored ones.
+func (s *Service) followRename(ctx context.Context, repo store.Repo, fullName string, installationID int64) (store.Repo, error) {
+	if fullName == "" || (fullName == repo.FullName && (installationID == 0 || installationID == repo.InstallationID)) {
+		return repo, nil
+	}
+	renamed, err := s.st.RenameRepo(ctx, repo.ID, fullName, installationID)
+	if err != nil {
+		return repo, storeErr(err, "record the new name %s of repository %s", fullName, repo.FullName)
+	}
+	s.log.InfoContext(ctx, "repository renamed or transferred", "repo_id", repo.ID,
+		"from", repo.FullName, "to", renamed.FullName, "installation", renamed.InstallationID)
+	return renamed, nil
 }
 
 // HandlePullRequest reacts to pull request activity: a fork gets a neutral
@@ -986,7 +1002,8 @@ func (s *Service) forgetRepo(ctx context.Context, installationID int64, r gh.Rep
 	return nil
 }
 
-// HandleRepository forgets a deleted repository as a removal does, and
+// HandleRepository forgets a deleted repository as a removal does, records
+// the new name and installation of a renamed or transferred one, and
 // records whether a stored repository is archived when it is archived or
 // unarchived. The flag is read back from GitHub rather than taken from the
 // payload, under a per-repository lock, so deliveries that arrive out of
@@ -1005,6 +1022,20 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 		}
 		s.refreshDriftGauge(ctx)
 		return nil
+	case "renamed", "transferred":
+		repo, err := s.st.GetRepo(ctx, ev.Repository.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return storeErr(err, "repository %s", ev.Repository.FullName)
+		}
+		var installationID int64
+		if ev.Action == "transferred" {
+			installationID = ev.InstallationID()
+		}
+		_, err = s.followRename(ctx, repo, ev.Repository.FullName, installationID)
+		return err
 	case "archived", "unarchived":
 	default:
 		return nil
