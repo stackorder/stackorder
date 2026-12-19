@@ -1103,11 +1103,7 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 		if err != nil {
 			return storeErr(err, "repository %s", ev.Repository.FullName)
 		}
-		var installationID int64
-		if ev.Action == "transferred" {
-			installationID = ev.InstallationID()
-		}
-		_, err = s.followRename(ctx, repo, ev.Repository.FullName, installationID)
+		_, err = s.followRename(ctx, repo, ev.Repository.FullName, ev.InstallationID())
 		return err
 	case "archived", "unarchived":
 	default:
