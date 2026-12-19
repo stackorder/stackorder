@@ -558,10 +558,8 @@ func gateArtifacts(ctx context.Context, in gateInput, view planView, keys []stri
 	var out []report.GateFailure
 	for _, id := range runs {
 		arts, err := in.client.ListArtifacts(ctx, in.repo.FullName, id)
-		switch {
-		case errors.Is(err, gh.ErrNotFound):
-			continue
-		case err != nil:
+		gone := errors.Is(err, gh.ErrNotFound)
+		if err != nil && !gone {
 			return nil, fmt.Errorf("runs: artifacts of workflow run %d: %w", id, err)
 		}
 		listed := map[string]bool{}
@@ -574,9 +572,12 @@ func gateArtifacts(ctx context.Context, in gateInput, view planView, keys []stri
 				missing = append(missing, rs.Key)
 			}
 		}
+		reason := fmt.Sprintf("the plan artifact is missing from workflow run %d: the plan job has not uploaded it, or it was deleted; comment `stackorder plan` to plan again", id)
+		if gone {
+			reason = fmt.Sprintf("workflow run %d that made the plan no longer exists, and its plan artifact went with it; comment `stackorder plan` to plan again", id)
+		}
 		if len(missing) > 0 {
-			out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: missing,
-				Reason: fmt.Sprintf("the plan artifact is missing from workflow run %d: the plan job has not uploaded it, or it was deleted; comment `stackorder plan` to plan again", id)})
+			out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: missing, Reason: reason})
 		}
 	}
 	return out, nil
