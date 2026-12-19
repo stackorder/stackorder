@@ -1093,12 +1093,12 @@ protection can pass.
    `plan_run_attempt` once (`actions/runs/{id}/attempts/{n}/jobs`) and
    refuses a row whose plan job, matched by name as `workflow_job` events
    are, has not completed or did not succeed, which covers a job still
-   running steps after its report and a lost failure delivery. A row no
-   job of its attempt is named after, as with a hand-built job given its
-   own `name`, is refused while any job of the attempt named after no
-   stack has not completed or ended other than `success` or `skipped`,
-   since that job may be its plan job; a row with `plan_run_attempt` 0 and
-   a 404 pass. With `apply.from_plan`, `gateArtifacts` then lists the
+   running steps after its report and a lost failure delivery. Every row
+   of the attempt is also refused while any job of the attempt named after
+   no stack, as with a hand-built job given its own `name`, has not
+   completed or ended other than `success` or `skipped`, since that job may
+   be its plan job and a job named after the row, such as a matrix lint
+   job, need not be; a row with `plan_run_attempt` 0 and a 404 pass. With `apply.from_plan`, `gateArtifacts` then lists the
    artifacts of each distinct `plan_run_id` once and refuses the other
    rows whose `plan_artifact` the list lacks, or all of them when GitHub
    answers 404 for the workflow run, since deleting a run deletes its
