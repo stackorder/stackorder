@@ -594,7 +594,8 @@ func finishedFor(mode v1.RunMode, st v1.StackStatus) bool {
 // workflow run that registered a plan run. A plan job that completes
 // without success fails the plan its stack reported from the same attempt
 // of the workflow run, since a step after the report, such as the plan
-// artifact upload, did not succeed. Jobs it cannot match to a stack are
+// artifact upload, did not succeed; a skipped job ran no step, so it is
+// another job named after the stack. Jobs it cannot match to a stack are
 // ignored.
 func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent) error {
 	job := ev.WorkflowJob
@@ -602,7 +603,7 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 	if err != nil || !ok {
 		return err
 	}
-	if (job.Status == gh.RunStatusCompleted || ev.Action == "completed") && job.Conclusion != "" && job.Conclusion != gh.ConclusionSuccess {
+	if (job.Status == gh.RunStatusCompleted || ev.Action == "completed") && job.Conclusion != "" && job.Conclusion != gh.ConclusionSuccess && job.Conclusion != gh.ConclusionSkipped {
 		if err := s.failReportedPlan(ctx, repo, job); err != nil {
 			return err
 		}
