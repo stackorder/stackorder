@@ -319,6 +319,8 @@ func migrationLoss(version uint) string {
 		return "drops runs.render_due_at and its index; a finished run whose last render to GitHub failed is no longer rendered again, so its checks can stay in progress"
 	case 19:
 		return "drops repos.archived; the older release schedules drift checks and cross-repo plans for archived repositories again, which GitHub refuses, and counts their stacks as drifted"
+	case 20:
+		return "drops run_stacks.plan_run_attempt; the older release neither fails a stack whose plan job ended without success after reporting its plan nor makes the apply gate wait for that job, so a plan whose plan file never uploaded passes the gate again"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}
