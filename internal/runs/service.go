@@ -409,7 +409,7 @@ func (s *Service) pullHead(ctx context.Context, c *gh.Client, repo store.Repo, n
 }
 
 func (s *Service) permission(ctx context.Context, c *gh.Client, repo store.Repo, login string) (string, error) {
-	key := "perm:" + strconv.FormatInt(repo.ID, 10) + ":" + strings.ToLower(login)
+	key := "perm:" + strconv.FormatInt(repo.InstallationID, 10) + ":" + strconv.FormatInt(repo.ID, 10) + ":" + strings.ToLower(login)
 	if v, ok := s.cache.get(key, s.cfg.TeamCacheTTL, s.now()); ok {
 		return v, nil
 	}
