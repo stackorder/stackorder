@@ -1738,23 +1738,36 @@ func TestApplyOnMergeRetriesARateLimitedTeamCheck(t *testing.T) {
 }
 
 func TestApplyOnMergeRetriesOverTheDefaultGraphFromBeforeTheMerge(t *testing.T) {
-	for name, between := range map[string]func(e *env, g v1.Graph){
-		"retried": func(*env, v1.Graph) {},
-		"after a push records a graph": func(e *env, g v1.Graph) {
-			g.SHA = mergeSHA
+	const newerSHA = "7777777777777777777777777777777777777777"
+	pushGraph := func(sha string) func(e *env, g v1.Graph) {
+		return func(e *env, g v1.Graph) {
+			g.SHA = sha
 			gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
 			require.NoError(e.t, err)
 			_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
 			require.NoError(e.t, err)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
+		}
+	}
+	tests := []struct {
+		name     string
+		head     string
+		between  func(e *env, g v1.Graph)
+		recorded bool
+	}{
+		{name: "retried", head: mergeSHA, between: func(*env, v1.Graph) {}, recorded: true},
+		{name: "after a push records a graph", head: mergeSHA, between: pushGraph(mergeSHA), recorded: true},
+		{name: "after the branch moved past the merge", head: newerSHA, between: pushGraph(newerSHA)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			cfg := baseConfig()
 			cfg.Apply.Mode = v1.ApplyOnMerge
 			cfg.Apply.AllowedTeams = []string{"platform"}
 			e := newEnv(t, cfg)
 			e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
 			e.setDefaultGraph()
+			_, before, err := e.st.GetDefaultGraph(e.ctx, repoID)
+			require.NoError(t, err)
 			g := testGraph(headSHA)
 			g.Edges = slices.DeleteFunc(g.Edges, func(ed v1.Edge) bool { return ed.From == v1.StackRef(vpc) && ed.Type == v1.EdgeUsesModule })
 			e.openPull(7, headSHA)
@@ -1768,7 +1781,7 @@ func TestApplyOnMergeRetriesOverTheDefaultGraphFromBeforeTheMerge(t *testing.T) 
 				own, {Filename: "modules/vpc/main.tf", Status: "modified", SHA: "m1"},
 			}})
 			e.gh.SetComparison(repoName, mergeSHA, headSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{own}})
-			e.gh.SetRef(repoName, "heads/main", mergeSHA)
+			e.gh.SetRef(repoName, "heads/main", tt.head)
 			merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
 				Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
 			})
@@ -1777,8 +1790,12 @@ func TestApplyOnMergeRetriesOverTheDefaultGraphFromBeforeTheMerge(t *testing.T) 
 			require.ErrorIs(t, e.svc.HandlePullRequest(e.ctx, merged), gh.ErrRateLimited)
 			_, defID, err := e.st.GetDefaultGraph(e.ctx, repoID)
 			require.NoError(t, err)
-			require.Equal(t, *e.storedRun(runID).GraphID, defID, "the failed attempt recorded the planned graph as the default graph")
-			between(e, g)
+			if tt.recorded {
+				require.Equal(t, *e.storedRun(runID).GraphID, defID, "the failed attempt recorded the planned graph as the default graph")
+			} else {
+				require.Equal(t, before, defID, "the branch head is not the merge commit, so nothing was recorded")
+			}
+			tt.between(e, g)
 			_, want, err := e.st.GetDefaultGraph(e.ctx, repoID)
 			require.NoError(t, err)
 
