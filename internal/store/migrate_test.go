@@ -67,7 +67,9 @@ func populateForDowngrade(f *fixture) {
 	}
 	graphID, ids := f.saveGraph(f.repo.ID, g)
 	stackA, stackB := ids["a"], ids["b"]
-	_, err := s.SetMergeDefaultGraph(ctx, f.repo.ID, 7, "sha-merge", graphID)
+	_, err := s.CaptureMergeGraph(ctx, f.repo.ID, 7, "sha-merge")
+	require.NoError(t, err)
+	_, err = s.SetMergeDefaultGraph(ctx, f.repo.ID, 7, "sha-merge", graphID)
 	require.NoError(t, err)
 
 	apply := f.run(store.CreateRunParams{Mode: v1.ModeApply, SHA: "sha-apply", PRNumber: 7})
