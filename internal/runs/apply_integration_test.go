@@ -2105,6 +2105,41 @@ func TestASiblingDispatchDoesNotCarryTheStackOfARefusedOne(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestAStoppedApplyKeepsADispatchWhoseResendGitHubRefused(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.ApplyThenFailNext(route, http.StatusBadGateway, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2, "GitHub accepted the production send it answered with 502")
+
+	e.gh.BeforeNext(route, func() {
+		e.closePull(7)
+		e.gh.FailNext(route, http.StatusUnprocessableEntity, 1)
+	})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a refused resend says nothing of the first send, so its stack stays locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.Nil(t, d.CompletedAt, "%s dispatch kept", d.Environment)
+	}
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	for _, d := range accepted {
+		e.reportAll(d, nil)
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackApplied, stackStatuses(r)[vpc], "the workflow GitHub accepted first applied its stack")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
