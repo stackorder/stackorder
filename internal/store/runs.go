@@ -527,6 +527,20 @@ func (s *Store) FindRunByWorkflowRun(ctx context.Context, repoID, workflowRunID 
 	return out, wrap(op, err)
 }
 
+// ListRunsByPlanRun returns the plan runs of the repository, newest first,
+// with a row whose plan was reported from the given attempt of an Actions
+// workflow run.
+func (s *Store) ListRunsByPlanRun(ctx context.Context, repoID, workflowRunID int64, attempt int) ([]Run, error) {
+	if workflowRunID <= 0 || attempt <= 0 {
+		return nil, nil
+	}
+	out, err := queryAll[Run](ctx, s.db, runSelect+`
+		WHERE r.repo_id = $1 AND r.mode = 'plan'
+		  AND r.id IN (SELECT rs.run_id FROM run_stacks rs WHERE rs.plan_run_id = $2 AND rs.plan_run_attempt = $3)
+		ORDER BY r.created_at DESC, r.id DESC`, repoID, workflowRunID, attempt)
+	return out, wrap("list runs by plan run", err)
+}
+
 // FindRunForStack returns the newest run of the repository in the given
 // mode that was created at or after since and has a row for the stack.
 func (s *Store) FindRunForStack(ctx context.Context, repoID int64, stackID uuid.UUID, mode v1.RunMode, since time.Time) (Run, error) {
@@ -658,8 +672,11 @@ type RunStackPatch struct {
 	// IfStatus, when non-empty, applies the patch only if the current status
 	// is one of these; otherwise UpdateRunStack returns ErrConflict.
 	IfStatus []v1.StackStatus
-	Mode     *v1.RunMode
-	Wave     *int
+	// IfPlanRunID and IfPlanRunAttempt also require the row's recorded plan run and attempt.
+	IfPlanRunID      *int64
+	IfPlanRunAttempt *int
+	Mode             *v1.RunMode
+	Wave             *int
 	// Environment set to "" stores v1.DefaultEnvironment.
 	Environment    *string
 	Summary        *v1.PlanSummary
@@ -793,14 +810,17 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				updated_at = now()
 			WHERE run_id = $1 AND stack_id = $2
 			  AND (cardinality($22::text[]) = 0 OR status = ANY($22::text[]))
+			  AND ($29::bigint IS NULL OR plan_run_id = $29::bigint)
+			  AND ($30::integer IS NULL OR plan_run_attempt = $30::integer)
 			RETURNING *
 		)
 		SELECT `+runStackCols+` FROM rs JOIN stacks s ON s.id = rs.stack_id`,
 		runID, stackID, p.Status, p.Mode, p.Wave, p.Environment, p.Summary,
 		adds, changes, destroys, replaces, p.HasChanges, p.ExitCode, p.JobURL, p.PlanArtifact,
 		p.PlanRunID, text, truncated, p.ErrorText, startedStatuses, finishedStackStates, strs(p.IfStatus),
-		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused, p.PlanRunAttempt)
-	if errors.Is(err, pgx.ErrNoRows) && len(p.IfStatus) > 0 {
+		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused, p.PlanRunAttempt,
+		p.IfPlanRunID, p.IfPlanRunAttempt)
+	if errors.Is(err, pgx.ErrNoRows) && (len(p.IfStatus) > 0 || p.IfPlanRunID != nil || p.IfPlanRunAttempt != nil) {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM run_stacks WHERE run_id = $1 AND stack_id = $2`, runID, stackID)
 	}
 	return out, wrap(op, err)

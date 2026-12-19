@@ -347,6 +347,42 @@ func TestSupersedeRuns(t *testing.T) {
 	assert.Zero(t, n, "runs without a pull request are never superseded")
 }
 
+func TestRunStackPlanRunGuardAndLookup(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a", "stacks/b")
+	plan := f.run(store.CreateRunParams{Mode: v1.ModePlan})
+	apply := f.run(store.CreateRunParams{Mode: v1.ModeApply})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, plan.ID, []store.RunStack{{StackID: ids["stacks/a"]}, {StackID: ids["stacks/b"]}}))
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, apply.ID, []store.RunStack{{StackID: ids["stacks/a"]}}))
+	planned := v1.StackPlanned
+	for _, run := range []uuid.UUID{plan.ID, apply.ID} {
+		_, err := f.s.UpdateRunStack(f.ctx, run, ids["stacks/a"], store.RunStackPatch{Status: &planned, PlanRunID: ptr(int64(41)), PlanRunAttempt: ptr(2)})
+		require.NoError(t, err)
+	}
+
+	runs, err := f.s.ListRunsByPlanRun(f.ctx, plan.RepoID, 41, 2)
+	require.NoError(t, err)
+	require.Len(t, runs, 1, "only plan runs")
+	assert.Equal(t, plan.ID, runs[0].ID)
+	for _, miss := range []struct {
+		repo, run int64
+		attempt   int
+	}{{plan.RepoID, 41, 1}, {plan.RepoID, 42, 2}, {plan.RepoID + 1, 41, 2}, {plan.RepoID, 0, 0}} {
+		runs, err = f.s.ListRunsByPlanRun(f.ctx, miss.repo, miss.run, miss.attempt)
+		require.NoError(t, err)
+		assert.Empty(t, runs, "%+v", miss)
+	}
+
+	failed := v1.StackFailed
+	_, err = f.s.UpdateRunStack(f.ctx, plan.ID, ids["stacks/a"], store.RunStackPatch{Status: &failed, IfPlanRunID: ptr(int64(41)), IfPlanRunAttempt: ptr(1)})
+	require.ErrorIs(t, err, store.ErrConflict, "another attempt")
+	_, err = f.s.UpdateRunStack(f.ctx, plan.ID, ids["stacks/a"], store.RunStackPatch{Status: &failed, IfPlanRunID: ptr(int64(40)), IfPlanRunAttempt: ptr(2)})
+	require.ErrorIs(t, err, store.ErrConflict, "another workflow run")
+	one, err := f.s.UpdateRunStack(f.ctx, plan.ID, ids["stacks/a"], store.RunStackPatch{Status: &failed, IfPlanRunID: ptr(int64(41)), IfPlanRunAttempt: ptr(2)})
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackFailed, one.Status)
+}
+
 func TestRunStacks(t *testing.T) {
 	f := newFixture(t)
 	ids := f.stacks("stacks/a", "stacks/b", "stacks/c")
