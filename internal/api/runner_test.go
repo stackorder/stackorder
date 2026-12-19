@@ -89,6 +89,20 @@ func TestRunnerAuthentication(t *testing.T) {
 			status: http.StatusForbidden, message: `repository_id "999" is not the id of acme/infra`,
 		},
 		{
+			name: "repository recreated under the same name",
+			prepare: func(e *runnerEnv) string {
+				return e.issuer.Token(e.issuer.PlanClaims("ACME/infra", "999", 7, testSHA))
+			},
+			status: http.StatusForbidden, message: `repository_id "999" is not the id of acme/infra`,
+		},
+		{
+			name: "repository_id not a number",
+			prepare: func(e *runnerEnv) string {
+				return e.issuer.Token(e.issuer.PlanClaims("acme/infra", "infra", 7, testSHA))
+			},
+			status: http.StatusForbidden, message: `repository_id "infra" is not a repository id`,
+		},
+		{
 			name: "suspended installation",
 			prepare: func(e *runnerEnv) string {
 				e.db.mu.Lock()
@@ -190,6 +204,28 @@ func TestRunnerAuthentication(t *testing.T) {
 			assert.Equal(t, createRunBody(), call.body)
 		})
 	}
+}
+
+func TestRunnerTokenRecordsARename(t *testing.T) {
+	e := newRunnerEnv(t)
+	e.db.addRepo(200, 2, "globex", "acme/platform-infra")
+	token := e.issuer.Token(e.issuer.PlanClaims("acme/platform-infra", "100", 7, testSHA))
+	body := createRunBody()
+	body.Repo = "acme/platform-infra"
+
+	rec := e.do(bearer(newRequest(t, http.MethodPost, "/v1/runs", body), token))
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	assert.Equal(t, "acme/platform-infra", e.runs.last().p.Claims.Repository)
+	renamed, err := e.db.GetRepoByName(t.Context(), "acme/platform-infra")
+	require.NoError(t, err)
+	assert.Equal(t, int64(100), renamed.ID, "the token's name is recorded for its repository_id")
+	assert.Equal(t, int64(1), renamed.InstallationID)
+	stale, err := e.db.GetRepo(t.Context(), 200)
+	require.NoError(t, err)
+	assert.Equal(t, "acme/platform-infra~200", stale.FullName, "the stale row holding the name is moved aside")
+	_, err = e.db.GetRepoByName(t.Context(), "acme/infra")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	assert.Contains(t, e.logs.String(), `"msg":"repository renamed"`)
 }
 
 func TestRunnerPrincipals(t *testing.T) {

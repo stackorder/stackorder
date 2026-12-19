@@ -217,15 +217,9 @@ func (s *server) runnerIdentity(ctx context.Context, raw string) (identity, erro
 	if err != nil {
 		return identity{}, fmt.Errorf("verify runner token: %w", err)
 	}
-	repo, err := s.db.GetRepoByName(ctx, claims.Repository)
-	if errors.Is(err, store.ErrNotFound) {
-		return identity{}, forbidden(fmt.Sprintf("repository %q is not installed on this server", claims.Repository))
-	}
+	repo, err := s.runnerRepo(ctx, claims)
 	if err != nil {
-		return identity{}, fmt.Errorf("look up runner repository: %w", err)
-	}
-	if claims.RepositoryID != strconv.FormatInt(repo.ID, 10) {
-		return identity{}, forbidden(fmt.Sprintf("repository_id %q is not the id of %s", claims.RepositoryID, repo.FullName))
+		return identity{}, err
 	}
 	if repo.Suspended {
 		return identity{}, forbidden("the App installation of " + repo.FullName + " is suspended")
@@ -234,6 +228,36 @@ func (s *server) runnerIdentity(ctx context.Context, raw string) (identity, erro
 		return identity{}, fmt.Errorf("runner workflow: %w", err)
 	}
 	return identity{Principal: principal.Principal{Kind: principal.OIDC, Login: claims.Actor, Claims: claims}}, nil
+}
+
+// runnerRepo finds a runner token's repository by its repository_id claim
+// and records the repository claim as its name, since GitHub signs both
+// together and a rename or transfer reaches the server no sooner.
+func (s *server) runnerRepo(ctx context.Context, claims *oidc.Claims) (store.Repo, error) {
+	id, err := strconv.ParseInt(claims.RepositoryID, 10, 64)
+	if err != nil || id <= 0 {
+		return store.Repo{}, forbidden(fmt.Sprintf("repository_id %q is not a repository id", claims.RepositoryID))
+	}
+	repo, err := s.db.GetRepo(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		named, nameErr := s.db.GetRepoByName(ctx, claims.Repository)
+		if nameErr == nil {
+			return store.Repo{}, forbidden(fmt.Sprintf("repository_id %q is not the id of %s", claims.RepositoryID, named.FullName))
+		}
+		return store.Repo{}, forbidden(fmt.Sprintf("repository %q is not installed on this server", claims.Repository))
+	}
+	if err != nil {
+		return store.Repo{}, fmt.Errorf("look up runner repository: %w", err)
+	}
+	if claims.Repository == "" || claims.Repository == repo.FullName {
+		return repo, nil
+	}
+	renamed, err := s.db.RenameRepo(ctx, repo.ID, claims.Repository, 0)
+	if err != nil {
+		return store.Repo{}, fmt.Errorf("record the new name %s of repository %s: %w", claims.Repository, repo.FullName, err)
+	}
+	s.log.InfoContext(ctx, "repository renamed", "repo_id", repo.ID, "from", repo.FullName, "to", renamed.FullName)
+	return renamed, nil
 }
 
 func (s *server) sessionIdentity(ctx context.Context, value string) (identity, error) {
