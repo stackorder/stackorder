@@ -72,8 +72,27 @@ func (s *Service) dispatchWave(ctx context.Context, id uuid.UUID, wave int) erro
 		return err
 	}
 	if wave > run.CurrentWave {
-		if _, err := s.st.AdvanceRunWave(ctx, id, wave); err != nil {
-			return storeErr(err, "advance run %s to wave %d", id, wave)
+		err := s.st.InTx(ctx, func(tx *store.Store) error {
+			if err := tx.LockKey(ctx, dispatchKey(id)); err != nil {
+				return err
+			}
+			current, err := tx.GetRun(ctx, id)
+			if err != nil {
+				return storeErr(err, "run %s", id)
+			}
+			if stoppedByClose(current) {
+				return errStoppedAlready
+			}
+			if _, err := tx.AdvanceRunWave(ctx, id, wave); err != nil {
+				return storeErr(err, "advance run %s to wave %d", id, wave)
+			}
+			return nil
+		})
+		if errors.Is(err, errStoppedAlready) {
+			return s.advance(ctx, id)
+		}
+		if err != nil {
+			return err
 		}
 		run.CurrentWave = wave
 	}
