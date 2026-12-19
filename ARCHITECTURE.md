@@ -1089,10 +1089,17 @@ protection can pass.
    permission) when set.
 3. Every affected stack has a `planned` row for the current head SHA, with
    a plan artifact when `apply.from_plan` is true, that no apply overtook.
-   With `apply.from_plan`, `gateArtifacts` lists the artifacts of each
-   distinct `plan_run_id` once and refuses the rows whose `plan_artifact`
-   the list lacks; an expired artifact passes, for the CLI's re-plan, and
-   so does a workflow run GitHub answers 404 for. The overtaken check:
+   `gatePlanJobs` lists the jobs of each distinct `plan_run_id` and
+   `plan_run_attempt` once (`actions/runs/{id}/attempts/{n}/jobs`) and
+   refuses a row whose plan job, matched by name as `workflow_job` events
+   are, has not completed or did not succeed, which covers a job still
+   running steps after its report and a lost failure delivery; a row with
+   `plan_run_attempt` 0, a job it cannot match and a 404 pass. With
+   `apply.from_plan`, `gateArtifacts` then lists the artifacts of each
+   distinct `plan_run_id` once and refuses the other rows whose
+   `plan_artifact` the list lacks, or all of them when GitHub answers 404
+   for the workflow run, since deleting a run deletes its artifacts; an
+   expired artifact passes, for the CLI's re-plan. The overtaken check:
    the newest `applied` apply row of the stack by a run of another pull
    request or a manual run (`store.LatestApplies`) must not have finished
    after the plan row started (`started_at`, else the plan run's
