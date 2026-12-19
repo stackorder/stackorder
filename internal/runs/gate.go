@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/gh"
@@ -41,19 +39,18 @@ const (
 )
 
 type gateInput struct {
-	repo       store.Repo
-	client     *gh.Client
-	pr         int
-	requester  string
-	keys       []string
-	layers     gateLayers
-	reviewSHA  string
-	mergeSHA   string
-	preMerge   *v1.Graph
-	preMergeID uuid.UUID
-	pull       *gh.PullRequest
-	stacks     []store.RunStack
-	unapplied  bool
+	repo      store.Repo
+	client    *gh.Client
+	pr        int
+	requester string
+	keys      []string
+	layers    gateLayers
+	reviewSHA string
+	mergeSHA  string
+	preMerge  *v1.Graph
+	pull      *gh.PullRequest
+	stacks    []store.RunStack
+	unapplied bool
 }
 
 type gateResult struct {
