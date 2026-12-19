@@ -322,7 +322,7 @@ func migrationLoss(version uint) string {
 	case 20:
 		return "drops run_stacks.plan_run_attempt and its index; the older release neither fails a stack whose plan job ended without success after reporting its plan nor makes the apply gate wait for that job, so a plan whose plan file never uploaded passes the gate again"
 	case 21:
-		return "drops merge_default_graphs, the default-branch graph each on_merge merge replaced; a merge event retried after the downgrade checks the current base over the graph its first attempt recorded, as the older release does"
+		return "drops merge_default_graphs, which links each on_merge merge to the default-branch graph from before it (the graphs themselves are kept); a merge event retried after the downgrade checks the current base over the default graph it reads then, as the older release does"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}
