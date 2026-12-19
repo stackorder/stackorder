@@ -309,3 +309,22 @@ func TestRenamedDeliveryFromTheReceivingInstallationRecordsTheTransfer(t *testin
 	assert.Equal(t, int64(2), got.InstallationID, "the rename is read through the installation that delivered it")
 	assert.True(t, e.hasDefaultGraph(), "the removal from the old installation keeps the history")
 }
+
+func TestTransferDoesNotReuseACachedPermission(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	before := e.gh.IssueCommentEvent(repoName, 7, "stackorder help", applier)
+	require.NoError(t, e.svc.HandleIssueComment(e.ctx, before))
+	require.Equal(t, []string{gh.ReactionEyes}, e.gh.Reactions(before.Comment.ID))
+
+	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+	e.renameOnGitHub(2, "globex", "globex/infra")
+	e.gh.SetCollaboratorPermission("globex/infra", applier, "read")
+
+	after := e.gh.IssueCommentEvent("globex/infra", 7, "stackorder help", applier)
+	require.Equal(t, int64(2), after.InstallationID())
+	require.NoError(t, e.svc.HandleIssueComment(e.ctx, after))
+
+	assert.Equal(t, int64(2), e.storedRepo().InstallationID)
+	assert.Empty(t, e.gh.Reactions(after.Comment.ID), "the permission is checked again under the receiving installation")
+}
