@@ -140,7 +140,12 @@ dependencies.
   transfer. `store.DeleteRepo` deletes a repository only while
   it is stored under the installation that removes it, holding the row lock,
   so a `removed` delivery from the installation a transfer left never
-  deletes it once the new installation recorded it. Names a person or
+  deletes it once the new installation recorded it. The installation
+  deliveries that list repositories (`installation` and
+  `installation_repositories` `added`) and the daily sync still write the
+  listed name and installation with `UpsertRepo`, outside the
+  per-repository lock, so a stale one can still record an obsolete
+  identity until the next delivery or sync. Names a person or
   configuration gives (`runs/create.go`, `crossrepo.go`, `outputs.go`, the
   human endpoints) are still looked up by name.
 - Stack key inside a repo: `path` or `path:instance` (`v1.StackKey(path,
@@ -1476,7 +1481,10 @@ run's SHA. The server verifies the runner token signature against the GitHub
 JWKS (cached 1 h, refreshed on unknown `kid`), then checks: `aud` equals
 `STACKORDER_OIDC_AUDIENCE`; `iss` is `https://token.actions.githubusercontent.com`
 (or `GITHUB_OIDC_ISSUER`); `repository_id` is a repository of a known
-installation, whose stored name becomes `repository` when the two differ; `iat` is within 10 minutes; `jti` has not been seen;
+installation; when `repository` names it otherwise, `runs.FollowRepoName`
+reads its name back from GitHub by id and records it, and the token is
+refused with `403` while `repository` still differs from the stored name;
+`iat` is within 10 minutes; `jti` has not been seen;
 `job_workflow_ref` matches `STACKORDER_REQUIRED_WORKFLOW_REF` when set. Then
 per run kind:
 
