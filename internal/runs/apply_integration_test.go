@@ -2245,6 +2245,34 @@ func TestACloseHandledAfterTheNextWaveReadAnOpenPullRequestLeavesTheRunOnItsWave
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestReconcileDispatchesAWaveWhoseDispatchJobCouldNotReadThePullRequest(t *testing.T) {
+	e := newEnv(t, baseConfig(), withQueue())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	for _, d := range wave0 {
+		e.reportAll(d, nil)
+	}
+	jobs := e.queue.take()
+	require.Len(t, jobs, 1)
+	require.Equal(t, runs.JobDispatchWave, jobs[0].Kind)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", http.StatusForbidden, 1)
+	require.Error(t, e.svc.HandleJob(e.ctx, jobs[0].Kind, jobs[0].Payload), "the last try of the job could not read the pull request")
+	require.Len(t, e.gh.Dispatches(), 2)
+	require.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(3 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 3)
+	assert.Equal(t, "1", ds[2].Inputs["wave"])
+	assert.Equal(t, 1, e.run(apply.ID).CurrentWave)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 3, "a dispatched wave is not dispatched again")
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
