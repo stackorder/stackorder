@@ -608,7 +608,7 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 			return err
 		}
 	}
-	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID, false)
+	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID)
 	if err != nil || !found {
 		return err
 	}
@@ -642,14 +642,30 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 const planJobEndedText = "the plan job ended ("
 
 func (s *Service) failReportedPlan(ctx context.Context, repo store.Repo, job gh.WorkflowJob) error {
-	run, carried, found, err := s.jobStacks(ctx, repo, job.RunID, true)
-	if err != nil || !found || run.Mode != v1.ModePlan {
-		return err
+	runs, err := s.st.ListRunsByPlanRun(ctx, repo.ID, job.RunID, job.RunAttempt)
+	if err != nil {
+		return storeErr(err, "plan runs of workflow run %d", job.RunID)
 	}
-	rs, ok := matchJobStack(job.Name, carried)
-	if !ok || rs.PlanRunID != job.RunID || rs.PlanRunAttempt != job.RunAttempt {
-		return nil
+	for _, run := range runs {
+		if run.Status == v1.RunSuperseded {
+			continue
+		}
+		rows, err := s.st.GetRunStacks(ctx, run.ID)
+		if err != nil {
+			return storeErr(err, "stacks of run %s", run.ID)
+		}
+		rs, ok := matchJobStack(job.Name, rows)
+		if !ok || rs.PlanRunID != job.RunID || rs.PlanRunAttempt != job.RunAttempt {
+			continue
+		}
+		if err := s.failPlanOf(ctx, run, rs, job); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func (s *Service) failPlanOf(ctx context.Context, run store.Run, rs store.RunStack, job gh.WorkflowJob) error {
 	switch {
 	case rs.Status == v1.StackFailed && strings.HasPrefix(rs.ErrorText, planJobEndedText):
 	case rs.Status != v1.StackPlanned:
@@ -658,8 +674,9 @@ func (s *Service) failReportedPlan(ctx context.Context, repo store.Repo, job gh.
 		failed := v1.StackFailed
 		text := fmt.Sprintf(planJobEndedText+"%s) after it reported the plan, so the plan artifact may not have been uploaded; "+
 			"comment `stackorder plan` to plan again", job.Conclusion)
-		_, err = s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
+		_, err := s.st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
 			Status: &failed, IfStatus: []v1.StackStatus{v1.StackPlanned}, ErrorText: &text,
+			IfPlanRunID: &job.RunID, IfPlanRunAttempt: &job.RunAttempt,
 		})
 		switch {
 		case errors.Is(err, store.ErrConflict):
@@ -676,7 +693,7 @@ func (s *Service) failReportedPlan(ctx context.Context, repo store.Repo, job gh.
 	return s.render(ctx, run.ID, renderOpts{stacks: []uuid.UUID{rs.StackID}})
 }
 
-func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID int64, finished bool) (store.Run, []store.RunStack, bool, error) {
+func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID int64) (store.Run, []store.RunStack, bool, error) {
 	var (
 		run      store.Run
 		dispatch *store.Dispatch
@@ -705,7 +722,7 @@ func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID 
 	default:
 		return store.Run{}, nil, false, storeErr(err, "dispatch of workflow run %d", workflowRunID)
 	}
-	if run.Status == v1.RunSuperseded || run.Status.Terminal() && !finished {
+	if run.Status == v1.RunSuperseded || run.Status.Terminal() {
 		return store.Run{}, nil, false, nil
 	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
