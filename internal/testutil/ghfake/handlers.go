@@ -59,6 +59,7 @@ func (s *Server) routes() {
 	s.handle("GET /installation/repositories", authInstallation, s.installationRepos)
 
 	s.handle("GET /repos/{owner}/{repo}", authToken, s.getRepo)
+	s.handle("GET /repositories/{repository_id}", authToken, s.getRepoByID)
 	s.handle("POST /repos/{owner}/{repo}/check-runs", authToken, s.createCheckRun)
 	s.handle("PATCH /repos/{owner}/{repo}/check-runs/{check_run_id}", authToken, s.updateCheckRun)
 	s.handle("GET /repos/{owner}/{repo}/commits/{ref}/check-runs", authToken, s.listCheckRuns)
@@ -463,6 +464,21 @@ func (s *Server) getRepo(w http.ResponseWriter, r *http.Request, c *caller) {
 	if rs, ok := s.repoFor(w, r, c); ok {
 		writeJSON(w, http.StatusOK, rs.repo)
 	}
+}
+
+func (s *Server) getRepoByID(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, err := strconv.ParseInt(r.PathValue("repository_id"), 10, 64)
+	if err == nil {
+		for _, rs := range s.repos {
+			if rs.repo.ID == id && (c.kind != "installation" || rs.installation == 0 || rs.installation == c.installationID) {
+				writeJSON(w, http.StatusOK, rs.repo)
+				return
+			}
+		}
+	}
+	writeError(w, http.StatusNotFound, "Not Found")
 }
 
 var (

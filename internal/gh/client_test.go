@@ -149,6 +149,30 @@ func TestGetRepository(t *testing.T) {
 	require.ErrorIs(t, err, gh.ErrNotFound)
 }
 
+func TestGetRepositoryByID(t *testing.T) {
+	fake, c := setup(t)
+	ctx := context.Background()
+	fake.SetRepo(repo, gh.Repository{ID: 77, DefaultBranch: "trunk", Private: true})
+	fake.RenameRepo(repo, "acme/platform-infra", 0)
+
+	r, err := c.GetRepositoryByID(ctx, 77)
+	require.NoError(t, err)
+	assert.Equal(t, "acme/platform-infra", r.FullName, "a renamed repository is read under its new name")
+	last := fake.Requests()[len(fake.Requests())-1]
+	assert.Equal(t, "GET /repositories/{repository_id}", last.Pattern)
+	assert.Equal(t, "/repositories/77", last.Path)
+
+	_, err = c.GetRepositoryByID(ctx, 404)
+	require.ErrorIs(t, err, gh.ErrNotFound)
+	_, err = c.GetRepositoryByID(ctx, 0)
+	require.Error(t, err)
+
+	fake.AddInstallation(2, "globex")
+	fake.RenameRepo("acme/platform-infra", "globex/platform-infra", 2)
+	_, err = c.GetRepositoryByID(ctx, 77)
+	require.ErrorIs(t, err, gh.ErrNotFound, "a repository transferred to another installation is out of reach")
+}
+
 func TestInstallationTokenCannotReachOtherInstallation(t *testing.T) {
 	fake, c := setup(t)
 	fake.AddInstallation(2, "globex", "globex/platform")
