@@ -124,7 +124,11 @@ func (w *workflow) run(args ...string) jobResult {
 	vars["GITHUB_API_URL"] = w.f.e.GH.URL()
 	vars["GITHUB_TOKEN"] = w.f.e.GH.InstallationToken(w.f.inst)
 	vars[cli.EnvServerURL] = w.server
-	return w.f.exec(vars, args...)
+	res := w.f.exec(vars, args...)
+	if len(args) > 0 && args[0] == "plan" && res.code == 0 && res.outputs["artifact"] != "" {
+		uploads.add(w.f.name, w.runID(), res.outputs["artifact"])
+	}
+	return res
 }
 
 func (f *fixture) exec(vars map[string]string, args ...string) jobResult {
