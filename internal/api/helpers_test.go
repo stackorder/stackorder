@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -274,6 +275,28 @@ func (f *fakeStore) GetRepoByName(_ context.Context, name string) (store.Repo, e
 		}
 	}
 	return store.Repo{}, store.ErrNotFound
+}
+
+func (f *fakeStore) RenameRepo(_ context.Context, id int64, name string, installationID int64) (store.Repo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	at := -1
+	for i, r := range f.repos {
+		switch {
+		case r.ID == id:
+			at = i
+		case strings.EqualFold(r.FullName, name):
+			f.repos[i].FullName = fmt.Sprintf("%s~%d", r.FullName, r.ID)
+		}
+	}
+	if at < 0 {
+		return store.Repo{}, store.ErrNotFound
+	}
+	f.repos[at].FullName = name
+	if installationID != 0 {
+		f.repos[at].InstallationID = installationID
+	}
+	return f.repos[at], nil
 }
 
 func (f *fakeStore) GetStack(_ context.Context, id uuid.UUID) (store.Stack, error) {
