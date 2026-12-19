@@ -63,7 +63,8 @@ func TestRepositoryDeletionDeletesPlanObjects(t *testing.T) {
 	e := newEnv(t, baseConfig(), withArtifacts())
 	_, txtKey, jsonKey, _ := storePlanWithArtifact(t, e, 7, headSHA)
 
-	require.NoError(t, e.st.DeleteRepo(e.ctx, repoID))
+	_, err := e.st.DeleteRepo(e.ctx, instID, repoID)
+	require.NoError(t, err)
 
 	require.NoError(t, e.svc.Prune(e.ctx, 0, 0, 0))
 

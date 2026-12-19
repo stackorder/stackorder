@@ -242,7 +242,9 @@ func TestDefaultGraphAccessors(t *testing.T) {
 
 	_, err = f.s.SetDefaultGraph(f.ctx, other.ID, otherID)
 	require.NoError(t, err)
-	require.NoError(t, f.s.DeleteRepo(f.ctx, other.ID), "a repository with a default graph can be deleted")
+	deleted, err := f.s.DeleteRepo(f.ctx, other.InstallationID, other.ID)
+	require.NoError(t, err)
+	require.True(t, deleted, "a repository with a default graph can be deleted")
 	_, err = f.s.GetRepo(f.ctx, other.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
