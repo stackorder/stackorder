@@ -1737,6 +1737,43 @@ func TestApplyOnMergeRetriesARateLimitedTeamCheck(t *testing.T) {
 	assert.Len(t, applyRuns, 1, "the retried merge event applies")
 }
 
+func TestApplyOnMergeRefusesARetriedMergeWhoseDefaultGraphItAlreadyReplaced(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.Mode = v1.ApplyOnMerge
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
+	e.setDefaultGraph()
+	g := testGraph(headSHA)
+	g.Edges = slices.DeleteFunc(g.Edges, func(ed v1.Edge) bool { return ed.From == v1.StackRef(vpc) && ed.Type == v1.EdgeUsesModule })
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlanGraph(7, g, vpc+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	own := gh.ComparisonFile{Filename: "stacks/prod/vpc/main.tf", Status: "modified", SHA: "v2"}
+	e.gh.SetComparison(repoName, headSHA, mergeSHA, gh.Comparison{AheadBy: 2, Files: []gh.ComparisonFile{
+		own, {Filename: "modules/vpc/main.tf", Status: "modified", SHA: "m1"},
+	}})
+	e.gh.SetComparison(repoName, mergeSHA, headSHA, gh.Comparison{AheadBy: 1, Files: []gh.ComparisonFile{own}})
+	e.gh.SetRef(repoName, "heads/main", mergeSHA)
+	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})
+	merged.Sender = gh.User{Login: applier}
+	rateLimitMembership(e)
+	require.ErrorIs(t, e.svc.HandlePullRequest(e.ctx, merged), gh.ErrRateLimited)
+	_, defID, err := e.st.GetDefaultGraph(e.ctx, repoID)
+	require.NoError(t, err)
+	require.Equal(t, *e.storedRun(runID).GraphID, defID, "the failed attempt recorded the planned graph as the default graph")
+
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+	assert.Empty(t, e.gh.Dispatches(), "the default-branch graph that tied the module to the stack is gone")
+	assert.Contains(t, e.lastComment(7), "**Layer 3, current base** (`stacks/prod/vpc`, `stacks/prod/eks`, `stacks/prod/apps`): the merge commit 5555555 differs from the planned head commit 3333333 (compared at ")
+	assert.Contains(t, e.lastComment(7), "an earlier attempt to handle this merge already recorded the planned graph as the default-branch graph")
+}
+
 func TestDeploymentProtectionRuleDefersARateLimitedTeamCheck(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Apply.AllowedTeams = []string{"platform"}
