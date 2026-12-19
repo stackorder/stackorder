@@ -30,7 +30,7 @@ func (s *Service) eventRepo(ctx context.Context, ev *gh.EventCommon) (store.Repo
 	case err != nil:
 		return store.Repo{}, false, storeErr(err, "repository %s", ev.Repository.FullName)
 	}
-	if repo, err = s.followRename(ctx, repo, ev.Repository.FullName, 0); err != nil {
+	if repo, err = s.followRename(ctx, repo, ev.Repository.FullName, ev.InstallationID()); err != nil {
 		return store.Repo{}, false, err
 	}
 	return repo, !repo.Suspended, nil

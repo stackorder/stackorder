@@ -66,6 +66,21 @@ func TestPullRequestDeliveryFollowsARename(t *testing.T) {
 	assert.Equal(t, instID, got.InstallationID)
 }
 
+func TestPullRequestDeliveryFollowsATransfer(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	_, err := e.st.UpsertInstallation(e.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+	e.renameOnGitHub(2, "globex", "globex/infra")
+
+	ev := e.gh.PullRequestEvent("closed", "globex/infra", gh.PullRequest{Number: 7, HeadSHA: headSHA, BaseRef: "main"})
+	require.Equal(t, int64(2), ev.InstallationID())
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, ev))
+
+	got := e.storedRepo()
+	assert.Equal(t, "globex/infra", got.FullName, "the name is read through the delivery's installation")
+	assert.Equal(t, int64(2), got.InstallationID, "the delivery's installation is recorded")
+}
+
 func TestRepositoryEventFollowsARenameAndATransfer(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
