@@ -428,7 +428,7 @@ The server also reads `.stackorder.yaml` files and `CODEOWNERS` with `Contents: 
 
 No `Secrets`, `Administration`, `Environments` or `Workflows` permission: the App cannot change workflow files, secrets, environments or protection rules, which keeps a compromised server from widening its own access. An App also cannot be a required reviewer on an environment, so even the optional Deployments permission never lets the server approve a human gate; it only lets the server answer for its own protection rule.
 
-**Webhook events subscribed**: `installation`, `installation_repositories`, `repository` (for `archived`, `unarchived` and `deleted`), `pull_request`, `pull_request_review`, `issue_comment`, `push`, `check_run` (for `rerequested`), `check_suite`, `workflow_run`, `workflow_job`, and optionally `deployment_protection_rule`. `workflow_job` is what gives the UI live per-job progress and runner queue time; `workflow_run` closes the loop on each wave.
+**Webhook events subscribed**: `installation`, `installation_repositories`, `repository` (for `archived`, `unarchived`, `renamed`, `transferred` and `deleted`), `pull_request`, `pull_request_review`, `issue_comment`, `push`, `check_run` (for `rerequested`), `check_suite`, `workflow_run`, `workflow_job`, and optionally `deployment_protection_rule`. `workflow_job` is what gives the UI live per-job progress and runner queue time; `workflow_run` closes the loop on each wave.
 
 ::: info Implementation note
 The manifest subscribes to `deployment_protection_rule` by default, except on GitHub Enterprise Server, and does not list `installation` and `installation_repositories`, which GitHub delivers to every App. `workflow_job` finds the stack in the job's name: `plan <key>` and `<mode> wave <n> <key>`, as the reusable workflows name their jobs, or GitHub's default matrix form, `<job> (<stack>, …)`.
@@ -526,7 +526,7 @@ The CLI runs the hooks itself, in CI and locally, and also sets `STACKORDER_PLAN
 | Claim | Server check |
 | --- | --- |
 | `aud` | Equals `STACKORDER_OIDC_AUDIENCE` |
-| `repository`, `repository_id` | Repo belongs to an installation the server knows |
+| `repository`, `repository_id` | `repository_id` is a repo of an installation the server knows; a different `repository` is recorded as its new name |
 | `sha` | Matches the run's SHA (a `pull_request` token carries the head SHA) |
 | `run_id`, `run_attempt` | Matches the workflow run the server dispatched, for `stackorder-run.yml`; recorded, for `stackorder-plan.yml` |
 | `event_name`, `ref` | Plans come from `pull_request`; applies come from `workflow_dispatch` on the default branch |

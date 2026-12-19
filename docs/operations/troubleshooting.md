@@ -18,6 +18,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
+| A repository was renamed, transferred, or deleted and created again under the same name | [Renamed, transferred or recreated repository](#renamed-repo) |
 | `stackorder/resolve` failed with a cycle spelled out | [Dependency cycle](#cycle) |
 | `stackorder/plan` never appears or shows `Expected`, or `stackorder/resolve` failed as `Resolve failed` | [`stackorder/plan` never appears](#plan-missing) |
 | The `resolve` job failed with an error that lists `file:line` syntax errors | [Syntax error in a scanned file](#scan-syntax) |
@@ -190,6 +191,26 @@ The App adds an eyes reaction when it receives a command, and a rocket when it d
 
 The command is the first line whose first word is `stackorder` and second word a known verb, both case insensitive.
 
+## Renamed, transferred or recreated repository {#renamed-repo}
+
+The server knows a repository by its GitHub id, which a rename or a transfer keeps.
+
+**What the server follows by itself.**
+
+- A rename. The first webhook, comment command or runner call that carries the new name records it, and so does the App's `repository` event (`renamed`). Runner tokens are matched by their `repository_id` claim, so plan, apply, drift and graph calls keep working under the new name. Pages and API paths under the old name answer `404` from then on.
+- A transfer. The new installation's `installation_repositories` `added` delivery, or the `repository` event (`transferred`), moves the repository to that installation with its configuration, graph, runs, locks and drift history. A `removed` delivery from the old installation does not delete a repository the server already recorded under the new one. When the `removed` delivery is processed first, the repository is forgotten as any removal forgets it, and the `added` delivery records it again with no history. Who can see it in the web UI and the API then follows the new owner account.
+- A repository deleted and created again under the same name. The new repository has a new id, so the server never uses the deleted repository's configuration, graph or locks for it. Its webhooks are ignored and its runner calls are refused with `403 repository_id "…" is not the id of acme/infra` until it is installed: the `installation_repositories` `added` delivery or the [daily sync](/reference/github-app#install-flow) records it, and moves the deleted repository aside as `acme/infra~<id>` until the deletion is seen.
+
+Without the `repository` event, which an App created before the server subscribed to it must have turned on (see [Events](/reference/github-app#events)), the other deliveries and the daily sync still record a rename or transfer.
+
+**What you still change by hand.** These name the repository and do not follow it:
+
+- Cross-repository `depends_on` entries, `readers` entries and git module sources in other repositories that name it, as `acme/infra//stacks/prod/vpc` or `git::https://github.com/acme/infra.git`. See [Cross-repo dependencies](/configuration/cross-repo) and [Readers](/configuration/outputs#readers). A cross-repository dependency also needs both repositories under the same installation, so a transfer to another account breaks it.
+- [`STACKORDER_STATE_BUCKETS`](/reference/server-configuration#variables) entries `owner/repo=bucket/prefix`, and the `shared_outputs_state` repositories of the [Terraform module](/operations/deploy-aws#shared-outputs) that set them.
+- The AWS [trust policies](/operations/security-hardening#trust-policies) of the repository's roles, whose `sub` names it. A repository renamed or transferred after July 15, 2026 also switches to [immutable subjects](/operations/security-hardening#immutable-subjects).
+
+Removing a repository from the App installation, or deleting it, still deletes its history on the server.
+
 ## Dependency cycle {#cycle}
 
 **Symptom.** `stackorder/resolve` failed, and its output spells out the stacks that form a cycle.
@@ -277,7 +298,7 @@ When the refusal came after the merge, in `on_merge` mode, the pull request can 
 | The job has no `id-token: write` | The CLI cannot get a token | Grant it on the job that calls the reusable workflow. A called workflow cannot widen its caller's permissions. |
 | Wrong audience | `401` | The CLI requests the `server-url` it was given as audience, with any trailing slash removed; it must equal `STACKORDER_OIDC_AUDIENCE`, which defaults to `STACKORDER_BASE_URL` without a trailing slash. |
 | Token too old, or reused | `401` | Tokens issued more than 10 minutes ago and tokens already seen are refused. The CLI requests a new one for every call, so this points at a clock problem or a replay. |
-| Repository unknown or suspended | `403` | Install the App on the repository, or unsuspend the installation. The server learns installations from webhooks, at start-up and daily. |
+| Repository unknown or suspended | `403` | Install the App on the repository, or unsuspend the installation. The server learns installations from webhooks, at start-up and daily. The server finds the repository by the token's `repository_id`, so a renamed repository needs nothing; `repository_id "…" is not the id of …` means the repository was deleted and created again under that name, see [Renamed, transferred or recreated repository](#renamed-repo). |
 | `job_workflow_ref` does not match | `403` | With `STACKORDER_REQUIRED_WORKFLOW_REF` set, only the pinned reusable workflows can register runs and post results. |
 | Wrong environment | `403` | A dispatched apply job must run under the stack's environment, and a plan or drift job under `default`. |
 | Re-running a completed workflow run | `403` | A re-run of a workflow run whose dispatch already completed is refused. Start a new run: push, comment `stackorder plan` or `stackorder apply`. |

@@ -115,6 +115,22 @@ dependencies.
 
 ## Identities and names
 
+- Repository: `repos.id` is GitHub's repository id, which a rename or a
+  transfer keeps. `eventRepo` (every webhook handler, `HandleIssueComment`
+  included) and the runner token's `repository_id` claim resolve a
+  repository by id only, never by name, so a repository recreated under a
+  deleted one's name never reaches the deleted one's row. Both record the
+  name they carry with `store.RenameRepo` when it differs from
+  `repos.full_name`, as do the `repository` event's `renamed` and
+  `transferred` actions, which also move the repository to the delivery's
+  installation when the store knows it. `RenameRepo` and `UpsertRepo` take
+  the same per-name advisory lock and rename a different row holding the
+  name to `full_name~id`. `store.DeleteRepo` deletes a repository only while
+  it is stored under the installation that removes it, holding the row lock,
+  so a `removed` delivery from the installation a transfer left never
+  deletes it once the new installation recorded it. Names a person or
+  configuration gives (`runs/create.go`, `crossrepo.go`, `outputs.go`, the
+  human endpoints) are still looked up by name.
 - Stack key inside a repo: `path` or `path:instance` (`v1.StackKey(path,
   instance)`, `v1.SplitStackKey`). Paths are repository relative, slash
   separated, no `./`, no trailing `/`. The suffix names an instance of the
@@ -1447,8 +1463,8 @@ branch head for `workflow_dispatch`. It is therefore never compared with a
 run's SHA. The server verifies the runner token signature against the GitHub
 JWKS (cached 1 h, refreshed on unknown `kid`), then checks: `aud` equals
 `STACKORDER_OIDC_AUDIENCE`; `iss` is `https://token.actions.githubusercontent.com`
-(or `GITHUB_OIDC_ISSUER`); `repository` and `repository_id` belong to a known
-installation; `iat` is within 10 minutes; `jti` has not been seen;
+(or `GITHUB_OIDC_ISSUER`); `repository_id` is a repository of a known
+installation, whose stored name becomes `repository` when the two differ; `iat` is within 10 minutes; `jti` has not been seen;
 `job_workflow_ref` matches `STACKORDER_REQUIRED_WORKFLOW_REF` when set. Then
 per run kind:
 
