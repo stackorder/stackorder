@@ -507,6 +507,10 @@ func planResult(key, sha string, adds int) v1.StackResult {
 	}
 }
 
+func (e *env) uploadPlan(workflowRunID int64, key string) {
+	e.gh.AddArtifacts(repoName, workflowRunID, gh.Artifact{Name: v1.PlanArtifactName(key, headSHA), SizeInBytes: 1024})
+}
+
 func addresses(n int) []string {
 	out := make([]string, n)
 	for i := range out {

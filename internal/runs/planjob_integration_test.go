@@ -115,3 +115,51 @@ func TestDispatchedPlanJobEndingAfterItsReportFailsThePlan(t *testing.T) {
 	assert.Equal(t, v1.StackFailed, e.stackRow(runID, eks).Status)
 	assert.Equal(t, v1.RunFailed, e.run(runID).Status)
 }
+
+func TestApplyGateRefusesAPlanWhoseArtifactIsMissing(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	var job planJob
+	runID := e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	wr := e.planWorkflowRun(job, gh.RunStatusCompleted)
+	keys := make([]string, 0, 4)
+	for _, rs := range e.run(runID).Stacks {
+		keys = append(keys, rs.Key)
+	}
+	require.Len(t, keys, 4)
+	upload := func(keys ...string) []gh.Artifact {
+		out := make([]gh.Artifact, 0, len(keys))
+		for _, key := range keys {
+			out = append(out, gh.Artifact{Name: v1.PlanArtifactName(key, headSHA), SizeInBytes: 1024})
+		}
+		return out
+	}
+	e.gh.SetArtifacts(repoName, wr.ID, upload(keys[0], keys[1]))
+
+	e.comment(7, applier, "stackorder apply")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**`stackorder apply` was refused.** Nothing was dispatched.")
+	assert.Contains(t, body, fmt.Sprintf("the plan artifact is missing from workflow run %d: the plan job has not uploaded it, or it was deleted; comment `stackorder plan` to plan again", wr.ID))
+	assert.Contains(t, body, "`"+keys[2]+"`")
+	assert.Contains(t, body, "`"+keys[3]+"`")
+	assert.NotContains(t, body, "`"+keys[0]+"`")
+	assert.NotContains(t, body, "`"+keys[1]+"`")
+	assert.Empty(t, e.gh.Dispatches())
+
+	arts := upload(keys...)
+	arts[3].Expired = true
+	e.gh.SetArtifacts(repoName, wr.ID, arts)
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEmpty(t, e.gh.Dispatches(), "an expired artifact keeps the re-plan at apply time")
+}
+
+func TestApplyGateChecksNoArtifactWithoutFromPlan(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.FromPlan = ptr(false)
+	e := newEnv(t, cfg)
+	var job planJob
+	e.plannedGraphWith(7, testGraph(headSHA), func(j planJob, _ string) { job = j })
+	e.planWorkflowRun(job, gh.RunStatusCompleted)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEmpty(t, e.gh.Dispatches())
+}
