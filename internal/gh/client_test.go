@@ -69,6 +69,7 @@ func TestInvalidRepositoryNameEveryMethod(t *testing.T) {
 		"ListRuns":       func() error { _, err := c.ListWorkflowRuns(ctx, bad, gh.ListWorkflowRunsParams{}); return err },
 		"GetRun":         func() error { _, err := c.GetWorkflowRun(ctx, bad, 1); return err },
 		"ListJobs":       func() error { _, err := c.ListWorkflowJobs(ctx, bad, 1); return err },
+		"AttemptJobs":    func() error { _, err := c.ListWorkflowRunAttemptJobs(ctx, bad, 1, 1); return err },
 		"ListArtifacts":  func() error { _, err := c.ListArtifacts(ctx, bad, 1); return err },
 		"ReviewRule":     func() error { return c.ReviewDeploymentProtectionRule(ctx, bad, 1, "e", "approved", "") },
 		"Pending":        func() error { _, err := c.ListPendingDeployments(ctx, bad, 1); return err },
@@ -919,7 +920,7 @@ func TestJobsArtifactsAndPendingDeployments(t *testing.T) {
 	fake.SetJobs(repo, run.ID, []gh.WorkflowJob{{
 		Name: "apply (stacks/prod/vpc)", Status: "completed", Conclusion: "success", StartedAt: started, CompletedAt: started.Add(time.Minute),
 		RunnerName: "GitHub Actions 2", Steps: []gh.WorkflowStep{{Number: 1, Name: "Set up job", Status: "completed", Conclusion: "success"}},
-	}})
+	}, {Name: "apply (stacks/prod/eks)", RunAttempt: 2, Status: "in_progress"}})
 	expires := started.Add(90 * 24 * time.Hour)
 	fake.SetArtifacts(repo, run.ID, []gh.Artifact{{Name: "stackorder-plan-stacks-prod-vpc-abc", SizeInBytes: 2048, ExpiresAt: expires}})
 	fake.SetPendingDeployments(repo, run.ID, []gh.PendingDeployment{{
@@ -928,7 +929,13 @@ func TestJobsArtifactsAndPendingDeployments(t *testing.T) {
 		Reviewers:             []gh.DeploymentReviewer{{Type: "Team", Reviewer: gh.Reviewer{Slug: "platform-prod"}}},
 	}})
 
-	jobs, err := c.ListWorkflowJobs(ctx, repo, run.ID)
+	jobs, err := c.ListWorkflowRunAttemptJobs(ctx, repo, run.ID, 2)
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	assert.Equal(t, "apply (stacks/prod/eks)", jobs[0].Name)
+	assert.Equal(t, 2, jobs[0].RunAttempt)
+
+	jobs, err = c.ListWorkflowRunAttemptJobs(ctx, repo, run.ID, 1)
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 	assert.Equal(t, run.ID, jobs[0].RunID)
@@ -951,6 +958,7 @@ func TestJobsArtifactsAndPendingDeployments(t *testing.T) {
 
 	for _, f := range []func() error{
 		func() error { _, err := c.ListWorkflowJobs(ctx, repo, 1); return err },
+		func() error { _, err := c.ListWorkflowRunAttemptJobs(ctx, repo, 1, 1); return err },
 		func() error { _, err := c.ListArtifacts(ctx, repo, 1); return err },
 		func() error { _, err := c.ListPendingDeployments(ctx, repo, 1); return err },
 	} {

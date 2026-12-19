@@ -211,6 +211,16 @@ func (c *Client) ListWorkflowJobs(ctx context.Context, repo string, runID int64)
 	return list[WorkflowJob](ctx, c, "/repos/{owner}/{repo}/actions/runs/{run_id}/jobs", rp+"/actions/runs/"+i64(runID)+"/jobs", nil, "jobs", 0)
 }
 
+// ListWorkflowRunAttemptJobs returns the jobs of one attempt of a run.
+func (c *Client) ListWorkflowRunAttemptJobs(ctx context.Context, repo string, runID int64, attempt int) ([]WorkflowJob, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	return list[WorkflowJob](ctx, c, "/repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs",
+		rp+"/actions/runs/"+i64(runID)+"/attempts/"+strconv.Itoa(attempt)+"/jobs", nil, "jobs", 0)
+}
+
 // ListArtifacts returns the artifacts a run uploaded.
 func (c *Client) ListArtifacts(ctx context.Context, repo string, runID int64) ([]Artifact, error) {
 	rp, err := repoPath(repo)
