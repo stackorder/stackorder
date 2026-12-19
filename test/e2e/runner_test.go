@@ -89,10 +89,11 @@ type runner struct {
 	cp   *controlPlane
 	repo *gitRepo
 
-	store     string
-	mu        sync.Mutex
-	artifacts map[string]string
-	handled   map[int64]bool
+	store       string
+	mu          sync.Mutex
+	handled     map[int64]bool
+	artifactsMu sync.Mutex
+	artifacts   map[string]string
 }
 
 func (rn *runner) baseEnv() map[string]string {
@@ -299,16 +300,28 @@ func (rn *runner) upload(t *testing.T, runID int64, name, planFile string) {
 	dst := filepath.Join(rn.store, itoa(runID), name, filepath.Base(planFile))
 	require.NoError(t, os.MkdirAll(filepath.Dir(dst), 0o750))
 	require.NoError(t, os.WriteFile(dst, data, 0o600))
-	rn.mu.Lock()
-	defer rn.mu.Unlock()
+	rn.artifactsMu.Lock()
+	defer rn.artifactsMu.Unlock()
 	rn.artifacts[artifactKey(runID, name)] = dst
+}
+
+func (rn *runner) listArtifacts(_ string, runID int64) []gh.Artifact {
+	rn.artifactsMu.Lock()
+	defer rn.artifactsMu.Unlock()
+	var out []gh.Artifact
+	for key := range rn.artifacts {
+		if name, ok := strings.CutPrefix(key, itoa(runID)+"/"); ok {
+			out = append(out, gh.Artifact{Name: name, SizeInBytes: 1024})
+		}
+	}
+	return out
 }
 
 func (rn *runner) download(t *testing.T, entry v1.MatrixEntry, workspace string) string {
 	t.Helper()
-	rn.mu.Lock()
+	rn.artifactsMu.Lock()
 	src, ok := rn.artifacts[artifactKey(entry.PlanRunID, entry.Artifact)]
-	rn.mu.Unlock()
+	rn.artifactsMu.Unlock()
 	require.True(t, ok, "artifact %s of workflow run %d was uploaded", entry.Artifact, entry.PlanRunID)
 	data, err := os.ReadFile(src)
 	require.NoError(t, err)
