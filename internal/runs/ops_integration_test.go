@@ -300,6 +300,7 @@ func TestCommentCommands(t *testing.T) {
 	p := e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment)
 	_, err = e.svc.RecordResult(e.ctx, p, replan.ID, eks, res)
 	require.NoError(t, err)
+	e.uploadPlan(ds[0].RunID, eks)
 	assert.Equal(t, v1.RunPlanned, e.run(replan.ID).Status)
 	rollup = e.check(report.CheckPlan)
 	assert.Equal(t, gh.ConclusionSuccess, rollup.Conclusion)

@@ -150,6 +150,13 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		if cfg.Apply.FromPlanEnabled() {
+			f, err := gateArtifacts(ctx, in, res.view, res.keys)
+			if err != nil {
+				return res, err
+			}
+			res.failures = append(res.failures, f...)
+		}
 		if in.stacks == nil {
 			f, err := s.gateDependencyOrder(ctx, in, pull, res.view, res.keys, applied)
 			if err != nil {
@@ -532,6 +539,47 @@ func gatePlans(view planView, head string, merged bool, keys []string, cfg *v1.R
 		out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: failed, Reason: "the plan did not succeed; fix it and plan again"})
 	}
 	return append(out, overtakenFailures(planned, overtaken, merged)...)
+}
+
+func gateArtifacts(ctx context.Context, in gateInput, view planView, keys []string) ([]report.GateFailure, error) {
+	var runs []int64
+	byRun := map[int64][]v1.RunStack{}
+	for _, key := range keys {
+		rs, ok := view.row(key)
+		id := view.stored[key].PlanRunID
+		if !ok || rs.Status != v1.StackPlanned || rs.PlanArtifact == "" || id <= 0 {
+			continue
+		}
+		if _, seen := byRun[id]; !seen {
+			runs = append(runs, id)
+		}
+		byRun[id] = append(byRun[id], rs)
+	}
+	var out []report.GateFailure
+	for _, id := range runs {
+		arts, err := in.client.ListArtifacts(ctx, in.repo.FullName, id)
+		switch {
+		case errors.Is(err, gh.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, fmt.Errorf("runs: artifacts of workflow run %d: %w", id, err)
+		}
+		listed := map[string]bool{}
+		for _, a := range arts {
+			listed[a.Name] = true
+		}
+		var missing []string
+		for _, rs := range byRun[id] {
+			if !listed[rs.PlanArtifact] {
+				missing = append(missing, rs.Key)
+			}
+		}
+		if len(missing) > 0 {
+			out = append(out, report.GateFailure{Layer: report.LayerPlans, Stacks: missing,
+				Reason: fmt.Sprintf("the plan artifact is missing from workflow run %d: the plan job has not uploaded it, or it was deleted; comment `stackorder plan` to plan again", id)})
+		}
+	}
+	return out, nil
 }
 
 func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *gh.PullRequest, view planView, keys []string, applied *applyView) ([]report.GateFailure, error) {
