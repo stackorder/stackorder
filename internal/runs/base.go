@@ -27,6 +27,7 @@ type baseChange struct {
 	shas     []string
 	stacks   []string
 	complete bool
+	replaced bool
 }
 
 func (b baseChange) moved() bool { return len(b.stacks) > 0 }
@@ -107,7 +108,7 @@ func commitSHAs(cmp *gh.Comparison) []string {
 	return out
 }
 
-func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, head, merge string, keys []string) (baseChange, error) {
+func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Repo, g stackGraphs, replaced bool, head, merge string, keys []string) (baseChange, error) {
 	if merge == "" || merge == head {
 		return baseChange{tip: merge, complete: true}, nil
 	}
@@ -124,7 +125,14 @@ func (s *Service) mergeDiffers(ctx context.Context, c *gh.Client, repo store.Rep
 		out.stacks = slices.Clone(keys)
 		return out, nil
 	}
-	out.stacks = g.changed(repoConfig(repo), differingPaths(toMerge.Files, toHead.Files), keys)
+	paths := differingPaths(toMerge.Files, toHead.Files)
+	if replaced {
+		if len(paths) > 0 {
+			out.stacks, out.replaced = slices.Clone(keys), true
+		}
+		return out, nil
+	}
+	out.stacks = g.changed(repoConfig(repo), paths, keys)
 	return out, nil
 }
 
@@ -196,12 +204,12 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 	if !ok || len(keys) == 0 || in.mergeSHA == "" && !pullOpen(pull) {
 		return nil, nil
 	}
-	g, err := s.gateGraphs(ctx, in, id)
+	g, replaced, err := s.gateGraphs(ctx, in, id)
 	if err != nil {
 		return nil, err
 	}
 	if in.mergeSHA != "" {
-		d, err := s.mergeDiffers(ctx, in.client, in.repo, g, pull.HeadSHA, in.mergeSHA, keys)
+		d, err := s.mergeDiffers(ctx, in.client, in.repo, g, replaced, pull.HeadSHA, in.mergeSHA, keys)
 		if err != nil || !d.moved() {
 			return nil, err
 		}
@@ -214,15 +222,16 @@ func (s *Service) gateBase(ctx context.Context, in gateInput, pull *gh.PullReque
 	return []report.GateFailure{{Layer: report.LayerPlans, Name: currentBaseName, Stacks: d.stacks, Reason: behindReason(in.repo, d, pull.HeadSHA)}}, nil
 }
 
-func (s *Service) gateGraphs(ctx context.Context, in gateInput, id uuid.UUID) (stackGraphs, error) {
+func (s *Service) gateGraphs(ctx context.Context, in gateInput, id uuid.UUID) (stackGraphs, bool, error) {
 	if in.preMerge == nil {
-		return baseGraphs(ctx, s.st, in.repo.ID, id)
+		g, err := baseGraphs(ctx, s.st, in.repo.ID, id)
+		return g, false, err
 	}
 	g, err := s.st.GetGraphByID(ctx, id)
 	if err != nil {
-		return nil, storeErr(err, "graph %s", id)
+		return nil, false, storeErr(err, "graph %s", id)
 	}
-	return stackGraphs{g, in.preMerge}, nil
+	return stackGraphs{g, in.preMerge}, in.preMergeID == id, nil
 }
 
 func pullOpen(pull *gh.PullRequest) bool {
@@ -401,6 +410,10 @@ func commitList(repo store.Repo, d baseChange, from string) string {
 
 func mergeDiffersReason(repo store.Repo, d baseChange, head string) string {
 	compared := fmt.Sprintf("%s/compare/%s...%s", repoWebURL(repo), head, d.tip)
+	if d.replaced {
+		return fmt.Sprintf("the merge commit %s differs from the planned head commit %s (compared at %s), and an earlier attempt to handle this merge already recorded the planned graph as the default-branch graph, so which of these stacks the default branch changed after the plan can no longer be told; the merge commit was not applied, so apply it with a manual run",
+			shortSHA(d.tip), shortSHA(head), compared)
+	}
 	if !d.complete {
 		return fmt.Sprintf("the merge commit %s and the planned head commit %s differ in more than %d files, so they may differ in these stacks (compared at %s); the merge commit was not applied, so apply it with a manual run",
 			shortSHA(d.tip), shortSHA(head), gh.MaxComparisonFiles-1, compared)
