@@ -201,7 +201,7 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 		}
 		if err := s.send(ctx, repo, run, p.d, p.rows, nodes, cfg); err != nil {
 			if permanentGitHubError(err) {
-				return s.failDispatch(ctx, repo, run, p.d, err)
+				return s.failDispatch(ctx, repo, run, &p.d, err)
 			}
 			sendErr = cmp.Or(sendErr, err)
 			continue
@@ -406,7 +406,7 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	}
 	if err := s.send(ctx, repo, run, d, carried, nodes, repoConfig(repo)); err != nil {
 		if permanentGitHubError(err) {
-			return s.failDispatch(ctx, repo, run, d, err)
+			return s.failDispatch(ctx, repo, run, nil, err)
 		}
 		return err
 	}
@@ -507,7 +507,8 @@ func dispatchAdvice(err error, retry string) string {
 
 const largeRepositoriesURL = "https://docs.stackorder.io/configuration/workflows#large-repositories"
 
-func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.Run, d store.Dispatch, cause error) error {
+// failDispatch takes refused only for a first send, since GitHub may have accepted an earlier send of a resent dispatch.
+func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.Run, refused *store.Dispatch, cause error) error {
 	s.log.WarnContext(ctx, "dispatch refused by github", "run_id", run.ID, "error", cause)
 	warning := dispatchWarning(s.cfg.WorkflowFile, cause)
 	stopped, moved := false, false
@@ -541,11 +542,13 @@ func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.R
 	if err != nil {
 		return err
 	}
-	if stopped {
-		abandoned, err := s.abandonStopped(ctx, repo, d)
+	if stopped && refused != nil {
+		abandoned, err := s.abandonStopped(ctx, repo, *refused)
 		if err != nil || abandoned {
 			return err
 		}
+	}
+	if stopped {
 		return s.settleStopped(ctx, run.ID)
 	}
 	if moved {
