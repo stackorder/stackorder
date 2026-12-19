@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,7 +91,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	if !slices.Contains(allowed, row.Status) {
 		return nil, principal.Wrap(principal.ErrConflict, "stack %s is already %s in run %s", stackKey, row.Status, run.ID)
 	}
-	patch := s.resultPatch(ctx, run, row, res, target, claimRunID)
+	patch := s.resultPatch(ctx, run, row, res, target, claimRunID, claimRunAttempt(p))
 	patch.IfStatus = allowed
 	updated, err := s.st.UpdateRunStack(ctx, run.ID, stack.ID, patch)
 	if errors.Is(err, store.ErrConflict) {
@@ -220,7 +221,7 @@ func duplicateResult(row store.RunStack, target v1.StackStatus, res v1.StackResu
 	return res.Summary == nil || reflect.DeepEqual(row.Summary, res.Summary)
 }
 
-func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunStack, res v1.StackResult, target v1.StackStatus, claimRunID int64) store.RunStackPatch {
+func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunStack, res v1.StackResult, target v1.StackStatus, claimRunID int64, attempt int) store.RunStackPatch {
 	res.PlanText, res.ErrorText = visibleNUL(res.PlanText), visibleNUL(res.ErrorText)
 	p := store.RunStackPatch{
 		Status:        &target,
@@ -238,7 +239,7 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 			p.PlanArtifact = &res.Artifact
 		}
 		if claimRunID > 0 {
-			p.PlanRunID = &claimRunID
+			p.PlanRunID, p.PlanRunAttempt = &claimRunID, &attempt
 		}
 	}
 	if res.DurationMS > 0 && row.StartedAt == nil {
@@ -264,6 +265,14 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 	}
 	p.PlanText, p.PlanTextTruncated = &text, &truncated
 	return p
+}
+
+func claimRunAttempt(p principal.Principal) int {
+	if p.Claims == nil {
+		return 0
+	}
+	attempt, _ := strconv.Atoi(p.Claims.RunAttempt)
+	return attempt
 }
 
 // visibleNUL replaces each NUL, which Postgres text cannot hold, with U+FFFD.
