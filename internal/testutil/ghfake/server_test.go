@@ -511,6 +511,43 @@ func TestWorkflowRunHelpers(t *testing.T) {
 	assert.Len(t, rec.errors, 2)
 }
 
+func TestListedArtifactsAndDeletedRuns(t *testing.T) {
+	fake := ghfake.New(t)
+	fake.AddInstallation(1, "acme", repo)
+	tok := "Bearer " + fake.InstallationToken(1)
+	fake.OnListArtifacts(func(r string, runID int64) []gh.Artifact {
+		if runID == 5 || runID == 6 {
+			return []gh.Artifact{{Name: fmt.Sprintf("plan-%d", runID)}}
+		}
+		return nil
+	})
+	names := func(runID int) (int, []any) {
+		r := call(t, fake, "GET", fmt.Sprintf("/repos/acme/infra/actions/runs/%d/artifacts", runID), tok, "")
+		if r.status != 200 {
+			return r.status, nil
+		}
+		var out []any
+		for _, a := range r.json(t)["artifacts"].([]any) {
+			out = append(out, a.(map[string]any)["name"])
+		}
+		return r.status, out
+	}
+	status, got := names(5)
+	assert.Equal(t, 200, status)
+	assert.Equal(t, []any{"plan-5"}, got)
+	status, _ = names(7)
+	assert.Equal(t, 404, status, "a run the function lists nothing for does not exist")
+
+	fake.SetArtifacts(repo, 6, nil)
+	status, got = names(6)
+	assert.Equal(t, 200, status)
+	assert.Empty(t, got, "artifacts a test set replace those of the function")
+
+	fake.DeleteWorkflowRun(repo, 5)
+	status, _ = names(5)
+	assert.Equal(t, 404, status)
+}
+
 type recorder struct {
 	testing.TB
 	mu     sync.Mutex

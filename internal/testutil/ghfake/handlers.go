@@ -1200,7 +1200,7 @@ func (s *Server) runData(w http.ResponseWriter, r *http.Request, c *caller) (*re
 	_, hasJobs := rs.jobs[id]
 	_, hasArtifacts := rs.artifacts[id]
 	_, hasPending := rs.pending[id]
-	if s.findRun(rs.repo.FullName, id) == nil && !hasJobs && !hasArtifacts && !hasPending {
+	if s.findRun(rs.repo.FullName, id) == nil && !hasJobs && !hasArtifacts && !hasPending && len(s.uploaded(rs, id)) == 0 {
 		writeError(w, http.StatusNotFound, "Not Found")
 		return nil, 0, false
 	}
@@ -1220,9 +1220,19 @@ func (s *Server) listArtifacts(w http.ResponseWriter, r *http.Request, c *caller
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if rs, id, ok := s.runData(w, r, c); ok {
-		arts := append([]gh.Artifact{}, rs.artifacts[id]...)
+		arts := append(append([]gh.Artifact{}, rs.artifacts[id]...), s.uploaded(rs, id)...)
 		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(arts), "artifacts": pageOf(s, w, r, arts)})
 	}
+}
+
+func (s *Server) uploaded(rs *repoState, runID int64) []gh.Artifact {
+	if s.artifactsOf == nil || rs.deletedRuns[runID] {
+		return nil
+	}
+	if _, set := rs.artifacts[runID]; set {
+		return nil
+	}
+	return s.artifactsOf(rs.repo.FullName, runID)
 }
 
 func (s *Server) pendingDeployments(w http.ResponseWriter, r *http.Request, c *caller) {
