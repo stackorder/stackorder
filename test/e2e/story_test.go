@@ -212,6 +212,7 @@ func newStory(t *testing.T, tool v1.Tool, ls *localStack, cliBin, src string) *s
 		},
 	}
 	cp.gh.OnDispatch(s.rn.onDispatch)
+	cp.gh.OnListArtifacts(s.rn.listArtifacts)
 	return s
 }
 
