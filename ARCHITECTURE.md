@@ -1050,7 +1050,8 @@ path under it, and the directory gone at the head per the Contents API) is
 left out of the graph and the run warns that it is recorded as removed. `workflow_job` events of the pull-request plan workflow, matched
 through `runs.workflow_run_id`, move stacks to `planning`. A plan job of
 that workflow or of a plan dispatch that completes with any conclusion
-but `success` moves its stack from `planned` to `failed`
+but `success` or `skipped` (a skipped job ran no step, so it is another
+job named after the stack) moves its stack from `planned` to `failed`
 (`failReportedPlan`), also in a finished run, when the row's
 `plan_run_id` and `plan_run_attempt`, recorded from the reporting job's
 OIDC `run_id` and `run_attempt`, are the job's run and attempt; the plan
@@ -1092,7 +1093,7 @@ protection can pass.
    `gatePlanJobs` lists the jobs of each distinct `plan_run_id` and
    `plan_run_attempt` once (`actions/runs/{id}/attempts/{n}/jobs`) and
    refuses a row whose plan job, matched by name as `workflow_job` events
-   are, has not completed or did not succeed, which covers a job still
+   are, has not completed or ended other than `success` or `skipped`, which covers a job still
    running steps after its report and a lost failure delivery. Every row
    of the attempt is also refused while any job of the attempt named after
    no stack, as with a hand-built job given its own `name`, has not
