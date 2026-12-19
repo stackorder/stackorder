@@ -201,7 +201,7 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 		}
 		if err := s.send(ctx, repo, run, p.d, p.rows, nodes, cfg); err != nil {
 			if permanentGitHubError(err) {
-				return s.failDispatch(ctx, repo, run, err)
+				return s.failDispatch(ctx, repo, run, p.d, err)
 			}
 			sendErr = cmp.Or(sendErr, err)
 			continue
@@ -406,7 +406,7 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 	}
 	if err := s.send(ctx, repo, run, d, carried, nodes, repoConfig(repo)); err != nil {
 		if permanentGitHubError(err) {
-			return s.failDispatch(ctx, repo, run, err)
+			return s.failDispatch(ctx, repo, run, d, err)
 		}
 		return err
 	}
@@ -507,17 +507,49 @@ func dispatchAdvice(err error, retry string) string {
 
 const largeRepositoriesURL = "https://docs.stackorder.io/configuration/workflows#large-repositories"
 
-func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.Run, cause error) error {
+func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.Run, d store.Dispatch, cause error) error {
 	s.log.WarnContext(ctx, "dispatch refused by github", "run_id", run.ID, "error", cause)
 	warning := dispatchWarning(s.cfg.WorkflowFile, cause)
-	if err := s.st.AddRunWarning(ctx, run.ID, warning); err != nil {
-		return storeErr(err, "record warning on run %s", run.ID)
-	}
-	moved, err := s.transition(ctx, run, v1.RunFailed, nonTerminalRunStatuses...)
+	stopped, moved := false, false
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		if run.Mode == v1.ModeApply {
+			if err := tx.LockKey(ctx, dispatchKey(run.ID)); err != nil {
+				return err
+			}
+			current, err := tx.GetRun(ctx, run.ID)
+			if err != nil {
+				return storeErr(err, "run %s", run.ID)
+			}
+			stopped = stoppedByClose(current)
+		}
+		if err := tx.AddRunWarning(ctx, run.ID, warning); err != nil {
+			return storeErr(err, "record warning on run %s", run.ID)
+		}
+		if stopped {
+			return nil
+		}
+		_, err := tx.UpdateRunStatus(ctx, run.ID, v1.RunFailed, nonTerminalRunStatuses...)
+		switch {
+		case errors.Is(err, store.ErrConflict):
+			return nil
+		case err != nil:
+			return storeErr(err, "move run %s to %s", run.ID, v1.RunFailed)
+		}
+		moved = true
+		return nil
+	})
 	if err != nil {
 		return err
 	}
+	if stopped {
+		abandoned, err := s.abandonStopped(ctx, repo, d)
+		if err != nil || abandoned {
+			return err
+		}
+		return s.settleStopped(ctx, run.ID)
+	}
 	if moved {
+		s.m.RunStatusChanged(v1.RunFailed, run.Trigger, run.Mode)
 		s.onFinished(ctx, repo, run, v1.RunFailed)
 		if run.PRNumber > 0 {
 			var apiErr *gh.APIError
