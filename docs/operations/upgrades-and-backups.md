@@ -57,6 +57,8 @@ An `on_merge` merge also crosses a window when you upgrade from v0.7.0 or earlie
 
 A pull request plan that fails before it plans all of its stacks crosses a window too when you upgrade from v0.7.0 or earlier: one refused because the commit affects more than 256 stacks, or a server plan whose later chunk GitHub refused. A newer replica keeps the stacks such a run never planned outstanding, so `stackorder/plan` fails and an apply of the whole pull request is refused until another plan covers them. A replica of the older release, still serving or rolled back to, ignores them, so after a plan of only some of them it can pass `stackorder/plan` and apply the planned stacks alone, by comment or on merge. Complete the rollout promptly, or drain the old replicas first. After a rollback, a bare `stackorder plan` on such a pull request plans only the stacks the older release shows, so plan the rest by name before you apply it: the failed run's page in the UI lists every stack it never planned, and each `stackorder plan <key>…` comment should name at most 200 of them, since the older release sends one dispatch per comment and GitHub limits its matrix and inputs; with long stack keys, name fewer when GitHub refuses a comment's dispatch. Apply only once every listed stack has a finished, successful plan of the head commit.
 
+[Stopping an apply](/guide/how-it-works#waves) when its pull request is closed without merging crosses a window too when you upgrade from v0.7.0 or earlier. A replica of the older release does not know the run warning that marks an apply stopped, so while one still serves, it can dispatch a stopped apply's next wave, or resend a dispatch of it GitHub had not accepted, and apply stacks of the closed pull request, as v0.7.0 always did. Drain the old replicas before the new ones serve.
+
 During a rolling deploy already-running old replicas keep serving and draining normally, but a replica of the previous version cannot start once the new one has migrated the database: its start-up migration refuses a schema newer than it knows. So do not count on restarting or rescheduling an old replica after the migration has run without first rolling the schema back or restoring the snapshot.
 
 To go back to a previous release, see [Rolling back](#rollback).
@@ -68,8 +70,9 @@ The server only migrates up: an older image refuses to start when the schema is 
 1. Read the table below for the schema version of the release you are going back to, and what reverting to it drops.
 2. If the rollback reverts migration 0016 — any target below schema 16 — revoke every read-only, installation-scoped or expiring API key **first**. Reverting 0016 drops the scope columns, so the older schema and release honour every surviving key as a full, never-expiring administrator (see the version 15 row below). List the keys and their scopes with `stackorder-server api-key list` and revoke each restricted one with `stackorder-server api-key revoke <id>`.
 3. Take a database snapshot if the downgrade drops data you want to keep.
-4. Stop every instance of the newer release, or scale it to zero. A newer instance left running fails once the columns and tables it uses are gone, and keeps writing data the older schema has no place for.
-5. Preview the plan, then apply it, with the image you are rolling back **from**:
+4. Wait until no apply that its pull request's close [stopped](/guide/how-it-works#waves) is still running. Such a run is `pending`, `planned` or `applying` and carries the warning "Pull request #N was closed without merging during this apply"; list each repository's unfinished apply runs in the UI or with [`GET /v1/repos/{owner}/{repo}/runs`](/reference/api#repo-runs)`?mode=apply&status=applying`, and the same for `planned` and `pending`. A release that does not stop applies ignores the warning, so once it takes over it would dispatch such a run's next wave, or resend a dispatch of it GitHub had not accepted, and apply stacks of the closed pull request. A stopped run ends once its dispatched stacks finish.
+5. Stop every instance of the newer release, or scale it to zero. A newer instance left running fails once the columns and tables it uses are gone, and keeps writing data the older schema has no place for.
+6. Preview the plan, then apply it, with the image you are rolling back **from**:
 
    ```sh
    docker run --rm -e DATABASE_URL="$DATABASE_URL" \
@@ -78,8 +81,8 @@ The server only migrates up: an older image refuses to start when the schema is 
      ghcr.io/stackorder/stackorder:X.Y.Z migrate --down --to N --yes
    ```
 
-   Without `--yes` it lists the migrations it would revert and the data each loses and changes nothing; `--yes` reverts. It takes the same [migration lock](/reference/server-configuration#migrate) as start-up, so it is safe beside a starting server, but not beside a running one — stop them in step 4.
-6. Deploy the previous image. It starts because the schema is now at or below the version it embeds, and does not migrate.
+   Without `--yes` it lists the migrations it would revert and the data each loses and changes nothing; `--yes` reverts. It takes the same [migration lock](/reference/server-configuration#migrate) as start-up, so it is safe beside a starting server, but not beside a running one — stop them in step 5.
+7. Deploy the previous image. It starts because the schema is now at or below the version it embeds, and does not migrate.
 
 A downgrade is purely additive to undo only when every migration it reverts is additive; where it drops data, that data is gone unless you restored a snapshot. Reverting below the oldest release's version is a teardown, not a rollback, and `migrate --down` refuses `--to 0`.
 
