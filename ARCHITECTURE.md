@@ -1429,9 +1429,14 @@ unlocked from a reached one whose lock was released some other way, and a
 kept lock on a reached stack from one on a stack no apply of the pull
 request reached. Reconcile advances every stopped apply run on each pass,
 so a run ends even when settling it after an abandon failed. `dispatchWave` reads the pull request before it
-dispatches any later wave, and Reconcile before it resends a dispatch whose
-send failed, and both stop the run the same way when the `closed` webhook
-was missed. A dispatch of a stopped run that GitHub never accepted,
+dispatches any wave, the first included, since a close handled after the
+apply gate read the pull request but before the run existed finds no run
+to stop, and Reconcile before it resends a dispatch whose send failed, and
+both stop the run the same way when the `closed` webhook was missed. A
+send GitHub refuses outright does not fail a stopped run with the dispatch
+error: `failDispatch` checks the marker under the same lock and hands the
+dispatch to `abandonStopped`, so the run still waits for its dispatched
+stacks and ends with the "Apply stopped" comment. A dispatch of a stopped run that GitHub never accepted,
 left by a crash or a failed send, is not resent: Reconcile first looks
 for its workflow run by display title, as for any unbound dispatch, and
 binds it when GitHub accepted it after all, since the send may have
