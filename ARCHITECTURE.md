@@ -1432,11 +1432,23 @@ so a run ends even when settling it after an abandon failed. `dispatchWave` read
 dispatches any wave, the first included, since a close handled after the
 apply gate read the pull request but before the run existed finds no run
 to stop, and Reconcile before it resends a dispatch whose send failed, and
-both stop the run the same way when the `closed` webhook was missed. A
-send GitHub refuses outright does not fail a stopped run with the dispatch
-error: `failDispatch` checks the marker under the same lock and hands the
-dispatch to `abandonStopped`, so the run still waits for its dispatched
-stacks and ends with the "Apply stopped" comment. A dispatch of a stopped run that GitHub never accepted,
+both stop the run the same way when the `closed` webhook was missed. `dispatchWave` moves a run to a later wave only under that lock and while
+the run is not stopped, so a close handled after its read leaves the run on
+the wave it reached. Reconcile dispatches the due wave of an applying run
+whose dispatch job gave up, as when every try failed to read the pull
+request, and stops, rather than abandons, a stalled apply whose pull
+request was closed without merging. A send GitHub refuses outright does not
+fail a stopped run with the dispatch error: `failDispatch` checks the
+marker under the same lock and, for a first send, hands the dispatch to
+`abandonStopped`, so the run still waits for its dispatched stacks and ends
+with the "Apply stopped" comment; a refused resend says nothing of the
+first send, which GitHub may have accepted, so the dispatch waits for
+Reconcile's lookup by title, which also keeps it, until
+`UnboundDispatchTimeout`, while a completed workflow run with its title
+could not be attributed. A row of a stopped run without a dispatch counts
+as carried by none (`carriedBy`), rather than by every dispatch of its wave
+and environment, so a sibling chunk's workflow run never claims or marks a
+detached stack. A dispatch of a stopped run that GitHub never accepted,
 left by a crash or a failed send, is not resent: Reconcile first looks
 for its workflow run by display title, as for any unbound dispatch, and
 binds it when GitHub accepted it after all, since the send may have
