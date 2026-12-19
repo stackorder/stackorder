@@ -2224,6 +2224,27 @@ func TestAStoppedApplyKeepsAnUnsentDispatchWhileACompletedWorkflowRunIsUnattribu
 	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
 }
 
+func TestACloseHandledAfterTheNextWaveReadAnOpenPullRequestLeavesTheRunOnItsWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	wave0 := e.gh.Dispatches()
+	require.Len(t, wave0, 2)
+	e.reportAll(wave0[0], nil)
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", func() {
+		e.closePull(7)
+		e.openPull(7, headSHA)
+	})
+	e.reportAll(wave0[1], nil)
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, 0, r.CurrentWave, "the stopped run does not move to a wave it never dispatches")
+	assert.Len(t, e.gh.Dispatches(), 2)
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestApplyOfAMergedPullRequestDispatchesItsNextWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
