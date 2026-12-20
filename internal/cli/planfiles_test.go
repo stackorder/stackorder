@@ -481,6 +481,20 @@ func TestUnderAnyTreatsTheRootAsEverything(t *testing.T) {
 	assert.False(t, underAny("stacks/app/build/handler.zip", []string{"stacks/app/.terraform"}))
 }
 
+func TestPlanFailsOnAFileNameTheApplyCannotRestore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a backslash separates paths on Windows")
+	}
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, "stacks", "app", ".stackorder.yaml"), "apply:\n  plan_files: [\"build/*\"]\n")
+	writeFile(t, filepath.Join(h.root, "stacks", "app", "build", `a\b.zip`), "zip bytes")
+
+	r := h.run("plan", "--stack", "stacks/app")
+
+	require.NotEqual(t, 0, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "a name the apply cannot restore")
+}
+
 func TestPlanFailsWhenGitCannotListTrackedFiles(t *testing.T) {
 	h := newHarness(t)
 	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)

@@ -88,6 +88,9 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 			if ok, err := plainFile(root, m); err != nil {
 				return nil, err
 			} else if ok {
+				if !portableName(m) {
+					return nil, fmt.Errorf("apply.plan_files: %q matches %q, a name the apply cannot restore", g, m)
+				}
 				out = append(out, m)
 			}
 		}
@@ -415,12 +418,16 @@ func (a *archiveReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+func portableName(name string) bool {
+	return name != "" && !strings.Contains(name, `\`) && !path.IsAbs(name) && path.Clean(name) == name && filepath.IsLocal(filepath.FromSlash(name))
+}
+
 func checkArchiveEntry(root *os.Root, admin []string, hdr *tar.Header) error {
 	name := hdr.Name
 	switch {
 	case hdr.Typeflag != tar.TypeReg:
 		return fmt.Errorf("entry %q is not a regular file", name)
-	case name == "" || strings.Contains(name, `\`) || path.IsAbs(name) || path.Clean(name) != name || !filepath.IsLocal(filepath.FromSlash(name)):
+	case !portableName(name):
 		return fmt.Errorf("entry %q is not a repository relative path", name)
 	}
 	inGit, err := insideGitDir(root, admin, name)
