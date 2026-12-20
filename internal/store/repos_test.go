@@ -254,12 +254,7 @@ func TestDeleteRepoWaitsForATransfer(t *testing.T) {
 		deleted, err := f.s.DeleteRepo(f.ctx, 1, f.repo.ID)
 		done <- result{deleted, err}
 	}()
-	require.Eventually(t, func() bool {
-		var blocked int
-		require.NoError(t, f.s.Pool().QueryRow(f.ctx,
-			`SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&blocked))
-		return blocked > 0
-	}, 10*time.Second, 10*time.Millisecond, "delete should wait for the concurrent transfer")
+	f.waitBlockedBy(tx, "delete should wait for the concurrent transfer")
 	require.NoError(t, tx.Commit(f.ctx))
 
 	got := <-done

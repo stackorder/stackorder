@@ -164,11 +164,7 @@ func TestDeleteInstallationWaitsForATransfer(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- f.s.DeleteInstallation(f.ctx, 1) }()
-	require.Eventually(t, func() bool {
-		var blocked int
-		require.NoError(t, f.s.Pool().QueryRow(f.ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&blocked))
-		return blocked > 0
-	}, 10*time.Second, 10*time.Millisecond, "removing the installation should wait for the concurrent transfer")
+	f.waitBlockedBy(tx, "removing the installation should wait for the concurrent transfer")
 	require.NoError(t, tx.Commit(f.ctx))
 	require.NoError(t, <-done)
 
