@@ -236,7 +236,7 @@ func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges bool
 		return false
 	}
 	for _, r := range reasons {
-		if r != v1.ReasonDependent && r != v1.ReasonReadsState {
+		if r != v1.ReasonDependent && r != v1.ReasonReadsState && r != v1.ReasonApplied {
 			return false
 		}
 	}

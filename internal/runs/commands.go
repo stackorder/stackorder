@@ -314,8 +314,12 @@ func (s *Service) startServerPlan(ctx context.Context, req serverPlan) (store.Ru
 	if err != nil {
 		return store.Run{}, "", err
 	}
+	applied, err := deployedStacks(ctx, s.st, req.repo.ID, req.pr)
+	if err != nil {
+		return store.Run{}, "", err
+	}
 	g := s.withExternalDependents(ctx, req.repo, req.graph)
-	resp, rerr := graph.Resolve(g, graph.Input{ChangedPaths: req.changed, Config: repoConfig(req.repo), Requested: req.keys, Locks: locks})
+	resp, rerr := graph.Resolve(g, graph.Input{ChangedPaths: req.changed, Config: repoConfig(req.repo), Requested: req.keys, Locks: locks, Applied: applied})
 	if refusal := planRefusal(resp, rerr, req); refusal != "" {
 		return store.Run{}, refusal, nil
 	}

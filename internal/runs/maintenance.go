@@ -280,11 +280,8 @@ func (s *Service) earlierApplyDeployed(ctx context.Context, run store.Run) (bool
 		if err != nil {
 			return false, storeErr(err, "stacks of run %s", r.ID)
 		}
-		for _, rs := range rows {
-			switch rs.Status {
-			case v1.StackApplying, v1.StackApplied, v1.StackFailed, v1.StackUnknown:
-				return true, nil
-			}
+		if slices.ContainsFunc(rows, func(rs store.RunStack) bool { return deployedStatus(rs.Status) }) {
+			return true, nil
 		}
 	}
 	return false, nil

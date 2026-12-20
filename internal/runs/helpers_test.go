@@ -295,6 +295,9 @@ func TestNoopCandidate(t *testing.T) {
 		{"changed directly", []v1.Reason{v1.ReasonChanged, v1.ReasonDependent}, empty, false, false},
 		{"module change", []v1.Reason{v1.ReasonModule}, empty, false, false},
 		{"requested", []v1.Reason{v1.ReasonRequested}, empty, false, false},
+		{"applied earlier with an empty plan", []v1.Reason{v1.ReasonApplied}, empty, false, true},
+		{"applied earlier with changes", []v1.Reason{v1.ReasonApplied}, changes, true, false},
+		{"applied earlier and changed directly", []v1.Reason{v1.ReasonChanged, v1.ReasonApplied}, empty, false, false},
 		{"no reasons", nil, empty, false, false},
 		{"exit code says changes", []v1.Reason{v1.ReasonDependent}, nil, true, false},
 	}
