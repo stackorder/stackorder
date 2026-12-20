@@ -1534,7 +1534,12 @@ the pull request's newest apply, a comment apply's pull request is still
 open at the run's commit and every planned stack keeps the head's plan;
 otherwise it is failed, its locks are released (unless an earlier apply of
 the pull request changed what is deployed) and the pull request gets a
-comment. Each dispatch row binds at most one Actions `workflow_run_id`: a
+comment. A plan run the server started for a pull request (trigger
+`comment` or `rerequest`) still `pending` or `planning` with no dispatch row
+two minutes after it was created, which would otherwise hold its stacks in
+`plansInFlight` for good, has wave 0 dispatched by Reconcile while the pull
+request is at the run's commit and is superseded otherwise. Each dispatch
+row binds at most one Actions `workflow_run_id`: a
 `workflow_run` event's `display_title` binds only when it names a single
 dispatch of that (run, wave, mode); otherwise the stacks named by the run's
 jobs choose the dispatch, or the environment of a `deployment_protection_rule`
