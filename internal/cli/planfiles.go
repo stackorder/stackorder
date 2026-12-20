@@ -224,7 +224,7 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	if !fileExists(archive) {
 		return nil
 	}
-	tracked, err := trackedFiles(ctx, s.root)
+	names, err := trackedFiles(ctx, s.root)
 	if err != nil {
 		return refused("cannot tell which files of %s git tracks, refusing to apply (fail closed): %w", archive, err)
 	}
@@ -233,6 +233,7 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		return fmt.Errorf("opening the repository root: %w", err)
 	}
 	defer func() { _ = root.Close() }()
+	tracked := &trackedSet{root: root, names: names}
 	f, err := os.Open(archive) //nolint:gosec
 	if err != nil {
 		return fmt.Errorf("reading the plan files archive: %w", err)
@@ -255,7 +256,11 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		if err := checkArchiveEntry(root, hdr); err != nil {
 			return refused("%s: %w; refusing to apply", archive, err)
 		}
-		if tracked[hdr.Name] {
+		isTracked, err := tracked.holds(hdr.Name)
+		if err != nil {
+			return refused("%s: cannot tell whether git tracks %s: %w; refusing to apply", archive, hdr.Name, err)
+		}
+		if isTracked {
 			kept = append(kept, hdr.Name)
 			continue
 		}
@@ -280,7 +285,12 @@ func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
 		return fmt.Errorf("entry %q is not a regular file", name)
 	case name == "" || strings.Contains(name, `\`) || path.IsAbs(name) || path.Clean(name) != name || !filepath.IsLocal(filepath.FromSlash(name)):
 		return fmt.Errorf("entry %q is not a repository relative path", name)
-	case slices.Contains(strings.Split(name, "/"), ".git"):
+	}
+	inGit, err := insideGitDir(root, name)
+	if err != nil {
+		return err
+	}
+	if inGit {
 		return fmt.Errorf("entry %q is inside a .git directory", name)
 	}
 	linked, err := throughSymlink(root, name)
@@ -300,6 +310,56 @@ func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
 		return fmt.Errorf("entry %q would replace something that is not a regular file", name)
 	}
 	return nil
+}
+
+func insideGitDir(root *os.Root, name string) (bool, error) {
+	parts := strings.Split(name, "/")
+	if slices.ContainsFunc(parts, func(e string) bool { return strings.EqualFold(e, ".git") }) {
+		return true, nil
+	}
+	git, err := root.Lstat(".git")
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	top, err := root.Lstat(parts[0])
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(git, top), nil
+}
+
+type trackedSet struct {
+	root  *os.Root
+	names map[string]bool
+	infos []fs.FileInfo
+}
+
+func (t *trackedSet) holds(name string) (bool, error) {
+	if t.names[name] {
+		return true, nil
+	}
+	info, err := t.root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if t.infos == nil {
+		t.infos = []fs.FileInfo{}
+		for n := range t.names {
+			if fi, err := t.root.Lstat(n); err == nil {
+				t.infos = append(t.infos, fi)
+			}
+		}
+	}
+	return slices.ContainsFunc(t.infos, func(fi fs.FileInfo) bool { return os.SameFile(fi, info) }), nil
 }
 
 func extractFile(root *os.Root, hdr *tar.Header, src io.Reader) error {

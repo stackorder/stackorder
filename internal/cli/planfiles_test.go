@@ -278,6 +278,26 @@ func TestApplyKeepsTrackedFiles(t *testing.T) {
 	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
 }
 
+func TestApplyKeepsTrackedFilesNamedInAnotherCase(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	if _, err := os.Stat(filepath.Join(h.root, "STACKS", "app", "MAIN.tf")); err != nil {
+		t.Skip("the filesystem is case sensitive")
+	}
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha),
+		archiveEntry{name: "stacks/app/MAIN.tf", content: "changed"},
+		archiveEntry{name: "STACKS/app/main.tf", content: "changed"},
+	)
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	data, err := os.ReadFile(filepath.Join(h.root, "stacks", "app", "main.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "terraform {\n  backend \"s3\" {}\n}\n", string(data))
+	assert.Contains(t, r.stderr, "holds stacks/app/MAIN.tf, STACKS/app/main.tf, which git tracks; the checkout's copy is kept")
+}
+
 func TestApplyFromPlanDisabledStillRestoresThePlanFiles(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\napply:\n  from_plan: false\n")
@@ -326,6 +346,8 @@ func TestApplyRefusesUnsafePlanFiles(t *testing.T) {
 		{name: "symbolic link", entry: archiveEntry{name: "stacks/app/link", typeflag: tar.TypeSymlink, link: "/etc/passwd"}, want: `entry "stacks/app/link" is not a regular file`},
 		{name: "directory", entry: archiveEntry{name: "stacks/app/dir/", typeflag: tar.TypeDir}, want: "is not a regular file"},
 		{name: "git directory", entry: archiveEntry{name: ".git/hooks/post-checkout", content: "x"}, want: "is inside a .git directory"},
+		{name: "git directory in another case", entry: archiveEntry{name: ".GIT/hooks/pre-commit", content: "x"}, want: `entry ".GIT/hooks/pre-commit" is inside a .git directory`},
+		{name: "nested git directory", entry: archiveEntry{name: "stacks/app/.Git/config", content: "x"}, want: "is inside a .git directory"},
 		{
 			name: "through a symbolic link",
 			setup: func(t *testing.T, h *harness) {
