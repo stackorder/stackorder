@@ -629,6 +629,30 @@ func TestApplyRestoresEntriesThatDifferOnlyInCase(t *testing.T) {
 	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "build", "Generated", "child.txt"))
 }
 
+func TestApplyRefusesAnEntryOverThePlanFile(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	planFile := h.savedPlan(h.sha)
+	rel, err := filepath.Rel(h.root, planFile)
+	require.NoError(t, err)
+	names := []string{filepath.ToSlash(rel), filepath.ToSlash(strings.TrimSuffix(rel, ".tfplan") + ".tgz")}
+	if _, err := os.Stat(strings.ToUpper(planFile[:len(planFile)-len(".tfplan")]) + ".tfplan"); err == nil {
+		names = append(names, strings.ToUpper(filepath.ToSlash(rel)))
+	}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			writeArchive(t, h.planArchive(h.sha), archiveEntry{name: name, content: "replaced"})
+
+			r := h.run("apply", "--stack", "stacks/app")
+
+			require.Equal(t, ExitRefused, r.code, r.stderr)
+			assert.Contains(t, r.stderr, "would overwrite the plan file, its JSON or its archive")
+			data, err := os.ReadFile(planFile) //nolint:gosec
+			require.NoError(t, err)
+			assert.Equal(t, "saved plan", string(data))
+		})
+	}
+}
+
 func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
