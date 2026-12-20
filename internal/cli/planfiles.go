@@ -75,6 +75,7 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 		return nil, err
 	}
 	held := &trackedSet{root: root, names: tracked}
+	reservedDirs := s.resolvedDirs(s.hooksDir(), s.dataDir())
 	seen := map[string]bool{}
 	var out []string
 	for _, g := range append([]string{lock}, s.st.eff.PlanFiles...) {
@@ -95,9 +96,9 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 				} else if inGit {
 					continue
 				}
-				if inHooks, err := insideDir(root, []string{tf.HooksDir}, m); err != nil {
+				if reserved, err := insideDir(root, reservedDirs, m); err != nil {
 					return nil, err
-				} else if inHooks {
+				} else if reserved {
 					continue
 				}
 				if isTracked, err := held.holds(m); err != nil {
@@ -119,6 +120,28 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 func hasGitEntry(root *os.Root) bool {
 	_, err := root.Lstat(".git")
 	return !errors.Is(err, fs.ErrNotExist)
+}
+
+func (s *session) hooksDir() string {
+	return filepath.Join(s.root, filepath.FromSlash(tf.HooksDir))
+}
+
+func (s *session) resolvedDirs(dirs ...string) []string {
+	realRoot := s.root
+	if r, err := filepath.EvalSymlinks(s.root); err == nil {
+		realRoot = r
+	}
+	out := s.localPaths(dirs...)
+	for _, d := range dirs {
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			continue
+		}
+		if rel, err := filepath.Rel(realRoot, real); err == nil && filepath.IsLocal(rel) {
+			out = append(out, filepath.ToSlash(rel))
+		}
+	}
+	return out
 }
 
 func (s *session) localPaths(paths ...string) []string {
@@ -330,7 +353,8 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	defer func() { _ = root.Close() }()
 	tracked := &trackedSet{root: root, names: names}
 	handoff := handoffFiles{root: root, names: s.localPaths(planFile, planJSONPath(planFile), archive)}
-	dataDirs := s.localPaths(s.dataDir())
+	hooksDirs := s.resolvedDirs(s.hooksDir())
+	dataDirs := s.resolvedDirs(s.dataDir())
 	for _, p := range []string{planFile, planJSONPath(planFile), archive} {
 		if info, err := os.Stat(p); err == nil {
 			handoff.infos = append(handoff.infos, info)
@@ -345,7 +369,7 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		if handoff.holds(hdr.Name) {
 			return refused("%s: entry %q would overwrite the plan file, its JSON or its archive; refusing to apply", archive, hdr.Name)
 		}
-		if inHooks, err := insideDir(root, []string{tf.HooksDir}, hdr.Name); err != nil {
+		if inHooks, err := insideDir(root, hooksDirs, hdr.Name); err != nil {
 			return refused("%s: %w; refusing to apply", archive, err)
 		} else if inHooks {
 			return refused("%s: entry %q is inside the hooks directory %s; refusing to apply", archive, hdr.Name, tf.HooksDir)
