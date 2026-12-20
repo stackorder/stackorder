@@ -188,6 +188,8 @@ func validatePlanFiles(add addFunc, key string, patterns []string) {
 			add("%s: %q is not a valid glob", k, p)
 		case innerParent(p):
 			add("%s: %q may use .. only at its start", k, p)
+		case strings.HasSuffix(p, "/"):
+			add("%s: %q matches only directories, and only files are archived", k, p)
 		}
 	}
 }

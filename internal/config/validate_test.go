@@ -174,6 +174,7 @@ func TestParseStackValidation(t *testing.T) {
 		{name: "absolute plan_files glob", src: "apply: { plan_files: [/tmp/x.zip] }\n", want: []string{`apply.plan_files[0]: "/tmp/x.zip" must be a stack relative glob`}},
 		{name: "invalid plan_files glob", src: "apply: { plan_files: [\"build/[a.zip\"] }\n", want: []string{`apply.plan_files[0]: "build/[a.zip" is not a valid glob`}},
 		{name: "plan_files glob with an inner ..", src: "apply: { plan_files: [build/../../x] }\n", want: []string{`apply.plan_files[0]: "build/../../x" may use .. only at its start`}},
+		{name: "directory-only plan_files glob", src: "apply: { plan_files: [build/*/] }\n", want: []string{`apply.plan_files[0]: "build/*/" matches only directories, and only files are archived`}},
 		{
 			name: "instance overrides are validated with their key",
 			src: `instances:
