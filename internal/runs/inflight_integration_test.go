@@ -6,7 +6,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -172,4 +174,75 @@ func TestConcurrentPlanCommandsStartOnePlan(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 7, refused)
+}
+
+func (e *env) undispatchedPlan(pr int, planRunID string, status v1.RunStatus) string {
+	e.t.Helper()
+	planRun, err := e.st.GetRun(e.ctx, uuid.MustParse(planRunID))
+	require.NoError(e.t, err)
+	require.NotNil(e.t, planRun.GraphID)
+	plans, err := e.st.GetRunStacks(e.ctx, planRun.ID)
+	require.NoError(e.t, err)
+	var id uuid.UUID
+	require.NoError(e.t, e.st.InTx(e.ctx, func(tx *store.Store) error {
+		run, err := tx.CreateRun(e.ctx, store.CreateRunParams{
+			RepoID: repoID, SHA: planRun.SHA, BaseSHA: planRun.BaseSHA, PRNumber: pr,
+			Trigger: v1.TriggerComment, Mode: v1.ModePlan, Status: status, RequestedBy: applier,
+		})
+		if err != nil {
+			return err
+		}
+		id = run.ID
+		rows := make([]store.RunStack, len(plans))
+		for i, p := range plans {
+			rows[i] = store.RunStack{StackID: p.StackID, Mode: v1.ModePlan, Status: v1.StackPending, Wave: p.Wave, Reasons: p.Reasons, Environment: p.Environment}
+		}
+		if err := tx.UpsertRunStacks(e.ctx, run.ID, rows); err != nil {
+			return err
+		}
+		return tx.SetRunGraph(e.ctx, run.ID, *planRun.GraphID, 1, nil)
+	}))
+	return id.String()
+}
+
+func TestReconcileDispatchesAPlanLeftWithoutDispatch(t *testing.T) {
+	for _, status := range []v1.RunStatus{v1.RunPending, v1.RunPlanning} {
+		t.Run(string(status), func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			stuck := e.undispatchedPlan(7, e.planned(7, headSHA), status)
+			created := e.run(stuck).CreatedAt
+
+			e.comment(7, applier, "stackorder plan "+vpc)
+			assert.Empty(t, e.gh.Dispatches())
+			assert.Contains(t, e.lastComment(7), "is already running (run `"+stuck+"`)")
+
+			e.clock.Set(created.Add(time.Minute))
+			require.NoError(t, e.svc.Reconcile(e.ctx))
+			assert.Empty(t, e.gh.Dispatches(), "a young plan is left to its own first dispatch")
+
+			e.clock.Set(created.Add(2*time.Minute + time.Second))
+			require.NoError(t, e.svc.Reconcile(e.ctx))
+			ds := e.gh.Dispatches()
+			require.Len(t, ds, 1)
+			assert.Equal(t, stuck, ds[0].Inputs["run_id"])
+			assert.Equal(t, "plan", ds[0].Inputs["mode"])
+			assert.Equal(t, v1.RunPlanning, e.run(stuck).Status)
+			require.NoError(t, e.svc.Reconcile(e.ctx))
+			assert.Len(t, e.gh.Dispatches(), 1, "a recovered plan is dispatched once")
+
+			e.finishPlan(stuck, ds[0].RunID, vpc)
+			e.comment(7, applier, "stackorder plan "+vpc)
+			assert.Len(t, e.gh.Dispatches(), 2, "the stack is planned again once the recovered plan finished")
+		})
+	}
+}
+
+func TestReconcileSupersedesAnUndispatchedPlanOfAnOldHead(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	stuck := e.undispatchedPlan(7, e.planned(7, headSHA), v1.RunPending)
+	e.openPull(7, newHeadSHA)
+	e.clock.Set(e.run(stuck).CreatedAt.Add(3 * time.Minute))
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunSuperseded, e.run(stuck).Status)
+	assert.Empty(t, e.gh.Dispatches())
 }

@@ -209,7 +209,7 @@ func (s *Service) closeUnreportedPlans(ctx context.Context, now time.Time) error
 			continue
 		}
 		for _, run := range runs {
-			errs = append(errs, s.sweepPullPlan(ctx, repos, run, now))
+			errs = append(errs, s.sweepPullPlan(ctx, repos, run, now), s.sweepServerPlan(ctx, repos, run, now))
 			if ctx.Err() != nil {
 				return errors.Join(append(errs, ctx.Err())...)
 			}
@@ -224,18 +224,55 @@ func (s *Service) sweepPullPlan(ctx context.Context, repos map[int64]store.Repo,
 	if !openPullPlan(run) || run.WorkflowRunID <= 0 || now.Sub(run.CreatedAt) < unreportedPlanAge {
 		return nil
 	}
-	repo, ok := repos[run.RepoID]
-	if !ok {
-		var err error
-		if repo, err = s.st.GetRepo(ctx, run.RepoID); err != nil {
-			return storeErr(err, "repository of run %s", run.ID)
-		}
-		repos[run.RepoID] = repo
-	}
-	if repo.Suspended {
-		return nil
+	repo, err := s.sweepRepo(ctx, repos, run)
+	if err != nil || repo.Suspended {
+		return err
 	}
 	return s.reconcilePullPlan(ctx, repo, run)
+}
+
+func (s *Service) sweepRepo(ctx context.Context, repos map[int64]store.Repo, run store.Run) (store.Repo, error) {
+	if repo, ok := repos[run.RepoID]; ok {
+		return repo, nil
+	}
+	repo, err := s.st.GetRepo(ctx, run.RepoID)
+	if err != nil {
+		return store.Repo{}, storeErr(err, "repository of run %s", run.ID)
+	}
+	repos[run.RepoID] = repo
+	return repo, nil
+}
+
+func (s *Service) sweepServerPlan(ctx context.Context, repos map[int64]store.Repo, run store.Run, now time.Time) error {
+	if run.Mode != v1.ModePlan || run.Trigger == v1.TriggerPullRequest || run.PRNumber <= 0 ||
+		(run.Status != v1.RunPending && run.Status != v1.RunPlanning) || now.Sub(run.CreatedAt) < stalledPlanAge {
+		return nil
+	}
+	dispatches, err := s.st.ListDispatches(ctx, run.ID)
+	if err != nil {
+		return storeErr(err, "dispatches of run %s", run.ID)
+	}
+	if len(dispatches) > 0 {
+		return nil
+	}
+	repo, err := s.sweepRepo(ctx, repos, run)
+	if err != nil || repo.Suspended {
+		return err
+	}
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return err
+	}
+	head, err := s.pullHead(ctx, c, repo, run.PRNumber)
+	if err != nil {
+		return err
+	}
+	if head != run.SHA {
+		s.supersedeRun(ctx, run, head)
+		return nil
+	}
+	s.log.InfoContext(ctx, "dispatching a plan left without a dispatch", "run_id", run.ID)
+	return s.dispatchWave(ctx, run.ID, 0)
 }
 
 func (s *Service) reconcilePullPlan(ctx context.Context, repo store.Repo, run store.Run) error {
