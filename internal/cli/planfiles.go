@@ -73,6 +73,7 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 	if err != nil {
 		return nil, err
 	}
+	held := &trackedSet{root: root, names: tracked}
 	seen := map[string]bool{}
 	var out []string
 	for _, g := range append([]string{lock}, s.st.eff.PlanFiles...) {
@@ -88,6 +89,11 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 			if ok, err := plainFile(root, m); err != nil {
 				return nil, err
 			} else if ok {
+				if isTracked, err := held.holds(m); err != nil {
+					return nil, err
+				} else if isTracked {
+					continue
+				}
 				if !portableName(m) {
 					return nil, fmt.Errorf("apply.plan_files: %q matches %q, a name the apply cannot restore", g, m)
 				}
