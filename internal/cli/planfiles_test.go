@@ -174,6 +174,23 @@ func TestPlanLeavesOutTrackedFilesNamedInAnotherCase(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/build/other.zip"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestPlanLeavesOutTheGitDirectoryUnderAnyName(t *testing.T) {
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, ".gitignore"), "/admin/\nbuild/\n")
+	writeFile(t, filepath.Join(h.root, "stacks", "app", ".stackorder.yaml"), "apply:\n  plan_files: [\"../../admin/*\", \"../../ADMIN/*\", \"../../.GIT/*\", build/*.zip]\n")
+	writeFile(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"), "zip bytes")
+	gitRun(t, h.root, "init", "-q", "--separate-git-dir", filepath.Join(h.root, "admin"))
+	gitRun(t, h.root, "add", "-A")
+	gitRun(t, h.root, "commit", "-q", "-m", "initial")
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, []string{"stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)

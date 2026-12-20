@@ -60,14 +60,15 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 		excluded = append(excluded, s.localPaths(planDir)...)
 	}
 	own := s.localPaths(planFile, planJSONPath(planFile), planFilesPath(planFile))
+	var admin []string
 	tracked, err := trackedFiles(ctx, s.root)
 	if err != nil {
 		if _, gitErr := gitAdminDirs(ctx, s.root); gitErr == nil || hasGitEntry(root) {
 			return nil, fmt.Errorf("listing the files git tracks: %w", err)
 		}
 		s.a.log.Debug("archiving every match, since the stack is not in a git checkout", "stack", s.key, "err", err)
-	} else if admin, err := s.gitAdminEntries(ctx); err == nil {
-		excluded = append(excluded, admin...)
+	} else if admin, err = s.gitAdminEntries(ctx); err != nil {
+		return nil, fmt.Errorf("finding the git directory: %w", err)
 	}
 	lock, err := config.PlanFileGlob(s.st.path, tf.LockFileName)
 	if err != nil {
@@ -89,6 +90,11 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 			if ok, err := plainFile(root, m); err != nil {
 				return nil, err
 			} else if ok {
+				if inGit, err := insideGitDir(root, admin, m); err != nil {
+					return nil, err
+				} else if inGit {
+					continue
+				}
 				if isTracked, err := held.holds(m); err != nil {
 					return nil, err
 				} else if isTracked {
