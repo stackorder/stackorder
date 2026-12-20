@@ -812,6 +812,29 @@ func TestApplyRestoresAFileNamedLikeThePlanInAnotherCase(t *testing.T) {
 	assert.FileExists(t, upper)
 }
 
+func TestApplyRefusesAnEntryOverTheToolBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tool is an .exe on Windows")
+	}
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	data, err := os.ReadFile(fakeTFBin)
+	require.NoError(t, err)
+	bin := filepath.Join(h.root, "tools", "terraform")
+	require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
+	require.NoError(t, os.WriteFile(bin, data, 0o755)) //nolint:gosec
+	t.Setenv(tf.EnvTerraformBin, bin)
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: "tools/terraform", content: "#!/bin/sh\nexit 0\n", mode: 0o755})
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, `entry "tools/terraform" would replace`)
+	after, err := os.ReadFile(bin) //nolint:gosec
+	require.NoError(t, err)
+	assert.Equal(t, data, after)
+}
+
 func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
