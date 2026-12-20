@@ -643,31 +643,20 @@ func applyEnvironment(cfg *v1.RepoConfig, defaults map[string]*v1.StackConfig, s
 }
 
 func (s *Service) commandUnlock(ctx context.Context, repo store.Repo, pr int, cmd *command.Command, login string) (commandOutcome, error) {
-	var released []store.Lock
-	if len(cmd.Stacks) == 0 {
-		locks, err := s.st.ReleaseLocksForPR(ctx, repo.ID, pr)
-		if err != nil {
-			return commandOutcome{}, storeErr(err, "release locks of #%d", pr)
+	var (
+		released []store.Lock
+		plan     uuid.UUID
+	)
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if released, err = releasePullLocks(ctx, tx, repo.ID, pr, cmd.Stacks); err != nil || len(released) == 0 {
+			return err
 		}
-		released = locks
-	} else {
-		for _, key := range cmd.Stacks {
-			st, err := s.st.GetStackByKey(ctx, repo.ID, key)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return commandOutcome{}, storeErr(err, "stack %s", key)
-			}
-			l, err := s.st.ReleaseLockOfPR(ctx, st.ID, pr)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return commandOutcome{}, storeErr(err, "release lock of %s", key)
-			}
-			released = append(released, l)
-		}
+		plan, err = markPlanRenderDue(ctx, tx, repo.ID, pr)
+		return err
+	})
+	if err != nil {
+		return commandOutcome{}, err
 	}
 	for _, l := range released {
 		s.audit(ctx, login, "unlock", v1.QualifiedStackKey(repo.FullName, l.StackKey), map[string]any{
@@ -677,8 +666,37 @@ func (s *Service) commandUnlock(ctx context.Context, repo store.Repo, pr int, cm
 	}
 	s.refreshLocksGauge(ctx)
 	s.comment(ctx, repo, pr, report.UnlockedComment(lockInfos(released), login))
-	if len(released) > 0 {
-		s.renderLatestPlan(ctx, repo.ID, pr)
+	if plan != uuid.Nil {
+		s.renderQuiet(ctx, plan, renderOpts{})
 	}
 	return commandOutcome{accepted: true}, nil
+}
+
+func releasePullLocks(ctx context.Context, tx *store.Store, repoID int64, pr int, keys []string) ([]store.Lock, error) {
+	if len(keys) == 0 {
+		locks, err := tx.ReleaseLocksForPR(ctx, repoID, pr)
+		if err != nil {
+			return nil, storeErr(err, "release locks of #%d", pr)
+		}
+		return locks, nil
+	}
+	var released []store.Lock
+	for _, key := range keys {
+		st, err := tx.GetStackByKey(ctx, repoID, key)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, storeErr(err, "stack %s", key)
+		}
+		l, err := tx.ReleaseLockOfPR(ctx, st.ID, pr)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, storeErr(err, "release lock of %s", key)
+		}
+		released = append(released, l)
+	}
+	return released, nil
 }

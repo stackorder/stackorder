@@ -86,15 +86,15 @@ func unplannedDeployed(ctx context.Context, db *store.Store, view planView) ([]s
 	return out, nil
 }
 
-func (s *Service) renderLatestPlan(ctx context.Context, repoID int64, pr int) {
-	plan, ok, err := latestPlanRun(ctx, s.st, repoID, pr)
-	if err != nil {
-		s.log.WarnContext(ctx, "find the plan to render after an unlock", "repo_id", repoID, "pr", pr, "error", err)
-		return
+func markPlanRenderDue(ctx context.Context, tx *store.Store, repoID int64, pr int) (uuid.UUID, error) {
+	plan, ok, err := latestPlanRun(ctx, tx, repoID, pr)
+	if err != nil || !ok {
+		return uuid.Nil, err
 	}
-	if ok {
-		s.renderQuiet(ctx, plan.ID, renderOpts{})
+	if err := tx.MarkRunRenderDue(ctx, plan.ID); err != nil {
+		return uuid.Nil, storeErr(err, "render due of run %s", plan.ID)
 	}
+	return plan.ID, nil
 }
 
 func staleAppliedNoops(ctx context.Context, db *store.Store, view planView, pr int, keys []string, merged bool) ([]report.GateFailure, error) {

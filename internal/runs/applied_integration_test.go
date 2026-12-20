@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -102,6 +103,33 @@ func TestAnAppliedStackThatIsNoLongerPlannedFailsTheApplyCheck(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "the unlock renders the plan again")
 	assert.Equal(t, "No stacks affected", check.Output.Title)
 	assert.NotContains(t, e.sticky(7), "Applied but not planned")
+}
+
+func TestTheRenderAfterAnUnlockIsRetried(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/staging/vpc/main.tf")
+	e.applyReported(7, nil)
+	e.planReported(7, withoutStack(testGraph(newHeadSHA), staging), "stacks/staging/vpc/main.tf")
+	require.Equal(t, gh.ConclusionFailure, e.checkAt(report.CheckApply, newHeadSHA).Conclusion)
+	plans, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, plans)
+
+	e.gh.FailNext("POST /repos/{owner}/{repo}/check-runs", http.StatusServiceUnavailable, 1000)
+	e.gh.FailNext(patchCheckRun, http.StatusServiceUnavailable, 1000)
+	released, err := e.svc.UnlockByKey(e.ctx, applier, v1.UnlockRequest{Repo: repoName, StackKey: staging})
+	require.NoError(t, err)
+	require.Len(t, released.Released, 1)
+	assert.Equal(t, gh.ConclusionFailure, e.checkAt(report.CheckApply, newHeadSHA).Conclusion, "the render after the unlock failed")
+	require.NotNil(t, e.storedRun(plans[0].ID.String()).RenderDueAt, "the unlock leaves the plan due for a render")
+
+	e.gh.ClearFailures()
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	check := e.checkAt(report.CheckApply, newHeadSHA)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "the retried render clears the check")
+	assert.Equal(t, "No stacks affected", check.Output.Title)
+	assert.Nil(t, e.storedRun(plans[0].ID.String()).RenderDueAt)
 }
 
 func TestAStackWhoseApplyChangedNothingIsNotKeptAffected(t *testing.T) {
