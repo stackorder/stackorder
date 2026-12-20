@@ -276,6 +276,14 @@ A server error the CLI retries past its limit does not fail the run: the job pla
 
 **Fix.** Comment `stackorder plan`. The server plans every affected stack through `stackorder-run.yml`, split into dispatches of at most 256 stacks, and reports them on the `stackorder/plan` checks and the sticky comment. Until every refused stack has a plan, `stackorder/plan` stays failed and apply gate layer 3 refuses an apply of the whole pull request, by comment or on merge; `stackorder plan <key>…` for some of them does not clear it. `stackorder/resolve` keeps the refusal, because it reports the plan workflow's resolution, which the comment does not repeat; require `stackorder/plan`, not `stackorder/resolve`, in branch protection. Or split the pull request so each part affects fewer stacks. See [Large repositories](/configuration/workflows#large-repositories).
 
+## Plan already running {#plan-running}
+
+**Symptom.** `stackorder plan`, or a re-run of a `stackorder/plan` check, is refused with "A plan of `stacks/prod/vpc` for abc1234 is already running (run `…`); wait for it to finish, or push a new commit", `POST /v1/runs/{id}/rerun` answers `409 conflict` with that reason, or a new plan run carries the warning "stacks/prod/vpc was not planned again: its plan for abc1234 is still running in run …".
+
+**Why.** A stack is planned once at a time for each head commit. While its plan, from the pull request's workflow or from an earlier `stackorder plan`, is `pending` or `planning`, another plan would spend the runner time again, hide the finished plans behind its own pending rows until it ends, and, queued in the stack's `stackorder-stack-<key>` concurrency group, cancel a plan job already pending there and leave the stack `unknown`. A request that also names stacks not being planned plans those and leaves the others out.
+
+**Fix.** Wait for the running plan to finish, then ask again if you still need a new plan, for instance to pick up a state change made outside Stackorder; a stack whose plan ended `planned`, `failed` or `unknown` is planned again at once. Pushing a new commit plans it afresh. A stack stuck in `planning` because its job was lost becomes `unknown` once its workflow run completes, or once the per-minute reconcile finds the workflow run [ended without reporting](#plan-unreported) or [lost](#lost-webhooks), and can then be planned again.
+
 ## Plans invalidated by a push {#head-sha}
 
 **Symptom.** `stackorder apply` is refused right after a push.
