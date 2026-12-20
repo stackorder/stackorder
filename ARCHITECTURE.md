@@ -1893,7 +1893,8 @@ keeps tracked files, submodules' included, overwrites untracked ones, and refuse
 entry that is not a regular file, not a clean local path, inside `.git`
 or the git directory `git rev-parse` names, under a symbolic link or over
 something that is not a regular file, and an archive that does not read
-through its gzip trailer.
+through its gzip trailer; it reads the whole archive once to check it
+before a second pass writes any file.
 With `--plan-file` missing (an expired artifact; the gate refuses one never
 uploaded) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;

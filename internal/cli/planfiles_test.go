@@ -541,6 +541,21 @@ func TestApplyRefusesATruncatedPlanFilesEntry(t *testing.T) {
 	assert.Equal(t, []string{"version"}, h.tfCommands())
 }
 
+func TestApplyWritesNothingFromARefusedArchive(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha),
+		archiveEntry{name: "stacks/app/build/handler.zip", content: "zip bytes"},
+		archiveEntry{name: "../escape.txt", content: "x"},
+	)
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.NoFileExists(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
+	assert.Equal(t, []string{"version"}, h.tfCommands())
+}
+
 func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
@@ -555,6 +570,7 @@ func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 
 	require.Equal(t, ExitRefused, r.code, r.stderr)
 	assert.Contains(t, r.stderr, "is not a plan files archive")
+	assert.NoFileExists(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
 	assert.Equal(t, []string{"version"}, h.tfCommands())
 }
 

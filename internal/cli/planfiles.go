@@ -309,20 +309,9 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	}
 	defer func() { _ = root.Close() }()
 	tracked := &trackedSet{root: root, names: names}
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
-	}
-	tr := tar.NewReader(gz)
-	var restored, kept []string
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
-		}
+	var kept []string
+	restore := map[string]bool{}
+	if err := scanArchive(f, archive, func(hdr *tar.Header, _ io.Reader) error {
 		if err := checkArchiveEntry(root, admin, hdr); err != nil {
 			return refused("%s: %w; refusing to apply", archive, err)
 		}
@@ -332,9 +321,25 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		}
 		if isTracked {
 			kept = append(kept, hdr.Name)
-			continue
+		} else {
+			restore[hdr.Name] = true
 		}
-		src := &archiveReader{r: tr}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("reading the plan files archive: %w", err)
+	}
+	var restored []string
+	if err := scanArchive(f, archive, func(hdr *tar.Header, r io.Reader) error {
+		if !restore[hdr.Name] {
+			return nil
+		}
+		if err := checkArchiveEntry(root, admin, hdr); err != nil {
+			return refused("%s: %w; refusing to apply", archive, err)
+		}
+		src := &archiveReader{r: r}
 		if err := extractFile(root, hdr, src); err != nil {
 			if src.err != nil {
 				return refused("%s is not a plan files archive: %w; refusing to apply", archive, src.err)
@@ -342,15 +347,39 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 			return fmt.Errorf("restoring %s from the plan files archive: %w", hdr.Name, err)
 		}
 		restored = append(restored, hdr.Name)
-	}
-	if _, err := io.Copy(io.Discard, gz); err != nil { //nolint:gosec
-		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
+		return nil
+	}); err != nil {
+		return err
 	}
 	if len(kept) > 0 {
 		s.a.warn(fmt.Sprintf("the plan files archive of %s holds %s, which git tracks; the checkout's copy is kept", s.key, strings.Join(kept, ", ")))
 	}
 	if len(restored) > 0 {
 		s.a.log.Info("restored the files the plan wrote", "stack", s.key, "files", strings.Join(restored, ", "))
+	}
+	return nil
+}
+
+func scanArchive(f io.Reader, archive string, visit func(*tar.Header, io.Reader) error) error {
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
+	}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
+		}
+		if err := visit(hdr, tr); err != nil {
+			return err
+		}
+	}
+	if _, err := io.Copy(io.Discard, gz); err != nil { //nolint:gosec
+		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
 	}
 	return nil
 }
