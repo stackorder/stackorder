@@ -328,6 +328,9 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	}); err != nil {
 		return err
 	}
+	if name, parent, ok := nestedEntry(restore); ok {
+		return refused("%s: entry %q is inside entry %q; refusing to apply", archive, name, parent)
+	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("reading the plan files archive: %w", err)
 	}
@@ -358,6 +361,21 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		s.a.log.Info("restored the files the plan wrote", "stack", s.key, "files", strings.Join(restored, ", "))
 	}
 	return nil
+}
+
+func nestedEntry(names map[string]bool) (string, string, bool) {
+	folded := map[string]string{}
+	for n := range names {
+		folded[strings.ToLower(n)] = n
+	}
+	for n := range names {
+		for d := path.Dir(n); d != "."; d = path.Dir(d) {
+			if parent, ok := folded[strings.ToLower(d)]; ok {
+				return n, parent, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 func scanArchive(f io.Reader, archive string, visit func(*tar.Header, io.Reader) error) error {

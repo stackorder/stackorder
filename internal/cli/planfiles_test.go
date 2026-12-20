@@ -556,6 +556,26 @@ func TestApplyWritesNothingFromARefusedArchive(t *testing.T) {
 	assert.Equal(t, []string{"version"}, h.tfCommands())
 }
 
+func TestApplyRefusesAnEntryInsideAnotherEntry(t *testing.T) {
+	for name, entries := range map[string][]archiveEntry{
+		"child first":  {{name: "stacks/app/generated/child.txt", content: "x"}, {name: "stacks/app/generated", content: "y"}},
+		"parent first": {{name: "stacks/app/generated", content: "y"}, {name: "stacks/app/generated/child.txt", content: "x"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := newApplyHarness(t)
+			h.savedPlan(h.sha)
+			writeArchive(t, h.planArchive(h.sha), entries...)
+
+			r := h.run("apply", "--stack", "stacks/app")
+
+			require.Equal(t, ExitRefused, r.code, r.stderr)
+			assert.Contains(t, r.stderr, `entry "stacks/app/generated/child.txt" is inside entry "stacks/app/generated"`)
+			assert.NoFileExists(t, filepath.Join(h.root, "stacks", "app", "generated", "child.txt"))
+			assert.NoFileExists(t, filepath.Join(h.root, "stacks", "app", "generated"))
+		})
+	}
+}
+
 func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
