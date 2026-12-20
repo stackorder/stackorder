@@ -394,6 +394,13 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 			handoff.infos = append(handoff.infos, info)
 		}
 	}
+	tool := handoffFiles{root: root}
+	if bin, err := filepath.Abs(s.bin); err == nil && s.bin != "" {
+		tool.names = s.localPaths(bin)
+		if info, err := os.Stat(bin); err == nil {
+			tool.infos = append(tool.infos, info)
+		}
+	}
 	var kept []string
 	restore := map[string]bool{}
 	if err := scanArchive(f, archive, func(hdr *tar.Header, _ io.Reader) error {
@@ -402,6 +409,9 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		}
 		if handoff.holds(hdr.Name) {
 			return refused("%s: entry %q would overwrite the plan file, its JSON or its archive; refusing to apply", archive, hdr.Name)
+		}
+		if tool.holds(hdr.Name) {
+			return refused("%s: entry %q would replace %s, which apply runs; refusing to apply", archive, hdr.Name, s.bin)
 		}
 		if inHooks, err := insideDir(root, hooksDirs, hdr.Name); err != nil {
 			return refused("%s: %w; refusing to apply", archive, err)
