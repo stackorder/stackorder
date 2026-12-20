@@ -33,6 +33,10 @@
 //     is affected. Git and registry modules have no directory in the
 //     repository and never match: their consumers change only when they bump
 //     the pinned ref, which is a change to the consumer itself.
+//     Every schedulable stack named in Input.Applied, the stacks the change
+//     has already applied, is affected too, whatever the changed paths say,
+//     so a change that reverts an applied stack still plans it. An applied
+//     key that is no schedulable stack of the graph is named in a warning.
 //  3. Propagation. When propagate.dependents is enabled, every stack with a
 //     depends_on or reads_state edge to an affected stack is affected,
 //     transitively. External stacks never propagate.
@@ -55,7 +59,7 @@
 // # Reasons and Via
 //
 // Reasons are deduplicated and always ordered changed, watch_path, module,
-// reads_state, dependent, requested. Via is the sorted set of node keys the
+// reads_state, dependent, requested, applied. Via is the sorted set of node keys the
 // change reached the stack through: the affected modules the stack reaches
 // over uses_module edges, and the affected stacks it has a depends_on or
 // reads_state edge to.
