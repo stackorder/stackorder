@@ -62,7 +62,12 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 	own := s.localPaths(planFile, planJSONPath(planFile), planFilesPath(planFile))
 	tracked, err := trackedFiles(ctx, s.root)
 	if err != nil {
-		s.a.log.Debug("archiving tracked files too, since git cannot list them", "stack", s.key, "err", err)
+		if _, gitErr := gitAdminDirs(ctx, s.root); gitErr == nil {
+			return nil, fmt.Errorf("listing the files git tracks: %w", err)
+		}
+		s.a.log.Debug("archiving every match, since the stack is not in a git checkout", "stack", s.key, "err", err)
+	} else if admin, err := s.gitAdminEntries(ctx); err == nil {
+		excluded = append(excluded, admin...)
 	}
 	lock, err := config.PlanFileGlob(s.st.path, tf.LockFileName)
 	if err != nil {
@@ -124,6 +129,42 @@ func (t trackedNames) covers(name string) bool {
 		}
 	}
 	return false
+}
+
+func gitAdminDirs(ctx context.Context, dir string) ([]string, error) {
+	out, err := gitOutput(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for d := range strings.SplitSeq(out, "\n") {
+		if d = strings.TrimSpace(d); d == "" {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			d = real
+		}
+		dirs = append(dirs, d)
+	}
+	return dirs, nil
+}
+
+func (s *session) gitAdminEntries(ctx context.Context) ([]string, error) {
+	dirs, err := gitAdminDirs(ctx, s.root)
+	if err != nil {
+		return nil, err
+	}
+	root := s.root
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	out := []string{".git"}
+	for _, d := range dirs {
+		if rel, err := filepath.Rel(root, d); err == nil && filepath.IsLocal(rel) {
+			out = append(out, filepath.ToSlash(rel))
+		}
+	}
+	return out, nil
 }
 
 func trackedFiles(ctx context.Context, dir string) (trackedNames, error) {
@@ -249,6 +290,10 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	if err != nil {
 		return refused("cannot tell which files of %s git tracks, refusing to apply (fail closed): %w", archive, err)
 	}
+	admin, err := s.gitAdminEntries(ctx)
+	if err != nil {
+		return refused("cannot find the git directory of %s, refusing to apply (fail closed): %w", s.root, err)
+	}
 	root, err := os.OpenRoot(s.root)
 	if err != nil {
 		return fmt.Errorf("opening the repository root: %w", err)
@@ -269,7 +314,7 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		if err != nil {
 			return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
 		}
-		if err := checkArchiveEntry(root, hdr); err != nil {
+		if err := checkArchiveEntry(root, admin, hdr); err != nil {
 			return refused("%s: %w; refusing to apply", archive, err)
 		}
 		isTracked, err := tracked.holds(hdr.Name)
@@ -314,7 +359,7 @@ func (a *archiveReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
+func checkArchiveEntry(root *os.Root, admin []string, hdr *tar.Header) error {
 	name := hdr.Name
 	switch {
 	case hdr.Typeflag != tar.TypeReg:
@@ -322,7 +367,7 @@ func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
 	case name == "" || strings.Contains(name, `\`) || path.IsAbs(name) || path.Clean(name) != name || !filepath.IsLocal(filepath.FromSlash(name)):
 		return fmt.Errorf("entry %q is not a repository relative path", name)
 	}
-	inGit, err := insideGitDir(root, name)
+	inGit, err := insideGitDir(root, admin, name)
 	if err != nil {
 		return err
 	}
@@ -348,26 +393,38 @@ func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
 	return nil
 }
 
-func insideGitDir(root *os.Root, name string) (bool, error) {
+func insideGitDir(root *os.Root, admin []string, name string) (bool, error) {
 	parts := strings.Split(name, "/")
 	if slices.ContainsFunc(parts, func(e string) bool { return strings.EqualFold(e, ".git") }) {
 		return true, nil
 	}
-	git, err := root.Lstat(".git")
+	for _, dir := range admin {
+		depth := strings.Count(dir, "/") + 1
+		if depth > len(parts) {
+			continue
+		}
+		prefix := strings.Join(parts[:depth], "/")
+		if strings.EqualFold(prefix, dir) {
+			return true, nil
+		}
+		same, err := sameEntry(root, dir, prefix)
+		if err != nil || same {
+			return same, err
+		}
+	}
+	return false, nil
+}
+
+func sameEntry(root *os.Root, a, b string) (bool, error) {
+	ai, err := root.Lstat(a)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	top, err := root.Lstat(parts[0])
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return os.SameFile(git, top), nil
+	bi, err := root.Lstat(b)
+	return err == nil && os.SameFile(ai, bi), nil
 }
 
 type trackedSet struct {

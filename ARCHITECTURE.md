@@ -224,7 +224,8 @@ dependencies.
   the `plan-files` output: a gzip tar of the stack's `.terraform.lock.hcl`
   and the `apply.plan_files` matches, regular files only, at repository
   relative paths, leaving out what `git ls-files` lists, symbolic links,
-  files reached through one, `.git`, the data directory, the plan
+  files reached through one, `.git` and the git directory `git rev-parse`
+  names, the data directory, the plan
   directory unless it holds the stack, and the plan's own files. The
   `plan` action uploads both in one artifact. The
   artifact bucket's `runs/<run id>/<slug>/` prefix uses
@@ -1889,9 +1890,10 @@ When the plan file exists and `<artifact name>.tgz` sits next to it,
 `apply` restores it through an `os.Root` of the checkout before the
 `pre-plan` hook and `init`, on every path including the re-plans: it
 keeps tracked files, submodules' included, overwrites untracked ones, and refuses (exit 3) an
-entry that is not a regular file, not a clean local path, inside `.git`,
-under a symbolic link or over something that is not a regular file, and an
-archive that does not read through its gzip trailer.
+entry that is not a regular file, not a clean local path, inside `.git`
+or the git directory `git rev-parse` names, under a symbolic link or over
+something that is not a regular file, and an archive that does not read
+through its gzip trailer.
 With `--plan-file` missing (an expired artifact; the gate refuses one never
 uploaded) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;
