@@ -159,6 +159,23 @@ func TestPlanJSONNamesThePlanFilesArchive(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/.terraform.lock.hcl"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestPlanKeepsAPlanFileNamedLikeTheArchive(t *testing.T) {
+	h := newHarness(t)
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+	planFile := filepath.Join(t.TempDir(), "review.tgz")
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app", "--out", planFile)
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, planFile+".tgz", out.PlanFiles)
+	data, err := os.ReadFile(planFile) //nolint:gosec
+	require.NoError(t, err)
+	assert.Equal(t, "fake plan", string(data))
+	assert.Equal(t, []string{"stacks/app/.terraform.lock.hcl"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanArchivesWhatThePostPlanHookWrites(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("hooks run with bash")
