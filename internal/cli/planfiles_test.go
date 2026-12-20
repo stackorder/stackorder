@@ -249,6 +249,21 @@ func TestPlanLeavesOutTheDataDirectoryInAnyCase(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestPlanFailsOnADanglingHooksDirectoryLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	h := newHarness(t)
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+	require.NoError(t, os.MkdirAll(filepath.Join(h.root, ".stackorder"), 0o750))
+	require.NoError(t, os.Symlink(filepath.Join("..", "generated", "hooks"), filepath.Join(h.root, ".stackorder", "hooks")))
+
+	r := h.run("plan", "--stack", "stacks/app")
+
+	require.NotEqual(t, 0, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "which goes through a symbolic link")
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)
@@ -549,6 +564,23 @@ func TestApplyRefusesUnsafePlanFiles(t *testing.T) {
 			},
 			entry: archiveEntry{name: "generated/hooks/pre-apply.sh", content: "x", mode: 0o755},
 			want:  `entry "generated/hooks/pre-apply.sh" is inside the hooks directory`,
+		},
+		{
+			name: "through a dangling symbolic link for the hooks directory",
+			setup: func(t *testing.T, h *harness) {
+				require.NoError(t, os.MkdirAll(filepath.Join(h.root, ".stackorder"), 0o750))
+				require.NoError(t, os.Symlink(filepath.Join("..", "generated", "hooks"), filepath.Join(h.root, ".stackorder", "hooks")))
+			},
+			entry: archiveEntry{name: "generated/hooks/pre-apply.sh", content: "x", mode: 0o755},
+			want:  "which goes through a symbolic link",
+		},
+		{
+			name: "through a dangling symbolic link for the data directory",
+			setup: func(t *testing.T, h *harness) {
+				require.NoError(t, os.Symlink(filepath.Join("..", "..", "generated", "tf"), filepath.Join(h.root, "stacks", "app", ".terraform")))
+			},
+			entry: archiveEntry{name: "generated/tf/terraform.tfstate", content: "x"},
+			want:  "which goes through a symbolic link",
 		},
 		{
 			name: "through a symbolic link",
