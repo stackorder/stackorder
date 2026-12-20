@@ -14,6 +14,7 @@ import (
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
 )
 
 func (e *env) finishPlan(planRunID string, workflowRunID int64, key string) {
@@ -47,6 +48,21 @@ func TestPlanCommandIsRefusedWhileTheSamePlanIsRunning(t *testing.T) {
 	e.finishPlan(first, ds[0].RunID, vpc)
 	e.comment(7, applier, "stackorder plan "+vpc)
 	assert.Len(t, e.gh.Dispatches(), 2, "a stack whose plan finished is planned again at once")
+}
+
+func TestPlanCommandIsRefusedWhileAPlanBehindAFullPageOfNewerPlansIsRunning(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	require.Len(t, e.gh.Dispatches(), 1)
+	for range 500 {
+		_, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: e.repo.ID, SHA: headSHA, PRNumber: 7, Trigger: v1.TriggerComment, Mode: v1.ModePlan, Status: v1.RunFailed})
+		require.NoError(t, err)
+	}
+
+	e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Len(t, e.gh.Dispatches(), 1, "a running plan is found however many plans of the pull request are newer")
+	assert.Contains(t, e.lastComment(7), "is already running")
 }
 
 func TestPlanCommandPlansOnlyTheStacksNotRunning(t *testing.T) {

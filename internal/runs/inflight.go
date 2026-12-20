@@ -26,26 +26,32 @@ func plansInFlight(ctx context.Context, db *store.Store, req serverPlan) (map[st
 	if !req.holdsInFlight() {
 		return nil, nil
 	}
-	runs, _, err := db.ListRuns(ctx, store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 50})
-	if err != nil {
-		return nil, storeErr(err, "plan runs of pull request %d", req.pr)
-	}
 	out := map[string]uuid.UUID{}
-	for _, r := range runs {
-		if r.Status != v1.RunPending && r.Status != v1.RunPlanning {
-			continue
-		}
-		rows, err := db.GetRunStacks(ctx, r.ID)
+	f := store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 500}
+	for {
+		runs, next, err := db.ListRuns(ctx, f)
 		if err != nil {
-			return nil, storeErr(err, "stacks of run %s", r.ID)
+			return nil, storeErr(err, "plan runs of pull request %d", req.pr)
 		}
-		for _, rs := range rows {
-			if _, seen := out[rs.Key]; !seen && (rs.Status == v1.StackPending || rs.Status == v1.StackPlanning) {
-				out[rs.Key] = r.ID
+		for _, r := range runs {
+			if r.Status != v1.RunPending && r.Status != v1.RunPlanning {
+				continue
+			}
+			rows, err := db.GetRunStacks(ctx, r.ID)
+			if err != nil {
+				return nil, storeErr(err, "stacks of run %s", r.ID)
+			}
+			for _, rs := range rows {
+				if _, seen := out[rs.Key]; !seen && (rs.Status == v1.StackPending || rs.Status == v1.StackPlanning) {
+					out[rs.Key] = r.ID
+				}
 			}
 		}
+		if next == "" {
+			return out, nil
+		}
+		f.Cursor = next
 	}
-	return out, nil
 }
 
 func withoutInFlight(g *v1.Graph, in graph.Input, resp *v1.ResolveResponse, busy map[string]uuid.UUID, req serverPlan) (*v1.ResolveResponse, string) {
