@@ -586,7 +586,11 @@ and `outputs`.
   at plan.
 - Affected reasons, in order: `changed`, `watch_path`
   (`v1.ReasonWatchPath`), `module`, `reads_state`, `dependent`,
-  `requested`.
+  `requested`, `applied`. `graph.Input.Applied` marks `applied` before
+  propagation, so dependents follow it. The server fills it, for the
+  workflow's `UploadGraph` and for server plans of a pull request, with
+  `deployedStacks`: the stacks whose lock the pull request holds and that
+  one of its apply runs left `applying`, `applied`, `failed` or `unknown`.
 
 ### CLI
 
@@ -1047,7 +1051,7 @@ terminal state when a new head SHA arrives for the same PR.
 Stack status within a run: `pending -> planning -> planned -> applying -> applied`;
 `failed` from `planning` and `applying`; `blocked` when a transitive
 `depends_on` or `reads_state` predecessor failed (`v1.RunStack.BlockedBy`
-names them); `noop` when a propagated stack's plan is empty and no stack in its
+names them); `noop` when a propagated or `applied`-only stack's plan is empty and no stack in its
 `replan_after` changes outputs, or, for any stack, its re-plan after them is empty;
 `unconfirmed` when the CLI reported without a confirmed server round trip;
 `unknown` when the job vanished; `skipped` when the requester named a subset
@@ -1073,7 +1077,11 @@ other affected stacks wait. Because the view depends on the plans, rendering
 a plan run at the SHA renders the newest apply run's check again. A bare `stackorder apply` targets the plan-view
 stacks no apply run covered as `applied` or `noop`.
 The apply comment and run page keep the per-run view. `on_merge` applies
-keep the per-run roll-up.
+keep the per-run roll-up. A deployed stack (`deployedStacks`) that the plan
+view of the head SHA leaves out fails the check, through
+`report.AppliedNotPlannedCheck`, both on the newest apply run and on the
+plan run's "No stacks affected" check, and the sticky comment names it.
+Releasing a lock of a pull request renders its newest plan run again.
 
 When a PR merges into the default branch, its latest graph becomes the
 repository's default-branch graph (`repos.default_graph_id`), which the

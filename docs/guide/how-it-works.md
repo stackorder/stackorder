@@ -177,6 +177,8 @@ sequenceDiagram
 
 The resolve job posts the repository's graph for the commit. The server answers with the affected stacks, and the plan matrix fans out one job per stack. After approval, the server takes stack locks and dispatches `stackorder-run.yml` per wave. A red wave blocks its dependents and stops the run. Once every affected stack is applied, in one apply or across several subset applies, the `stackorder/apply` check turns green, so the PR can merge.
 
+A stack the PR has applied stays in every later plan of the PR, with the reason `applied`, as long as the PR holds its lock, even when a later commit reverts its files: its plan then shows what undoing the apply takes, and `stackorder/apply` waits for that plan to be applied, so the PR cannot merge with a change deployed that the default branch does not get. A stack whose apply failed or vanished counts too, since nobody knows how far it got; one that was blocked, skipped or `noop` does not. When the head commit no longer has such a stack, for example because the PR deleted its directory, nothing can plan it: the resolve check warns, the sticky comment says so, and `stackorder/apply` fails with the title `Not planned: <stack>, which this pull request applied`. Restore the stack and push, or destroy its resources and release its lock with `stackorder unlock <stack>`, which renders the checks again. Releasing the lock of a stack also drops it from the PR's next plans.
+
 The sticky comment holds the plans of the head commit. An apply does not rewrite it, apart from its list of applies, which links each apply's own comment, and the new plans of stacks an apply [planned again](#waves) and refused, each shown until a later apply that does not skip the stack, or a new plan of the stack. Each apply of a pull request gets one comment, posted under its command, or after the merge in `on_merge` mode, and edited as the waves run: it shows the current wave, the pending environment approvals and a row per stack. When the apply succeeds or fails, the App replies with the result.
 
 In `on_merge` mode the gate runs when the PR merges, and the waves apply the merged commit. Branch protection and required reviews then gate the merge itself.
@@ -210,7 +212,7 @@ Each stack in a run has its own status:
 | `pending`, `planning`, `planned`, `applying`, `applied` | The normal path. |
 | `failed` | The plan or apply failed. |
 | `blocked` | A transitive `depends_on` or `reads_state` predecessor failed. |
-| `noop` | A propagated stack with nothing to apply: its pull request plan is empty and no stack before it in the run changes outputs, so it is not dispatched, or its apply job [planned it again](#waves) after such a stack applied and the new plan is empty. A stack the pull request changes is `noop` only in that last case. |
+| `noop` | A propagated stack, or one an earlier apply of the pull request [applied](#pr-lifecycle) and the head commit no longer changes, with nothing to apply: its pull request plan is empty and no stack before it in the run changes outputs, so it is not dispatched, or its apply job [planned it again](#waves) after such a stack applied and the new plan is empty. A stack the pull request changes is `noop` only in that last case. |
 | `unconfirmed` | The CLI reported without a confirmed round trip to the server. |
 | `unknown` | The job vanished, for example because the runner died mid-apply. |
 | `skipped` | The requester named a subset that excludes the stack. |
