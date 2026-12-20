@@ -1174,9 +1174,10 @@ protection can pass.
    not have finished after the plan row started (`started_at`, else the
    plan run's `created_at`). A row the apply would mark `noop` is exempt,
    except that `staleAppliedNoops` refuses such a row with the `applied`
-   reason when an apply run of the same pull request created before the
-   plan run may have deployed the stack (`mayDeploy`) without finishing it
-   before the plan row started, since the empty plan may predate that apply. With
+   reason when an apply run of the same pull request not taken from that
+   plan row (`source_run_id`), whenever it was created, may have deployed
+   the stack (`mayDeploy`) without finishing it before the plan row started,
+   since the empty plan may predate what that apply changed. With
    `apply.require_current_base` (default true), `compare/{head}...{tip}`
    against the default branch tip lists no commits the head lacks that
    change an applied stack directly, through a watch path or through a
