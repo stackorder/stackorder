@@ -234,6 +234,21 @@ func TestPlanLeavesOutTheHooksDirectory(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestPlanLeavesOutTheDataDirectoryInAnyCase(t *testing.T) {
+	h := newHarness(t)
+	app := filepath.Join(h.root, "stacks", "app")
+	writeFile(t, filepath.Join(app, ".stackorder.yaml"), "apply:\n  plan_files: [\".TERRAFORM/*\", build/*.zip]\n")
+	writeFile(t, filepath.Join(app, ".TERRAFORM", "handler.zip"), "data")
+	writeFile(t, filepath.Join(app, "build", "handler.zip"), "zip bytes")
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, []string{"stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)
@@ -525,6 +540,16 @@ func TestApplyRefusesUnsafePlanFiles(t *testing.T) {
 		{name: "nested git directory", entry: archiveEntry{name: "stacks/app/.Git/config", content: "x"}, want: "is inside a .git directory"},
 		{name: "hooks directory", entry: archiveEntry{name: ".stackorder/hooks/pre-apply.sh", content: "x", mode: 0o755}, want: `entry ".stackorder/hooks/pre-apply.sh" is inside the hooks directory`},
 		{name: "data directory", entry: archiveEntry{name: "stacks/app/.terraform/terraform.tfstate", content: "x"}, want: "is inside the stack's data directory"},
+		{
+			name: "through a symbolic link to the hooks directory",
+			setup: func(t *testing.T, h *harness) {
+				require.NoError(t, os.MkdirAll(filepath.Join(h.root, "generated", "hooks"), 0o750))
+				require.NoError(t, os.MkdirAll(filepath.Join(h.root, ".stackorder"), 0o750))
+				require.NoError(t, os.Symlink(filepath.Join("..", "generated", "hooks"), filepath.Join(h.root, ".stackorder", "hooks")))
+			},
+			entry: archiveEntry{name: "generated/hooks/pre-apply.sh", content: "x", mode: 0o755},
+			want:  `entry "generated/hooks/pre-apply.sh" is inside the hooks directory`,
+		},
 		{
 			name: "through a symbolic link",
 			setup: func(t *testing.T, h *harness) {
