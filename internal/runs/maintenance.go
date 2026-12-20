@@ -891,12 +891,25 @@ func (s *Service) Unlock(ctx context.Context, actor string, stackID string, req 
 		return nil, err
 	}
 	resp := &v1.UnlockResponse{Released: []v1.LockInfo{}}
-	lock, err := s.st.ReleaseLock(ctx, stack.ID)
+	var (
+		lock store.Lock
+		plan uuid.UUID
+	)
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if lock, err = tx.ReleaseLock(ctx, stack.ID); err != nil {
+			return storeErr(err, "release lock of %s", stack.Key)
+		}
+		if lock.PRNumber > 0 {
+			plan, err = markPlanRenderDue(ctx, tx, repo.ID, lock.PRNumber)
+		}
+		return err
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return resp, nil
 	}
 	if err != nil {
-		return nil, storeErr(err, "release lock of %s", stack.Key)
+		return nil, err
 	}
 	resp.Released = append(resp.Released, lock.ToV1())
 	s.audit(ctx, actor, "unlock", v1.QualifiedStackKey(repo.FullName, stack.Key), map[string]any{
@@ -914,7 +927,9 @@ func (s *Service) Unlock(ctx context.Context, actor string, stackID string, req 
 				stack.Key + "` before the next apply. Stackorder never touches Terraform state itself.\n"
 		}
 		s.comment(ctx, repo, lock.PRNumber, body)
-		s.renderLatestPlan(ctx, repo.ID, lock.PRNumber)
+	}
+	if plan != uuid.Nil {
+		s.renderQuiet(ctx, plan, renderOpts{})
 	}
 	return resp, nil
 }
