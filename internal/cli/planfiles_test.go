@@ -153,6 +153,27 @@ func addSubmodule(t *testing.T, root, rel string) {
 	gitRun(t, root, "commit", "-q", "-m", "add a submodule")
 }
 
+func TestPlanLeavesOutTrackedFilesNamedInAnotherCase(t *testing.T) {
+	h := newHarness(t)
+	app := filepath.Join(h.root, "stacks", "app")
+	writeFile(t, filepath.Join(app, ".stackorder.yaml"), "apply:\n  plan_files: [build/*.zip]\n")
+	writeFile(t, filepath.Join(app, "build", "Handler.zip"), "committed")
+	initGit(t, h.root)
+	require.NoError(t, os.Rename(filepath.Join(app, "build", "Handler.zip"), filepath.Join(app, "build", "handler.zip")))
+	if _, err := os.Stat(filepath.Join(app, "build", "Handler.zip")); err != nil {
+		t.Skip("the filesystem is case sensitive")
+	}
+	writeFile(t, filepath.Join(app, "build", "handler.zip"), "working copy")
+	writeFile(t, filepath.Join(app, "build", "other.zip"), "zip bytes")
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, []string{"stacks/app/build/other.zip"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)
