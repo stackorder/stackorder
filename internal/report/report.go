@@ -110,6 +110,11 @@ type Options struct {
 	// ReplannedOnMerge says an apply that planned them again ran on merge,
 	// so the pull request can no longer plan or apply them.
 	ReplannedOnMerge bool
+	// AppliedNotPlanned lists the stacks the pull request applied, and still
+	// holds the orchestration lock of, that the plan of the head commit
+	// leaves out, such as a stack whose directory it deleted since. It fails
+	// the apply roll-up and is shown in the sticky comment.
+	AppliedNotPlanned []string
 	// ApplyOnMerge says the repository applies on merge (apply.mode:
 	// on_merge), so the sticky comment leaves the refused apply command out
 	// of its list of commands.

@@ -914,6 +914,7 @@ func (s *Service) Unlock(ctx context.Context, actor string, stackID string, req 
 				stack.Key + "` before the next apply. Stackorder never touches Terraform state itself.\n"
 		}
 		s.comment(ctx, repo, lock.PRNumber, body)
+		s.renderLatestPlan(ctx, repo.ID, lock.PRNumber)
 	}
 	return resp, nil
 }

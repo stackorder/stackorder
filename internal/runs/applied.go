@@ -57,3 +57,31 @@ func deployedStacks(ctx context.Context, db *store.Store, repoID int64, pr int) 
 	return out, nil
 }
 
+func unplannedDeployed(ctx context.Context, db *store.Store, view planView) ([]string, error) {
+	if len(view.runs) == 0 || view.runs[0].GraphID == nil || view.newestEmpty && view.runs[0].Status != v1.RunPlanned {
+		return nil, nil
+	}
+	run := view.runs[0]
+	deployed, err := deployedStacks(ctx, db, run.RepoID, run.PRNumber)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, key := range deployed {
+		if _, ok := view.row(key); !ok {
+			out = append(out, key)
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) renderLatestPlan(ctx context.Context, repoID int64, pr int) {
+	plan, ok, err := latestPlanRun(ctx, s.st, repoID, pr)
+	if err != nil {
+		s.log.WarnContext(ctx, "find the plan to render after an unlock", "repo_id", repoID, "pr", pr, "error", err)
+		return
+	}
+	if ok {
+		s.renderQuiet(ctx, plan.ID, renderOpts{})
+	}
+}

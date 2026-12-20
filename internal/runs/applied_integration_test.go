@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,12 @@ func (e *env) planReported(pr int, g v1.Graph, changed ...string) *v1.ResolveRes
 	return resp
 }
 
+func withoutStack(g v1.Graph, key string) v1.Graph {
+	g.Stacks = slices.DeleteFunc(slices.Clone(g.Stacks), func(s v1.Stack) bool { return s.Key == key })
+	g.Edges = slices.DeleteFunc(slices.Clone(g.Edges), func(ed v1.Edge) bool { return ed.From.Key == key || ed.To.Key == key })
+	return g
+}
+
 func affectedReasons(resp *v1.ResolveResponse) map[string][]v1.Reason {
 	out := map[string][]v1.Reason{}
 	for _, a := range resp.Affected {
@@ -64,6 +71,30 @@ func TestRevertingAnAppliedStackKeepsItPlannedAndGated(t *testing.T) {
 	reverted := e.applyReported(7, nil)
 	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, eks: v1.StackApplied, apps: v1.StackApplied}, stackStatuses(reverted))
 	assert.Equal(t, gh.ConclusionSuccess, e.checkAt(report.CheckApply, newHeadSHA).Conclusion)
+}
+
+func TestAnAppliedStackThatIsNoLongerPlannedFailsTheApplyCheck(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/staging/vpc/main.tf")
+	e.applyReported(7, nil)
+	require.Equal(t, map[string]int{staging: 7}, e.locks())
+
+	resp := e.planReported(7, withoutStack(testGraph(newHeadSHA), staging), "stacks/staging/vpc/main.tf")
+	assert.Empty(t, resp.Affected)
+	assert.Contains(t, resp.Warnings, "stack stacks/staging/vpc was applied by this change and is not a stack of the graph, so it is not planned")
+	assert.Equal(t, gh.ConclusionSuccess, e.checkAt(report.CheckPlan, newHeadSHA).Conclusion)
+	check := e.checkAt(report.CheckApply, newHeadSHA)
+	assert.Equal(t, gh.ConclusionFailure, check.Conclusion)
+	assert.Equal(t, "Not planned: stacks/staging/vpc, which this pull request applied", check.Output.Title)
+	assert.Contains(t, check.Output.Summary, "release its lock with `stackorder unlock stacks/staging/vpc`")
+	assert.Contains(t, e.sticky(7), "**Applied but not planned:** this pull request applied `stacks/staging/vpc`")
+
+	e.comment(7, applier, "stackorder unlock "+staging)
+	assert.Empty(t, e.locks())
+	check = e.checkAt(report.CheckApply, newHeadSHA)
+	assert.Equal(t, gh.ConclusionSuccess, check.Conclusion, "the unlock renders the plan again")
+	assert.Equal(t, "No stacks affected", check.Output.Title)
+	assert.NotContains(t, e.sticky(7), "Applied but not planned")
 }
 
 func TestAStackWhoseApplyChangedNothingIsNotKeptAffected(t *testing.T) {

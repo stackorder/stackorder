@@ -190,7 +190,10 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 	rollup := report.RollupCheck(view.v1(), opts)
 	w.write(ctx, &owner, report.CheckPlan, rollup)
 	if view.nothingAffected() && repoConfig(w.repo).Apply.Mode != v1.ApplyOnMerge {
-		w.write(ctx, &owner, report.CheckApply, rollup)
+		if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, view); err != nil {
+			return err
+		}
+		w.write(ctx, &owner, report.CheckApply, report.AppliedNotPlannedCheck(rollup, opts))
 		return nil
 	}
 	return s.refreshApplyRollup(ctx, w, view, run, opts)
@@ -225,7 +228,10 @@ func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan pl
 	}
 	detail.Stacks = view.v1Rows()
 	detail.Waves, detail.CurrentWave = view.waves()
-	w.write(ctx, &owner, report.CheckApply, report.RollupCheck(detail, opts))
+	if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, plan); err != nil {
+		return err
+	}
+	w.write(ctx, &owner, report.CheckApply, report.AppliedNotPlannedCheck(report.RollupCheck(detail, opts), opts))
 	return nil
 }
 
@@ -241,6 +247,9 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 		return err
 	}
 	opts.Overtaken = overtaken
+	if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, pv); err != nil {
+		return err
+	}
 	applies, err := pullApplies(ctx, w.tx, repo.ID, pr)
 	if err != nil {
 		return err

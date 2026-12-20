@@ -673,5 +673,8 @@ func (s *Service) commandUnlock(ctx context.Context, repo store.Repo, pr int, cm
 	}
 	s.refreshLocksGauge(ctx)
 	s.comment(ctx, repo, pr, report.UnlockedComment(lockInfos(released), login))
+	if len(released) > 0 {
+		s.renderLatestPlan(ctx, repo.ID, pr)
+	}
 	return commandOutcome{accepted: true}, nil
 }
