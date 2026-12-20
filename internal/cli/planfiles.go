@@ -23,7 +23,7 @@ import (
 const planFilesExt = ".tgz"
 
 func planFilesPath(planFile string) string {
-	if filepath.Ext(planFile) == planFilesExt {
+	if strings.EqualFold(filepath.Ext(planFile), planFilesExt) {
 		return planFile + planFilesExt
 	}
 	return strings.TrimSuffix(planFile, filepath.Ext(planFile)) + planFilesExt
