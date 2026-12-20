@@ -13,6 +13,7 @@ import (
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
 )
 
 func (e *env) applyReported(pr int, results map[string]bool) v1.Run {
@@ -212,4 +213,24 @@ func TestAnEmptyPlanCreatedBeforeAnOverlappingApplyIsPlannedAgain(t *testing.T) 
 	for _, key := range []string{vpc, eks, apps} {
 		assert.Contains(t, refusal, key)
 	}
+}
+
+func TestPlanningTheSameHeadAgainKeepsTheAppliedReason(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	e.applyReported(7, nil)
+
+	e.comment(7, applier, "stackorder plan")
+	runs, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, runs)
+	reasons := map[string][]v1.Reason{}
+	for _, rs := range e.run(runs[0].ID.String()).Stacks {
+		reasons[rs.Key] = rs.Reasons
+	}
+	assert.Equal(t, map[string][]v1.Reason{
+		vpc:  {v1.ReasonChanged, v1.ReasonApplied},
+		eks:  {v1.ReasonDependent, v1.ReasonApplied},
+		apps: {v1.ReasonReadsState, v1.ReasonApplied},
+	}, reasons, "the earlier reasons stay and the applied reason is added")
 }

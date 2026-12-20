@@ -335,7 +335,7 @@ func (s *Service) startServerPlan(ctx context.Context, req serverPlan) (store.Ru
 		row := store.RunStack{StackID: st.ID, Wave: a.Wave, Status: v1.StackPending, Mode: v1.ModePlan,
 			Reasons: a.Reasons, Via: a.Via, Environment: a.Environment, PlanOutput: a.PlanOutput}
 		if prior, ok := req.prior[a.Key]; ok {
-			row.Reasons, row.Via, row.Environment = prior.Reasons, prior.Via, firstNonEmpty(prior.Environment, a.Environment)
+			row.Reasons, row.Via, row.Environment = replannedReasons(prior.Reasons, a.Reasons), prior.Via, firstNonEmpty(prior.Environment, a.Environment)
 		}
 		rows = append(rows, row)
 	}

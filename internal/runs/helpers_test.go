@@ -277,6 +277,16 @@ func TestStackCodeownersFollowsTheRuleGitHubAppliesToTheStackFiles(t *testing.T)
 	}
 }
 
+func TestReplannedReasons(t *testing.T) {
+	changed := []v1.Reason{v1.ReasonChanged}
+	assert.Equal(t, changed, replannedReasons(changed, []v1.Reason{v1.ReasonRequested}), "the earlier reasons stay")
+	assert.Equal(t, []v1.Reason{v1.ReasonChanged, v1.ReasonApplied}, replannedReasons(changed, []v1.Reason{v1.ReasonChanged, v1.ReasonApplied}),
+		"a stack applied since gains the applied reason")
+	applied := []v1.Reason{v1.ReasonDependent, v1.ReasonApplied}
+	assert.Equal(t, applied, replannedReasons(applied, []v1.Reason{v1.ReasonRequested, v1.ReasonApplied}))
+	assert.Equal(t, []v1.Reason{v1.ReasonChanged}, changed, "the earlier reasons are not modified")
+}
+
 func TestNoopCandidate(t *testing.T) {
 	empty := &v1.PlanSummary{}
 	changes := &v1.PlanSummary{Adds: 1}

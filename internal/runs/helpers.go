@@ -231,6 +231,13 @@ func stackCodeowners(f *codeowners.File, dir string) []string {
 	return f.OwnersFor(strings.Trim(dir, "/") + "/main.tf")
 }
 
+func replannedReasons(prior, resolved []v1.Reason) []v1.Reason {
+	if slices.Contains(resolved, v1.ReasonApplied) && !slices.Contains(prior, v1.ReasonApplied) {
+		return append(slices.Clone(prior), v1.ReasonApplied)
+	}
+	return prior
+}
+
 func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges bool) bool {
 	if len(reasons) == 0 || hasChanges || (summary != nil && !summary.Empty()) {
 		return false
