@@ -225,7 +225,7 @@ dependencies.
   and the `apply.plan_files` matches, regular files only, at repository
   relative paths, leaving out what `git ls-files` lists, symbolic links,
   files reached through one, `.git` and the git directory `git rev-parse`
-  names, the data directory, the plan
+  names, `.stackorder/hooks`, the data directory, the plan
   directory unless it holds the stack, and the plan's own files. The
   `plan` action uploads both in one artifact. The
   artifact bucket's `runs/<run id>/<slug>/` prefix uses
@@ -1891,7 +1891,8 @@ When the plan file exists and `<artifact name>.tgz` sits next to it,
 `pre-plan` hook and `init`, on every path including the re-plans: it
 keeps tracked files, submodules' included, replaces untracked ones with new files, and refuses (exit 3) an
 entry that is not a regular file, not a clean local path, inside `.git`
-or the git directory `git rev-parse` names, under a symbolic link or over
+or the git directory `git rev-parse` names, in `.stackorder/hooks` or the
+data directory, under a symbolic link or over
 something that is not a regular file, and an archive that does not read
 through its gzip trailer; it reads the whole archive once to check it
 before a second pass writes any file.

@@ -220,6 +220,20 @@ func TestInsideGitDirCoversEverythingWhenTheGitDirectoryIsTheRoot(t *testing.T) 
 	assert.False(t, inGit)
 }
 
+func TestPlanLeavesOutTheHooksDirectory(t *testing.T) {
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, "stacks", "app", ".stackorder.yaml"), "apply:\n  plan_files: [\"../../.stackorder/hooks/*\", build/*.zip]\n")
+	writeFile(t, filepath.Join(h.root, ".stackorder", "hooks", "generated.sh"), "echo hi\n")
+	writeFile(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"), "zip bytes")
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, []string{"stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)
@@ -509,6 +523,8 @@ func TestApplyRefusesUnsafePlanFiles(t *testing.T) {
 		{name: "git directory", entry: archiveEntry{name: ".git/hooks/post-checkout", content: "x"}, want: "is inside a .git directory"},
 		{name: "git directory in another case", entry: archiveEntry{name: ".GIT/hooks/pre-commit", content: "x"}, want: `entry ".GIT/hooks/pre-commit" is inside a .git directory`},
 		{name: "nested git directory", entry: archiveEntry{name: "stacks/app/.Git/config", content: "x"}, want: "is inside a .git directory"},
+		{name: "hooks directory", entry: archiveEntry{name: ".stackorder/hooks/pre-apply.sh", content: "x", mode: 0o755}, want: `entry ".stackorder/hooks/pre-apply.sh" is inside the hooks directory`},
+		{name: "data directory", entry: archiveEntry{name: "stacks/app/.terraform/terraform.tfstate", content: "x"}, want: "is inside the stack's data directory"},
 		{
 			name: "through a symbolic link",
 			setup: func(t *testing.T, h *harness) {
