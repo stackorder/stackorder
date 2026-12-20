@@ -95,6 +95,11 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 				} else if inGit {
 					continue
 				}
+				if inHooks, err := insideDir(root, []string{tf.HooksDir}, m); err != nil {
+					return nil, err
+				} else if inHooks {
+					continue
+				}
 				if isTracked, err := held.holds(m); err != nil {
 					return nil, err
 				} else if isTracked {
@@ -325,6 +330,7 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	defer func() { _ = root.Close() }()
 	tracked := &trackedSet{root: root, names: names}
 	handoff := handoffFiles{root: root, names: s.localPaths(planFile, planJSONPath(planFile), archive)}
+	dataDirs := s.localPaths(s.dataDir())
 	for _, p := range []string{planFile, planJSONPath(planFile), archive} {
 		if info, err := os.Stat(p); err == nil {
 			handoff.infos = append(handoff.infos, info)
@@ -338,6 +344,16 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		}
 		if handoff.holds(hdr.Name) {
 			return refused("%s: entry %q would overwrite the plan file, its JSON or its archive; refusing to apply", archive, hdr.Name)
+		}
+		if inHooks, err := insideDir(root, []string{tf.HooksDir}, hdr.Name); err != nil {
+			return refused("%s: %w; refusing to apply", archive, err)
+		} else if inHooks {
+			return refused("%s: entry %q is inside the hooks directory %s; refusing to apply", archive, hdr.Name, tf.HooksDir)
+		}
+		if inData, err := insideDir(root, dataDirs, hdr.Name); err != nil {
+			return refused("%s: %w; refusing to apply", archive, err)
+		} else if inData {
+			return refused("%s: entry %q is inside the stack's data directory; refusing to apply", archive, hdr.Name)
 		}
 		isTracked, err := tracked.holds(hdr.Name)
 		if err != nil {
@@ -488,11 +504,15 @@ func checkArchiveEntry(root *os.Root, admin []string, hdr *tar.Header) error {
 }
 
 func insideGitDir(root *os.Root, admin []string, name string) (bool, error) {
-	parts := strings.Split(name, "/")
-	if slices.ContainsFunc(parts, func(e string) bool { return strings.EqualFold(e, ".git") }) {
+	if slices.ContainsFunc(strings.Split(name, "/"), func(e string) bool { return strings.EqualFold(e, ".git") }) {
 		return true, nil
 	}
-	for _, dir := range admin {
+	return insideDir(root, admin, name)
+}
+
+func insideDir(root *os.Root, dirs []string, name string) (bool, error) {
+	parts := strings.Split(name, "/")
+	for _, dir := range dirs {
 		if dir == "." {
 			return true, nil
 		}
