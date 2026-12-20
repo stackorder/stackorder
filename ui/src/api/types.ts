@@ -116,6 +116,7 @@ export interface Backend {
 /** Narrows the apply policy for one stack. */
 export interface StackApplyConfig {
   allowed_teams?: string[];
+  plan_files?: string[];
 }
 
 /** The per-mode values of an environment variable; drift falls back to plan. */

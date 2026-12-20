@@ -660,6 +660,11 @@ func TestResolveErrors(t *testing.T) {
 			want: []string{"stackorder.yaml: outputs.readers[0]:", "Nope"},
 		},
 		{
+			name:  "plan_files leaving the repository root",
+			stack: &v1.StackConfig{Apply: &v1.StackApplyConfig{PlanFiles: []string{"build/*.zip", "../../../x.zip"}}},
+			want:  []string{`stacks/a/.stackorder.yaml: apply.plan_files[1]: "../../../x.zip" leaves the repository root`},
+		},
+		{
 			name: "every error together",
 			root: func(c *v1.RepoConfig) { c.VarFiles = []string{"{{ .A }}"} },
 			stack: &v1.StackConfig{
@@ -682,6 +687,46 @@ func TestResolveErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolvePlanFiles(t *testing.T) {
+	stack := &v1.StackConfig{
+		Apply: &v1.StackApplyConfig{PlanFiles: []string{"build/*.zip", "./out.json", "../../shared/**/*.zip"}},
+		Instances: v1.Instances{
+			"prod":    {Apply: &v1.StackApplyConfig{PlanFiles: []string{"prod/*.zip"}}},
+			"staging": {},
+		},
+	}
+	got, err := Resolve(Default(), "stacks/a", stack, "prod")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"stacks/a/build/*.zip", "stacks/a/out.json", "shared/**/*.zip", "stacks/a/prod/*.zip"}, got.PlanFiles)
+
+	got, err = Resolve(Default(), "stacks/a", stack, "staging")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"stacks/a/build/*.zip", "stacks/a/out.json", "shared/**/*.zip"}, got.PlanFiles)
+
+	got, err = Resolve(Default(), "stacks/a", nil, "")
+	require.NoError(t, err)
+	assert.Empty(t, got.PlanFiles)
+}
+
+func TestPlanFileGlob(t *testing.T) {
+	tests := []struct {
+		stack, pattern, want string
+	}{
+		{"stacks/a", "build/*.zip", "stacks/a/build/*.zip"},
+		{"stacks/a", "..", "stacks"},
+		{"stacks/a", "../../x", "x"},
+		{"stacks/[a]{b}*?", "build/*.zip", `stacks/\[a\]\{b\}\*\?/build/*.zip`},
+		{"stacks/[a]/b", "../x", `stacks/\[a\]/x`},
+	}
+	for _, tt := range tests {
+		got, err := PlanFileGlob(tt.stack, tt.pattern)
+		require.NoError(t, err, tt)
+		assert.Equal(t, tt.want, got, tt)
+	}
+	_, err := PlanFileGlob("stacks/a", "../../../x")
+	require.ErrorContains(t, err, "leaves the repository root")
 }
 
 func TestResolveAcceptsTheLongestEnvironmentName(t *testing.T) {

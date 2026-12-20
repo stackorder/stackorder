@@ -290,6 +290,7 @@ func ValidateStack(s *v1.StackConfig) error {
 	validateTemplateField(add, "environment", s.Environment)
 	if s.Apply != nil {
 		validateTeams(add, "apply.allowed_teams", s.Apply.AllowedTeams)
+		validatePlanFiles(add, "apply.plan_files", s.Apply.PlanFiles)
 	}
 	validateBackendConfig(add, "backend_config", s.BackendConfig)
 	validateVarFiles(add, "var_files", s.VarFiles)

@@ -166,6 +166,10 @@ type StackConfig struct {
 // StackApplyConfig narrows the apply policy for one stack.
 type StackApplyConfig struct {
 	AllowedTeams []string `json:"allowed_teams,omitempty" yaml:"allowed_teams"`
+	// PlanFiles lists stack relative globs of files the plan job writes
+	// and the apply of the saved plan needs, such as archives built by a
+	// data source; they travel with the plan file to the apply job.
+	PlanFiles []string `json:"plan_files,omitempty" yaml:"plan_files"`
 }
 
 // InstanceConfig overrides the stack settings for one instance.
