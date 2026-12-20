@@ -480,6 +480,18 @@ func TestUnderAnyTreatsTheRootAsEverything(t *testing.T) {
 	assert.False(t, underAny("stacks/app/build/handler.zip", []string{"stacks/app/.terraform"}))
 }
 
+func TestPlanFailsWhenGitCannotListTrackedFiles(t *testing.T) {
+	h := newHarness(t)
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+	initGit(t, h.root)
+	writeFile(t, filepath.Join(h.root, ".git", "index"), "not an index")
+
+	r := h.run("plan", "--stack", "stacks/app")
+
+	require.NotEqual(t, 0, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "listing the files git tracks")
+}
+
 func TestApplyRefusesAPlanFilesArchiveThatIsADirectory(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
@@ -532,4 +544,29 @@ func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	require.Equal(t, ExitRefused, r.code, r.stderr)
 	assert.Contains(t, r.stderr, "is not a plan files archive")
 	assert.Equal(t, []string{"version"}, h.tfCommands())
+}
+
+func TestApplyRefusesEntriesInASeparateGitDirectory(t *testing.T) {
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, ".gitignore"), "/admin/\n")
+	gitRun(t, h.root, "init", "-q", "--separate-git-dir", filepath.Join(h.root, "admin"))
+	gitRun(t, h.root, "add", "-A")
+	gitRun(t, h.root, "commit", "-q", "-m", "initial")
+	h.sha = gitRun(t, h.root, "rev-parse", "HEAD")
+	fs := newFakeServer(t)
+	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+	fs.setRun(applyRun(h.sha, v1.RunApplying, plannedRow()))
+	h.savedPlan(h.sha)
+	config := filepath.Join(h.root, "admin", "config")
+	before, err := os.ReadFile(config) //nolint:gosec
+	require.NoError(t, err)
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: "admin/config", content: "[core]\n"})
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, `entry "admin/config" is inside a .git directory`)
+	after, err := os.ReadFile(config) //nolint:gosec
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
 }
