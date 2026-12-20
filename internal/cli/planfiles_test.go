@@ -705,9 +705,20 @@ func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 }
 
 func TestApplyRefusesEntriesInASeparateGitDirectory(t *testing.T) {
+	for _, admin := range []string{"admin", "admin "} {
+		t.Run(strings.ReplaceAll(admin, " ", "_"), func(t *testing.T) {
+			if runtime.GOOS == "windows" && admin != strings.TrimSpace(admin) {
+				t.Skip("Windows drops trailing spaces from names")
+			}
+			testApplyRefusesEntriesInASeparateGitDirectory(t, admin)
+		})
+	}
+}
+
+func testApplyRefusesEntriesInASeparateGitDirectory(t *testing.T, admin string) {
 	h := newHarness(t)
-	writeFile(t, filepath.Join(h.root, ".gitignore"), "/admin/\n")
-	gitRun(t, h.root, "init", "-q", "--separate-git-dir", filepath.Join(h.root, "admin"))
+	writeFile(t, filepath.Join(h.root, ".gitignore"), "/"+admin+"/\n")
+	gitRun(t, h.root, "init", "-q", "--separate-git-dir", filepath.Join(h.root, admin))
 	gitRun(t, h.root, "add", "-A")
 	gitRun(t, h.root, "commit", "-q", "-m", "initial")
 	h.sha = gitRun(t, h.root, "rev-parse", "HEAD")
@@ -715,15 +726,15 @@ func TestApplyRefusesEntriesInASeparateGitDirectory(t *testing.T) {
 	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
 	fs.setRun(applyRun(h.sha, v1.RunApplying, plannedRow()))
 	h.savedPlan(h.sha)
-	config := filepath.Join(h.root, "admin", "config")
+	config := filepath.Join(h.root, admin, "config")
 	before, err := os.ReadFile(config) //nolint:gosec
 	require.NoError(t, err)
-	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: "admin/config", content: "[core]\n"})
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: admin + "/config", content: "[core]\n"})
 
 	r := h.run("apply", "--stack", "stacks/app")
 
 	require.Equal(t, ExitRefused, r.code, r.stderr)
-	assert.Contains(t, r.stderr, `entry "admin/config" is inside a .git directory`)
+	assert.Contains(t, r.stderr, `entry "`+admin+`/config" is inside a .git directory`)
 	after, err := os.ReadFile(config) //nolint:gosec
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after))
