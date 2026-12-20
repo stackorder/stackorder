@@ -1,0 +1,340 @@
+package cli
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/tf"
+)
+
+type archiveEntry struct {
+	name     string
+	content  string
+	mode     int64
+	typeflag byte
+	link     string
+}
+
+func readArchive(t *testing.T, path string) map[string]archiveEntry {
+	t.Helper()
+	f, err := os.Open(path) //nolint:gosec
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	require.NoError(t, err)
+	tr := tar.NewReader(gz)
+	out := map[string]archiveEntry{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			return out
+		}
+		require.NoError(t, err)
+		data, err := io.ReadAll(tr)
+		require.NoError(t, err)
+		out[hdr.Name] = archiveEntry{name: hdr.Name, content: string(data), mode: hdr.Mode, typeflag: hdr.Typeflag}
+	}
+}
+
+func writeArchive(t *testing.T, path string, entries ...archiveEntry) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	f, err := os.Create(path) //nolint:gosec
+	require.NoError(t, err)
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		hdr := &tar.Header{Name: e.name, Mode: e.mode, Size: int64(len(e.content)), Typeflag: e.typeflag, Linkname: e.link}
+		if hdr.Typeflag == 0 {
+			hdr.Typeflag = tar.TypeReg
+		}
+		if hdr.Mode == 0 {
+			hdr.Mode = 0o644
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			hdr.Size = 0
+		}
+		require.NoError(t, tw.WriteHeader(hdr))
+		if hdr.Typeflag == tar.TypeReg {
+			_, err := tw.Write([]byte(e.content))
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	require.NoError(t, f.Close())
+}
+
+func TestPlanArchivesTheFilesTheApplyNeeds(t *testing.T) {
+	h := newHarness(t)
+	app := filepath.Join(h.root, "stacks", "app")
+	writeFile(t, filepath.Join(h.root, ".gitignore"), "build/\n/stacks/shared/out.txt\n.stackorder/plans/\n")
+	writeFile(t, filepath.Join(app, ".stackorder.yaml"), "apply:\n  plan_files: [\"build/**\", ../shared/out.txt, missing/*.zip, build/linked-dir/secret.txt, \".terraform/**\"]\n")
+	writeFile(t, filepath.Join(app, "build", "committed.zip"), "committed")
+	initGit(t, h.root)
+	gitRun(t, h.root, "add", "-f", "stacks/app/build/committed.zip")
+	gitRun(t, h.root, "commit", "-q", "-m", "commit a build file")
+	writeFile(t, filepath.Join(app, "build", "handler.zip"), "zip bytes")
+	writeFile(t, filepath.Join(app, "build", "nested", "layer.zip"), "layer bytes")
+	require.NoError(t, os.Chmod(filepath.Join(app, "build", "nested", "layer.zip"), 0o755)) //nolint:gosec
+	writeFile(t, filepath.Join(h.root, "stacks", "shared", "out.txt"), "shared")
+	writeFile(t, filepath.Join(h.root, "outside", "secret.txt"), "secret")
+	require.NoError(t, os.Symlink("handler.zip", filepath.Join(app, "build", "link.zip")))
+	require.NoError(t, os.Symlink(filepath.Join(h.root, "outside"), filepath.Join(app, "build", "linked-dir")))
+	writeFile(t, filepath.Join(app, ".terraform", "providers", "aws"), "provider binary")
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	planFile := filepath.Join(h.root, ".stackorder", "plans", v1.PlanArtifactName("stacks/app", headSHA)+".tfplan")
+	archive := strings.TrimSuffix(planFile, ".tfplan") + ".tgz"
+	assert.Equal(t, archive, h.outputs()["plan-files"])
+	got := readArchive(t, archive)
+	assert.ElementsMatch(t, []string{
+		"stacks/app/.terraform.lock.hcl",
+		"stacks/app/build/handler.zip",
+		"stacks/app/build/nested/layer.zip",
+		"stacks/shared/out.txt",
+	}, keys(got))
+	assert.Equal(t, bothLock, got["stacks/app/.terraform.lock.hcl"].content)
+	assert.Equal(t, "zip bytes", got["stacks/app/build/handler.zip"].content)
+	assert.Equal(t, "shared", got["stacks/shared/out.txt"].content)
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, int64(0o755), got["stacks/app/build/nested/layer.zip"].mode)
+	}
+}
+
+func keys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)
+	writeFile(t, filepath.Join(h.root, ".gitignore"), ".stackorder/\n")
+	initGit(t, h.root)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	planFile := filepath.Join(h.root, ".stackorder", "plans", v1.PlanArtifactName("stacks/app", headSHA)+".tfplan")
+	stale := writeFile(t, strings.TrimSuffix(planFile, ".tfplan")+".tgz", "stale")
+
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	outs := h.outputs()
+	v, ok := outs["plan-files"]
+	assert.True(t, ok)
+	assert.Empty(t, v)
+	assert.NoFileExists(t, stale)
+}
+
+func TestPlanJSONNamesThePlanFilesArchive(t *testing.T) {
+	h := newHarness(t)
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, strings.TrimSuffix(out.PlanFile, ".tfplan")+".tgz", out.PlanFiles)
+	assert.Equal(t, []string{"stacks/app/.terraform.lock.hcl"}, keys(readArchive(t, out.PlanFiles)))
+}
+
+func TestPlanArchivesWhatThePostPlanHookWrites(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks run with bash")
+	}
+	h := newHarness(t)
+	built := filepath.Join(h.root, "stacks", "app", "build", "hook.zip")
+	writeFile(t, filepath.Join(h.root, "stacks", "app", ".stackorder.yaml"), "apply:\n  plan_files: [build/*.zip]\n")
+	hook := writeFile(t, filepath.Join(h.root, ".stackorder", "hooks", "post-plan.sh"), "mkdir -p '"+filepath.Dir(built)+"' && printf hook > '"+built+"'\n")
+	require.NoError(t, os.Chmod(hook, 0o755)) //nolint:gosec
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, []string{"stacks/app/build/hook.zip"}, keys(readArchive(t, out.PlanFiles)))
+}
+
+func (h *harness) planArchive(sha string) string {
+	return filepath.Join(h.root, ".stackorder", "plans", v1.PlanArtifactName("stacks/app", sha)+".tgz")
+}
+
+func TestApplyRestoresThePlanFiles(t *testing.T) {
+	h, fs := newApplyHarness(t)
+	planFile := h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha),
+		archiveEntry{name: "stacks/app/.terraform.lock.hcl", content: bothLock},
+		archiveEntry{name: "stacks/app/build/handler.zip", content: "zip bytes", mode: 0o755},
+		archiveEntry{name: "stacks/shared/out.txt", content: "shared"},
+	)
+	writeFile(t, filepath.Join(h.root, "stacks", "shared", "out.txt"), "older build")
+	seen := filepath.Join(t.TempDir(), "init-lock")
+	h.tf.InitLockCopy = seen
+	h.tf.ApplyNeeds = filepath.Join("build", "handler.zip")
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	assert.Equal(t, []string{"apply", "-input=false", "-no-color", planFile}, h.tfCalls()[3])
+	lock, err := os.ReadFile(seen) //nolint:gosec
+	require.NoError(t, err, "init ran without the plan's lock file")
+	assert.Equal(t, bothLock, string(lock))
+	data, err := os.ReadFile(filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
+	require.NoError(t, err)
+	assert.Equal(t, "zip bytes", string(data))
+	data, err = os.ReadFile(filepath.Join(h.root, "stacks", "shared", "out.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "shared", string(data))
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+	}
+	assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
+}
+
+func TestApplyWithoutThePlanFilesFailsOnAMissingFile(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	h.tf.ApplyNeeds = filepath.Join("build", "handler.zip")
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, ExitFailure, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "unable to load build/handler.zip")
+}
+
+func TestApplyKeepsTrackedFiles(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha),
+		archiveEntry{name: "stacks/app/main.tf", content: "changed"},
+		archiveEntry{name: "stacks/app/build/handler.zip", content: "zip bytes"},
+	)
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	data, err := os.ReadFile(filepath.Join(h.root, "stacks", "app", "main.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "terraform {\n  backend \"s3\" {}\n}\n", string(data))
+	assert.Contains(t, r.stderr, "::warning::the plan files archive of stacks/app holds stacks/app/main.tf, which git tracks; the checkout's copy is kept")
+	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
+}
+
+func TestApplyFromPlanDisabledStillRestoresThePlanFiles(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\napply:\n  from_plan: false\n")
+	gitRun(t, h.root, "commit", "-q", "-am", "re-plan applies")
+	h.sha = gitRun(t, h.root, "rev-parse", "HEAD")
+	fs := newFakeServer(t)
+	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+	fs.setRun(applyRun(h.sha, v1.RunApplying, plannedRow()))
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: "stacks/app/.terraform.lock.hcl", content: bothLock})
+	seen := filepath.Join(t.TempDir(), "init-lock")
+	h.tf.InitLockCopy = seen
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	assert.Contains(t, h.tfCommands(), "plan")
+	lock, err := os.ReadFile(seen) //nolint:gosec
+	require.NoError(t, err)
+	assert.Equal(t, bothLock, string(lock))
+}
+
+func TestApplyIgnoresThePlanFilesWithoutAPlanFile(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: "stacks/app/build/handler.zip", content: "zip bytes"})
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	assert.NoFileExists(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
+}
+
+func TestApplyRefusesUnsafePlanFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, h *harness)
+		entry archiveEntry
+		want  string
+	}{
+		{name: "parent directory", entry: archiveEntry{name: "../escape.txt", content: "x"}, want: `entry "../escape.txt" is not a repository relative path`},
+		{name: "inner parent directory", entry: archiveEntry{name: "stacks/../../escape.txt", content: "x"}, want: "is not a repository relative path"},
+		{name: "absolute path", entry: archiveEntry{name: "/tmp/escape.txt", content: "x"}, want: "is not a repository relative path"},
+		{name: "symbolic link", entry: archiveEntry{name: "stacks/app/link", typeflag: tar.TypeSymlink, link: "/etc/passwd"}, want: `entry "stacks/app/link" is not a regular file`},
+		{name: "directory", entry: archiveEntry{name: "stacks/app/dir/", typeflag: tar.TypeDir}, want: "is not a regular file"},
+		{name: "git directory", entry: archiveEntry{name: ".git/hooks/post-checkout", content: "x"}, want: "is inside a .git directory"},
+		{
+			name: "through a symbolic link",
+			setup: func(t *testing.T, h *harness) {
+				require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(h.root, "stacks", "app", "build")))
+			},
+			entry: archiveEntry{name: "stacks/app/build/handler.zip", content: "x"},
+			want:  "would be written through a symbolic link",
+		},
+		{
+			name: "over a directory",
+			setup: func(t *testing.T, h *harness) {
+				require.NoError(t, os.MkdirAll(filepath.Join(h.root, "stacks", "app", "build", "handler.zip"), 0o750))
+			},
+			entry: archiveEntry{name: "stacks/app/build/handler.zip", content: "x"},
+			want:  "would replace something that is not a regular file",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _ := newApplyHarness(t)
+			h.savedPlan(h.sha)
+			if tt.setup != nil {
+				tt.setup(t, h)
+			}
+			writeArchive(t, h.planArchive(h.sha), tt.entry)
+
+			r := h.run("apply", "--stack", "stacks/app")
+
+			require.Equal(t, ExitRefused, r.code, r.stderr)
+			assert.Contains(t, r.stderr, tt.want)
+			assert.Contains(t, r.stderr, "refusing to apply")
+			assert.Equal(t, []string{"version"}, h.tfCommands())
+			assert.NoFileExists(t, filepath.Join(filepath.Dir(h.root), "escape.txt"))
+		})
+	}
+}
+
+func TestApplyRefusesACorruptPlanFilesArchive(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	writeFile(t, h.planArchive(h.sha), "not gzip")
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "is not a plan files archive")
+}

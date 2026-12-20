@@ -16,6 +16,8 @@ type fakeTFConfig struct {
 	Version       string          `json:"version"`
 	InitExit      int             `json:"init_exit"`
 	LockFile      string          `json:"lock_file,omitempty"`
+	InitLockCopy  string          `json:"init_lock_copy,omitempty"`
+	ApplyNeeds    string          `json:"apply_needs,omitempty"`
 	Backend       json.RawMessage `json:"backend,omitempty"`
 	BackendType   string          `json:"backend_type,omitempty"`
 	BackendBlock  []string        `json:"backend_block,omitempty"`
@@ -92,6 +94,11 @@ func run(cfgPath string, args []string) int {
 		if cfg.InitExit != 0 {
 			return fail(cfg.InitExit)
 		}
+		if cfg.InitLockCopy != "" {
+			if data, err := os.ReadFile(".terraform.lock.hcl"); err == nil {
+				_ = os.WriteFile(cfg.InitLockCopy, data, 0o600)
+			}
+		}
 		if cfg.LockFile != "" {
 			if data, err := os.ReadFile(cfg.LockFile); err == nil {
 				_ = os.WriteFile(".terraform.lock.hcl", data, 0o600)
@@ -152,6 +159,10 @@ func run(cfgPath string, args []string) int {
 		f, ok := lastFile()
 		if !ok {
 			fmt.Fprintf(os.Stderr, "Error: Failed to load %q as a plan file\n", f)
+			return 1
+		}
+		if info, err := os.Stat(cfg.ApplyNeeds); cfg.ApplyNeeds != "" && (err != nil || !info.Mode().IsRegular()) {
+			fmt.Fprintf(os.Stderr, "Error: unable to load %s: no such file or directory\n", cfg.ApplyNeeds)
 			return 1
 		}
 		fmt.Print(cfg.ApplyOutput)
