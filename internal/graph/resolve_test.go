@@ -536,7 +536,7 @@ func TestResolveApplied(t *testing.T) {
 		{
 			name:        "an applied stack the change still touches keeps both reasons",
 			paths:       []string{"stacks/staging/apps/main.tf"},
-			applied:     []string{stagingApps, " "},
+			applied:     []string{stagingApps, ""},
 			wantWaves:   [][]string{{stagingApps}},
 			wantReasons: map[string][]v1.Reason{stagingApps: reasons(v1.ReasonChanged, v1.ReasonApplied)},
 			wantVia:     map[string][]string{},
@@ -558,15 +558,16 @@ func TestResolveApplied(t *testing.T) {
 			wantVia:     map[string][]string{prodApps: {prodEKS}},
 		},
 		{
-			name:        "an applied stack that is gone or external is a warning",
+			name:        "an applied stack that is gone, external or not named exactly is a warning",
 			paths:       []string{"stacks/prod/eks/main.tf"},
-			applied:     []string{"stacks/prod/gone", "acme/network//stacks/tgw"},
+			applied:     []string{"stacks/prod/gone", "acme/network//stacks/tgw", prodVPC + " "},
 			wantWaves:   [][]string{{prodEKS}, {prodApps}},
 			wantReasons: map[string][]v1.Reason{prodEKS: reasons(v1.ReasonChanged), prodApps: reasons(v1.ReasonReadsState)},
 			wantVia:     map[string][]string{prodApps: {prodEKS}},
 			wantWarnings: []string{
 				"stack acme/network//stacks/tgw was applied by this change and is not a stack of the graph, so it is not planned",
 				"stack stacks/prod/gone was applied by this change and is not a stack of the graph, so it is not planned",
+				"stack stacks/prod/vpc  was applied by this change and is not a stack of the graph, so it is not planned",
 			},
 		},
 	}
