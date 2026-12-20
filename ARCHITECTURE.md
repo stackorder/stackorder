@@ -1482,9 +1482,10 @@ out, with a warning on the new run, the stacks `plansInFlight` finds
 pull request and commit, so no second plan job of a stack queues in its
 concurrency group and cancels the one pending there; `withoutInFlight`
 resolves the remaining stacks again and refuses the request when none is
-left, and `stillFree` repeats the check under the `planRunKey` advisory
-lock in the transaction that creates the run, retrying the start when a
-concurrent request won. Check re-runs and `Rerun` take the same path, and
+left or when a pull request plan run of the commit has no graph yet, and
+`stillFree` repeats the check under the `planRunKey` advisory lock, which
+`recordResolution` also takes, in the transaction that creates the run,
+retrying the start when a concurrent request won. Check re-runs and `Rerun` take the same path, and
 cross-repository plans, which have no pull request, skip it; the
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
 to the default branch head. `RunDriftStack` checks `store.GetLock` when the
