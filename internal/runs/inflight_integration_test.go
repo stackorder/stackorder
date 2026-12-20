@@ -93,6 +93,26 @@ func TestPlanCommandWaitsForThePushPlan(t *testing.T) {
 	assert.Contains(t, e.lastComment(7), "for "+headSHA[:7]+" are already running (run `"+runID+"`); wait for them to finish, or push a new commit.")
 }
 
+func TestPlanCommandWaitsForAPushPlanStillResolving(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	rerun := withAttempt(e.planJob(7), 2)
+	created, err := e.svc.CreateRun(e.ctx, rerun.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	require.False(t, created.Existing)
+
+	e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Empty(t, e.gh.Dispatches(), "no plan while the pull request's plan has not resolved its stacks")
+	assert.Contains(t, e.lastComment(7), "A plan of "+headSHA[:7]+" is already running (run `"+created.RunID+"`) and has not resolved its stacks yet; wait for it to finish, or push a new commit.")
+
+	resp, err := e.svc.UploadGraph(e.ctx, rerun.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"modules/vpc/main.tf"}})
+	require.NoError(t, err)
+	require.NotEmpty(t, resp.Affected)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Contains(t, e.lastComment(7), "is already running (run `"+created.RunID+"`)")
+}
+
 func TestPlanCommandPlansAgainAfterALostPlan(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

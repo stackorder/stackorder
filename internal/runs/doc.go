@@ -17,7 +17,8 @@
 // row first, into the view the plan roll-up check, the sticky comment and
 // the apply gate read. Such a plan leaves out the stacks still pending or
 // planning in an unfinished plan run of the same pull request and commit,
-// and is refused when none is left.
+// and is refused when none is left or while the pull request's own plan run
+// of the commit has not resolved its stacks.
 //
 // An apply run is started by "stackorder apply" (before_merge), by the
 // merge (on_merge) or by an API key (manual, run by the CLI itself). It
