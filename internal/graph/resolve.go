@@ -253,7 +253,6 @@ func (r *resolver) moduleConsumers(changed []string) {
 
 func (r *resolver) markApplied() {
 	for _, key := range r.in.Applied {
-		key = strings.TrimSpace(key)
 		if key == "" {
 			continue
 		}
