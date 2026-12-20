@@ -111,3 +111,30 @@ func TestAStackWhoseApplyChangedNothingIsNotKeptAffected(t *testing.T) {
 		apps: {v1.ReasonReadsState},
 	}, affectedReasons(resp), "a failed apply may have changed its stack, a blocked one did not")
 }
+
+func TestRevertingAStackWhoseApplyHasNotStartedKeepsItPlanned(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	inFlight := e.applyRun(7)
+	require.Equal(t, v1.RunApplying, inFlight.Status)
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(inFlight),
+		"no job start has been reported")
+
+	resp := e.planReported(7, testGraph(newHeadSHA), "README.md")
+	assert.Equal(t, map[string][]v1.Reason{
+		vpc:  {v1.ReasonApplied},
+		eks:  {v1.ReasonDependent, v1.ReasonApplied},
+		apps: {v1.ReasonReadsState, v1.ReasonApplied},
+	}, affectedReasons(resp), "a dispatched apply may already have changed its stacks")
+
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+	require.Equal(t, v1.RunApplied, e.run(inFlight.ID).Status)
+	for _, c := range e.gh.CheckRuns(repoName) {
+		assert.False(t, c.Name == report.CheckApply && c.HeadSHA == newHeadSHA && c.Conclusion == gh.ConclusionSuccess,
+			"the new head is not mergeable before the revert is applied")
+	}
+}

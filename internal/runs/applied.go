@@ -16,6 +16,13 @@ func deployedStatus(st v1.StackStatus) bool {
 	return false
 }
 
+func mayDeploy(run store.Run, st v1.StackStatus) bool {
+	if deployedStatus(st) {
+		return true
+	}
+	return !run.Status.Terminal() && (st == v1.StackPlanned || st == v1.StackPending)
+}
+
 func deployedStacks(ctx context.Context, db *store.Store, repoID int64, pr int) ([]string, error) {
 	if pr <= 0 {
 		return nil, nil
@@ -44,7 +51,7 @@ func deployedStacks(ctx context.Context, db *store.Store, repoID int64, pr int) 
 			return nil, storeErr(err, "stacks of run %s", a.ID)
 		}
 		for _, rs := range rows {
-			if held[rs.Key] && deployedStatus(rs.Status) {
+			if held[rs.Key] && mayDeploy(a, rs.Status) {
 				delete(held, rs.Key)
 				out = append(out, rs.Key)
 			}
