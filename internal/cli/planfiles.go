@@ -394,7 +394,7 @@ type handoffFiles struct {
 }
 
 func (h handoffFiles) holds(name string) bool {
-	if slices.ContainsFunc(h.names, func(n string) bool { return strings.EqualFold(n, name) }) {
+	if slices.Contains(h.names, name) {
 		return true
 	}
 	info, err := h.root.Lstat(name)
