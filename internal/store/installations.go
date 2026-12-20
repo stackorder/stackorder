@@ -91,9 +91,15 @@ func (s *Store) SuspendInstallation(ctx context.Context, id int64, suspended boo
 // transaction. The stack rows are deleted explicitly first and their
 // objects queued from the deleted rows, so a plan_url a concurrent result
 // records up to the moment of deletion is captured rather than escaping
-// through the cascade. Deleting an unknown installation is not an error.
+// through the cascade. The repository rows are locked before that, so a
+// transfer to another installation either commits first and keeps the
+// repository whole or waits for the removal. Deleting an unknown
+// installation is not an error.
 func (s *Store) DeleteInstallation(ctx context.Context, id int64) error {
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM repos WHERE installation_id = $1 ORDER BY id FOR UPDATE`, id); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			WITH deleted AS (
 				DELETE FROM run_stacks rs
