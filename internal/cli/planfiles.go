@@ -108,7 +108,7 @@ func within(name, dir string) bool {
 
 func underAny(name string, dirs []string) bool {
 	for _, d := range dirs {
-		if name == d || strings.HasPrefix(name, d+"/") {
+		if d == "." || name == d || strings.HasPrefix(name, d+"/") {
 			return true
 		}
 	}
