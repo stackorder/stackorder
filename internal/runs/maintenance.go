@@ -51,7 +51,11 @@ import (
 // whose render fails, even for want of time, is moved behind the others.
 // Last, a pull request plan run still pending or planning two minutes
 // after it was created, whose workflow run GitHub reports completed or no
-// longer has, is closed as closeUnreportedPlan describes; a pass reads 500
+// longer has, is closed as closeUnreportedPlan describes, and a plan the
+// server started for a pull request still pending or planning without any
+// dispatch two minutes after it was created, which a failure between its
+// creation and its dispatch leaves behind, is dispatched while the pull
+// request is still at its commit and superseded otherwise; a pass reads 500
 // open plan runs of each status, newest first, from where the last pass
 // stopped.
 func (s *Service) Reconcile(ctx context.Context) error {
