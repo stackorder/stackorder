@@ -273,10 +273,14 @@ func addTarFile(root *os.Root, tw *tar.Writer, name string) error {
 
 func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	archive := planFilesPath(planFile)
-	f, err := os.Open(archive) //nolint:gosec
-	if errors.Is(err, fs.ErrNotExist) {
+	if info, err := os.Stat(archive); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return refused("cannot read the plan files archive %s: %w; refusing to apply", archive, err)
+	} else if !info.Mode().IsRegular() {
+		return refused("%s is not a plan files archive: not a regular file; refusing to apply", archive)
 	}
+	f, err := os.Open(archive) //nolint:gosec
 	if err != nil {
 		return refused("cannot read the plan files archive %s: %w; refusing to apply", archive, err)
 	}

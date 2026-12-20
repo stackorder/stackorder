@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -569,4 +570,20 @@ func TestApplyRefusesEntriesInASeparateGitDirectory(t *testing.T) {
 	after, err := os.ReadFile(config) //nolint:gosec
 	require.NoError(t, err)
 	assert.Equal(t, string(before), string(after))
+}
+
+func TestApplyRefusesAPlanFilesArchiveThatIsAFIFO(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no named pipes in the filesystem on Windows")
+	}
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	out, err := exec.Command("mkfifo", h.planArchive(h.sha)).CombinedOutput() //nolint:gosec
+	require.NoError(t, err, string(out))
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "is not a plan files archive: not a regular file")
+	assert.Equal(t, []string{"version"}, h.tfCommands())
 }
