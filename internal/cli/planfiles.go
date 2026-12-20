@@ -557,7 +557,10 @@ func extractFile(root *os.Root, hdr *tar.Header, src io.Reader) error {
 			return err
 		}
 	}
-	dst, err := root.OpenFile(hdr.Name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fs.FileMode(hdr.Mode).Perm()|0o600) //nolint:gosec
+	if err := root.Remove(hdr.Name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	dst, err := root.OpenFile(hdr.Name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fs.FileMode(hdr.Mode).Perm()|0o600) //nolint:gosec
 	if err != nil {
 		return err
 	}

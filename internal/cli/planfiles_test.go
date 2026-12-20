@@ -354,6 +354,26 @@ func TestApplyWithoutThePlanFilesFailsOnAMissingFile(t *testing.T) {
 	assert.Contains(t, r.stderr, "unable to load "+h.tf.ApplyNeeds)
 }
 
+func TestApplyRestoresAHardLinkWithoutChangingTheTrackedFile(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	tracked := filepath.Join(h.root, "stacks", "app", "main.tf")
+	before, err := os.ReadFile(tracked) //nolint:gosec
+	require.NoError(t, err)
+	require.NoError(t, os.Link(tracked, filepath.Join(h.root, "stacks", "app", "notes.txt")))
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: "stacks/app/notes.txt", content: "restored"})
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	after, err := os.ReadFile(tracked) //nolint:gosec
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after))
+	data, err := os.ReadFile(filepath.Join(h.root, "stacks", "app", "notes.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "restored", string(data))
+}
+
 func TestApplyKeepsTrackedFiles(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
