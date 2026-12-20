@@ -62,7 +62,7 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 	own := s.localPaths(planFile, planJSONPath(planFile), planFilesPath(planFile))
 	tracked, err := trackedFiles(ctx, s.root)
 	if err != nil {
-		if _, gitErr := gitAdminDirs(ctx, s.root); gitErr == nil {
+		if _, gitErr := gitAdminDirs(ctx, s.root); gitErr == nil || hasGitEntry(root) {
 			return nil, fmt.Errorf("listing the files git tracks: %w", err)
 		}
 		s.a.log.Debug("archiving every match, since the stack is not in a git checkout", "stack", s.key, "err", err)
@@ -94,6 +94,11 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+func hasGitEntry(root *os.Root) bool {
+	_, err := root.Lstat(".git")
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 func (s *session) localPaths(paths ...string) []string {
