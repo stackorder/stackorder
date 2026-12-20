@@ -176,6 +176,24 @@ func TestPlanKeepsAPlanFileNamedLikeTheArchive(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/.terraform.lock.hcl"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestPlanWrittenInsideTheStackArchivesTheStackFiles(t *testing.T) {
+	h := newHarness(t)
+	app := filepath.Join(h.root, "stacks", "app")
+	writeFile(t, filepath.Join(app, ".stackorder.yaml"), "apply:\n  plan_files: [build/*.zip, \"review.*\", \"../../.stackorder/**\"]\n")
+	writeFile(t, filepath.Join(app, "build", "handler.zip"), "zip bytes")
+	writeFile(t, filepath.Join(h.root, ".stackorder", "plans", "other.tfplan"), "another plan")
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+	planFile := filepath.Join(app, "review.tfplan")
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app", "--out", planFile)
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, filepath.Join(app, "review.tgz"), out.PlanFiles)
+	assert.ElementsMatch(t, []string{"stacks/app/.terraform.lock.hcl", "stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanArchivesWhatThePostPlanHookWrites(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("hooks run with bash")
