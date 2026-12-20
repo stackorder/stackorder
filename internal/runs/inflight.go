@@ -22,28 +22,37 @@ func (r serverPlan) holdsInFlight() bool {
 	return r.pr > 0 && r.claim == nil
 }
 
-func plansInFlight(ctx context.Context, db *store.Store, req serverPlan) (map[string]uuid.UUID, error) {
+type runningPlans struct {
+	stacks    map[string]uuid.UUID
+	resolving uuid.UUID
+}
+
+func plansInFlight(ctx context.Context, db *store.Store, req serverPlan) (runningPlans, error) {
+	out := runningPlans{stacks: map[string]uuid.UUID{}}
 	if !req.holdsInFlight() {
-		return nil, nil
+		return out, nil
 	}
-	out := map[string]uuid.UUID{}
 	f := store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 500}
 	for {
 		runs, next, err := db.ListRuns(ctx, f)
 		if err != nil {
-			return nil, storeErr(err, "plan runs of pull request %d", req.pr)
+			return runningPlans{}, storeErr(err, "plan runs of pull request %d", req.pr)
 		}
 		for _, r := range runs {
 			if r.Status != v1.RunPending && r.Status != v1.RunPlanning {
 				continue
 			}
+			if openPullPlan(r) && r.GraphID == nil {
+				out.resolving = r.ID
+				return out, nil
+			}
 			rows, err := db.GetRunStacks(ctx, r.ID)
 			if err != nil {
-				return nil, storeErr(err, "stacks of run %s", r.ID)
+				return runningPlans{}, storeErr(err, "stacks of run %s", r.ID)
 			}
 			for _, rs := range rows {
-				if _, seen := out[rs.Key]; !seen && (rs.Status == v1.StackPending || rs.Status == v1.StackPlanning) {
-					out[rs.Key] = r.ID
+				if _, seen := out.stacks[rs.Key]; !seen && (rs.Status == v1.StackPending || rs.Status == v1.StackPlanning) {
+					out.stacks[rs.Key] = r.ID
 				}
 			}
 		}
@@ -54,7 +63,11 @@ func plansInFlight(ctx context.Context, db *store.Store, req serverPlan) (map[st
 	}
 }
 
-func withoutInFlight(g *v1.Graph, in graph.Input, resp *v1.ResolveResponse, busy map[string]uuid.UUID, req serverPlan) (*v1.ResolveResponse, string) {
+func withoutInFlight(g *v1.Graph, in graph.Input, resp *v1.ResolveResponse, inflight runningPlans, req serverPlan) (*v1.ResolveResponse, string) {
+	if inflight.resolving != uuid.Nil {
+		return nil, "A plan of " + shortSHA(req.sha) + " is already running (run `" + inflight.resolving.String() + "`) and has not resolved its stacks yet; wait for it to finish, or push a new commit."
+	}
+	busy := inflight.stacks
 	var keep, held []string
 	for _, a := range resp.Affected {
 		if _, ok := busy[a.Key]; ok {
@@ -117,8 +130,11 @@ func stillFree(ctx context.Context, tx *store.Store, req serverPlan, affected []
 	if err != nil {
 		return err
 	}
+	if busy.resolving != uuid.Nil {
+		return errPlanRaced
+	}
 	for _, a := range affected {
-		if _, ok := busy[a.Key]; ok {
+		if _, ok := busy.stacks[a.Key]; ok {
 			return errPlanRaced
 		}
 	}
