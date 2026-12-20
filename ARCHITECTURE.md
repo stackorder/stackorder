@@ -1476,7 +1476,16 @@ unbound one, its stacks `unknown` and still locked, so the run can end.
 `store.SetDispatchWorkflowRun` binds no
 first workflow run to a completed dispatch, so a send that races the
 abandonment starts a workflow run whose claims are refused. A `stackorder plan` comment dispatches
-`mode: plan` for the named stacks under environment `default`; the
+`mode: plan` for the named stacks under environment `default`, leaving
+out, with a warning on the new run, the stacks `plansInFlight` finds
+`pending` or `planning` in a `pending` or `planning` plan run of the same
+pull request and commit, so no second plan job of a stack queues in its
+concurrency group and cancels the one pending there; `withoutInFlight`
+resolves the remaining stacks again and refuses the request when none is
+left, and `stillFree` repeats the check under the `planRunKey` advisory
+lock in the transaction that creates the run, retrying the start when a
+concurrent request won. Check re-runs and `Rerun` take the same path, and
+cross-repository plans, which have no pull request, skip it; the
 scheduler dispatches `mode: drift` per stack under `default` with `sha` set
 to the default branch head. `RunDriftStack` checks `store.GetLock` when the
 job runs and dispatches nothing for a locked stack, and `skipLockedDrift`
