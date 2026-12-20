@@ -1889,7 +1889,7 @@ the stack's current lock) names the run.
 When the plan file exists and `<artifact name>.tgz` sits next to it,
 `apply` restores it through an `os.Root` of the checkout before the
 `pre-plan` hook and `init`, on every path including the re-plans: it
-keeps tracked files, submodules' included, overwrites untracked ones, and refuses (exit 3) an
+keeps tracked files, submodules' included, replaces untracked ones with new files, and refuses (exit 3) an
 entry that is not a regular file, not a clean local path, inside `.git`
 or the git directory `git rev-parse` names, under a symbolic link or over
 something that is not a regular file, and an archive that does not read
