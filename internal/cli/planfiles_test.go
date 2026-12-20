@@ -493,6 +493,17 @@ func TestPlanFailsWhenGitCannotListTrackedFiles(t *testing.T) {
 	assert.Contains(t, r.stderr, "listing the files git tracks")
 }
 
+func TestPlanFailsWhenGitCannotReadTheCheckout(t *testing.T) {
+	h := newHarness(t)
+	h.tf.LockFile = writeFile(t, filepath.Join(t.TempDir(), "lock.hcl"), bothLock)
+	writeFile(t, filepath.Join(h.root, ".git"), "gitdir: "+filepath.Join(t.TempDir(), "missing")+"\n")
+
+	r := h.run("plan", "--stack", "stacks/app")
+
+	require.NotEqual(t, 0, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "listing the files git tracks")
+}
+
 func TestApplyRefusesAPlanFilesArchiveThatIsADirectory(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
