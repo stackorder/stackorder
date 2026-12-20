@@ -144,3 +144,41 @@ func TestDeleteInstallationQueuesPlanObjects(t *testing.T) {
 	require.Len(t, pending, 1, "removing the installation queues its repositories' plan objects")
 	assert.Equal(t, "stacks/a", pending[0].StackKey)
 }
+
+func TestDeleteInstallationWaitsForATransfer(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a")
+	run := f.run(store.CreateRunParams{})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, run.ID, []store.RunStack{{StackID: ids["stacks/a"]}}))
+	f.planned(run.ID, ids["stacks/a"], "s3://bucket/runs/"+run.ID.String()+"/stacks-a/plan.txt")
+	_, err := f.s.UpsertInstallation(f.ctx, store.Installation{ID: 2, Account: "globex", AccountType: "Organization"})
+	require.NoError(t, err)
+
+	conn, err := f.s.Pool().Acquire(f.ctx)
+	require.NoError(t, err)
+	defer conn.Release()
+	tx, err := conn.Begin(f.ctx)
+	require.NoError(t, err)
+	_, err = tx.Exec(f.ctx, `UPDATE repos SET installation_id = 2 WHERE id = $1`, f.repo.ID)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- f.s.DeleteInstallation(f.ctx, 1) }()
+	require.Eventually(t, func() bool {
+		var blocked int
+		require.NoError(t, f.s.Pool().QueryRow(f.ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&blocked))
+		return blocked > 0
+	}, 10*time.Second, 10*time.Millisecond, "removing the installation should wait for the concurrent transfer")
+	require.NoError(t, tx.Commit(f.ctx))
+	require.NoError(t, <-done)
+
+	repo, err := f.s.GetRepo(f.ctx, f.repo.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), repo.InstallationID)
+	stacks, err := f.s.GetRunStacks(f.ctx, run.ID)
+	require.NoError(t, err)
+	assert.Len(t, stacks, 1, "a repository transferred away keeps its run results")
+	pending, err := f.s.ClaimObjectDeletions(f.ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, pending, "its plan objects are not queued for deletion")
+}
