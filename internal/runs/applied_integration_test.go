@@ -174,3 +174,42 @@ func TestAnEmptyPlanTakenBeforeAnEarlierApplyFinishedIsPlannedAgain(t *testing.T
 	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackNoop, eks: v1.StackNoop, apps: v1.StackNoop}, stackStatuses(reverted),
 		"an empty plan taken after the apply finished is a noop")
 }
+
+func TestAnEmptyPlanCreatedBeforeAnOverlappingApplyIsPlannedAgain(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	inFlight := e.applyRun(7)
+	require.Equal(t, v1.RunApplying, inFlight.Status)
+
+	e.openPull(7, newHeadSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: newHeadSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	_, err = e.st.Pool().Exec(e.ctx, `UPDATE runs SET created_at = $2 WHERE id = $1`, created.RunID, inFlight.CreatedAt.Add(-time.Second))
+	require.NoError(t, err, "the plan run was created while the apply command passed its gate")
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(newHeadSHA), ChangedPaths: []string{"README.md"}})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]v1.Reason{
+		vpc:  {v1.ReasonApplied},
+		eks:  {v1.ReasonDependent, v1.ReasonApplied},
+		apps: {v1.ReasonReadsState, v1.ReasonApplied},
+	}, affectedReasons(resp))
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, created.RunID, a.Key, planResult(a.Key, newHeadSHA, 0))
+		require.NoError(t, err)
+	}
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+	require.Equal(t, v1.RunApplied, e.run(inFlight.ID).Status)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Equal(t, inFlight.ID, e.applyRun(7).ID, "an apply created after the plan run but active while it planned still makes its empty plans stale")
+	refusal := e.lastComment(7)
+	assert.Contains(t, refusal, "planned before an earlier apply of this pull request finished")
+	for _, key := range []string{vpc, eks, apps} {
+		assert.Contains(t, refusal, key)
+	}
+}

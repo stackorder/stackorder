@@ -126,7 +126,7 @@ func staleAppliedNoops(ctx context.Context, db *store.Store, view planView, pr i
 		if rs.StartedAt != nil {
 			started = *rs.StartedAt
 		}
-		overtaken, err := appliedSince(ctx, db, applies, rowsOf, rs.Key, created[rs.RunID], started)
+		overtaken, err := appliedSince(ctx, db, applies, rowsOf, rs, started)
 		if err != nil {
 			return nil, err
 		}
@@ -146,11 +146,8 @@ func staleAppliedNoops(ctx context.Context, db *store.Store, view planView, pr i
 		Reason: "planned before an earlier apply of this pull request finished, so the empty plan may not undo what that apply changed; " + recovery}}, nil
 }
 
-func appliedSince(ctx context.Context, db *store.Store, applies []store.Run, rowsOf map[uuid.UUID][]store.RunStack, key string, before, since time.Time) (bool, error) {
+func appliedSince(ctx context.Context, db *store.Store, applies []store.Run, rowsOf map[uuid.UUID][]store.RunStack, plan store.RunStack, since time.Time) (bool, error) {
 	for _, a := range applies {
-		if !a.CreatedAt.Before(before) {
-			continue
-		}
 		rows, ok := rowsOf[a.ID]
 		if !ok {
 			var err error
@@ -160,7 +157,8 @@ func appliedSince(ctx context.Context, db *store.Store, applies []store.Run, row
 			rowsOf[a.ID] = rows
 		}
 		if slices.ContainsFunc(rows, func(rs store.RunStack) bool {
-			return rs.Key == key && mayDeploy(a, rs.Status) && (rs.FinishedAt == nil || rs.FinishedAt.After(since))
+			return rs.Key == plan.Key && (rs.SourceRunID == nil || *rs.SourceRunID != plan.RunID) &&
+				mayDeploy(a, rs.Status) && (rs.FinishedAt == nil || rs.FinishedAt.After(since))
 		}) {
 			return true, nil
 		}
