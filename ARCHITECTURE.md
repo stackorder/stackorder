@@ -1172,7 +1172,11 @@ protection can pass.
    overtaken check: the newest `applied` apply row of the stack by a run
    of another pull request or a manual run (`store.LatestApplies`) must
    not have finished after the plan row started (`started_at`, else the
-   plan run's `created_at`). A row the apply would mark `noop` is exempt. With
+   plan run's `created_at`). A row the apply would mark `noop` is exempt,
+   except that `staleAppliedNoops` refuses such a row with the `applied`
+   reason when an apply run of the same pull request created before the
+   plan run may have deployed the stack (`mayDeploy`) without finishing it
+   before the plan row started, since the empty plan may predate that apply. With
    `apply.require_current_base` (default true), `compare/{head}...{tip}`
    against the default branch tip lists no commits the head lacks that
    change an applied stack directly, through a watch path or through a
