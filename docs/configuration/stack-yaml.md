@@ -16,6 +16,7 @@ tool: terraform                           # override
 environment: production                   # override the prefix mapping
 apply:
   allowed_teams: [platform-prod]          # replaces the root list for this stack
+  plan_files: [build/*.zip]               # files the plan job builds that the apply needs
 plan_output: summary                      # this stack's plans hold secrets
 ignore_inferred: [stacks/legacy/dns]      # suppress a remote_state edge
 outputs:
@@ -52,11 +53,12 @@ instances:
 | `tool_version` | string | root `tool_version` | The tool version for this stack. |
 | `environment` | string | from the root `environments` map | The GitHub environment this stack's applies run under. It may be a template. |
 | `apply.allowed_teams` | list of teams | root `apply.allowed_teams` | Who may request an apply that touches this stack, in the same form as the root key. A non-empty list replaces the root list. The server reads it from the default branch. |
+| `apply.plan_files` | list of globs | `[]` | Files the plan job writes that the apply of the saved plan needs, relative to the stack directory, such as a zip an `archive_file` data source builds into a git-ignored directory. See [`plan_files`](#plan-files). |
 | `plan_output` | `full` or `summary` | root `plan_output` | How much of this stack's plan reaches the server and the PR comment. `summary` sends no plan text, only resource counts and the addresses of changes, and leaves the [resource list](/guide/concepts#resources) of apply and drift jobs as it is. A `summary` on the default branch wins over a pull request's `full`. |
 | `ignore_inferred` | list of stack keys | `[]` | Inferred `reads_state` edges to suppress. Each suppressed edge is reported as a warning by the scan. Entries may be templates. |
 | `outputs` | `readers` and `sensitive` | root `outputs` | The stacks that may read this stack's root-module outputs through the server, and whether sensitive outputs are served. `readers` set here, `[]` included, replaces the root list. The server reads it from the default branch. See [Shared outputs](./outputs). |
 
-An entry of the `instances` map may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred` and `outputs` for that instance.
+An entry of the `instances` map may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred` and `outputs` for that instance.
 
 ## `depends_on` entries {#depends-on}
 
@@ -89,11 +91,35 @@ For each stack, and for each instance of a stack with instances, the effective s
 | `backend_config` | The root list, then the stack's, then the instance's. |
 | `var_files` | The root list, the stack's, the instance's `from_var_files` file, then the instance's list. |
 | `env` | Per variable name, the instance's value, else the stack's, else the root's. |
-| `depends_on`, `ignore_inferred` | The stack's list followed by the instance's; the root file has no equivalent. |
+| `depends_on`, `ignore_inferred`, `apply.plan_files` | The stack's list followed by the instance's; the root file has no equivalent. |
 | `outputs.readers` | The list of the most specific level that sets one, `[]` included: the instance's, else the stack's, else the root list. Unset everywhere, the outputs are not shared. |
 | `outputs.sensitive` | The instance's value, else the stack's, else the root value, else `withhold`. |
 
 A run that touches several stacks requires the commenter to satisfy **every** affected stack's `allowed_teams`. To apply a subset, name it: `stackorder apply stacks/staging/vpc`. A subset still follows the dependency order of the affected stacks, so when teams split an apply, the team allowed to apply a stack applies it before the stacks that depend on it. For a directory with [instances](./instances), name each instance, as in `stackorder apply infra/app:production`: a bare directory path names no stack, and the apply is refused.
+
+## Files the apply needs {#plan-files}
+
+With [`apply.from_plan`](./stackorder-yaml#apply), the default, a stack is planned in one job and its saved plan applied in a later job, on a fresh runner with a fresh checkout. A saved plan does not read data sources again, so a file the plan job wrote that the apply reads, and that is not committed, would be missing from the apply job. Two files travel with the plan file:
+
+- the stack's `.terraform.lock.hcl`, when git does not track it, so the apply job's `init` selects the providers the plan recorded instead of a newer release;
+- every file that matches `apply.plan_files` and that git does not track.
+
+```hcl
+data "archive_file" "handler" {
+  type        = "zip"
+  source_dir  = "${path.module}/src"
+  output_path = "${path.module}/build/handler.zip"
+}
+```
+
+```yaml
+apply:
+  plan_files: [build/*.zip]
+```
+
+A glob is relative to the stack directory and uses the [glob syntax](./stackorder-yaml#globs) of the root file, with `**` for any number of directories. It may start with `..` elements, as in `../shared/build/*.zip`, but not leave the repository root, and it is not a template; an instance adds its own globs to the stack's. Only regular files are taken: directories, symbolic links, files reached through a symbolic link, files in a `.git` directory, the stack's data directory (`.terraform`, or `TF_DATA_DIR`) and the plan directory are skipped. Files git tracks are skipped too, because the apply checks out the same commit; outside a git checkout every match is taken.
+
+[`stackorder plan`](/reference/cli#plan) writes the files to `<artifact>.tgz` next to the plan file, and the [`plan` action](/reference/actions#plan) uploads it in the plan's artifact, where it counts towards the repository's artifact storage. [`stackorder apply`](/reference/cli#apply) restores them before `init`. A plan that has none of these files writes no archive.
 
 ## Inferred edges {#inferred}
 
@@ -120,6 +146,7 @@ The file is parsed strictly. It is rejected when it has:
 - an instance name that is not a letter or digit followed by letters, digits, `.`, `_` and `-`, is longer than 64 characters, or is `default` in any letter case, a null item in the `instances` list, or an instance listed twice;
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;
+- an `apply.plan_files` entry that is empty, absolute or not a valid glob, that has a `..` element after its start, or that leaves the repository root;
 - an `outputs` or `outputs.readers` key with no value, here or in an instance, an empty `outputs.readers` item, or a reader that is not a valid glob, is not spelled as a stack key, or names a repository other than a literal `owner/repo`;
 - an `env` name that is not a valid variable name or is reserved in any letter case, a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
 - a template that does not parse, uses an action or builtin outside the [allowed set](./instances#templates), fails to render, or renders more than 4096 bytes.

@@ -12,7 +12,7 @@ Releases are tagged `vX.Y.Z`, and the major tag `v1` moves to the newest stable 
 | --- | --- | --- |
 | [`setup`](#setup) | JavaScript (`node24`) | Installs the `stackorder` CLI and adds it to `PATH` |
 | [`resolve`](#resolve) | Composite | Runs `stackorder resolve` and exposes the matrix |
-| [`plan`](#plan) | Composite | Runs `stackorder plan` for one stack and uploads the plan file |
+| [`plan`](#plan) | Composite | Runs `stackorder plan` for one stack and uploads the plan file and the files the apply needs |
 | [`apply`](#apply) | Composite | Downloads a stack's plan artifact, then runs `stackorder apply` |
 | [`drift`](#drift) | Composite | Runs `stackorder drift` for one stack; drift is an output, not a failure |
 | [`.github/workflows/plan.yml`](#plan-yml) | Reusable workflow | Pull request plans: resolve, then one plan job per affected stack |
@@ -75,7 +75,7 @@ Runs `stackorder resolve --server <server-url> [--base <base-ref>] [--stacks <st
 
 ## `plan` {#plan}
 
-Runs `stackorder plan --stack <stack> --run-id <run-id> --server <server-url>` with `STACKORDER_PLAN_DIR` set to `$GITHUB_WORKSPACE/.stackorder/plans`, then uploads the plan file with `actions/upload-artifact@v4` under the name the CLI reports, `stackorder-plan-<slug>-<sha>`, where the slug is the key with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters of the key's SHA-256 (`stackorder-plan-stacks-prod-vpc-69df0ef0-<sha>`), so keys such as `a/b` and `a-b` get different artifacts; a key too long for a file name is cut, as described under [`stackorder plan`](/reference/cli#plan). A missing plan file fails the upload.
+Runs `stackorder plan --stack <stack> --run-id <run-id> --server <server-url>` with `STACKORDER_PLAN_DIR` set to `$GITHUB_WORKSPACE/.stackorder/plans`, then uploads the plan file with `actions/upload-artifact@v4` under the name the CLI reports, `stackorder-plan-<slug>-<sha>`, where the slug is the key with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters of the key's SHA-256 (`stackorder-plan-stacks-prod-vpc-69df0ef0-<sha>`), so keys such as `a/b` and `a-b` get different artifacts; a key too long for a file name is cut, as described under [`stackorder plan`](/reference/cli#plan). The same artifact holds `<artifact>.tgz` when the CLI writes it: the stack's untracked `.terraform.lock.hcl` and the untracked files matching its [`apply.plan_files`](/configuration/stack-yaml#plan-files), which count towards the repository's artifact storage. A missing plan file fails the upload. A `plan` action released after v1.3.2 uploads the archive; an earlier one uploads the plan file alone, and the apply then misses the files the archive would have restored.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -83,7 +83,7 @@ Runs `stackorder plan --stack <stack> --run-id <run-id> --server <server-url>` w
 | `run-id` | required | The Stackorder run id |
 | `server-url` | required | The server's base URL |
 | `working-directory` | `.` | The directory to run `stackorder` in |
-| `upload-artifact` | `true` | Upload the plan file; only `true` uploads |
+| `upload-artifact` | `true` | Upload the plan file and the archive of files the apply needs; only `true` uploads |
 | `retention-days` | `5` | Days to keep the plan artifact |
 | `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable |
 
@@ -92,6 +92,7 @@ Runs `stackorder plan --stack <stack> --run-id <run-id> --server <server-url>` w
 | `has-changes` | `true` when the plan changes resources or outputs |
 | `artifact` | The plan artifact's name |
 | `plan-file` | The path of the binary plan file |
+| `plan-files` | The path of the archive of files the apply needs, `<artifact>.tgz`, or empty when there is none |
 | `summary` | The plan summary, as JSON |
 | `unconfirmed` | `true` when the result was not confirmed by the server |
 
@@ -105,7 +106,7 @@ Runs `stackorder plan --stack <stack> --run-id <run-id> --server <server-url>` w
 
 ## `apply` {#apply}
 
-Downloads the artifact `artifact` from workflow run `plan-run-id` with `actions/download-artifact@v4` into `$GITHUB_WORKSPACE/.stackorder/plans`, then runs `stackorder apply --stack <stack> --run-id <run-id> --server <server-url> --plan-file $GITHUB_WORKSPACE/.stackorder/plans/<artifact>.tfplan`. The dispatched matrix entry names the plan run (`plan_run_id`) and the artifact (`artifact`); reading another run's artifacts is why the job needs `actions: read`. The download continues on error: when the artifact has expired the CLI finds no plan file, re-plans, and refuses to apply unless the new plan's resource addresses match the recorded plan.
+Downloads the artifact `artifact` from workflow run `plan-run-id` with `actions/download-artifact@v4` into `$GITHUB_WORKSPACE/.stackorder/plans`, then runs `stackorder apply --stack <stack> --run-id <run-id> --server <server-url> --plan-file $GITHUB_WORKSPACE/.stackorder/plans/<artifact>.tfplan`, which restores the files of `<artifact>.tgz`, when the artifact holds one, before `init`. The dispatched matrix entry names the plan run (`plan_run_id`) and the artifact (`artifact`); reading another run's artifacts is why the job needs `actions: read`. The download continues on error: when the artifact has expired the CLI finds no plan file, re-plans, and refuses to apply unless the new plan's resource addresses match the recorded plan.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -113,7 +114,7 @@ Downloads the artifact `artifact` from workflow run `plan-run-id` with `actions/
 | `run-id` | required | The Stackorder run id |
 | `server-url` | required | The server's base URL |
 | `plan-run-id` | required | The Actions workflow run that uploaded the plan artifact |
-| `artifact` | required | The plan artifact's name; the file inside is `<artifact>.tfplan` |
+| `artifact` | required | The plan artifact's name; the files inside are `<artifact>.tfplan` and, when the plan wrote one, `<artifact>.tgz` |
 | `working-directory` | `.` | The directory to run `stackorder` in |
 | `token` | `${{ github.token }}` | The token for the artifact download; needs `actions: read` |
 

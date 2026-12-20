@@ -19,6 +19,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
 | A repository was renamed, transferred, or deleted and created again under the same name | [Renamed, transferred or recreated repository](#renamed-repo) |
+| An apply of a saved plan failed on a file that existed at plan time, such as `unable to load "build/handler.zip"`, or Terraform refused the saved plan because the dependency lock file changed | [Apply misses a file the plan wrote](#plan-files) |
 | `stackorder/resolve` failed with a cycle spelled out | [Dependency cycle](#cycle) |
 | `stackorder/plan` never appears or shows `Expected`, or `stackorder/resolve` failed as `Resolve failed` | [`stackorder/plan` never appears](#plan-missing) |
 | The `resolve` job failed with an error that lists `file:line` syntax errors | [Syntax error in a scanned file](#scan-syntax) |
@@ -272,6 +273,21 @@ When the refusal came after the merge, in `on_merge` mode, the pull request can 
 **Why.** A stack earlier in the run, or applied by an earlier apply of the commit, changed outputs this stack reads, so its apply job [planned it again](/guide/how-it-works#waves) after that stack applied. The new plan differs from the one reviewed, or the reviewed plan file was not available to compare it with, so nothing was applied to the stack.
 
 **Fix.** Comment `stackorder plan`, review the new plans, and comment `stackorder apply`; the stacks already applied are not applied again. Applying again without a new plan refuses the stack again. In `on_merge` mode, the refusal also stopped every later wave of the apply, including stacks that do not depend on the refused one: after reviewing the new plan, apply every stack the apply left `planned` or `blocked`, wave by wave as the apply comment lists them, with a [manual run](/reference/cli#apply) from the default branch, `stackorder apply --local --stack <stack>`.
+
+## Apply misses a file the plan wrote {#plan-files}
+
+**Symptom.** The plan and the pull request comment look right, but the apply job fails on a file: the provider cannot open `build/handler.zip` that an `archive_file` data source built, or Terraform or OpenTofu refuses the saved plan because the provider dependency selections differ from those the plan recorded. The stack is `failed` and its dependents in later waves are `blocked`.
+
+**Why.** With `apply.from_plan: true`, the apply job runs on a fresh runner with a fresh checkout and applies the saved plan, which does not read data sources again. Of the files the plan job wrote, only those the stack lists in `apply.plan_files` and its untracked lock file reach the apply job, and only with a CLI released after v0.7.0 and a `plan` action released after v1.3.2; earlier releases pass the plan file alone. A git-ignored file that does not travel is missing, and a stack with no committed `.terraform.lock.hcl` gets a new one from the apply job's `init`, which can select a provider release published after the plan.
+
+**Fix.** List the files in the stack's [`apply.plan_files`](/configuration/stack-yaml#plan-files):
+
+```yaml
+apply:
+  plan_files: [build/*.zip]
+```
+
+The lock file needs no entry. Upgrade the CLI and the [`plan` action](/reference/actions#plan) if they are older than that. Then comment `stackorder plan`, review the new plan and apply again; the plan job writes the files to `<artifact>.tgz`, which the `plan` action uploads in the plan's artifact and `stackorder apply` restores before `init`. Committing the lock file, with checksums for every platform that runs `init`, remains the better fix for the second case, since it also lets the [provider plugin cache](/configuration/workflows#plugin-cache) serve the providers. Rebuilding the file in `pre-apply.sh` works only if it reproduces the file byte for byte, because the plan recorded its hash.
 
 ## Expired plan artifacts {#artifact-expired}
 

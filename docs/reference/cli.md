@@ -187,7 +187,8 @@ Global Flags:
 5. Writes `show -json` of the plan next to the plan file, as `<artifact>.json`, and builds the summary: adds, changes, destroys, replaces, imports, moves, forgets, output changes and the addresses of each.
 6. Unless the stack's `plan_output` is `summary`, captures `show -no-color`, redacts it and cuts it at 256 KB.
 7. Runs the `post-plan` hook, with `STACKORDER_PLAN_FILE` and `STACKORDER_PLAN_JSON` set.
-8. Posts the result to `POST /v1/runs/{id}/stacks/{key}/result`, when a server and a run id are set (and, outside Actions, `STACKORDER_API_KEY`). Otherwise the result is `unconfirmed`.
+8. Writes the [files the apply needs](/configuration/stack-yaml#plan-files) next to the plan file, as `<artifact>.tgz`: the stack's `.terraform.lock.hcl` and the files matching its `apply.plan_files`, leaving out those git tracks, at their paths relative to the repository root. With none, it writes no archive and removes an earlier one.
+9. Posts the result to `POST /v1/runs/{id}/stacks/{key}/result`, when a server and a run id are set (and, outside Actions, `STACKORDER_API_KEY`). Otherwise the result is `unconfirmed`.
 
 Every result, of `plan`, `apply` and `drift`, carries the backend `init` recorded, with the stack's `backend_config` and `STACKORDER_BACKEND_CONFIG` merged in, as `backend`. For an `s3` backend with a bucket and a key it also carries `state`: the bucket, the full object key, with the `workspace_key_prefix` and workspace when the tool uses a workspace other than `default`, the region, and the S3 `endpoint` when the backend names one. The workspace is found as the tool finds it: a non-empty `TF_WORKSPACE`, else the workspace `init` and `workspace select` left in the data directory, else `default`. `state` is left out when workspace selection fails. The server records it from apply and drift results as the place to read the stack's [shared outputs](/configuration/outputs#state-location) from.
 
@@ -195,12 +196,13 @@ Results of `apply` and `drift` also carry `resources`, the stack's [resource lis
 
 The plan file is `<plan dir>/<artifact>.tfplan`, where the plan dir is `STACKORDER_PLAN_DIR` (default `.stackorder/plans`, relative to the repository root, so local plans write their files under `.stackorder/plans/` in the checkout; add it to `.gitignore`) and the artifact is `stackorder-plan-<slug>-<sha>`, where the slug is the key with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters of the key's SHA-256 (`stackorder-plan-stacks-prod-vpc-69df0ef0-<sha>`), so keys such as `a/b` and `a-b` get different artifacts. Outside a git checkout the SHA part is `local`. A key too long for a file name is cut: the slug loses the end of the key, cut at a UTF-8 boundary, and ends with `-` and the first 16 hex characters of the key's SHA-256 in place of 8, so keys that differ only after the cut still get different artifacts, and the artifact name is at most 248 bytes, so `<artifact>.tfplan` fits in the 255 bytes Linux and macOS allow in a file name. With a 40-character SHA, keys of up to 182 bytes are never cut.
 
-The text output is one line, `stacks/prod/vpc: 4 to add, 0 to change, 0 to destroy, 0 to replace, 2 output changes`, after Terraform's own output. The four counts are always there; `N to import`, `N moved`, `N to forget` and `N output changes` follow, in that order, only when they are not zero, and a plan with no changes reads `no changes`. `--format json` prints `{"stack", "run_id", "plan_file", "unconfirmed", "result"}`, where `result` is the [`StackResult`](/reference/api#stack-result) that was, or would have been, posted.
+The text output is one line, `stacks/prod/vpc: 4 to add, 0 to change, 0 to destroy, 0 to replace, 2 output changes`, after Terraform's own output. The four counts are always there; `N to import`, `N moved`, `N to forget` and `N output changes` follow, in that order, only when they are not zero, and a plan with no changes reads `no changes`. `--format json` prints `{"stack", "run_id", "plan_file", "plan_files", "unconfirmed", "result"}`, where `plan_files` is the archive's path, left out when there is none, and `result` is the [`StackResult`](/reference/api#stack-result) that was, or would have been, posted.
 
 | Output | Meaning |
 | --- | --- |
 | `has-changes` | `true` when the plan changes resources or outputs |
 | `plan-file` | The absolute path of the plan file |
+| `plan-files` | The absolute path of the archive of files the apply needs, `<artifact>.tgz`, or empty when there is none |
 | `artifact` | The artifact name for the plan file |
 | `summary` | The plan summary, as JSON, or `null` when the plan failed |
 | `unconfirmed` | `true` when the result was not confirmed by the server |
@@ -237,6 +239,8 @@ In Actions, before touching anything, `apply` confirms with `GET /v1/runs/{id}` 
 - the run's SHA equals the job's commit (the dispatch `sha` input, falling back to `GITHUB_SHA`) and the checkout's `HEAD`.
 
 Any mismatch, no server, or an unreachable server is a refusal: exit 3, fail closed.
+
+When the plan file exists and `<artifact>.tgz` sits next to it, as the [`apply` action](/reference/actions#apply) downloads them together, `apply` first restores the [files the plan wrote](/configuration/stack-yaml#plan-files) into the checkout, so `init` uses the plan's lock file and the apply finds the files the plan read. It keeps the checkout's copy of a file git tracks, with a warning, and overwrites an untracked one. An entry that is not a regular file, is not a clean repository relative path, is inside a `.git` directory, would be written through a symbolic link or would replace something that is not a regular file is refused with exit 3, before `init`, as is an archive that does not read, or a checkout whose tracked files git cannot list. It restores them whatever `apply.from_plan` says and before a re-plan too, since a new plan made with the reviewed lock file selects the same providers.
 
 Then it runs `init`, with the same backend configuration as `plan`, and chooses what to apply. A row with `replan_after` stacks runs the `pre-plan` hook before `init`, as `plan` does, so a var file the hook writes is there for the new plan. Every step runs with the `apply` values of the stack's `env`, the re-plan included.
 
