@@ -75,7 +75,10 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 		return nil, err
 	}
 	held := &trackedSet{root: root, names: tracked}
-	reservedDirs := s.resolvedDirs(s.hooksDir(), s.dataDir())
+	reservedDirs, err := s.resolvedDirs(s.hooksDir(), s.dataDir())
+	if err != nil {
+		return nil, err
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, g := range append([]string{lock}, s.st.eff.PlanFiles...) {
@@ -126,7 +129,7 @@ func (s *session) hooksDir() string {
 	return filepath.Join(s.root, filepath.FromSlash(tf.HooksDir))
 }
 
-func (s *session) resolvedDirs(dirs ...string) []string {
+func (s *session) resolvedDirs(dirs ...string) ([]string, error) {
 	realRoot := s.root
 	if r, err := filepath.EvalSymlinks(s.root); err == nil {
 		realRoot = r
@@ -135,13 +138,38 @@ func (s *session) resolvedDirs(dirs ...string) []string {
 	for _, d := range dirs {
 		real, err := filepath.EvalSymlinks(d)
 		if err != nil {
+			if linked, lerr := s.linkedPath(d); lerr != nil || linked {
+				return nil, fmt.Errorf("cannot resolve %s, which goes through a symbolic link: %w", d, err)
+			}
 			continue
 		}
 		if rel, err := filepath.Rel(realRoot, real); err == nil && filepath.IsLocal(rel) {
 			out = append(out, filepath.ToSlash(rel))
 		}
 	}
-	return out
+	return out, nil
+}
+
+func (s *session) linkedPath(p string) (bool, error) {
+	rel, err := filepath.Rel(s.root, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false, nil
+	}
+	dir := s.root
+	for e := range strings.SplitSeq(rel, string(filepath.Separator)) {
+		dir = filepath.Join(dir, e)
+		info, err := os.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *session) localPaths(paths ...string) []string {
@@ -353,8 +381,14 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	defer func() { _ = root.Close() }()
 	tracked := &trackedSet{root: root, names: names}
 	handoff := handoffFiles{root: root, names: s.localPaths(planFile, planJSONPath(planFile), archive)}
-	hooksDirs := s.resolvedDirs(s.hooksDir())
-	dataDirs := s.resolvedDirs(s.dataDir())
+	hooksDirs, err := s.resolvedDirs(s.hooksDir())
+	if err != nil {
+		return refused("%w; refusing to apply", err)
+	}
+	dataDirs, err := s.resolvedDirs(s.dataDir())
+	if err != nil {
+		return refused("%w; refusing to apply", err)
+	}
 	for _, p := range []string{planFile, planJSONPath(planFile), archive} {
 		if info, err := os.Stat(p); err == nil {
 			handoff.infos = append(handoff.infos, info)
