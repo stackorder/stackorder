@@ -76,7 +76,7 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 			return nil, fmt.Errorf("apply.plan_files: %q: %w", g, err)
 		}
 		for _, m := range matches {
-			if seen[m] || tracked[m] || underAny(m, excluded) || slices.Contains(own, m) {
+			if seen[m] || tracked.covers(m) || underAny(m, excluded) || slices.Contains(own, m) {
 				continue
 			}
 			seen[m] = true
@@ -115,12 +115,23 @@ func underAny(name string, dirs []string) bool {
 	return slices.Contains(strings.Split(name, "/"), ".git")
 }
 
-func trackedFiles(ctx context.Context, dir string) (map[string]bool, error) {
-	out, err := gitRawOutput(ctx, dir, "ls-files", "-z", "--cached")
+type trackedNames map[string]bool
+
+func (t trackedNames) covers(name string) bool {
+	for n := name; n != "."; n = path.Dir(n) {
+		if t[n] {
+			return true
+		}
+	}
+	return false
+}
+
+func trackedFiles(ctx context.Context, dir string) (trackedNames, error) {
+	out, err := gitRawOutput(ctx, dir, "ls-files", "-z", "--cached", "--recurse-submodules")
 	if err != nil {
 		return nil, err
 	}
-	tracked := map[string]bool{}
+	tracked := trackedNames{}
 	for f := range strings.SplitSeq(out, "\x00") {
 		if f != "" {
 			tracked[f] = true
@@ -336,12 +347,12 @@ func insideGitDir(root *os.Root, name string) (bool, error) {
 
 type trackedSet struct {
 	root  *os.Root
-	names map[string]bool
+	names trackedNames
 	infos []fs.FileInfo
 }
 
 func (t *trackedSet) holds(name string) (bool, error) {
-	if t.names[name] {
+	if t.names.covers(name) {
 		return true, nil
 	}
 	info, err := t.root.Lstat(name)

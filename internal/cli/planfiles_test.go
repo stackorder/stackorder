@@ -126,6 +126,32 @@ func keys[V any](m map[string]V) []string {
 	return out
 }
 
+func TestPlanLeavesSubmoduleFilesOut(t *testing.T) {
+	h := newHarness(t)
+	app := filepath.Join(h.root, "stacks", "app")
+	writeFile(t, filepath.Join(app, ".stackorder.yaml"), "apply:\n  plan_files: [\"vendor/**\"]\n")
+	initGit(t, h.root)
+	addSubmodule(t, h.root, "stacks/app/vendor")
+	writeFile(t, filepath.Join(app, "vendor", "build", "handler.zip"), "zip bytes")
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	got := readArchive(t, h.outputs()["plan-files"])
+	assert.ElementsMatch(t, []string{"stacks/app/vendor/build/handler.zip"}, keys(got))
+}
+
+func addSubmodule(t *testing.T, root, rel string) {
+	t.Helper()
+	sub := t.TempDir()
+	writeFile(t, filepath.Join(sub, "module.tf"), "submodule")
+	initGit(t, sub)
+	gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, rel)
+	gitRun(t, root, "commit", "-q", "-m", "add a submodule")
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)
@@ -276,6 +302,34 @@ func TestApplyKeepsTrackedFiles(t *testing.T) {
 	assert.Equal(t, "terraform {\n  backend \"s3\" {}\n}\n", string(data))
 	assert.Contains(t, r.stderr, "::warning::the plan files archive of stacks/app holds stacks/app/main.tf, which git tracks; the checkout's copy is kept")
 	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "build", "handler.zip"))
+}
+
+func TestApplyKeepsSubmoduleFiles(t *testing.T) {
+	h := newHarness(t)
+	initGit(t, h.root)
+	addSubmodule(t, h.root, "stacks/app/vendor")
+	addSubmodule(t, h.root, "stacks/app/empty")
+	gitRun(t, h.root, "submodule", "deinit", "-q", "stacks/app/empty")
+	h.sha = gitRun(t, h.root, "rev-parse", "HEAD")
+	fs := newFakeServer(t)
+	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+	fs.setRun(applyRun(h.sha, v1.RunApplying, plannedRow()))
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha),
+		archiveEntry{name: "stacks/app/vendor/module.tf", content: "changed"},
+		archiveEntry{name: "stacks/app/empty/module.tf", content: "changed"},
+		archiveEntry{name: "stacks/app/vendor/build/handler.zip", content: "zip bytes"},
+	)
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	data, err := os.ReadFile(filepath.Join(h.root, "stacks", "app", "vendor", "module.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "submodule", string(data))
+	assert.NoFileExists(t, filepath.Join(h.root, "stacks", "app", "empty", "module.tf"))
+	assert.Contains(t, r.stderr, "holds stacks/app/vendor/module.tf, stacks/app/empty/module.tf, which git tracks; the checkout's copy is kept")
+	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "vendor", "build", "handler.zip"))
 }
 
 func TestApplyKeepsTrackedFilesNamedInAnotherCase(t *testing.T) {
