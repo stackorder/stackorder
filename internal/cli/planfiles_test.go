@@ -191,6 +191,22 @@ func TestPlanLeavesOutTheGitDirectoryUnderAnyName(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/build/handler.zip"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestPlanArchivesAnUntrackedHardLinkToATrackedFile(t *testing.T) {
+	h := newHarness(t)
+	app := filepath.Join(h.root, "stacks", "app")
+	writeFile(t, filepath.Join(h.root, ".gitignore"), "*.txt\n")
+	writeFile(t, filepath.Join(app, ".stackorder.yaml"), "apply:\n  plan_files: [\"*.txt\"]\n")
+	initGit(t, h.root)
+	require.NoError(t, os.Link(filepath.Join(app, "main.tf"), filepath.Join(app, "notes.txt")))
+
+	r := h.run("--format", "json", "plan", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	var out stackOutput
+	require.NoError(t, json.Unmarshal([]byte(r.stdout), &out), r.stdout)
+	assert.Equal(t, []string{"stacks/app/notes.txt"}, keys(readArchive(t, out.PlanFiles)))
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)

@@ -524,7 +524,6 @@ func sameEntry(root *os.Root, a, b string) (bool, error) {
 type trackedSet struct {
 	root  *os.Root
 	names trackedNames
-	infos []fs.FileInfo
 }
 
 func (t *trackedSet) holds(name string) (bool, error) {
@@ -538,15 +537,15 @@ func (t *trackedSet) holds(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if t.infos == nil {
-		t.infos = []fs.FileInfo{}
-		for n := range t.names {
-			if fi, err := t.root.Lstat(n); err == nil {
-				t.infos = append(t.infos, fi)
-			}
+	for n := range t.names {
+		if !strings.EqualFold(n, name) {
+			continue
+		}
+		if fi, err := t.root.Lstat(n); err == nil && os.SameFile(fi, info) {
+			return true, nil
 		}
 	}
-	return slices.ContainsFunc(t.infos, func(fi fs.FileInfo) bool { return os.SameFile(fi, info) }), nil
+	return false, nil
 }
 
 func extractFile(root *os.Root, hdr *tar.Header, src io.Reader) error {
