@@ -152,13 +152,13 @@ func (t trackedNames) covers(name string) bool {
 }
 
 func gitAdminDirs(ctx context.Context, dir string) ([]string, error) {
-	out, err := gitOutput(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	out, err := gitRawOutput(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return nil, err
 	}
 	var dirs []string
-	for d := range strings.SplitSeq(out, "\n") {
-		if d = strings.TrimSpace(d); d == "" {
+	for d := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+		if d = strings.TrimSuffix(d, "\r"); d == "" {
 			continue
 		}
 		if real, err := filepath.EvalSymlinks(d); err == nil {
