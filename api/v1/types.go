@@ -282,6 +282,7 @@ const (
 	ReasonReadsState Reason = "reads_state"
 	ReasonDependent  Reason = "dependent"
 	ReasonRequested  Reason = "requested"
+	ReasonApplied    Reason = "applied"
 )
 
 // AffectedStack is one entry of a resolution result.

@@ -35,6 +35,11 @@ type Input struct {
 	Requested []string
 	// Locks maps stack keys to the orchestration lock held on them.
 	Locks map[string]v1.LockInfo
+	// Applied lists the stack keys the change has already applied, so they
+	// stay affected whatever ChangedPaths says, and their dependents with
+	// them. A key that is not a schedulable stack of the graph is warned
+	// about.
+	Applied []string
 }
 
 type reasonSet uint8
@@ -46,6 +51,7 @@ const (
 	bitReadsState
 	bitDependent
 	bitRequested
+	bitApplied
 )
 
 var reasonOrder = []struct {
@@ -58,6 +64,7 @@ var reasonOrder = []struct {
 	{bitReadsState, v1.ReasonReadsState},
 	{bitDependent, v1.ReasonDependent},
 	{bitRequested, v1.ReasonRequested},
+	{bitApplied, v1.ReasonApplied},
 }
 
 func (r reasonSet) list() []v1.Reason {
@@ -113,6 +120,7 @@ func Resolve(g *v1.Graph, in Input) (*v1.ResolveResponse, error) {
 	r.warnUnschedulable()
 	changedModules := r.classifyPaths()
 	r.moduleConsumers(changedModules)
+	r.markApplied()
 	if cfg.Propagate.DependentsEnabled() {
 		r.propagate()
 	}
@@ -240,6 +248,20 @@ func (r *resolver) moduleConsumers(changed []string) {
 		for _, m := range r.reachedModules(key) {
 			r.addVia(key, m)
 		}
+	}
+}
+
+func (r *resolver) markApplied() {
+	for _, key := range r.in.Applied {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		if r.ix.localStack(key) == nil {
+			r.warn("stack %s was applied by this change and is not a stack of the graph, so it is not planned", key)
+			continue
+		}
+		r.mark(key, bitApplied)
 	}
 }
 

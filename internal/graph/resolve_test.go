@@ -512,6 +512,88 @@ func TestResolveRequested(t *testing.T) {
 	}
 }
 
+func TestResolveApplied(t *testing.T) {
+	noDependents := exampleConfig()
+	noDependents.Propagate.Dependents = boolPtr(false)
+	tests := []struct {
+		name         string
+		cfg          *v1.RepoConfig
+		paths        []string
+		applied      []string
+		requested    []string
+		wantWaves    [][]string
+		wantReasons  map[string][]v1.Reason
+		wantVia      map[string][]string
+		wantWarnings []string
+	}{
+		{
+			name:        "an applied stack the change no longer touches stays affected with its dependents",
+			applied:     []string{prodVPC},
+			wantWaves:   [][]string{{prodVPC}, {prodEKS}, {prodApps}},
+			wantReasons: map[string][]v1.Reason{prodVPC: reasons(v1.ReasonApplied), prodEKS: reasons(v1.ReasonDependent), prodApps: reasons(v1.ReasonReadsState)},
+			wantVia:     map[string][]string{prodEKS: {prodVPC}, prodApps: {prodEKS}},
+		},
+		{
+			name:        "an applied stack the change still touches keeps both reasons",
+			paths:       []string{"stacks/staging/apps/main.tf"},
+			applied:     []string{stagingApps, " "},
+			wantWaves:   [][]string{{stagingApps}},
+			wantReasons: map[string][]v1.Reason{stagingApps: reasons(v1.ReasonChanged, v1.ReasonApplied)},
+			wantVia:     map[string][]string{},
+		},
+		{
+			name:        "dependents of an applied stack follow propagate.dependents",
+			cfg:         noDependents,
+			applied:     []string{prodVPC},
+			wantWaves:   [][]string{{prodVPC}},
+			wantReasons: map[string][]v1.Reason{prodVPC: reasons(v1.ReasonApplied)},
+			wantVia:     map[string][]string{},
+		},
+		{
+			name:        "a request narrows the scheduled set and keeps the applied reason",
+			applied:     []string{prodVPC},
+			requested:   []string{prodApps},
+			wantWaves:   [][]string{{prodApps}},
+			wantReasons: map[string][]v1.Reason{prodApps: reasons(v1.ReasonReadsState)},
+			wantVia:     map[string][]string{prodApps: {prodEKS}},
+		},
+		{
+			name:        "an applied stack that is gone or external is a warning",
+			paths:       []string{"stacks/prod/eks/main.tf"},
+			applied:     []string{"stacks/prod/gone", "acme/network//stacks/tgw"},
+			wantWaves:   [][]string{{prodEKS}, {prodApps}},
+			wantReasons: map[string][]v1.Reason{prodEKS: reasons(v1.ReasonChanged), prodApps: reasons(v1.ReasonReadsState)},
+			wantVia:     map[string][]string{prodApps: {prodEKS}},
+			wantWarnings: []string{
+				"stack acme/network//stacks/tgw was applied by this change and is not a stack of the graph, so it is not planned",
+				"stack stacks/prod/gone was applied by this change and is not a stack of the graph, so it is not planned",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := tt.cfg
+			if cfg == nil {
+				cfg = exampleConfig()
+			}
+			g := exampleGraph().external("acme/network//stacks/tgw", "acme/network").build()
+			resp, err := Resolve(g, Input{ChangedPaths: tt.paths, Config: cfg, Applied: tt.applied, Requested: tt.requested})
+			require.NoError(t, err)
+			require.Empty(t, cmp.Diff(tt.wantWaves, resp.Waves), "waves")
+			require.Empty(t, cmp.Diff(tt.wantReasons, reasonsByKey(resp)), "reasons")
+			via := map[string][]string{}
+			for _, a := range resp.Affected {
+				if a.Via != nil {
+					via[a.Key] = a.Via
+				}
+			}
+			require.Empty(t, cmp.Diff(tt.wantVia, via), "via")
+			require.Empty(t, cmp.Diff(tt.wantWarnings, resp.Warnings), "warnings")
+			require.Len(t, resp.Matrix.Include, len(resp.Affected))
+		})
+	}
+}
+
 func TestResolveRequestedCycleInAffectedSet(t *testing.T) {
 	g := newGraph().stacks("s/a", "s/b", "s/c").dep("s/b", "s/c").dep("s/c", "s/b").build()
 	resp, err := Resolve(g, Input{ChangedPaths: []string{"s/b/main.tf"}, Requested: []string{"s/a"}})
