@@ -218,7 +218,14 @@ dependencies.
   stores the name the runner reports (`run_stacks.plan_artifact`) and never
   recomputes it. The plan file
   inside it is `<artifact name>.tfplan`, written under `STACKORDER_PLAN_DIR`
-  (default `.stackorder/plans`) and reported as an absolute path. The
+  (default `.stackorder/plans`) and reported as an absolute path. Next to
+  it, after the `post-plan` hook, `plan` writes `<artifact name>.tgz`
+  (`.tgz` keeps the name within 255 bytes, as `.tfplan` does), reported as
+  the `plan-files` output: a gzip tar of the stack's `.terraform.lock.hcl`
+  and the `apply.plan_files` matches, regular files only, at repository
+  relative paths, leaving out what `git ls-files` lists, symbolic links,
+  files reached through one, `.git`, the data directory and the plan
+  directory. The `plan` action uploads both in one artifact. The
   artifact bucket's `runs/<run id>/<slug>/` prefix uses
   `v1.BoundedStackKeySlug` within 716 bytes, so with a
   `STACKORDER_ARTIFACT_PREFIX` of at most `store.MaxArtifactPrefixLength`
@@ -319,7 +326,8 @@ environments:
 JSON always uses the map form (`v1.StackConfig.Instances`, custom
 (un)marshalling). An override (`v1.InstanceConfig`) may set `environment`,
 `workspace`, `backend_config`, `var_files`, `env`, `plan_output`,
-`apply.allowed_teams`, `depends_on`, `ignore_inferred` and `outputs`.
+`apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred`
+and `outputs`.
 `workspace` on a stack with instances is a template such as
 `"{{ .Instance }}"`.
 
@@ -348,8 +356,11 @@ JSON always uses the map form (`v1.StackConfig.Instances`, custom
   root; a value is a string or an object with `plan`, `apply` and `drift`
   keys; `drift` falls back to `plan`, and a mode with no value leaves the
   variable as the job already has it. The re-plan inside `apply` runs with
-  the `apply` values. `depends_on` and `ignore_inferred` concatenate stack
-  and instance lists.
+  the `apply` values. `depends_on`, `ignore_inferred` and
+  `apply.plan_files` concatenate stack and instance lists;
+  `Effective.PlanFiles` holds the globs made repository relative by
+  `config.PlanFileGlob`, which escapes the stack path's glob characters
+  and refuses a glob whose leading `..` elements leave the repository root.
   `workspace`, `plan_output`, `tool` and `tool_version` take the most
   specific value set; `apply.allowed_teams` takes the most specific
   non-empty list.
@@ -1873,6 +1884,12 @@ the PR head SHA from the payload, not `GITHUB_SHA`. Outputs go to
 to `GITHUB_SHA`) and with the checkout's HEAD, never with `GITHUB_SHA` alone,
 and refuses unless the stack row's `lock` (`store.RunDetail` fills it with
 the stack's current lock) names the run.
+When the plan file exists and `<artifact name>.tgz` sits next to it,
+`apply` restores it through an `os.Root` of the checkout before the
+`pre-plan` hook and `init`, on every path including the re-plans: it
+keeps tracked files, overwrites untracked ones, and refuses (exit 3) an
+entry that is not a regular file, not a clean local path, inside `.git`,
+under a symbolic link or over something that is not a regular file.
 With `--plan-file` missing (an expired artifact; the gate refuses one never
 uploaded) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;
