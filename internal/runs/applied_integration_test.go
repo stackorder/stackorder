@@ -1,0 +1,82 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+)
+
+func (e *env) applyReported(pr int, results map[string]bool) v1.Run {
+	e.t.Helper()
+	from := len(e.gh.Dispatches())
+	e.comment(pr, applier, "stackorder apply")
+	apply := e.applyRun(pr)
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], results)
+	}
+	return e.run(apply.ID)
+}
+
+func (e *env) planReported(pr int, g v1.Graph, changed ...string) *v1.ResolveResponse {
+	e.t.Helper()
+	e.openPull(pr, g.SHA)
+	job, runID, resp := e.startPlanGraph(pr, g, changed...)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, g.SHA, 1))
+		require.NoError(e.t, err)
+	}
+	return resp
+}
+
+func affectedReasons(resp *v1.ResolveResponse) map[string][]v1.Reason {
+	out := map[string][]v1.Reason{}
+	for _, a := range resp.Affected {
+		out[a.Key] = a.Reasons
+	}
+	return out
+}
+
+func TestRevertingAnAppliedStackKeepsItPlannedAndGated(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	applied := e.applyReported(7, nil)
+	require.Equal(t, v1.RunApplied, applied.Status)
+	require.Equal(t, map[string]int{vpc: 7, eks: 7, apps: 7}, e.locks())
+
+	resp := e.planReported(7, testGraph(newHeadSHA), "README.md")
+	assert.Equal(t, map[string][]v1.Reason{
+		vpc:  {v1.ReasonApplied},
+		eks:  {v1.ReasonDependent, v1.ReasonApplied},
+		apps: {v1.ReasonReadsState, v1.ReasonApplied},
+	}, affectedReasons(resp), "the reverted stacks stay affected")
+	for _, c := range e.gh.CheckRuns(repoName) {
+		assert.False(t, c.Name == report.CheckApply && c.HeadSHA == newHeadSHA, "no apply check before the revert is applied")
+	}
+	assert.NotContains(t, e.sticky(7), "No stacks are affected by this change.")
+
+	reverted := e.applyReported(7, nil)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, eks: v1.StackApplied, apps: v1.StackApplied}, stackStatuses(reverted))
+	assert.Equal(t, gh.ConclusionSuccess, e.checkAt(report.CheckApply, newHeadSHA).Conclusion)
+}
+
+func TestAStackWhoseApplyChangedNothingIsNotKeptAffected(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	e.applyReported(7, map[string]bool{vpc: false})
+	require.Equal(t, map[string]v1.StackStatus{vpc: v1.StackFailed, eks: v1.StackBlocked, apps: v1.StackBlocked}, stackStatuses(e.applyRun(7)))
+	require.Equal(t, map[string]int{vpc: 7, eks: 7, apps: 7}, e.locks())
+
+	resp := e.planReported(7, testGraph(newHeadSHA), "README.md")
+	assert.Equal(t, map[string][]v1.Reason{
+		vpc:  {v1.ReasonApplied},
+		eks:  {v1.ReasonDependent},
+		apps: {v1.ReasonReadsState},
+	}, affectedReasons(resp), "a failed apply may have changed its stack, a blocked one did not")
+}

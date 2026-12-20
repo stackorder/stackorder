@@ -89,7 +89,11 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	if err != nil {
 		return nil, err
 	}
-	in := graph.Input{ChangedPaths: req.ChangedPaths, Config: cfg, Requested: req.Stacks, Locks: locks}
+	applied, err := deployedStacks(ctx, s.st, repo.ID, run.PRNumber)
+	if err != nil {
+		return nil, err
+	}
+	in := graph.Input{ChangedPaths: req.ChangedPaths, Config: cfg, Requested: req.Stacks, Locks: locks, Applied: applied}
 	resolved := s.withExternalDependents(ctx, repo, stored)
 	resp, rerr := graph.Resolve(resolved, in)
 	var removed []string
