@@ -103,6 +103,7 @@ case "$1" in
   init)
     echo "Terraform has been successfully initialized!"
     if [ "$FAKE_INIT_EXIT" -ne 0 ]; then fail "$FAKE_INIT_EXIT"; fi
+    if [ -n "$FAKE_INIT_LOCK_COPY" ] && [ -e .terraform.lock.hcl ]; then cat .terraform.lock.hcl > "$FAKE_INIT_LOCK_COPY"; fi
     if [ -n "$FAKE_LOCK_FILE" ]; then cat "$FAKE_LOCK_FILE" > .terraform.lock.hcl; fi
     if [ -n "$FAKE_BACKEND_TYPE" ]; then
       mkdir -p "${TF_DATA_DIR:-.terraform}" && init_backend "$@" > "${TF_DATA_DIR:-.terraform}/terraform.tfstate"
@@ -156,6 +157,10 @@ case "$1" in
       printf 'Error: Failed to load "%s" as a plan file\n' "$last" >&2
       exit 1
     fi
+    if [ -n "$FAKE_APPLY_NEEDS" ] && [ ! -f "$FAKE_APPLY_NEEDS" ]; then
+      printf 'Error: unable to load %s: no such file or directory\n' "$FAKE_APPLY_NEEDS" >&2
+      exit 1
+    fi
     printf '%s' "$FAKE_APPLY_OUTPUT"
     if [ "$FAKE_APPLY_EXIT" -ne 0 ]; then fail "$FAKE_APPLY_EXIT"; fi
     echo "Apply complete! Resources: 1 added, 0 changed, 0 destroyed." ;;
@@ -187,6 +192,8 @@ func (c fakeTFConfig) shellEnv() string {
 		{"FAKE_VERSION", c.Version},
 		{"FAKE_INIT_EXIT", strconv.Itoa(c.InitExit)},
 		{"FAKE_LOCK_FILE", c.LockFile},
+		{"FAKE_INIT_LOCK_COPY", c.InitLockCopy},
+		{"FAKE_APPLY_NEEDS", c.ApplyNeeds},
 		{"FAKE_BACKEND", string(c.Backend)},
 		{"FAKE_BACKEND_TYPE", c.BackendType},
 		{"FAKE_BACKEND_BLOCK", strings.Join(c.BackendBlock, "\n")},
@@ -214,6 +221,8 @@ type fakeTFConfig struct {
 	Version       string          `json:"version"`
 	InitExit      int             `json:"init_exit"`
 	LockFile      string          `json:"lock_file,omitempty"`
+	InitLockCopy  string          `json:"init_lock_copy,omitempty"`
+	ApplyNeeds    string          `json:"apply_needs,omitempty"`
 	Backend       json.RawMessage `json:"backend,omitempty"`
 	BackendType   string          `json:"backend_type,omitempty"`
 	BackendBlock  []string        `json:"backend_block,omitempty"`

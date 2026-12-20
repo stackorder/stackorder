@@ -685,13 +685,15 @@ type stackOutput struct {
 	Stack       string         `json:"stack"`
 	RunID       string         `json:"run_id,omitempty"`
 	PlanFile    string         `json:"plan_file,omitempty"`
+	PlanFiles   string         `json:"plan_files,omitempty"`
 	Unconfirmed bool           `json:"unconfirmed"`
 	Result      v1.StackResult `json:"result"`
 }
 
-func (s *session) print(res v1.StackResult, planFile string, unconfirmed bool, line string) error {
+func (s *session) print(out stackOutput, line string) error {
 	if s.a.format == formatJSON {
-		return s.a.writeJSON(stackOutput{Stack: s.key, RunID: s.runID, PlanFile: planFile, Unconfirmed: unconfirmed, Result: res})
+		out.Stack, out.RunID = s.key, s.runID
+		return s.a.writeJSON(out)
 	}
 	_, err := fmt.Fprintf(s.a.stdout, "%s: %s\n", s.key, line)
 	return err

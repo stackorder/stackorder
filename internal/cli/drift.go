@@ -75,7 +75,7 @@ func (a *app) runDrift(ctx context.Context, o driftOptions) error {
 	case drifted:
 		line = "drifted: " + summaryLine(res.Summary)
 	}
-	printErr := s.print(res, "", unconfirmed, line)
+	printErr := s.print(stackOutput{Unconfirmed: unconfirmed, Result: res}, line)
 	switch {
 	case driftErr != nil:
 		if repErr != nil {

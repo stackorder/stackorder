@@ -37,10 +37,11 @@ func (a *app) planCommand() *cobra.Command {
 }
 
 type planOutcome struct {
-	res      v1.StackResult
-	planFile string
-	jsonFile string
-	err      error
+	res       v1.StackResult
+	planFile  string
+	jsonFile  string
+	planFiles string
+	err       error
 }
 
 func (a *app) runPlan(ctx context.Context, o planOptions) error {
@@ -110,7 +111,11 @@ func (s *session) plan(ctx context.Context, out string, oc *planOutcome) error {
 	if oc.res.PlanText, oc.res.Truncated, err = s.planText(ctx, r, oc.planFile); err != nil {
 		return err
 	}
-	return s.runHook(ctx, tf.HookPostPlan, oc.planFile, oc.jsonFile)
+	if err := s.runHook(ctx, tf.HookPostPlan, oc.planFile, oc.jsonFile); err != nil {
+		return err
+	}
+	oc.planFiles, err = s.writePlanFiles(ctx, oc.planFile)
+	return err
 }
 
 func (s *session) finishPlan(ctx context.Context, oc *planOutcome) error {
@@ -132,6 +137,7 @@ func (s *session) finishPlan(ctx context.Context, oc *planOutcome) error {
 	outErr := s.a.setOutputs(
 		output{"has-changes", strconv.FormatBool(oc.res.HasChanges)},
 		output{"plan-file", oc.planFile},
+		output{"plan-files", oc.planFiles},
 		output{"artifact", oc.res.Artifact},
 		output{"summary", summary},
 		output{"unconfirmed", strconv.FormatBool(unconfirmed)},
@@ -141,7 +147,7 @@ func (s *session) finishPlan(ctx context.Context, oc *planOutcome) error {
 	if oc.res.Status != v1.ResultSuccess {
 		line = "plan " + string(oc.res.Status)
 	}
-	printErr := s.print(oc.res, oc.planFile, unconfirmed, line)
+	printErr := s.print(stackOutput{PlanFile: oc.planFile, PlanFiles: oc.planFiles, Unconfirmed: unconfirmed, Result: oc.res}, line)
 	if oc.err != nil {
 		if repErr != nil {
 			s.a.warn(repErr.Error())

@@ -233,6 +233,11 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		}
 	}
 	jsonFile := planJSONPath(oc.planFile)
+	if !fresh && fileExists(oc.planFile) {
+		if err := s.restorePlanFiles(ctx, oc.planFile); err != nil {
+			return err
+		}
+	}
 	replanning := len(upstream) > 0 && !fresh
 	if replanning {
 		if err := s.runHook(ctx, tf.HookPrePlan, "", ""); err != nil {
@@ -399,7 +404,7 @@ func (s *session) finishApply(ctx context.Context, oc *applyOutcome) error {
 	if oc.res.Status != v1.ResultSuccess {
 		line = "apply " + string(oc.res.Status)
 	}
-	printErr := s.print(oc.res, oc.planFile, false, line)
+	printErr := s.print(stackOutput{PlanFile: oc.planFile, Result: oc.res}, line)
 	if oc.err != nil {
 		if repErr != nil {
 			s.a.warn(repErr.Error())

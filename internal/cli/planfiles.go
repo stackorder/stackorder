@@ -1,0 +1,307 @@
+package cli
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/bmatcuk/doublestar/v4"
+
+	"github.com/stackorder/stackorder/internal/config"
+	"github.com/stackorder/stackorder/internal/tf"
+)
+
+const planFilesExt = ".tgz"
+
+func planFilesPath(planFile string) string {
+	return strings.TrimSuffix(planFile, filepath.Ext(planFile)) + planFilesExt
+}
+
+func (s *session) writePlanFiles(ctx context.Context, planFile string) (string, error) {
+	archive := planFilesPath(planFile)
+	if err := os.Remove(archive); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("removing the old plan files archive: %w", err)
+	}
+	root, err := os.OpenRoot(s.root)
+	if err != nil {
+		return "", fmt.Errorf("opening the repository root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	files, err := s.planFileSet(ctx, root, planFile)
+	if err != nil || len(files) == 0 {
+		return "", err
+	}
+	if err := writeTarGz(root, archive, files); err != nil {
+		return "", fmt.Errorf("writing the plan files archive: %w", err)
+	}
+	s.a.log.Info("archived the files the apply needs", "stack", s.key, "files", strings.Join(files, ", "))
+	return archive, nil
+}
+
+func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile string) ([]string, error) {
+	excluded := s.localDirs(s.dataDir(), filepath.Dir(planFile))
+	tracked, err := trackedFiles(ctx, s.root)
+	if err != nil {
+		s.a.log.Debug("archiving tracked files too, since git cannot list them", "stack", s.key, "err", err)
+	}
+	lock, err := config.PlanFileGlob(s.st.path, tf.LockFileName)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, g := range append([]string{lock}, s.st.eff.PlanFiles...) {
+		matches, err := doublestar.Glob(root.FS(), g, doublestar.WithFilesOnly(), doublestar.WithNoFollow())
+		if err != nil {
+			return nil, fmt.Errorf("apply.plan_files: %q: %w", g, err)
+		}
+		for _, m := range matches {
+			if seen[m] || tracked[m] || underAny(m, excluded) {
+				continue
+			}
+			seen[m] = true
+			if ok, err := plainFile(root, m); err != nil {
+				return nil, err
+			} else if ok {
+				out = append(out, m)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (s *session) localDirs(dirs ...string) []string {
+	var out []string
+	for _, d := range dirs {
+		if rel, err := filepath.Rel(s.root, d); err == nil && filepath.IsLocal(rel) {
+			out = append(out, filepath.ToSlash(rel))
+		}
+	}
+	return out
+}
+
+func underAny(name string, dirs []string) bool {
+	for _, d := range dirs {
+		if name == d || strings.HasPrefix(name, d+"/") {
+			return true
+		}
+	}
+	return slices.Contains(strings.Split(name, "/"), ".git")
+}
+
+func trackedFiles(ctx context.Context, dir string) (map[string]bool, error) {
+	out, err := gitOutput(ctx, dir, "ls-files", "-z", "--cached")
+	if err != nil {
+		return nil, err
+	}
+	tracked := map[string]bool{}
+	for f := range strings.SplitSeq(out, "\x00") {
+		if f != "" {
+			tracked[f] = true
+		}
+	}
+	return tracked, nil
+}
+
+func plainFile(root *os.Root, name string) (bool, error) {
+	if linked, err := throughSymlink(root, name); err != nil || linked {
+		return false, err
+	}
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
+}
+
+func throughSymlink(root *os.Root, name string) (bool, error) {
+	dir := ""
+	for _, e := range strings.Split(path.Dir(name), "/") {
+		if e == "." {
+			break
+		}
+		dir = path.Join(dir, e)
+		info, err := root.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func writeTarGz(root *os.Root, archive string, files []string) (err error) {
+	f, err := os.CreateTemp(filepath.Dir(archive), ".plan-files-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(f.Name())
+		}
+	}()
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, name := range files {
+		if err := addTarFile(root, tw, name); err != nil {
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), archive)
+}
+
+func addTarFile(root *os.Root, tw *tar.Writer, name string) error {
+	src, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", name)
+	}
+	hdr := &tar.Header{Typeflag: tar.TypeReg, Name: name, Size: info.Size(), Mode: int64(info.Mode().Perm()), ModTime: info.ModTime(), Format: tar.FormatPAX}
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	if n, err := io.Copy(tw, src); err != nil {
+		return err
+	} else if n != info.Size() {
+		return fmt.Errorf("%s changed size while it was archived", name)
+	}
+	return nil
+}
+
+func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
+	archive := planFilesPath(planFile)
+	if !fileExists(archive) {
+		return nil
+	}
+	tracked, err := trackedFiles(ctx, s.root)
+	if err != nil {
+		return refused("cannot tell which files of %s git tracks, refusing to apply (fail closed): %w", archive, err)
+	}
+	root, err := os.OpenRoot(s.root)
+	if err != nil {
+		return fmt.Errorf("opening the repository root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	f, err := os.Open(archive) //nolint:gosec
+	if err != nil {
+		return fmt.Errorf("reading the plan files archive: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
+	}
+	tr := tar.NewReader(gz)
+	var restored, kept []string
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
+		}
+		if err := checkArchiveEntry(root, hdr); err != nil {
+			return refused("%s: %w; refusing to apply", archive, err)
+		}
+		if tracked[hdr.Name] {
+			kept = append(kept, hdr.Name)
+			continue
+		}
+		if err := extractFile(root, hdr, tr); err != nil {
+			return fmt.Errorf("restoring %s from the plan files archive: %w", hdr.Name, err)
+		}
+		restored = append(restored, hdr.Name)
+	}
+	if len(kept) > 0 {
+		s.a.warn(fmt.Sprintf("the plan files archive of %s holds %s, which git tracks; the checkout's copy is kept", s.key, strings.Join(kept, ", ")))
+	}
+	if len(restored) > 0 {
+		s.a.log.Info("restored the files the plan wrote", "stack", s.key, "files", strings.Join(restored, ", "))
+	}
+	return nil
+}
+
+func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
+	name := hdr.Name
+	switch {
+	case hdr.Typeflag != tar.TypeReg:
+		return fmt.Errorf("entry %q is not a regular file", name)
+	case name == "" || strings.Contains(name, `\`) || path.IsAbs(name) || path.Clean(name) != name || !filepath.IsLocal(filepath.FromSlash(name)):
+		return fmt.Errorf("entry %q is not a repository relative path", name)
+	case slices.Contains(strings.Split(name, "/"), ".git"):
+		return fmt.Errorf("entry %q is inside a .git directory", name)
+	}
+	linked, err := throughSymlink(root, name)
+	if err != nil {
+		return err
+	}
+	if linked {
+		return fmt.Errorf("entry %q would be written through a symbolic link", name)
+	}
+	info, err := root.Lstat(name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("entry %q would replace something that is not a regular file", name)
+	}
+	return nil
+}
+
+func extractFile(root *os.Root, hdr *tar.Header, src io.Reader) error {
+	if dir := path.Dir(hdr.Name); dir != "." {
+		if err := root.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+	}
+	dst, err := root.OpenFile(hdr.Name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fs.FileMode(hdr.Mode).Perm()|0o600) //nolint:gosec
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dst, src); err != nil { //nolint:gosec
+		_ = dst.Close()
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return root.Chmod(hdr.Name, fs.FileMode(hdr.Mode).Perm()|0o600) //nolint:gosec
+}
