@@ -611,6 +611,24 @@ func TestApplyRefusesAnEntryInsideAnotherEntry(t *testing.T) {
 	}
 }
 
+func TestApplyRestoresEntriesThatDifferOnlyInCase(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	if _, err := os.Stat(filepath.Join(h.root, "STACKS", "app", "MAIN.tf")); err == nil {
+		t.Skip("the filesystem is case insensitive")
+	}
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha),
+		archiveEntry{name: "stacks/app/build/generated", content: "file"},
+		archiveEntry{name: "stacks/app/build/Generated/child.txt", content: "child"},
+	)
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "build", "generated"))
+	assert.FileExists(t, filepath.Join(h.root, "stacks", "app", "build", "Generated", "child.txt"))
+}
+
 func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)

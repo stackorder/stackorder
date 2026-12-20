@@ -373,14 +373,10 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 }
 
 func nestedEntry(names map[string]bool) (string, string, bool) {
-	folded := map[string]string{}
-	for n := range names {
-		folded[strings.ToLower(n)] = n
-	}
 	for n := range names {
 		for d := path.Dir(n); d != "."; d = path.Dir(d) {
-			if parent, ok := folded[strings.ToLower(d)]; ok {
-				return n, parent, true
+			if names[d] {
+				return n, d, true
 			}
 		}
 	}
