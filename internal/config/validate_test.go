@@ -170,6 +170,10 @@ func TestParseStackValidation(t *testing.T) {
 		{name: "stack var_files", src: "var_files: [\"\"]\n", want: []string{"var_files[0]: empty path"}},
 		{name: "stack backend_config", src: "backend_config: [\"\"]\n", want: []string{"backend_config[0]: empty entry"}},
 		{name: "stack allowed_teams", src: "apply: { allowed_teams: [\"\"] }\n", want: []string{"apply.allowed_teams[0]: empty team"}},
+		{name: "empty plan_files glob", src: "apply: { plan_files: [\" \"] }\n", want: []string{"apply.plan_files[0]: empty glob"}},
+		{name: "absolute plan_files glob", src: "apply: { plan_files: [/tmp/x.zip] }\n", want: []string{`apply.plan_files[0]: "/tmp/x.zip" must be a stack relative glob`}},
+		{name: "invalid plan_files glob", src: "apply: { plan_files: [\"build/[a.zip\"] }\n", want: []string{`apply.plan_files[0]: "build/[a.zip" is not a valid glob`}},
+		{name: "plan_files glob with an inner ..", src: "apply: { plan_files: [build/../../x] }\n", want: []string{`apply.plan_files[0]: "build/../../x" may use .. only at its start`}},
 		{
 			name: "instance overrides are validated with their key",
 			src: `instances:
@@ -180,7 +184,7 @@ func TestParseStackValidation(t *testing.T) {
     var_files: [/abs.tfvars]
     env: { ACTIONS_X: y }
     plan_output: none
-    apply: { allowed_teams: [""] }
+    apply: { allowed_teams: [""], plan_files: [""] }
     depends_on: [../escape]
     ignore_inferred: [""]
 `,
@@ -192,6 +196,7 @@ func TestParseStackValidation(t *testing.T) {
 				"instances.prod.env.ACTIONS_X:",
 				`instances.prod.plan_output: "none"`,
 				"instances.prod.apply.allowed_teams[0]: empty team",
+				"instances.prod.apply.plan_files[0]: empty glob",
 				"instances.prod.depends_on[0]:",
 				"instances.prod.ignore_inferred[0]: empty stack key",
 			},
@@ -217,6 +222,7 @@ func TestParseStackAccepts(t *testing.T) {
 		"literal workspace with instances":   "workspace: shared\ninstances: [a, b]\n",
 		"templated depends_on":               "depends_on: [\"infra/vpc:{{ .Instance }}\", \"acme/net//{{ dir .Path }}/tgw\"]\n",
 		"env string and object":              "env:\n  TF_VAR_a: \"{{ upper .Instance }}\"\n  _b: { plan: x, drift: \"\" }\n",
+		"plan_files globs":                   "apply:\n  plan_files: [build/*.zip, \"../shared/**/*.zip\", ./out.json]\n",
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {

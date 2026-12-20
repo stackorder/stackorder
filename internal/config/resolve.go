@@ -39,6 +39,9 @@ type Effective struct {
 	AllowedTeams          []string
 	DependsOn             []string
 	IgnoreInferred        []string
+	// PlanFiles lists the apply.plan_files globs of the stack, then of the
+	// instance, made repository relative by PlanFileGlob.
+	PlanFiles []string
 	// BackendConfig lists the -backend-config values for init, root first:
 	// "name=value", or a file relative to the repository root.
 	BackendConfig []string
@@ -315,6 +318,13 @@ func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig
 		e.AllowedTeams = append([]string(nil), ov.Apply.AllowedTeams...)
 	}
 
+	if stack.Apply != nil {
+		e.PlanFiles = r.planFiles(stackPath, "apply.plan_files", stack.Apply.PlanFiles, nil)
+	}
+	if ov.Apply != nil {
+		e.PlanFiles = r.planFiles(stackPath, inst+"apply.plan_files", ov.Apply.PlanFiles, e.PlanFiles)
+	}
+
 	wsKey, wsText := "workspace", stack.Workspace
 	if ov.Workspace != "" {
 		wsKey, wsText = inst+"workspace", ov.Workspace
@@ -471,6 +481,44 @@ func (r *renderer) readers(file, key string, values []string) []string {
 	}
 	return out
 }
+
+func (r *renderer) planFiles(stackPath, key string, patterns, out []string) []string {
+	for i, p := range patterns {
+		g, err := PlanFileGlob(stackPath, p)
+		if err != nil {
+			r.fail(r.stackFile, fmt.Sprintf("%s[%d]", key, i), err)
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
+}
+
+// PlanFileGlob joins a stack relative apply.plan_files glob to the stack
+// path, with the glob characters of the stack path escaped, and returns the
+// repository relative glob. Leading ".." elements step out of the stack
+// directory; a glob that would leave the repository root is an error.
+func PlanFileGlob(stackPath, pattern string) (string, error) {
+	elems := strings.Split(strings.TrimPrefix(pattern, "./"), "/")
+	ups := 0
+	for ups < len(elems) && elems[ups] == ".." {
+		ups++
+	}
+	var base []string
+	if stackPath = NormalizePath(stackPath); stackPath != "" {
+		base = strings.Split(stackPath, "/")
+	}
+	if ups > len(base) {
+		return "", fmt.Errorf("%q leaves the repository root", pattern)
+	}
+	escaped := make([]string, 0, len(base)-ups)
+	for _, e := range base[:len(base)-ups] {
+		escaped = append(escaped, globEscaper.Replace(e))
+	}
+	return path.Join(path.Join(escaped...), path.Join(elems[ups:]...)), nil
+}
+
+var globEscaper = strings.NewReplacer("*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`, "{", `\{`, "}", `\}`)
 
 func (r *renderer) rootList(key string, values, out []string) []string {
 	return r.list(RootFile, key, values, out)

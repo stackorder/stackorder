@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bmatcuk/doublestar/v4"
+
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
 
@@ -174,6 +176,31 @@ func validateVarFiles(add addFunc, key string, values []string) {
 	}
 }
 
+func validatePlanFiles(add addFunc, key string, patterns []string) {
+	for i, p := range patterns {
+		k := fmt.Sprintf("%s[%d]", key, i)
+		switch {
+		case strings.TrimSpace(p) == "":
+			add("%s: empty glob", k)
+		case isAbsPath(p):
+			add("%s: %q must be a stack relative glob", k, p)
+		case !doublestar.ValidatePattern(p):
+			add("%s: %q is not a valid glob", k, p)
+		case innerParent(p):
+			add("%s: %q may use .. only at its start", k, p)
+		}
+	}
+}
+
+func innerParent(pattern string) bool {
+	elems := strings.Split(pattern, "/")
+	i := 0
+	for i < len(elems) && elems[i] == ".." {
+		i++
+	}
+	return slices.Contains(elems[i:], "..")
+}
+
 func validateEnv(add addFunc, key string, env v1.EnvConfig) {
 	for _, name := range sortedKeys(env) {
 		k := key + "." + name
@@ -205,6 +232,7 @@ func validateInstance(add addFunc, prefix string, ic v1.InstanceConfig) {
 	}
 	if ic.Apply != nil {
 		validateTeams(add, prefix+"apply.allowed_teams", ic.Apply.AllowedTeams)
+		validatePlanFiles(add, prefix+"apply.plan_files", ic.Apply.PlanFiles)
 	}
 	validateDependsOn(add, prefix+"depends_on", ic.DependsOn)
 	validateIgnoreInferred(add, prefix+"ignore_inferred", ic.IgnoreInferred)
