@@ -6,8 +6,10 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -31,6 +33,18 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, ctx: t.Context(), s: pgtest.New(t)}
 	f.repo = f.addRepo(1, 100, "acme", "acme/infra")
 	return f
+}
+
+func (f *fixture) waitBlockedBy(tx pgx.Tx, msg string) {
+	f.t.Helper()
+	var pid int
+	require.NoError(f.t, tx.QueryRow(f.ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+	require.Eventually(f.t, func() bool {
+		var blocked int
+		require.NoError(f.t, f.s.Pool().QueryRow(f.ctx,
+			`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&blocked))
+		return blocked > 0
+	}, 10*time.Second, 10*time.Millisecond, msg)
 }
 
 func (f *fixture) addRepo(installationID, repoID int64, account, fullName string) store.Repo {
