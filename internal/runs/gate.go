@@ -150,6 +150,11 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		stale, err := staleAppliedNoops(ctx, s.st, res.view, in.pr, res.keys, pull.Merged)
+		if err != nil {
+			return res, err
+		}
+		res.failures = append(res.failures, stale...)
 		jobs, err := gatePlanJobs(ctx, in, res.view, res.keys)
 		if err != nil {
 			return res, err

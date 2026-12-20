@@ -3,8 +3,12 @@ package runs
 import (
 	"context"
 	"slices"
+	"time"
+
+	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
 )
 
@@ -91,4 +95,75 @@ func (s *Service) renderLatestPlan(ctx context.Context, repoID int64, pr int) {
 	if ok {
 		s.renderQuiet(ctx, plan.ID, renderOpts{})
 	}
+}
+
+func staleAppliedNoops(ctx context.Context, db *store.Store, view planView, pr int, keys []string, merged bool) ([]report.GateFailure, error) {
+	if len(view.runs) == 0 || pr <= 0 {
+		return nil, nil
+	}
+	created := make(map[uuid.UUID]time.Time, len(view.runs))
+	for _, r := range view.runs {
+		created[r.ID] = r.CreatedAt
+	}
+	var candidates []store.RunStack
+	for _, key := range keys {
+		rs, ok := view.stored[key]
+		if ok && plannedNoop(rs) && slices.Contains(rs.Reasons, v1.ReasonApplied) {
+			candidates = append(candidates, rs)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	applies, err := pullApplies(ctx, db, view.runs[0].RepoID, pr)
+	if err != nil {
+		return nil, err
+	}
+	rowsOf := map[uuid.UUID][]store.RunStack{}
+	var stale []string
+	for _, rs := range candidates {
+		started := created[rs.RunID]
+		if rs.StartedAt != nil {
+			started = *rs.StartedAt
+		}
+		overtaken, err := appliedSince(ctx, db, applies, rowsOf, rs.Key, created[rs.RunID], started)
+		if err != nil {
+			return nil, err
+		}
+		if overtaken {
+			stale = append(stale, rs.Key)
+		}
+	}
+	if len(stale) == 0 {
+		return nil, nil
+	}
+	recovery := overtakenRecovery(stale, true)
+	if !merged {
+		cmd, _ := report.ReplanCommand(stale)
+		recovery = "comment `" + cmd + "` to plan again"
+	}
+	return []report.GateFailure{{Layer: report.LayerPlans, Stacks: stale,
+		Reason: "planned before an earlier apply of this pull request finished, so the empty plan may not undo what that apply changed; " + recovery}}, nil
+}
+
+func appliedSince(ctx context.Context, db *store.Store, applies []store.Run, rowsOf map[uuid.UUID][]store.RunStack, key string, before, since time.Time) (bool, error) {
+	for _, a := range applies {
+		if !a.CreatedAt.Before(before) {
+			continue
+		}
+		rows, ok := rowsOf[a.ID]
+		if !ok {
+			var err error
+			if rows, err = db.GetRunStacks(ctx, a.ID); err != nil {
+				return false, storeErr(err, "stacks of run %s", a.ID)
+			}
+			rowsOf[a.ID] = rows
+		}
+		if slices.ContainsFunc(rows, func(rs store.RunStack) bool {
+			return rs.Key == key && mayDeploy(a, rs.Status) && (rs.FinishedAt == nil || rs.FinishedAt.After(since))
+		}) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

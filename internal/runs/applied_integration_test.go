@@ -5,6 +5,7 @@ package runs_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,10 +28,15 @@ func (e *env) applyReported(pr int, results map[string]bool) v1.Run {
 
 func (e *env) planReported(pr int, g v1.Graph, changed ...string) *v1.ResolveResponse {
 	e.t.Helper()
+	return e.planReportedWith(pr, g, 1, changed...)
+}
+
+func (e *env) planReportedWith(pr int, g v1.Graph, adds int, changed ...string) *v1.ResolveResponse {
+	e.t.Helper()
 	e.openPull(pr, g.SHA)
 	job, runID, resp := e.startPlanGraph(pr, g, changed...)
 	for _, a := range resp.Affected {
-		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, g.SHA, 1))
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, g.SHA, adds))
 		require.NoError(e.t, err)
 	}
 	return resp
@@ -137,4 +143,34 @@ func TestRevertingAStackWhoseApplyHasNotStartedKeepsItPlanned(t *testing.T) {
 		assert.False(t, c.Name == report.CheckApply && c.HeadSHA == newHeadSHA && c.Conclusion == gh.ConclusionSuccess,
 			"the new head is not mergeable before the revert is applied")
 	}
+}
+
+func TestAnEmptyPlanTakenBeforeAnEarlierApplyFinishedIsPlannedAgain(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	inFlight := e.applyRun(7)
+	require.Equal(t, v1.RunApplying, inFlight.Status)
+
+	e.planReportedWith(7, testGraph(newHeadSHA), 0, "README.md")
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+	require.Equal(t, v1.RunApplied, e.run(inFlight.ID).Status)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Equal(t, inFlight.ID, e.applyRun(7).ID, "the empty plans taken before the apply finished are not marked noop")
+	refusal := e.lastComment(7)
+	assert.Contains(t, refusal, "planned before an earlier apply of this pull request finished, so the empty plan may not undo what that apply changed")
+	for _, key := range []string{vpc, eks, apps} {
+		assert.Contains(t, refusal, key)
+	}
+
+	e.clock.Set(time.Now().Add(time.Minute))
+	e.planReportedWith(7, testGraph(newHeadSHA), 0, "README.md")
+	reverted := e.applyReported(7, nil)
+	assert.NotEqual(t, inFlight.ID, reverted.ID)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackNoop, eks: v1.StackNoop, apps: v1.StackNoop}, stackStatuses(reverted),
+		"an empty plan taken after the apply finished is a noop")
 }
