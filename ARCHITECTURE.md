@@ -1083,7 +1083,9 @@ keep the per-run roll-up. A deployed stack (`deployedStacks`) that the plan
 view of the head SHA leaves out fails the check, through
 `report.AppliedNotPlannedCheck`, both on the newest apply run and on the
 plan run's "No stacks affected" check, and the sticky comment names it.
-Releasing a lock of a pull request renders its newest plan run again.
+Releasing a lock of a pull request renders its newest plan run again: the
+release marks that run's `render_due_at` in the same transaction, so a
+render that fails after the release is retried like any other.
 
 When a PR merges into the default branch, its latest graph becomes the
 repository's default-branch graph (`repos.default_graph_id`), which the
@@ -1320,7 +1322,8 @@ database, and a finished run gets no later update to correct it.
 guarded statement that moves a run to `planned`, `applied`, `failed` or
 `unconfirmed` and clears it on any other status, a render of a run in one of
 those statuses that meets a GitHub error stamps it again with the current
-time, and a render that succeeds clears it only if it still holds the value
+time, releasing a lock of a pull request stamps its newest plan run in the
+same transaction, and a render that succeeds clears it only if it still holds the value
 read under the render lock, so a newer mark survives. A render of a marked
 run covers every stack, whatever stacks its caller named, so a render of one
 stack after a restart or a failed render cannot clear the mark while another
