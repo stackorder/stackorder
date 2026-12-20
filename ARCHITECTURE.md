@@ -1196,7 +1196,8 @@ protection can pass.
    it reaches through planned stacks changes outputs, by
    `replanAfter`, in the plan the comment names it with or in its applied
    row of any earlier apply of the head SHA that finished after the plan
-   run was created, `applyView.loadHistory`)
+   run was created, `applyView.loadHistory`, and no rule of
+   `staleAppliedNoops` makes it stale, `staleNoopKeys`)
    nor `applied` or `noop` in the apply view of the head SHA. `startApply`
    checks it again under the `apply:<repo>:<pr>` lock that guards layer 5,
    so an apply of such a stack that fails while the comment is gated still
