@@ -590,7 +590,9 @@ and `outputs`.
   propagation, so dependents follow it. The server fills it, for the
   workflow's `UploadGraph` and for server plans of a pull request, with
   `deployedStacks`: the stacks whose lock the pull request holds and that
-  one of its apply runs left `applying`, `applied`, `failed` or `unknown`.
+  one of its apply runs left `applying`, `applied`, `failed` or `unknown`,
+  or that an apply run still in progress has `pending` or `planned`, since a
+  dispatched job may already be running before its start is reported.
 
 ### CLI
 
