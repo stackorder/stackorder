@@ -310,6 +310,19 @@ type serverPlan struct {
 var errPlanClaimed = errors.New("runs: plan already started")
 
 func (s *Service) startServerPlan(ctx context.Context, req serverPlan) (store.Run, string, error) {
+	for attempt := 1; ; attempt++ {
+		run, refusal, err := s.startServerPlanOnce(ctx, req)
+		if !errors.Is(err, errPlanRaced) || attempt == serverPlanAttempts {
+			return run, refusal, err
+		}
+	}
+}
+
+func (s *Service) startServerPlanOnce(ctx context.Context, req serverPlan) (store.Run, string, error) {
+	busy, err := plansInFlight(ctx, s.st, req)
+	if err != nil {
+		return store.Run{}, "", err
+	}
 	locks, err := s.lockMap(ctx, req.repo.ID, req.pr)
 	if err != nil {
 		return store.Run{}, "", err
@@ -319,8 +332,13 @@ func (s *Service) startServerPlan(ctx context.Context, req serverPlan) (store.Ru
 		return store.Run{}, "", err
 	}
 	g := s.withExternalDependents(ctx, req.repo, req.graph)
-	resp, rerr := graph.Resolve(g, graph.Input{ChangedPaths: req.changed, Config: repoConfig(req.repo), Requested: req.keys, Locks: locks, Applied: applied})
+	in := graph.Input{ChangedPaths: req.changed, Config: repoConfig(req.repo), Requested: req.keys, Locks: locks, Applied: applied}
+	resp, rerr := graph.Resolve(g, in)
 	if refusal := planRefusal(resp, rerr, req); refusal != "" {
+		return store.Run{}, refusal, nil
+	}
+	resp, refusal := withoutInFlight(g, in, resp, busy, req)
+	if refusal != "" {
 		return store.Run{}, refusal, nil
 	}
 	if err := s.enforcePlanOutput(ctx, req.repo, resp.Affected); err != nil {
@@ -350,6 +368,9 @@ func (s *Service) startServerPlan(ctx context.Context, req serverPlan) (store.Ru
 			if !first {
 				return errPlanClaimed
 			}
+		}
+		if err := stillFree(ctx, tx, req, resp.Affected); err != nil {
+			return err
 		}
 		var err error
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{

@@ -395,6 +395,9 @@ func TestPropagatedNoopAndRerun(t *testing.T) {
 	assert.Equal(t, "plan", ds[2].Inputs["mode"])
 	assert.Len(t, entries(t, ds[2]), 4)
 	assert.Len(t, e.audit("rerun"), 1)
+	for _, en := range entries(t, ds[2]) {
+		e.report(ds[2], en.Key, planResult(en.Key, headSHA, 1))
+	}
 
 	rerequest := e.gh.CheckRunEvent("rerequested", repoName, gh.CheckRun{
 		Name: report.StackCheckName(report.CheckPlan, vpc), HeadSHA: headSHA,

@@ -1,0 +1,139 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/report"
+)
+
+func (e *env) finishPlan(planRunID string, workflowRunID int64, key string) {
+	e.t.Helper()
+	require.NoError(e.t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: workflowRunID})))
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(workflowRunID, v1.DefaultEnvironment), planRunID, key, planResult(key, headSHA, 1))
+	require.NoError(e.t, err)
+}
+
+func TestPlanCommandIsRefusedWhileTheSamePlanIsRunning(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1)
+	first := ds[0].Inputs["run_id"]
+
+	again := e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Len(t, e.gh.Dispatches(), 1, "no second plan of a stack still being planned")
+	reason := "A plan of `" + vpc + "` for " + headSHA[:7] + " is already running (run `" + first + "`); wait for it to finish, or push a new commit."
+	assert.Equal(t, "**`stackorder plan "+vpc+"` was refused.** "+reason+"\n", e.lastComment(7))
+	assert.Equal(t, []string{gh.ReactionEyes}, e.gh.Reactions(again.ID), "a refused plan gets no rocket")
+	audits := e.audit("command")
+	require.NotEmpty(t, audits)
+	assert.Equal(t, false, audits[0].Details["accepted"])
+	assert.Equal(t, reason, audits[0].Details["reason"])
+	_, _, commands := e.m.snapshot()
+	assert.Equal(t, 1, commands["plan:false"])
+	assert.Equal(t, v1.StackPending, stackStatuses(e.run(first))[vpc], "the running plan is left alone")
+
+	e.finishPlan(first, ds[0].RunID, vpc)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Len(t, e.gh.Dispatches(), 2, "a stack whose plan finished is planned again at once")
+}
+
+func TestPlanCommandPlansOnlyTheStacksNotRunning(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	first := e.gh.Dispatches()[0].Inputs["run_id"]
+
+	cm := e.comment(7, applier, "stackorder plan "+vpc+" "+eks)
+	assert.Equal(t, []string{gh.ReactionEyes, gh.ReactionRocket}, e.gh.Reactions(cm.ID))
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 2)
+	assert.Equal(t, []string{eks}, entryKeys(entries(t, ds[1])))
+	second := e.run(ds[1].Inputs["run_id"])
+	assert.Equal(t, map[string]v1.StackStatus{eks: v1.StackPending}, stackStatuses(second))
+	assert.Contains(t, second.Warnings, vpc+" was not planned again: its plan for "+headSHA[:7]+" is still running in run "+first)
+	assert.Equal(t, v1.StackPending, stackStatuses(e.run(first))[vpc])
+}
+
+func TestPlanCommandWaitsForThePushPlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	_, runID, resp := e.startPlan(7, headSHA)
+	require.NotEmpty(t, resp.Affected)
+
+	e.comment(7, applier, "stackorder plan")
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Contains(t, e.lastComment(7), "for "+headSHA[:7]+" are already running (run `"+runID+"`); wait for them to finish, or push a new commit.")
+}
+
+func TestPlanCommandPlansAgainAfterALostPlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	d := e.gh.Dispatches()[0]
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
+	e.gh.CompleteWorkflowRun(repoName, d.RunID, gh.ConclusionCancelled)
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: d.RunID})))
+	require.Equal(t, v1.StackUnknown, stackStatuses(e.run(d.Inputs["run_id"]))[vpc])
+
+	e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Len(t, e.gh.Dispatches(), 2, "a lost plan is planned again at once")
+}
+
+func TestRerunIsRefusedWhileThePlanIsRunning(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	runID := e.planned(7, headSHA)
+	rerun, err := e.svc.Rerun(e.ctx, applier, runID)
+	require.NoError(t, err)
+	require.Len(t, e.gh.Dispatches(), 1)
+
+	_, err = e.svc.Rerun(e.ctx, applier, runID)
+	require.ErrorIs(t, err, principal.ErrConflict)
+	assert.Contains(t, err.Error(), "are already running (run `"+rerun.ID+"`)")
+	assert.Len(t, e.gh.Dispatches(), 1)
+	assert.Len(t, e.audit("rerun"), 1)
+
+	rerequest := e.gh.CheckRunEvent("rerequested", repoName, gh.CheckRun{
+		Name: report.StackCheckName(report.CheckPlan, vpc), HeadSHA: headSHA,
+		PullRequests: []gh.PullRequestRef{{Number: 7}},
+	}, "")
+	rerequest.Sender = gh.User{Login: applier}
+	require.NoError(t, e.svc.HandleCheckRun(e.ctx, rerequest))
+	assert.Len(t, e.gh.Dispatches(), 1)
+	audits := e.audit("rerun")
+	require.Len(t, audits, 2)
+	assert.Equal(t, false, audits[0].Details["accepted"])
+	assert.Contains(t, audits[0].Details["reason"], "A plan of `"+vpc+"` for "+headSHA[:7]+" is already running (run `"+rerun.ID+"`)")
+}
+
+func TestConcurrentPlanCommandsStartOnePlan(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	var wg sync.WaitGroup
+	for range 8 {
+		ev := e.gh.IssueCommentEvent(repoName, 7, "stackorder plan "+vpc, applier)
+		wg.Go(func() {
+			assert.NoError(t, e.svc.HandleIssueComment(e.ctx, ev))
+		})
+	}
+	wg.Wait()
+	assert.Len(t, e.gh.Dispatches(), 1)
+	refused := 0
+	for _, c := range e.comments(7) {
+		if strings.Contains(c, "is already running") {
+			refused++
+		}
+	}
+	assert.Equal(t, 7, refused)
+}

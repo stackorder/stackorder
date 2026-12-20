@@ -15,7 +15,9 @@
 // check re-runs start further plan runs on the same commit, dispatched by
 // the server; the stacks of every plan run of a head commit merge, newest
 // row first, into the view the plan roll-up check, the sticky comment and
-// the apply gate read.
+// the apply gate read. Such a plan leaves out the stacks still pending or
+// planning in an unfinished plan run of the same pull request and commit,
+// and is refused when none is left.
 //
 // An apply run is started by "stackorder apply" (before_merge), by the
 // merge (on_merge) or by an API key (manual, run by the CLI itself). It
@@ -62,7 +64,10 @@
 //   - Find-or-create steps (the plan run of a commit, the drift run of an
 //     hour, the apply of a merge, the execution of a comment) run in a
 //     transaction holding an advisory lock on their identity; so does the
-//     start of an apply, which a pull request runs one at a time.
+//     start of an apply, which a pull request runs one at a time, and the
+//     start of a server plan of a pull request, which takes the lock of
+//     the commit's plan run and checks again that no stack it plans is
+//     still being planned.
 //   - GitHub check runs, the sticky comment and the comment of an apply
 //     run are rewritten from the current database state while holding an
 //     advisory lock per pull request (per run outside pull requests), in a
