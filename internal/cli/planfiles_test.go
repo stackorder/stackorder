@@ -207,6 +207,19 @@ func TestPlanArchivesAnUntrackedHardLinkToATrackedFile(t *testing.T) {
 	assert.Equal(t, []string{"stacks/app/notes.txt"}, keys(readArchive(t, out.PlanFiles)))
 }
 
+func TestInsideGitDirCoversEverythingWhenTheGitDirectoryIsTheRoot(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	require.NoError(t, err)
+	defer func() { _ = root.Close() }()
+
+	inGit, err := insideGitDir(root, []string{".git", "."}, "config")
+	require.NoError(t, err)
+	assert.True(t, inGit)
+	inGit, err = insideGitDir(root, []string{".git", "admin"}, "config")
+	require.NoError(t, err)
+	assert.False(t, inGit)
+}
+
 func TestPlanWritesNoArchiveWhenNothingTravels(t *testing.T) {
 	h := newHarness(t)
 	writeFile(t, filepath.Join(h.root, "stacks", "app", tf.LockFileName), bothLock)

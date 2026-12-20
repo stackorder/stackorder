@@ -493,6 +493,9 @@ func insideGitDir(root *os.Root, admin []string, name string) (bool, error) {
 		return true, nil
 	}
 	for _, dir := range admin {
+		if dir == "." {
+			return true, nil
+		}
 		depth := strings.Count(dir, "/") + 1
 		if depth > len(parts) {
 			continue
