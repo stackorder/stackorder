@@ -1890,7 +1890,8 @@ When the plan file exists and `<artifact name>.tgz` sits next to it,
 `pre-plan` hook and `init`, on every path including the re-plans: it
 keeps tracked files, submodules' included, overwrites untracked ones, and refuses (exit 3) an
 entry that is not a regular file, not a clean local path, inside `.git`,
-under a symbolic link or over something that is not a regular file.
+under a symbolic link or over something that is not a regular file, and an
+archive that does not read through its gzip trailer.
 With `--plan-file` missing (an expired artifact; the gate refuses one never
 uploaded) it plans again and applies
 only when the new plan's resource address set matches the recorded summary;

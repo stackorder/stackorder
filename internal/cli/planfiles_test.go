@@ -479,3 +479,57 @@ func TestUnderAnyTreatsTheRootAsEverything(t *testing.T) {
 	assert.True(t, underAny("stacks/app/build/handler.zip", []string{"."}))
 	assert.False(t, underAny("stacks/app/build/handler.zip", []string{"stacks/app/.terraform"}))
 }
+
+func TestApplyRefusesAPlanFilesArchiveThatIsADirectory(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	require.NoError(t, os.MkdirAll(h.planArchive(h.sha), 0o750))
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "is not a plan files archive: not a regular file")
+	assert.Equal(t, []string{"version"}, h.tfCommands())
+}
+
+func TestApplyRefusesATruncatedPlanFilesEntry(t *testing.T) {
+	var buf strings.Builder
+	tw := tar.NewWriter(&buf)
+	content := strings.Repeat("zip bytes ", 200)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "stacks/app/build/handler.zip", Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg}))
+	_, err := tw.Write([]byte(content))
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	f, err := os.Create(h.planArchive(h.sha))
+	require.NoError(t, err)
+	gz := gzip.NewWriter(f)
+	_, err = gz.Write([]byte(buf.String()[:512+100]))
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+	require.NoError(t, f.Close())
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "is not a plan files archive")
+	assert.Equal(t, []string{"version"}, h.tfCommands())
+}
+
+func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	h.savedPlan(h.sha)
+	archive := h.planArchive(h.sha)
+	writeArchive(t, archive, archiveEntry{name: "stacks/app/build/handler.zip", content: "zip bytes"})
+	data, err := os.ReadFile(archive) //nolint:gosec
+	require.NoError(t, err)
+	data[len(data)-8] ^= 0xff
+	require.NoError(t, os.WriteFile(archive, data, 0o600))
+
+	r := h.run("apply", "--stack", "stacks/app")
+
+	require.Equal(t, ExitRefused, r.code, r.stderr)
+	assert.Contains(t, r.stderr, "is not a plan files archive")
+	assert.Equal(t, []string{"version"}, h.tfCommands())
+}

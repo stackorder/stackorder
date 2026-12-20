@@ -232,8 +232,18 @@ func addTarFile(root *os.Root, tw *tar.Writer, name string) error {
 
 func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	archive := planFilesPath(planFile)
-	if !fileExists(archive) {
+	f, err := os.Open(archive) //nolint:gosec
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
+	}
+	if err != nil {
+		return refused("cannot read the plan files archive %s: %w; refusing to apply", archive, err)
+	}
+	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil {
+		return refused("cannot read the plan files archive %s: %w; refusing to apply", archive, err)
+	} else if !info.Mode().IsRegular() {
+		return refused("%s is not a plan files archive: not a regular file; refusing to apply", archive)
 	}
 	names, err := trackedFiles(ctx, s.root)
 	if err != nil {
@@ -245,11 +255,6 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	}
 	defer func() { _ = root.Close() }()
 	tracked := &trackedSet{root: root, names: names}
-	f, err := os.Open(archive) //nolint:gosec
-	if err != nil {
-		return fmt.Errorf("reading the plan files archive: %w", err)
-	}
-	defer func() { _ = f.Close() }()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
@@ -275,10 +280,17 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 			kept = append(kept, hdr.Name)
 			continue
 		}
-		if err := extractFile(root, hdr, tr); err != nil {
+		src := &archiveReader{r: tr}
+		if err := extractFile(root, hdr, src); err != nil {
+			if src.err != nil {
+				return refused("%s is not a plan files archive: %w; refusing to apply", archive, src.err)
+			}
 			return fmt.Errorf("restoring %s from the plan files archive: %w", hdr.Name, err)
 		}
 		restored = append(restored, hdr.Name)
+	}
+	if _, err := io.Copy(io.Discard, gz); err != nil { //nolint:gosec
+		return refused("%s is not a plan files archive: %w; refusing to apply", archive, err)
 	}
 	if len(kept) > 0 {
 		s.a.warn(fmt.Sprintf("the plan files archive of %s holds %s, which git tracks; the checkout's copy is kept", s.key, strings.Join(kept, ", ")))
@@ -287,6 +299,19 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		s.a.log.Info("restored the files the plan wrote", "stack", s.key, "files", strings.Join(restored, ", "))
 	}
 	return nil
+}
+
+type archiveReader struct {
+	r   io.Reader
+	err error
+}
+
+func (a *archiveReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		a.err = err
+	}
+	return n, err
 }
 
 func checkArchiveEntry(root *os.Root, hdr *tar.Header) error {
