@@ -318,11 +318,20 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 	}
 	defer func() { _ = root.Close() }()
 	tracked := &trackedSet{root: root, names: names}
+	handoff := handoffFiles{root: root, names: s.localPaths(planFile, planJSONPath(planFile), archive)}
+	for _, p := range []string{planFile, planJSONPath(planFile), archive} {
+		if info, err := os.Stat(p); err == nil {
+			handoff.infos = append(handoff.infos, info)
+		}
+	}
 	var kept []string
 	restore := map[string]bool{}
 	if err := scanArchive(f, archive, func(hdr *tar.Header, _ io.Reader) error {
 		if err := checkArchiveEntry(root, admin, hdr); err != nil {
 			return refused("%s: %w; refusing to apply", archive, err)
+		}
+		if handoff.holds(hdr.Name) {
+			return refused("%s: entry %q would overwrite the plan file, its JSON or its archive; refusing to apply", archive, hdr.Name)
 		}
 		isTracked, err := tracked.holds(hdr.Name)
 		if err != nil {
@@ -370,6 +379,20 @@ func (s *session) restorePlanFiles(ctx context.Context, planFile string) error {
 		s.a.log.Info("restored the files the plan wrote", "stack", s.key, "files", strings.Join(restored, ", "))
 	}
 	return nil
+}
+
+type handoffFiles struct {
+	root  *os.Root
+	names []string
+	infos []fs.FileInfo
+}
+
+func (h handoffFiles) holds(name string) bool {
+	if slices.ContainsFunc(h.names, func(n string) bool { return strings.EqualFold(n, name) }) {
+		return true
+	}
+	info, err := h.root.Lstat(name)
+	return err == nil && slices.ContainsFunc(h.infos, func(fi fs.FileInfo) bool { return os.SameFile(fi, info) })
 }
 
 func nestedEntry(names map[string]bool) (string, string, bool) {
