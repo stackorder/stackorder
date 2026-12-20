@@ -1208,6 +1208,7 @@ func TestApplyCheckReopensWhenANoopStackIsReplannedWithChanges(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	replan := func(adds int) {
 		t.Helper()
+		e.clock.Advance(time.Minute)
 		from := len(e.gh.Dispatches())
 		e.comment(7, applier, "stackorder plan "+eks)
 		ds := e.gh.Dispatches()
