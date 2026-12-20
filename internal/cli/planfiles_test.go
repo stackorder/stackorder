@@ -468,3 +468,9 @@ func TestApplyRefusesACorruptPlanFilesArchive(t *testing.T) {
 	require.Equal(t, ExitRefused, r.code, r.stderr)
 	assert.Contains(t, r.stderr, "is not a plan files archive")
 }
+
+func TestPlanFilesPath(t *testing.T) {
+	assert.Equal(t, "review.tgz", planFilesPath("review.tfplan"))
+	assert.Equal(t, "review.tgz.tgz", planFilesPath("review.tgz"))
+	assert.Equal(t, "review.TGZ.tgz", planFilesPath("review.TGZ"))
+}
