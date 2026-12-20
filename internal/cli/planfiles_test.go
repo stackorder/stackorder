@@ -283,7 +283,7 @@ func TestApplyWithoutThePlanFilesFailsOnAMissingFile(t *testing.T) {
 
 	r := h.run("apply", "--stack", "stacks/app")
 	require.Equal(t, ExitFailure, r.code, r.stderr)
-	assert.Contains(t, r.stderr, "unable to load build/handler.zip")
+	assert.Contains(t, r.stderr, "unable to load "+h.tf.ApplyNeeds)
 }
 
 func TestApplyKeepsTrackedFiles(t *testing.T) {
