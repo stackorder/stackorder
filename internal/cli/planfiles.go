@@ -51,7 +51,15 @@ func (s *session) writePlanFiles(ctx context.Context, planFile string) (string, 
 }
 
 func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile string) ([]string, error) {
-	excluded := s.localDirs(s.dataDir(), filepath.Dir(planFile))
+	planDir, err := s.planDir()
+	if err != nil {
+		return nil, err
+	}
+	excluded := s.localPaths(s.dataDir())
+	if !within(s.st.dir, planDir) {
+		excluded = append(excluded, s.localPaths(planDir)...)
+	}
+	own := s.localPaths(planFile, planJSONPath(planFile), planFilesPath(planFile))
 	tracked, err := trackedFiles(ctx, s.root)
 	if err != nil {
 		s.a.log.Debug("archiving tracked files too, since git cannot list them", "stack", s.key, "err", err)
@@ -68,7 +76,7 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 			return nil, fmt.Errorf("apply.plan_files: %q: %w", g, err)
 		}
 		for _, m := range matches {
-			if seen[m] || tracked[m] || underAny(m, excluded) {
+			if seen[m] || tracked[m] || underAny(m, excluded) || slices.Contains(own, m) {
 				continue
 			}
 			seen[m] = true
@@ -83,14 +91,19 @@ func (s *session) planFileSet(ctx context.Context, root *os.Root, planFile strin
 	return out, nil
 }
 
-func (s *session) localDirs(dirs ...string) []string {
+func (s *session) localPaths(paths ...string) []string {
 	var out []string
-	for _, d := range dirs {
-		if rel, err := filepath.Rel(s.root, d); err == nil && filepath.IsLocal(rel) {
+	for _, p := range paths {
+		if rel, err := filepath.Rel(s.root, p); err == nil && filepath.IsLocal(rel) {
 			out = append(out, filepath.ToSlash(rel))
 		}
 	}
 	return out
+}
+
+func within(name, dir string) bool {
+	rel, err := filepath.Rel(dir, name)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func underAny(name string, dirs []string) bool {

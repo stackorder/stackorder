@@ -224,8 +224,9 @@ dependencies.
   the `plan-files` output: a gzip tar of the stack's `.terraform.lock.hcl`
   and the `apply.plan_files` matches, regular files only, at repository
   relative paths, leaving out what `git ls-files` lists, symbolic links,
-  files reached through one, `.git`, the data directory and the plan
-  directory. The `plan` action uploads both in one artifact. The
+  files reached through one, `.git`, the data directory, the plan
+  directory unless it holds the stack, and the plan's own files. The
+  `plan` action uploads both in one artifact. The
   artifact bucket's `runs/<run id>/<slug>/` prefix uses
   `v1.BoundedStackKeySlug` within 716 bytes, so with a
   `STACKORDER_ARTIFACT_PREFIX` of at most `store.MaxArtifactPrefixLength`
