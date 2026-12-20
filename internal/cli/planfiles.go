@@ -116,7 +116,7 @@ func underAny(name string, dirs []string) bool {
 }
 
 func trackedFiles(ctx context.Context, dir string) (map[string]bool, error) {
-	out, err := gitOutput(ctx, dir, "ls-files", "-z", "--cached")
+	out, err := gitRawOutput(ctx, dir, "ls-files", "-z", "--cached")
 	if err != nil {
 		return nil, err
 	}

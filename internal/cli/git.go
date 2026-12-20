@@ -17,6 +17,11 @@ var (
 )
 
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := gitRawOutput(ctx, dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+func gitRawOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec
 	cmd.Dir = dir
@@ -29,7 +34,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 		}
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, firstLine(msg))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.String(), nil
 }
 
 func parseRemote(remote string) string {

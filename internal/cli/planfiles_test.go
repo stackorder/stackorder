@@ -298,6 +298,25 @@ func TestApplyKeepsTrackedFilesNamedInAnotherCase(t *testing.T) {
 	assert.Contains(t, r.stderr, "holds stacks/app/MAIN.tf, STACKS/app/main.tf, which git tracks; the checkout's copy is kept")
 }
 
+func TestApplyKeepsTrackedFilesNamedWithLeadingSpace(t *testing.T) {
+	h := newHarness(t)
+	writeFile(t, filepath.Join(h.root, " tracked.tf"), "tracked")
+	h.sha = initGit(t, h.root)
+	fs := newFakeServer(t)
+	h.ci(fs, "workflow_dispatch", dispatchPayload("run-1", h.sha))
+	fs.setRun(applyRun(h.sha, v1.RunApplying, plannedRow()))
+	h.savedPlan(h.sha)
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: " tracked.tf", content: "changed"})
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	data, err := os.ReadFile(filepath.Join(h.root, " tracked.tf"))
+	require.NoError(t, err)
+	assert.Equal(t, "tracked", string(data))
+	assert.Contains(t, r.stderr, "holds  tracked.tf, which git tracks; the checkout's copy is kept")
+}
+
 func TestApplyFromPlanDisabledStillRestoresThePlanFiles(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\napply:\n  from_plan: false\n")
