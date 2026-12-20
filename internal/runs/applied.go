@@ -98,6 +98,20 @@ func (s *Service) renderLatestPlan(ctx context.Context, repoID int64, pr int) {
 }
 
 func staleAppliedNoops(ctx context.Context, db *store.Store, view planView, pr int, keys []string, merged bool) ([]report.GateFailure, error) {
+	stale, err := staleNoopKeys(ctx, db, view, pr, keys)
+	if err != nil || len(stale) == 0 {
+		return nil, err
+	}
+	recovery := overtakenRecovery(stale, true)
+	if !merged {
+		cmd, _ := report.ReplanCommand(stale)
+		recovery = "comment `" + cmd + "` to plan again"
+	}
+	return []report.GateFailure{{Layer: report.LayerPlans, Stacks: stale,
+		Reason: "planned before an earlier apply of this pull request finished, so the empty plan may not undo what that apply changed; " + recovery}}, nil
+}
+
+func staleNoopKeys(ctx context.Context, db *store.Store, view planView, pr int, keys []string) ([]string, error) {
 	if len(view.runs) == 0 || pr <= 0 {
 		return nil, nil
 	}
@@ -134,16 +148,7 @@ func staleAppliedNoops(ctx context.Context, db *store.Store, view planView, pr i
 			stale = append(stale, rs.Key)
 		}
 	}
-	if len(stale) == 0 {
-		return nil, nil
-	}
-	recovery := overtakenRecovery(stale, true)
-	if !merged {
-		cmd, _ := report.ReplanCommand(stale)
-		recovery = "comment `" + cmd + "` to plan again"
-	}
-	return []report.GateFailure{{Layer: report.LayerPlans, Stacks: stale,
-		Reason: "planned before an earlier apply of this pull request finished, so the empty plan may not undo what that apply changed; " + recovery}}, nil
+	return stale, nil
 }
 
 func appliedSince(ctx context.Context, db *store.Store, applies []store.Run, rowsOf map[uuid.UUID][]store.RunStack, plan store.RunStack, since time.Time) (bool, error) {

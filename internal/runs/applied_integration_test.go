@@ -234,3 +234,37 @@ func TestPlanningTheSameHeadAgainKeepsTheAppliedReason(t *testing.T) {
 		apps: {v1.ReasonReadsState, v1.ReasonApplied},
 	}, reasons, "the earlier reasons stay and the applied reason is added")
 }
+
+func TestAStaleEmptyPlanOfAnAppliedPredecessorHoldsBackASubsetApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planReported(7, testGraph(headSHA), "stacks/prod/vpc/main.tf")
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	inFlight := e.applyRun(7)
+	require.Equal(t, v1.RunApplying, inFlight.Status)
+
+	e.openPull(7, newHeadSHA)
+	job, runID, resp := e.startPlanGraph(7, testGraph(newHeadSHA), "stacks/prod/eks/main.tf")
+	require.Equal(t, []v1.Reason{v1.ReasonApplied}, affectedReasons(resp)[vpc])
+	for _, a := range resp.Affected {
+		adds := 0
+		if a.Key == eks {
+			adds = 1
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, newHeadSHA, adds))
+		require.NoError(t, err)
+	}
+	for i := from; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+	require.Equal(t, v1.RunApplied, e.run(inFlight.ID).Status)
+
+	e.comment(7, applier, "stackorder apply "+eks)
+	assert.Equal(t, inFlight.ID, e.applyRun(7).ID, "the stale empty plan of the predecessor does not count as applied")
+	assert.Contains(t, e.lastComment(7), "depends on `"+vpc+"`")
+
+	e.clock.Set(time.Now().Add(time.Minute))
+	e.planReportedWith(7, testGraph(newHeadSHA), 0, "README.md")
+	e.comment(7, applier, "stackorder apply "+eks)
+	assert.NotEqual(t, inFlight.ID, e.applyRun(7).ID, "an empty plan taken after the apply finished counts as applied")
+}

@@ -551,7 +551,11 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			if err := prior.loadHistory(ctx, tx); err != nil {
 				return err
 			}
-			if order = dependencyOrderFailures(g, req.view, prior, preds, req.sha); len(order) > 0 {
+			stale, err := staleNoopKeys(ctx, tx, req.view, req.pr, unselectedPredecessors(preds))
+			if err != nil {
+				return err
+			}
+			if order = dependencyOrderFailures(g, req.view, prior, preds, stale, req.sha); len(order) > 0 {
 				return errDependencyOrder
 			}
 		}

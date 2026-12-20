@@ -724,7 +724,11 @@ func (s *Service) gateDependencyOrder(ctx context.Context, in gateInput, pull *g
 	if err := v.loadHistory(ctx, s.st); err != nil {
 		return nil, err
 	}
-	return dependencyOrderFailures(g, view, v, preds, pull.HeadSHA), nil
+	stale, err := staleNoopKeys(ctx, s.st, view, in.pr, unselectedPredecessors(preds))
+	if err != nil {
+		return nil, err
+	}
+	return dependencyOrderFailures(g, view, v, preds, stale, pull.HeadSHA), nil
 }
 
 func namedSubset(all, keys []string) []string {
@@ -754,7 +758,20 @@ func waitingPredecessors(g *v1.Graph, all, keys []string) map[string]subsetPreds
 	return nil
 }
 
-func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, preds map[string]subsetPreds, head string) []report.GateFailure {
+func unselectedPredecessors(preds map[string]subsetPreds) []string {
+	var out []string
+	for _, p := range preds {
+		for _, key := range p.unselected {
+			if !slices.Contains(out, key) {
+				out = append(out, key)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, preds map[string]subsetPreds, stale []string, head string) []report.GateFailure {
 	done := map[string]bool{}
 	attempted := map[string]store.RunStack{}
 	for _, rs := range applied.rows {
@@ -767,7 +784,7 @@ func dependencyOrderFailures(g *v1.Graph, view planView, applied applyView, pred
 	reached := slices.Concat(slices.Collect(maps.Keys(view.stored)), applied.withStatus(v1.StackApplied),
 		applied.withStatus(v1.StackNoop), slices.Collect(maps.Keys(preds)))
 	for key, rs := range view.stored {
-		if done[key] || !plannedNoop(rs) {
+		if done[key] || !plannedNoop(rs) || slices.Contains(stale, key) {
 			continue
 		}
 		plannedAt, _ := view.plannedAt(key)
