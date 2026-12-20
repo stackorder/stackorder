@@ -699,6 +699,26 @@ func TestApplyRefusesAnEntryOverThePlanFile(t *testing.T) {
 	}
 }
 
+func TestApplyRestoresAFileNamedLikeThePlanInAnotherCase(t *testing.T) {
+	h, _ := newApplyHarness(t)
+	planFile := h.savedPlan(h.sha)
+	upper := strings.TrimSuffix(planFile, ".tfplan") + ".TFPLAN"
+	if _, err := os.Stat(upper); err == nil {
+		t.Skip("the filesystem is case insensitive")
+	}
+	rel, err := filepath.Rel(h.root, upper)
+	require.NoError(t, err)
+	writeArchive(t, h.planArchive(h.sha), archiveEntry{name: filepath.ToSlash(rel), content: "other file"})
+
+	r := h.run("apply", "--stack", "stacks/app")
+	require.Equal(t, 0, r.code, r.stderr)
+
+	data, err := os.ReadFile(planFile) //nolint:gosec
+	require.NoError(t, err)
+	assert.Equal(t, "saved plan", string(data))
+	assert.FileExists(t, upper)
+}
+
 func TestApplyRefusesAPlanFilesArchiveWithABadChecksum(t *testing.T) {
 	h, _ := newApplyHarness(t)
 	h.savedPlan(h.sha)
