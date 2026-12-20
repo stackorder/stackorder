@@ -474,3 +474,8 @@ func TestPlanFilesPath(t *testing.T) {
 	assert.Equal(t, "review.tgz.tgz", planFilesPath("review.tgz"))
 	assert.Equal(t, "review.TGZ.tgz", planFilesPath("review.TGZ"))
 }
+
+func TestUnderAnyTreatsTheRootAsEverything(t *testing.T) {
+	assert.True(t, underAny("stacks/app/build/handler.zip", []string{"."}))
+	assert.False(t, underAny("stacks/app/build/handler.zip", []string{"stacks/app/.terraform"}))
+}
