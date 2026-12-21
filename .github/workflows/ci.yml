@@ -56,6 +56,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test-integration
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: "true"
 
   docs-check:
     runs-on: ubuntu-latest
