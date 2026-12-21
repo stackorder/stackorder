@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -505,7 +506,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 
 func processEnv(dir string) []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, EnvGitHubToken+"=")
+		return isEnvEntry(kv, EnvGitHubToken, runtime.GOOS == "windows")
 	})
 	if dir == "" {
 		return env
@@ -514,6 +515,17 @@ func processEnv(dir string) []string {
 		env = append(env, "PWD="+abs)
 	}
 	return env
+}
+
+func isEnvEntry(kv, name string, foldCase bool) bool {
+	key, _, ok := strings.Cut(kv, "=")
+	if !ok {
+		return false
+	}
+	if foldCase {
+		return strings.EqualFold(key, name)
+	}
+	return key == name
 }
 
 func orDiscard(w io.Writer) io.Writer {
