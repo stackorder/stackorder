@@ -665,6 +665,26 @@ func TestMatrixEntries(t *testing.T) {
 	assert.Empty(t, drift[0].Artifact)
 }
 
+func TestMatrixEntriesOfAnApplyUseThePlansToolVersion(t *testing.T) {
+	rows := []store.RunStack{
+		{Key: "stacks/a", Path: "stacks/a", Tool: v1.ToolTofu, ToolVersion: "1.10.6"},
+		{Key: "stacks/b", Path: "stacks/b", ToolVersion: "1.9.5"},
+		{Key: "stacks/c", Path: "stacks/c"},
+	}
+	nodes := map[string]v1.Stack{"stacks/a": {Tool: v1.ToolTerraform, ToolVersion: "1.9"}}
+	cfg := &v1.RepoConfig{Tool: v1.ToolTerraform, ToolVersion: "latest"}
+	tools := func(es []v1.MatrixEntry) []string {
+		out := make([]string, len(es))
+		for i, e := range es {
+			out[i] = string(e.Tool) + " " + e.ToolVersion
+		}
+		return out
+	}
+	assert.Equal(t, []string{"tofu 1.10.6", "terraform 1.9.5", "terraform latest"}, tools(matrixEntries(store.Run{Mode: v1.ModeApply}, rows, nodes, cfg)))
+	assert.Equal(t, []string{"terraform 1.9", "terraform latest", "terraform latest"}, tools(matrixEntries(store.Run{Mode: v1.ModePlan}, rows, nodes, cfg)),
+		"a plan resolves the configured version")
+}
+
 func TestResultStatusAndDuplicates(t *testing.T) {
 	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModePlan, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess}))
 	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModeDrift, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess, HasChanges: true}))

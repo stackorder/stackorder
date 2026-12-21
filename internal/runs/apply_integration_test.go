@@ -550,6 +550,54 @@ func TestApplyAcrossThreeWaves(t *testing.T) {
 	assert.Len(t, e.comments(7), n, "a redelivered merge changes nothing")
 }
 
+func TestApplyRunsTheToolVersionThatMadeEachPlan(t *testing.T) {
+	cfg := baseConfig()
+	cfg.ToolVersion = "latest"
+	e := newEnv(t, cfg)
+	e.openPull(7, headSHA)
+	job, planRun, resp := e.startPlan(7, headSHA)
+	made := map[string]v1.MatrixEntry{
+		vpc:     {Tool: v1.ToolTerraform, ToolVersion: "1.9.5"},
+		staging: {Tool: v1.ToolTofu, ToolVersion: "1.10.6"},
+		eks:     {Tool: v1.ToolTerraform, ToolVersion: "1.9.6"},
+	}
+	for _, a := range resp.Affected {
+		res := planResult(a.Key, headSHA, 1)
+		res.Tool, res.ToolVersion = made[a.Key].Tool, made[a.Key].ToolVersion
+		_, err := e.svc.RecordResult(e.ctx, job.p, planRun, a.Key, res)
+		require.NoError(t, err)
+	}
+	for _, rs := range e.run(planRun).Stacks {
+		assert.Equal(t, made[rs.Key].Tool, rs.Tool, rs.Key)
+		assert.Equal(t, made[rs.Key].ToolVersion, rs.ToolVersion, rs.Key)
+	}
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	for _, rs := range e.run(apply.ID).Stacks {
+		assert.Equal(t, made[rs.Key].ToolVersion, rs.ToolVersion, "the apply row keeps the version of its plan: %s", rs.Key)
+	}
+	dispatched := map[string]v1.MatrixEntry{}
+	for seen := 0; seen < len(e.gh.Dispatches()); {
+		wave := e.dispatchesFrom(seen)
+		seen += len(wave)
+		for _, d := range wave {
+			for _, en := range entries(t, d) {
+				dispatched[en.Key] = en
+			}
+			e.reportAll(d, nil)
+		}
+	}
+	require.Len(t, dispatched, 4)
+	for key, want := range made {
+		assert.Equal(t, want.Tool, dispatched[key].Tool, key)
+		assert.Equal(t, want.ToolVersion, dispatched[key].ToolVersion, "an apply installs the version that made the plan, not the configured one: %s", key)
+	}
+	assert.Equal(t, v1.ToolTerraform, dispatched[apps].Tool)
+	assert.Equal(t, "latest", dispatched[apps].ToolVersion, "a plan that recorded no version keeps the configured one")
+	assert.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+}
+
 func TestApplyEnvironmentIsReadFromTheDefaultBranchBeforeTheFirstMerge(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.gh.SetContents(repoName, "main", eks+"/.stackorder.yaml", []byte("depends_on: [stacks/prod/vpc]\nenvironment: prod-eks\n"))
