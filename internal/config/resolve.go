@@ -10,6 +10,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -52,6 +53,14 @@ type Effective struct {
 	// drift map already holds the plan value of a variable with no drift
 	// value.
 	Env map[v1.RunMode]map[string]string
+	// LockTimeouts holds the state_lock_timeout per run mode, taken per
+	// mode from the most specific level that sets it; nil when no level
+	// does. LockTimeoutFor applies the default.
+	LockTimeouts map[v1.RunMode]time.Duration
+	// StateLocks holds the state_lock setting per run mode, taken per mode
+	// from the most specific level that sets it; nil when no level does.
+	// StateLockFor applies the default.
+	StateLocks map[v1.RunMode]bool
 	// OutputReaders lists the rendered outputs.readers of the most specific
 	// level that sets them, instance over stack over root; nil when none
 	// does. Neither nil nor an empty list lets any stack read the outputs
@@ -70,6 +79,30 @@ func (e Effective) EnvFor(mode v1.RunMode) map[string]string {
 		return nil
 	}
 	return maps.Clone(e.Env[mode])
+}
+
+// DefaultStateLockTimeout is how long a run waits for a held state lock
+// when no state_lock_timeout applies.
+const DefaultStateLockTimeout = 5 * time.Minute
+
+// LockTimeoutFor returns how long a run of mode waits for a held state lock.
+func (e Effective) LockTimeoutFor(mode v1.RunMode) time.Duration {
+	if d, ok := e.LockTimeouts[mode]; ok {
+		return d
+	}
+	return DefaultStateLockTimeout
+}
+
+// StateLockFor reports whether a run of mode takes the state lock; an apply
+// always does.
+func (e Effective) StateLockFor(mode v1.RunMode) bool {
+	if mode == v1.ModeApply {
+		return true
+	}
+	if lock, ok := e.StateLocks[mode]; ok {
+		return lock
+	}
+	return true
 }
 
 // InstanceOf returns the instance of a v1 object that carries an instance
@@ -379,6 +412,12 @@ func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig
 	e.VarFiles = r.stackList(inst+"var_files", ov.VarFiles, e.VarFiles)
 
 	e.Env = r.env(root.Env, stack.Env, ov.Env, inst)
+	e.LockTimeouts = r.lockTimeouts([]lockTimeoutLayer{
+		{RootFile, "state_lock_timeout", root.StateLockTimeout},
+		{r.stackFile, "state_lock_timeout", stack.StateLockTimeout},
+		{r.stackFile, inst + "state_lock_timeout", ov.StateLockTimeout},
+	})
+	e.StateLocks = stateLocks(root.StateLock, stack.StateLock, ov.StateLock)
 
 	switch {
 	case ov.Outputs != nil && ov.Outputs.Readers != nil:
@@ -562,6 +601,80 @@ func (r *renderer) env(root, stack, instance v1.EnvConfig, inst string) map[v1.R
 			if v, ok := out[v1.ModePlan][name]; ok {
 				out[v1.ModeDrift][name] = v
 			}
+		}
+	}
+	return out
+}
+
+type lockTimeoutLayer struct {
+	file, key string
+	value     *v1.LockTimeout
+}
+
+func (r *renderer) lockTimeouts(layers []lockTimeoutLayer) map[v1.RunMode]time.Duration {
+	var out map[v1.RunMode]time.Duration
+	for _, l := range layers {
+		if l.value == nil {
+			continue
+		}
+		key := func(v1.RunMode) string { return l.key }
+		values := []modeValue{{v1.ModePlan, l.value.Value}, {v1.ModeApply, l.value.Value}, {v1.ModeDrift, l.value.Value}}
+		if l.value.Modes != nil {
+			key = func(mode v1.RunMode) string { return l.key + "." + string(mode) }
+			values = withDriftFallback(lockTimeoutModeValues(l.value.Modes))
+		}
+		for _, mv := range values {
+			d, err := ParseLockTimeout(mv.value)
+			if err != nil {
+				r.fail(l.file, key(mv.mode), err)
+				continue
+			}
+			if out == nil {
+				out = map[v1.RunMode]time.Duration{}
+			}
+			out[mv.mode] = d
+		}
+	}
+	return out
+}
+
+func withDriftFallback(values []modeValue) []modeValue {
+	var plan *modeValue
+	for i := range values {
+		switch values[i].mode {
+		case v1.ModeDrift:
+			return values
+		case v1.ModePlan:
+			plan = &values[i]
+		}
+	}
+	if plan != nil {
+		values = append(values, modeValue{v1.ModeDrift, plan.value})
+	}
+	return values
+}
+
+func stateLocks(layers ...*v1.StateLock) map[v1.RunMode]bool {
+	var out map[v1.RunMode]bool
+	set := func(mode v1.RunMode, lock *bool) {
+		if lock == nil {
+			return
+		}
+		if out == nil {
+			out = map[v1.RunMode]bool{}
+		}
+		out[mode] = *lock
+	}
+	for _, l := range layers {
+		switch {
+		case l == nil:
+		case l.Modes == nil:
+			set(v1.ModePlan, &l.Value)
+			set(v1.ModeDrift, &l.Value)
+		default:
+			set(v1.ModePlan, l.Modes.Plan)
+			set(v1.ModeApply, l.Modes.Apply)
+			set(v1.ModeDrift, cmp.Or(l.Modes.Drift, l.Modes.Plan))
 		}
 	}
 	return out

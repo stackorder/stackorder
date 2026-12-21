@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 
@@ -243,6 +244,7 @@ func validateInstance(add addFunc, prefix string, ic v1.InstanceConfig) {
 	validateBackendConfig(add, prefix+"backend_config", ic.BackendConfig)
 	validateVarFiles(add, prefix+"var_files", ic.VarFiles)
 	validateEnv(add, prefix+"env", ic.Env)
+	validateStateLock(add, prefix, ic.StateLockTimeout, ic.StateLock)
 	if ic.PlanOutput != "" && !validPlanOutput(ic.PlanOutput) {
 		add("%splan_output: %q is not one of full, summary", prefix, ic.PlanOutput)
 	}
@@ -253,6 +255,54 @@ func validateInstance(add addFunc, prefix string, ic v1.InstanceConfig) {
 	validateDependsOn(add, prefix+"depends_on", ic.DependsOn)
 	validateIgnoreInferred(add, prefix+"ignore_inferred", ic.IgnoreInferred)
 	validateOutputs(add, prefix+"outputs.", ic.Outputs)
+}
+
+// ParseLockTimeout parses a state lock timeout: a non-negative duration
+// such as 5m or 90s, where 0 fails at once on a held lock.
+func ParseLockTimeout(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(s))
+	if err != nil {
+		return 0, fmt.Errorf("%q is not a duration such as 5m or 90s", s)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("%q is negative", s)
+	}
+	return d, nil
+}
+
+func validateStateLock(add addFunc, prefix string, timeout *v1.LockTimeout, lock *v1.StateLock) {
+	if timeout != nil {
+		key := prefix + "state_lock_timeout"
+		if timeout.Modes == nil {
+			if _, err := ParseLockTimeout(timeout.Value); err != nil {
+				add("%s: %v", key, err)
+			}
+		} else {
+			modes := lockTimeoutModeValues(timeout.Modes)
+			if len(modes) == 0 {
+				add("%s: set at least one of plan, apply and drift", key)
+			}
+			for _, mv := range modes {
+				if _, err := ParseLockTimeout(mv.value); err != nil {
+					add("%s.%s: %v", key, mv.mode, err)
+				}
+			}
+		}
+	}
+	if lock == nil || lock.Modes == nil {
+		return
+	}
+	key := prefix + "state_lock"
+	if lock.Modes.Plan == nil && lock.Modes.Apply == nil && lock.Modes.Drift == nil {
+		add("%s: set at least one of plan, apply and drift", key)
+	}
+	if lock.Modes.Apply != nil && !*lock.Modes.Apply {
+		add("%s.apply: an apply always takes the state lock; only plan and drift can run without it", key)
+	}
+}
+
+func lockTimeoutModeValues(m *v1.LockTimeoutModes) []modeValue {
+	return envModeValues(&v1.EnvModes{Plan: m.Plan, Apply: m.Apply, Drift: m.Drift})
 }
 
 type modeValue struct {
