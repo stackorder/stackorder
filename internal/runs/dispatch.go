@@ -331,7 +331,7 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 	err = c.DispatchWorkflow(ctx, repo.FullName, s.cfg.WorkflowFile, repo.DefaultBranch, inputs)
 	s.m.Dispatched(run.Mode, err == nil)
 	if err != nil {
-		return fmt.Errorf("runs: dispatch %s wave %d of run %s: %w", run.Mode, d.Wave, run.ID, err)
+		return &dispatchError{mode: run.Mode, wave: d.Wave, runID: run.ID, stacks: len(rows), size: inputsSize(inputs), err: err}
 	}
 	if _, err := s.st.MarkDispatchSent(ctx, d.ID); err != nil {
 		return storeErr(err, "mark dispatch %s sent", d.ID)
@@ -418,9 +418,64 @@ func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d s
 	return s.settleUnknown(ctx, run, changed, "workflow run not found: "+repo.FullName+" was archived before the failed dispatch could be sent again")
 }
 
+// maxDispatchInputs is the most characters GitHub accepts in all the
+// inputs of one workflow_dispatch.
+const maxDispatchInputs = 65535
+
+type dispatchError struct {
+	mode   v1.RunMode
+	wave   int
+	runID  uuid.UUID
+	stacks int
+	size   int
+	err    error
+}
+
+func (e *dispatchError) Error() string {
+	return fmt.Sprintf("runs: dispatch %s wave %d of run %s (%s, %d characters of inputs): %v", e.mode, e.wave, e.runID, stackCount(e.stacks), e.size, e.err)
+}
+
+func stackCount(n int) string {
+	if n == 1 {
+		return "1 stack"
+	}
+	return strconv.Itoa(n) + " stacks"
+}
+
+func (e *dispatchError) Unwrap() error { return e.err }
+
+func inputsSize(inputs map[string]string) int {
+	n := 0
+	for k, v := range inputs {
+		n += len(k) + len(v)
+	}
+	return n
+}
+
+func oversizedDispatch(err error) (*dispatchError, bool) {
+	var de *dispatchError
+	if errors.As(err, &de) && de.size > maxDispatchInputs {
+		return de, true
+	}
+	return nil, false
+}
+
 func dispatchWarning(workflow string, err error) string {
+	if de, ok := oversizedDispatch(err); ok {
+		return fmt.Sprintf("workflow dispatch failed: %v; its inputs take %d characters, more than the %d GitHub accepts in one dispatch", err, de.size, maxDispatchInputs)
+	}
 	return fmt.Sprintf("workflow dispatch failed: %v; check that .github/workflows/%s exists on the default branch and declares the inputs run_id, mode, wave, sha and stacks", err, workflow)
 }
+
+func dispatchAdvice(err error, retry string) string {
+	if de, ok := oversizedDispatch(err); ok {
+		return fmt.Sprintf("The dispatch carried %s in %d characters of inputs, more than the %d GitHub accepts in one dispatch, so commenting again would fail the same way. "+
+			"See [Large repositories](%s).\n", stackCount(de.stacks), de.size, maxDispatchInputs, largeRepositoriesURL)
+	}
+	return "Check that the workflow exists on the default branch and declares the inputs `run_id`, `mode`, `wave`, `sha` and `stacks`, then comment `" + retry + "` again.\n"
+}
+
+const largeRepositoriesURL = "https://docs.stackorder.io/configuration/workflows#large-repositories"
 
 func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.Run, cause error) error {
 	s.log.WarnContext(ctx, "dispatch refused by github", "run_id", run.ID, "error", cause)
@@ -441,8 +496,7 @@ func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.R
 				reason = apiErr.Error()
 			}
 			body := "**Stackorder could not start the " + string(run.Mode) + ".** GitHub refused to dispatch `.github/workflows/" +
-				s.cfg.WorkflowFile + "` on `" + repo.DefaultBranch + "`: " + reason + "\n\n" +
-				"Check that the workflow exists on the default branch and declares the inputs `run_id`, `mode`, `wave`, `sha` and `stacks`, then comment `" + s.retryCommand(ctx, run) + "` again.\n"
+				s.cfg.WorkflowFile + "` on `" + repo.DefaultBranch + "`: " + reason + "\n\n" + dispatchAdvice(cause, s.retryCommand(ctx, run))
 			s.comment(ctx, repo, run.PRNumber, body)
 		}
 	}

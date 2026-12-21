@@ -714,3 +714,31 @@ func TestTTLCache(t *testing.T) {
 	_, ok = c.get("missing", time.Minute, base)
 	assert.False(t, ok)
 }
+
+func TestDispatchRefusalNamesItsSize(t *testing.T) {
+	refused := &gh.APIError{Status: 422, Message: "inputs are too large"}
+	runID := uuid.MustParse("0b7c6f2e-5f39-4c1e-9a3e-2d8f4c6b1a90")
+	large := &dispatchError{mode: v1.ModePlan, runID: runID, stacks: 1, size: maxDispatchInputs + 1, err: refused}
+	warning := dispatchWarning("stackorder-run.yml", large)
+	assert.Contains(t, warning, "(1 stack, 65536 characters of inputs)")
+	assert.Contains(t, warning, "more than the 65535 GitHub accepts")
+	assert.NotContains(t, warning, "declares the inputs")
+	advice := dispatchAdvice(large, "stackorder plan")
+	assert.Contains(t, advice, "1 stack in 65536 characters of inputs")
+	assert.Contains(t, advice, largeRepositoriesURL)
+	assert.NotContains(t, advice, "declares the inputs")
+
+	fits := &dispatchError{mode: v1.ModePlan, runID: runID, stacks: 3, size: 900, err: refused}
+	warning = dispatchWarning("stackorder-run.yml", fits)
+	assert.Contains(t, warning, "(3 stacks, 900 characters of inputs)")
+	assert.Contains(t, warning, "check that .github/workflows/stackorder-run.yml exists")
+	assert.Contains(t, dispatchAdvice(fits, "stackorder plan"), "then comment `stackorder plan` again")
+
+	var apiErr *gh.APIError
+	assert.ErrorAs(t, large, &apiErr, "the refusal stays visible to permanentGitHubError")
+	assert.True(t, permanentGitHubError(large))
+}
+
+func TestInputsSize(t *testing.T) {
+	assert.Equal(t, len("run_id")+3+len("stacks")+2, inputsSize(map[string]string{"run_id": "abc", "stacks": "[]"}))
+}
