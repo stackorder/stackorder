@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -719,6 +720,33 @@ func TestPlannedToolKeepsOnlyAnExactTerraformOrTofuVersion(t *testing.T) {
 		assert.Equal(t, tc.wantTool, tool, "%s %q", tc.tool, tc.version)
 		assert.Equal(t, tc.wantVersion, version, "%s %q", tc.tool, tc.version)
 	}
+}
+
+func TestResultPatchRecordsTheToolWithItsArtifact(t *testing.T) {
+	s := &Service{}
+	run := store.Run{Mode: v1.ModePlan}
+	row := store.RunStack{Mode: v1.ModePlan, PlanArtifact: "old", Tool: v1.ToolTerraform, ToolVersion: "1.9.5"}
+	target := v1.StackPlanned
+
+	p := s.resultPatch(context.Background(), run, row, v1.StackResult{Status: v1.ResultSuccess, Artifact: "new", Tool: v1.ToolTerraform, ToolVersion: "1.9.6"}, target, 7, 2)
+	require.NotNil(t, p.PlanArtifact)
+	require.NotNil(t, p.ToolVersion)
+	assert.Equal(t, "new", *p.PlanArtifact)
+	assert.Equal(t, v1.ToolTerraform, *p.Tool)
+	assert.Equal(t, "1.9.6", *p.ToolVersion)
+
+	p = s.resultPatch(context.Background(), run, row, v1.StackResult{Status: v1.ResultSuccess, Artifact: "new", Tool: v1.ToolTerraform, ToolVersion: "latest"}, target, 7, 2)
+	require.NotNil(t, p.ToolVersion)
+	assert.Empty(t, *p.ToolVersion, "a version that is not exact clears the one recorded with the old artifact")
+
+	p = s.resultPatch(context.Background(), run, row, v1.StackResult{Status: v1.ResultSuccess, Tool: v1.ToolTerraform, ToolVersion: "1.9.6"}, target, 7, 2)
+	assert.Nil(t, p.PlanArtifact)
+	assert.Nil(t, p.Tool, "a result without an artifact leaves the tool recorded with the artifact")
+	assert.Nil(t, p.ToolVersion)
+
+	p = s.resultPatch(context.Background(), store.Run{Mode: v1.ModeApply}, store.RunStack{Mode: v1.ModeApply}, v1.StackResult{Status: v1.ResultSuccess, Artifact: "a", Tool: v1.ToolTerraform, ToolVersion: "1.9.6"}, v1.StackApplied, 0, 0)
+	assert.Nil(t, p.Tool, "an apply result never changes the recorded tool")
+	assert.Nil(t, p.ToolVersion)
 }
 
 func TestResultStatusAndDuplicates(t *testing.T) {

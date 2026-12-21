@@ -239,13 +239,12 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 	}
 	if run.Mode != v1.ModeApply {
 		if res.Artifact != "" {
-			p.PlanArtifact = &res.Artifact
+			tool, version := plannedTool(res)
+			p.PlanArtifact, p.Tool, p.ToolVersion = &res.Artifact, &tool, &version
 		}
 		if claimRunID > 0 {
 			p.PlanRunID, p.PlanRunAttempt = &claimRunID, &attempt
 		}
-		tool, version := plannedTool(res)
-		p.Tool, p.ToolVersion = &tool, &version
 	}
 	if res.DurationMS > 0 && row.StartedAt == nil {
 		started := s.now().Add(-time.Duration(res.DurationMS) * time.Millisecond)
