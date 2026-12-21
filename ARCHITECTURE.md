@@ -1373,7 +1373,13 @@ Waves are the longest-path layering of the affected subgraph over
 `depends_on` and `reads_state` edges. The server dispatches
 `stackorder-run.yml` once per (wave, environment) with inputs `run_id`,
 `mode`, `wave`, `sha` and `stacks` (JSON array of `v1.MatrixEntry` carrying
-`plan_run_id` and `artifact` for applies). `dispatchGroups` cuts each
+`plan_run_id` and `artifact` for applies). `matrixEntries` takes `tool` and
+`tool_version` from the graph node and configuration, except for an apply
+row that records a `tool_version`: `resultPatch` stores the tool and exact
+version a plan or drift result reports in `run_stacks.tool` and
+`tool_version`, `startApply` copies them to the apply row, and the entry
+carries them, so the apply installs the version that wrote the saved plan
+even when the configured version floats. `dispatchGroups` cuts each
 (wave, environment) into chunks in key order: at most `v1.MaxMatrixJobs`
 (256, GitHub's matrix limit) stacks, at most `apply.max_parallel` for an
 apply, and an encoded `stacks` input of at most 60,000 characters, which
@@ -1954,7 +1960,12 @@ the PR head SHA from the payload, not `GITHUB_SHA`. Outputs go to
 `apply` compares the run's SHA with the dispatch `sha` input (falling back
 to `GITHUB_SHA`) and with the checkout's HEAD, never with `GITHUB_SHA` alone,
 and refuses unless the stack row's `lock` (`store.RunDetail` fills it with
-the stack's current lock) names the run.
+the stack's current lock) names the run. Before it restores or reads a saved
+plan file, which it does when `apply.from_plan` is true or the row has
+`replan_after`, `checkPlanTool` refuses (exit 3) when the row records a
+`tool_version` and the binary `detectTool` found is another tool or reports
+another version, compared exactly rather than with the prefix match of
+`versionMatches`, which only warns.
 When the plan file exists and `<artifact name>.tgz` sits next to it,
 `apply` restores it through an `os.Root` of the checkout before the
 `pre-plan` hook and `init`, on every path including the re-plans: it
