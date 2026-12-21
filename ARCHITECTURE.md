@@ -1535,10 +1535,12 @@ open at the run's commit and every planned stack keeps the head's plan;
 otherwise it is failed, its locks are released (unless an earlier apply of
 the pull request changed what is deployed) and the pull request gets a
 comment. A plan run the server started for a pull request (trigger
-`comment` or `rerequest`) still `pending` or `planning` with no dispatch row
-two minutes after it was created, which would otherwise hold its stacks in
-`plansInFlight` for good, has wave 0 dispatched by Reconcile while the pull
-request is at the run's commit and is superseded otherwise. Each dispatch
+`comment` or `rerequest`) still `pending` or `planning` two minutes after it
+was created with no dispatch row left open, as a restart between creating
+the run and its dispatch, or between completing a dispatch and settling its
+stacks, leaves it, would otherwise hold its stacks in `plansInFlight` for
+good; Reconcile marks its unfinished stacks `unknown` and finishes it, with
+a warning when it was never dispatched. Each dispatch
 row binds at most one Actions `workflow_run_id`: a
 `workflow_run` event's `display_title` binds only when it names a single
 dispatch of that (run, wave, mode); otherwise the stacks named by the run's
