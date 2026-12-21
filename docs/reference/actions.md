@@ -51,7 +51,7 @@ Runs `stackorder resolve --server <server-url> [--base <base-ref>] [--stacks <st
 | `base-ref` | empty | The ref to diff against; empty lets the CLI use the pull request base |
 | `stacks` | empty | Comma separated stack keys to restrict the run to |
 | `working-directory` | `.` | The directory to run `stackorder` in |
-| `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable |
+| `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable, passed to the CLI as `STACKORDER_GITHUB_TOKEN` (`GITHUB_TOKEN` up to v1.3.2) |
 
 | Output | Meaning |
 | --- | --- |
@@ -85,7 +85,7 @@ Runs `stackorder plan --stack <stack> --run-id <run-id> --server <server-url>` w
 | `working-directory` | `.` | The directory to run `stackorder` in |
 | `upload-artifact` | `true` | Upload the plan file and the archive of files the apply needs; only `true` uploads |
 | `retention-days` | `5` | Days to keep the plan artifact |
-| `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable |
+| `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable, passed to the CLI as `STACKORDER_GITHUB_TOKEN` (`GITHUB_TOKEN` up to v1.3.2) |
 
 | Output | Meaning |
 | --- | --- |
@@ -144,7 +144,7 @@ Runs `stackorder drift --stack <stack> --run-id <run-id> --server <server-url>`.
 | `run-id` | required | The Stackorder run id |
 | `server-url` | required | The server's base URL |
 | `working-directory` | `.` | The directory to run `stackorder` in |
-| `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable |
+| `github-token` | `${{ github.token }}` | The token for the neutral check when the server is unreachable, passed to the CLI as `STACKORDER_GITHUB_TOKEN` (`GITHUB_TOKEN` up to v1.3.2) |
 
 | Output | Meaning |
 | --- | --- |
@@ -192,7 +192,7 @@ Inputs: `run-id`, `mode` and `stacks` (required), `wave`, `sha`, `server-url` (r
 
 **Session name.** `aws-role-session-name` is passed to `configure-aws-credentials` as `role-session-name`. It is a name, or a JSON object, recognised by its leading `{`, with `plan`, `apply` and `drift` keys from which the job's mode picks one: `drift` falls back to `plan`, and `plan.yml` always uses `plan`. Every byte outside `[A-Za-z0-9_+=,.@-]` becomes `-`, and the name is cut at 64 characters. Nothing is added, so every stack of a job's mode gets the same name. An empty result keeps the action's default, `GitHubActions`.
 
-**Environment variables.** The `env` input and the `env` secret hold environment variables as `KEY=VALUE` lines or `KEY<<DELIMITER` multi-line values, the syntax of `$GITHUB_ENV`. A step after `setup` and before the AWS credentials step masks every value of the secret, then appends the input and the secret, in that order, to `$GITHUB_ENV`. It refuses the prefixes `GITHUB_`, `RUNNER_`, `ACTIONS_`, `STACKORDER_` and `LD_` and the names `PATH`, `HOME`, `NODE_OPTIONS`, `BASH_ENV`, `BASHOPTS`, `SHELLOPTS` and `PS4`, in any letter case, failing the job with an error that names the variable and exporting nothing. `plan.yml` runs the same step in its plan jobs, never in `resolve`. See [Provider credentials](/configuration/workflows#env).
+**Environment variables.** The `env` input and the `env` secret hold environment variables as `KEY=VALUE` lines or `KEY<<DELIMITER` multi-line values, the syntax of `$GITHUB_ENV`. A step after `setup` and before the AWS credentials step masks every value of the secret, then appends the input and the secret, in that order, to `$GITHUB_ENV`. It refuses the prefixes `GITHUB_`, `RUNNER_`, `ACTIONS_`, `STACKORDER_` and `LD_` and the names `PATH`, `HOME`, `NODE_OPTIONS`, `BASH_ENV`, `BASHOPTS`, `SHELLOPTS` and `PS4`, in any letter case, except, from the release after v1.3.2, the [GitHub provider's variables](/configuration/workflows#github-provider) `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_BASE_URL`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PEM_FILE`, failing the job with an error that names the variable and exporting nothing. `plan.yml` runs the same step in its plan jobs, never in `resolve`. See [Provider credentials](/configuration/workflows#env).
 
 ### Hooks {#hooks}
 

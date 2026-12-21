@@ -199,7 +199,7 @@ Here the repository secret `STACKORDER_ENV` holds `CLOUDFLARE_API_TOKEN=<token>`
 
 - **Where they apply.** The plan jobs of `plan.yml` and the jobs of `run.yml` export both, the input first, right after installing `stackorder` and before the AWS credentials step. Every later step sees them: the credentials step, the CLI, Terraform or OpenTofu and the [hooks](#hooks). The `resolve` job never gets them. For a name in both, the secret's value wins, and a variable from a stack's `env` key wins over both for the processes the CLI runs.
 - **Masking.** Every line of every value of the secret is registered with `::add-mask::` before anything is exported, so the job log shows `***` instead. Keep values that are not secret in the input: a short value such as `1` or `true` in the secret would be replaced wherever it appears in the log. What the CLI sends to the server is redacted by variable name, not by this mask: give a secret variable a name with a `TOKEN`, `SECRET`, `PASSWORD` or `API_KEY` component, or mark the Terraform variable `sensitive` (see [Secrets](/reference/cli#secrets)).
-- **Reserved names.** Names starting with `GITHUB_`, `RUNNER_`, `ACTIONS_`, `STACKORDER_` or `LD_`, and `PATH`, `HOME`, `NODE_OPTIONS`, `BASH_ENV`, `BASHOPTS`, `SHELLOPTS` and `PS4`, are refused in any letter case: they would redirect the runner, the later steps or the CLI. A reserved name fails the job with an error naming it; a malformed line fails it with the line's number, never its text. Nothing is exported when there is an error. The list guards against mistakes, not against the stack's own code, which runs in the same job.
+- **Reserved names.** Names starting with `GITHUB_`, `RUNNER_`, `ACTIONS_`, `STACKORDER_` or `LD_`, and `PATH`, `HOME`, `NODE_OPTIONS`, `BASH_ENV`, `BASHOPTS`, `SHELLOPTS` and `PS4`, are refused in any letter case: they would redirect the runner, the later steps or the CLI. From the `stackorder/actions` release after v1.3.2, the [GitHub provider's variables](#github-provider) `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_BASE_URL`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PEM_FILE` are accepted. A reserved name fails the job with an error naming it; a malformed line fails it with the line's number, never its text. Nothing is exported when there is an error. The list guards against mistakes, not against the stack's own code, which runs in the same job.
 - **Set later.** When the job assumes a role, the credentials step sets `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `AWS_DEFAULT_REGION` after the export, replacing any of the same name. Without a role the step is skipped and those names keep their `env` values. The job sets `TF_PLUGIN_CACHE_DIR` after the export too. Other `AWS_` variables, such as `AWS_PROFILE`, stay set and change how the AWS SDKs and the S3 backend find credentials.
 
 ### Passing the secret {#env-secret}
@@ -232,6 +232,22 @@ provider "cloudflare" {
 ```
 
 The secret then holds `TF_VAR_cloudflare_api_token=<token>`.
+
+### The GitHub provider {#github-provider}
+
+A stack that manages GitHub itself, such as the repositories, teams and branch protection of the `acme` organization with the `integrations/github` provider, gets its credentials from the `env` secret too. The provider reads `GITHUB_TOKEN`, `GITHUB_OWNER` and `GITHUB_BASE_URL` when its `token`, `owner` and `base_url` arguments are not set, and `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PEM_FILE`, the contents of the App's private key, for GitHub App authentication. The `env` input and secret accept these six names from the `stackorder/actions` release after v1.3.2, and the [`env` key](./instances#env) accepts them from the stackorder release after v0.7.0, which is not yet released.
+
+```yaml
+    with:
+      env: |
+        GITHUB_OWNER=acme
+    secrets:
+      env: ${{ secrets.STACKORDER_ENV }}
+```
+
+Here `STACKORDER_ENV` holds `GITHUB_TOKEN=<token>`, a token that can read what the stacks manage, and the `ENV` secret of the environments that gate applies holds one that can change it, as [above](#env-plans).
+
+The job's own token never reaches the provider: the `resolve`, `plan` and `drift` actions pass their `github-token` input to the CLI as `STACKORDER_GITHUB_TOKEN`, for the fallback checks only, and the CLI removes it from the environment of Terraform, OpenTofu and the hooks; the `apply` action passes none. So the provider gets the same credentials in plan, apply and drift jobs: the ones the `env` input and secret give it, or none. With `stackorder/actions` v1.3.2 or earlier, the `plan` and `drift` actions set `GITHUB_TOKEN` to the job's token, which covers only the calling repository with the job's permissions: a provider without its own `token` read other repositories and the organization's settings with it, and failed with `403` or `404` or planned against what it could see, while the apply job had no `GITHUB_TOKEN` at all.
 
 ## Permissions {#permissions}
 

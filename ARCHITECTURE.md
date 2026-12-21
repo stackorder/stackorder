@@ -442,7 +442,10 @@ and `outputs`.
   `environments` value and never decides an environment. Environment
   variable names match `[A-Za-z_][A-Za-z0-9_]*` and may not start with
   `STACKORDER_`, `GITHUB_`, `ACTIONS_` or `RUNNER_`, nor be `PATH` or
-  `HOME`, compared without regard to case; `default` is refused as an
+  `HOME`, compared without regard to case, except the GitHub provider's
+  variables in `config.GitHubProviderEnvNames` (`GITHUB_TOKEN`,
+  `GITHUB_OWNER`, `GITHUB_BASE_URL`, `GITHUB_APP_ID`,
+  `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PEM_FILE`); `default` is refused as an
   instance name in any letter case, since GitHub environment names ignore
   case. A null list item under `instances`, a null `env` value, a null
   `outputs` and a null `outputs.readers` or item of it are errors.
@@ -634,7 +637,9 @@ and `outputs`.
   `apply <planfile>` passes none. Plan-time values of non-ephemeral variables are
   frozen in the plan file; only `ephemeral` variables take the `apply`
   value of `env` on an apply from a saved plan.
-- The tool process and the hooks get `EnvFor(mode)` after the automation
+- The tool process and the hooks get the process environment without
+  `STACKORDER_GITHUB_TOKEN` (`tf.EnvGitHubToken`, stripped in
+  `tf.processEnv`), then `EnvFor(mode)` after the automation
   variables, and `STACKORDER_STACK` (the key), `STACKORDER_STACK_PATH`,
   `STACKORDER_INSTANCE`, `STACKORDER_RUN_ID` (the run id the CLI uses),
   `STACKORDER_SERVER_URL` (the `--server` value) and
@@ -698,8 +703,9 @@ and `outputs`.
 
 Composite actions `resolve`, `plan`, `apply`, `drift` take `stack` (except
 resolve), `run-id`, `server-url` (required everywhere), `working-directory`
-and `github-token` (default `github.token`, used only for the CLI's neutral
-fallback checks; not on apply). `plan` adds `upload-artifact` and
+and `github-token` (default `github.token`, passed as
+`STACKORDER_GITHUB_TOKEN` and used only for the CLI's neutral fallback
+checks; not on apply). `plan` adds `upload-artifact` and
 `retention-days` (5); `apply` adds `plan-run-id` and `artifact`. `resolve`
 outputs `matrix`, `waves`, `affected` (JSON array of stack keys), `count`,
 `run-id`, `unconfirmed`, `stackorder-version`.
@@ -777,7 +783,7 @@ then renders `stackorder/resolve` with the reason and the
 `stackorder/plan` roll-up. It never fails a `planning` run, whose graph another
 attempt uploaded. When the report cannot be made (unreachable server, refused
 `CreateRun`, or a `404` from a server without the route) the CLI posts a failed
-`stackorder/resolve` with `GITHUB_TOKEN` (`cli.failureCheck`), and never
+`stackorder/resolve` with `STACKORDER_GITHUB_TOKEN` or `GITHUB_TOKEN` (`cli.failureCheck`), and never
 `stackorder/plan`, which would compete with the App's check of the same name; a
 `409` posts nothing. `UploadGraph` fails the run itself, through the same
 check, only for an uploaded `config` that fails validation, with the warning
@@ -1873,7 +1879,8 @@ cleared after it.
 | `STACKORDER_BACKEND_CONFIG` | Extra `-backend-config` values, comma separated, for `init`, after the stack's `backend_config` |
 | `STACKORDER_PLAN_DIR` | Where plan files are written, default `.stackorder/plans` |
 | `STACKORDER_LOG_FORMAT` | `json` switches the CLI's text logs to JSON |
-| `GITHUB_*`, `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_TOKEN` | Provided by the runner; `GITHUB_TOKEN` is only used for neutral fallback checks |
+| `STACKORDER_GITHUB_TOKEN` | Token for the fallback checks, set by the actions from `github-token`; removed from the environment of the tool and the hooks |
+| `GITHUB_*`, `ACTIONS_ID_TOKEN_REQUEST_URL`, `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_TOKEN` | Provided by the runner; `GITHUB_TOKEN` is the fallback checks' token when `STACKORDER_GITHUB_TOKEN` is unset or empty, and reaches the tool and the hooks unchanged |
 
 Exit codes: 0 success, 1 error, 2 plan has changes (`affected`, `drift`),
 3 refused by the server (gate, lock, unconfirmed, fail closed).

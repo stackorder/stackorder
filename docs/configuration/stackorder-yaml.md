@@ -228,7 +228,7 @@ The file is parsed strictly. The CLI and the server reject:
 - a template that does not parse, uses an action or builtin outside the [allowed set](./instances#templates), fails to render for a stack, or renders more than 4096 bytes;
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;
-- an `env` name that is not a valid variable name or is reserved (`STACKORDER_*`, `GITHUB_*`, `ACTIONS_*`, `RUNNER_*`, `PATH`, `HOME`, in any letter case), a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
+- an `env` name that is not a valid variable name or is reserved (`STACKORDER_*`, `GITHUB_*` other than the [GitHub provider's variables](./instances#env), `ACTIONS_*`, `RUNNER_*`, `PATH`, `HOME`, in any letter case), a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
 - a `from_var_files` match whose derived name is not a valid instance name, or two matches in one stack that derive the same name;
 - an `outputs` or `outputs.readers` key with no value, an empty `outputs.readers` item, a reader that is not a valid glob, is not spelled as a stack key, or names a repository other than a literal `owner/repo`, or an `outputs.sensitive` other than `share` or `withhold`.
 
