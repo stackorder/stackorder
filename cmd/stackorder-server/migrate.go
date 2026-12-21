@@ -323,6 +323,8 @@ func migrationLoss(version uint) string {
 		return "drops run_stacks.plan_run_attempt and its index; the older release neither fails a stack whose plan job ended without success after reporting its plan nor makes the apply gate wait for that job, so a plan whose plan file never uploaded passes the gate again"
 	case 21:
 		return "drops merge_default_graphs, which links each on_merge merge to the default-branch graph from before it (the graphs themselves are kept); a merge event retried after the downgrade checks the current base over the default graph it reads then, as the older release does"
+	case 22:
+		return "drops run_stacks.tool and run_stacks.tool_version; the older release dispatches an apply with the configured tool version instead of the one that made the plan, so with a floating version a release published after the plan makes the saved plan unusable"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}
