@@ -582,26 +582,29 @@ func (s *Store) execOne(ctx context.Context, op, query string, args ...any) erro
 // RunStack is one stack's row inside a run, joined with the stack's
 // identity.
 type RunStack struct {
-	RunID             uuid.UUID       `db:"run_id"`
-	StackID           uuid.UUID       `db:"stack_id"`
-	Key               string          `db:"key"`
-	Path              string          `db:"path"`
-	Workspace         string          `db:"workspace"`
-	Wave              int             `db:"wave"`
-	Mode              v1.RunMode      `db:"mode"`
-	Status            v1.StackStatus  `db:"status"`
-	Reasons           []v1.Reason     `db:"reasons"`
-	Environment       string          `db:"environment"`
-	Adds              int             `db:"adds"`
-	Changes           int             `db:"changes"`
-	Destroys          int             `db:"destroys"`
-	Replaces          int             `db:"replaces"`
-	HasChanges        bool            `db:"has_changes"`
-	ExitCode          *int            `db:"exit_code"`
-	JobURL            string          `db:"job_url"`
-	PlanArtifact      string          `db:"plan_artifact"`
-	PlanRunID         int64           `db:"plan_run_id"`
-	PlanRunAttempt    int             `db:"plan_run_attempt"`
+	RunID          uuid.UUID      `db:"run_id"`
+	StackID        uuid.UUID      `db:"stack_id"`
+	Key            string         `db:"key"`
+	Path           string         `db:"path"`
+	Workspace      string         `db:"workspace"`
+	Wave           int            `db:"wave"`
+	Mode           v1.RunMode     `db:"mode"`
+	Status         v1.StackStatus `db:"status"`
+	Reasons        []v1.Reason    `db:"reasons"`
+	Environment    string         `db:"environment"`
+	Adds           int            `db:"adds"`
+	Changes        int            `db:"changes"`
+	Destroys       int            `db:"destroys"`
+	Replaces       int            `db:"replaces"`
+	HasChanges     bool           `db:"has_changes"`
+	ExitCode       *int           `db:"exit_code"`
+	JobURL         string         `db:"job_url"`
+	PlanArtifact   string         `db:"plan_artifact"`
+	PlanRunID      int64          `db:"plan_run_id"`
+	PlanRunAttempt int            `db:"plan_run_attempt"`
+	// Tool and ToolVersion are what wrote the plan; an apply row copies them from its plan.
+	Tool              v1.Tool         `db:"tool"`
+	ToolVersion       string          `db:"tool_version"`
 	Summary           *v1.PlanSummary `db:"summary"`
 	PlanText          string          `db:"plan_text"`
 	PlanTextTruncated bool            `db:"plan_text_truncated"`
@@ -646,6 +649,8 @@ func (rs RunStack) ToV1() v1.RunStack {
 		ExitCode:     rs.ExitCode,
 		JobURL:       rs.JobURL,
 		PlanArtifact: rs.PlanArtifact,
+		Tool:         rs.Tool,
+		ToolVersion:  rs.ToolVersion,
 		PlanText:     rs.PlanText,
 		Truncated:    rs.PlanTextTruncated,
 		StartedAt:    utc(rs.StartedAt),
@@ -687,6 +692,8 @@ type RunStackPatch struct {
 	PlanArtifact   *string
 	PlanRunID      *int64
 	PlanRunAttempt *int
+	Tool           *v1.Tool
+	ToolVersion    *string
 	// PlanText replaces the stored text, cut to MaxPlanTextBytes.
 	PlanText *string
 	// PlanTextTruncated says the sender already truncated PlanText.
@@ -705,7 +712,7 @@ type RunStackPatch struct {
 
 const runStackColsHead = `rs.run_id, rs.stack_id, s.key, s.path, s.workspace, rs.wave, rs.mode, rs.status,
 	rs.reasons, rs.environment, rs.adds, rs.changes, rs.destroys, rs.replaces, rs.has_changes,
-	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.plan_run_attempt, rs.summary, `
+	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.plan_run_attempt, rs.tool, rs.tool_version, rs.summary, `
 
 const runStackColsTail = `, rs.plan_text_truncated, rs.error_text, rs.plan_url, rs.plan_output, rs.blocked_by,
 	rs.via, rs.replan_after, rs.replan_refused, rs.source_run_id, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
@@ -716,7 +723,7 @@ const runStackColsNoText = runStackColsHead + `'' AS plan_text` + runStackColsTa
 
 // UpsertRunStacks records the affected stacks of a run. New rows take the
 // given status (pending by default) and mode (the run's by default), and
-// the given summary, change flag, plan artifact, plan run and source run, which is how
+// the given summary, change flag, plan artifact, plan run, source run and plan tool, which is how
 // an apply run inherits its plans; existing rows only have their wave,
 // reasons, via, replan_after, environment and plan output refreshed, so results already
 // reported are kept. An empty environment is v1.DefaultEnvironment.
@@ -731,11 +738,12 @@ func (s *Store) UpsertRunStacks(ctx context.Context, runID uuid.UUID, stacks []R
 		for _, rs := range sorted {
 			b.Queue(`
 				INSERT INTO run_stacks (run_id, stack_id, wave, mode, status, reasons, environment, plan_output,
-				                        summary, adds, changes, destroys, replaces, has_changes, plan_artifact, plan_run_id, via, replan_after, source_run_id)
+				                        summary, adds, changes, destroys, replaces, has_changes, plan_artifact, plan_run_id, via, replan_after, source_run_id,
+				                        tool, tool_version)
 				VALUES ($1, $2, $3,
 				        COALESCE(NULLIF($4::text, ''), (SELECT mode FROM runs WHERE id = $1), 'plan'),
 				        COALESCE(NULLIF($5::text, ''), 'pending'), $6::text[], $7, $8,
-				        $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::text[], $18::text[], $19::uuid)
+				        $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17::text[], $18::text[], $19::uuid, $20, $21)
 				ON CONFLICT (run_id, stack_id) DO UPDATE SET
 					wave = EXCLUDED.wave,
 					reasons = EXCLUDED.reasons,
@@ -747,7 +755,7 @@ func (s *Store) UpsertRunStacks(ctx context.Context, runID uuid.UUID, stacks []R
 				runID, rs.StackID, rs.Wave, string(rs.Mode), string(rs.Status), strs(nonNil(rs.Reasons)),
 				environmentOrDefault(rs.Environment), rs.PlanOutput,
 				rs.Summary, rs.Adds, rs.Changes, rs.Destroys, rs.Replaces, rs.HasChanges, rs.PlanArtifact, rs.PlanRunID,
-				nonNil(rs.Via), nonNil(rs.ReplanAfter), rs.SourceRunID)
+				nonNil(rs.Via), nonNil(rs.ReplanAfter), rs.SourceRunID, string(rs.Tool), rs.ToolVersion)
 		}
 		return tx.SendBatch(ctx, b).Close()
 	})
@@ -793,6 +801,8 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				plan_artifact = COALESCE($15::text, plan_artifact),
 				plan_run_id = COALESCE($16::bigint, plan_run_id),
 				plan_run_attempt = COALESCE($28::integer, plan_run_attempt),
+				tool = COALESCE($31::text, tool),
+				tool_version = COALESCE($32::text, tool_version),
 				plan_text = COALESCE($17::text, plan_text),
 				plan_text_truncated = COALESCE($18::boolean, plan_text_truncated),
 				error_text = COALESCE($19::text, error_text),
@@ -819,7 +829,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 		adds, changes, destroys, replaces, p.HasChanges, p.ExitCode, p.JobURL, p.PlanArtifact,
 		p.PlanRunID, text, truncated, p.ErrorText, startedStatuses, finishedStackStates, strs(p.IfStatus),
 		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused, p.PlanRunAttempt,
-		p.IfPlanRunID, p.IfPlanRunAttempt)
+		p.IfPlanRunID, p.IfPlanRunAttempt, p.Tool, p.ToolVersion)
 	if errors.Is(err, pgx.ErrNoRows) && (len(p.IfStatus) > 0 || p.IfPlanRunID != nil || p.IfPlanRunAttempt != nil) {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM run_stacks WHERE run_id = $1 AND stack_id = $2`, runID, stackID)
 	}

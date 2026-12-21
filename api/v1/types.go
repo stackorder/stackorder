@@ -712,11 +712,15 @@ type RunStack struct {
 	ExitCode     *int         `json:"exit_code,omitempty"`
 	JobURL       string       `json:"job_url,omitempty"`
 	PlanArtifact string       `json:"plan_artifact,omitempty"`
-	PlanText     string       `json:"plan_text,omitempty"`
-	Truncated    bool         `json:"truncated,omitempty"`
-	Checks       []Check      `json:"checks,omitempty"`
-	StartedAt    *time.Time   `json:"started_at,omitempty"`
-	FinishedAt   *time.Time   `json:"finished_at,omitempty"`
+	// Tool and ToolVersion name the exact tool and version that wrote the
+	// stack's plan; an apply of the saved plan must run the same.
+	Tool        Tool       `json:"tool,omitempty"`
+	ToolVersion string     `json:"tool_version,omitempty"`
+	PlanText    string     `json:"plan_text,omitempty"`
+	Truncated   bool       `json:"truncated,omitempty"`
+	Checks      []Check    `json:"checks,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 	// BlockedBy lists the keys of the failed predecessors that put a
 	// blocked stack in that state.
 	BlockedBy []string `json:"blocked_by,omitempty"`

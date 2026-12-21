@@ -40,11 +40,11 @@ func TestMigrateUpDownUp(t *testing.T) {
 		wantTables int
 		wantVer    uint
 	}{
-		{"up", s.Migrate, 24, 21},
-		{"up again is a no-op", s.Migrate, 24, 21},
+		{"up", s.Migrate, 24, 22},
+		{"up again is a no-op", s.Migrate, 24, 22},
 		{"down", s.MigrateDown, 0, 0},
 		{"down again is a no-op", s.MigrateDown, 0, 0},
-		{"up after down", s.Migrate, 24, 21},
+		{"up after down", s.Migrate, 24, 22},
 	}
 	for _, step := range steps {
 		require.NoError(t, step.apply(ctx), step.name)
@@ -508,7 +508,7 @@ func TestMigrateWithSingleConnectionPool(t *testing.T) {
 	t.Cleanup(s.Close)
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(21), ver)
+	assert.Equal(t, uint(22), ver)
 	assert.False(t, dirty)
 }
 

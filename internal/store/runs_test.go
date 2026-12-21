@@ -390,7 +390,8 @@ func TestRunStacks(t *testing.T) {
 
 	source := f.run(store.CreateRunParams{Mode: v1.ModePlan}).ID
 	rows := []store.RunStack{
-		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}, SourceRunID: &source},
+		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}, SourceRunID: &source,
+			Tool: v1.ToolTofu, ToolVersion: "1.10.6"},
 		{StackID: ids["stacks/a"], Wave: 0, Reasons: []v1.Reason{v1.ReasonChanged, v1.ReasonModule}, Environment: "production"},
 		{StackID: ids["stacks/c"], Wave: 0, Status: v1.StackSkipped, Mode: v1.ModePlan},
 	}
@@ -415,6 +416,12 @@ func TestRunStacks(t *testing.T) {
 	assert.Nil(t, got[0].SourceRunID)
 	require.NotNil(t, got[2].SourceRunID)
 	assert.Equal(t, source, *got[2].SourceRunID)
+	assert.Equal(t, v1.ToolTofu, got[2].Tool)
+	assert.Equal(t, "1.10.6", got[2].ToolVersion)
+	assert.Equal(t, v1.ToolTofu, got[2].ToV1().Tool)
+	assert.Equal(t, "1.10.6", got[2].ToV1().ToolVersion)
+	assert.Empty(t, got[0].Tool)
+	assert.Empty(t, got[0].ToolVersion)
 
 	a := ids["stacks/a"]
 	planned := v1.StackPlanned
@@ -430,6 +437,8 @@ func TestRunStacks(t *testing.T) {
 		PlanArtifact:   ptr(v1.PlanArtifactName("stacks/a", "abc123")),
 		PlanRunID:      ptr(int64(1)),
 		PlanRunAttempt: ptr(3),
+		Tool:           ptr(v1.ToolTerraform),
+		ToolVersion:    ptr("1.14.4"),
 		PlanText:       &text,
 	})
 	require.NoError(t, err)
@@ -444,6 +453,8 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, int64(1), updated.PlanRunID)
 	assert.Equal(t, 3, updated.PlanRunAttempt)
 	assert.Zero(t, got[0].PlanRunAttempt)
+	assert.Equal(t, v1.ToolTerraform, updated.Tool)
+	assert.Equal(t, "1.14.4", updated.ToolVersion)
 	assert.Equal(t, summary, updated.Summary)
 	assert.True(t, updated.PlanTextTruncated)
 	assert.LessOrEqual(t, len(updated.PlanText), store.MaxPlanTextBytes)
@@ -465,6 +476,7 @@ func TestRunStacks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, one.Wave)
 	assert.Equal(t, v1.StackPlanned, one.Status, "re-upserting keeps reported results")
+	assert.Equal(t, "1.14.4", one.ToolVersion, "re-upserting keeps the plan's tool version")
 
 	applying := v1.StackApplying
 	mode := v1.ModeApply
