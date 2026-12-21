@@ -212,6 +212,8 @@ func TestAPlanWhoseLaterChunkGitHubRefusesLeavesItsStacksOutstanding(t *testing.
 		require.NoError(t, err, "result of %s", en.Key)
 	}
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion, "the stacks of the refused chunk still have no plan")
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "failed before it planned these stacks", "an apply does not leave the refused chunk behind")
 
 	e.comment(7, applier, "stackorder plan")
 	seen := map[string]bool{}
