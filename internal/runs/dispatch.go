@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/graph"
 	"github.com/stackorder/stackorder/internal/store"
 )
 
@@ -133,7 +135,8 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	}
 	var pending []pendingSend
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		for _, g := range dispatchGroups(run.Mode, targets, cfg.Apply.MaxParallel) {
+		size := func(rs store.RunStack) int { return entrySize(run, rs, nodes, cfg) }
+		for _, g := range dispatchGroups(run.Mode, targets, cfg.Apply.MaxParallel, size) {
 			d, created, err := tx.CreateDispatchChunk(ctx, run.ID, wave, g.env, run.Mode, g.chunk)
 			if err != nil {
 				return storeErr(err, "record dispatch of run %s", run.ID)
@@ -186,29 +189,68 @@ type dispatchGroup struct {
 	rows  []store.RunStack
 }
 
-func dispatchGroups(mode v1.RunMode, rows []store.RunStack, maxParallel int) []dispatchGroup {
+// maxStacksInput leaves room under GitHub's 65,535-character limit on all
+// workflow_dispatch inputs for run_id, mode, wave and sha.
+const maxStacksInput = 60000
+
+// dispatchGroups splits the stacks of one wave into dispatches: one group
+// per environment for an apply, the default environment for any other
+// mode. Each group is cut into chunks, in key order, that hold at most
+// graph.MaxMatrixJobs stacks, at most maxParallel for an apply, and whose
+// stacks input, as size measures each entry, stays within maxStacksInput
+// characters. A single entry larger than that gets a chunk of its own.
+func dispatchGroups(mode v1.RunMode, rows []store.RunStack, maxParallel int, size func(store.RunStack) int) []dispatchGroup {
 	sorted := slices.Clone(rows)
 	slices.SortFunc(sorted, func(a, b store.RunStack) int { return strings.Compare(a.Key, b.Key) })
-	if mode != v1.ModeApply {
-		return []dispatchGroup{{env: v1.DefaultEnvironment, rows: sorted}}
-	}
+	limit := graph.MaxMatrixJobs
 	byEnv := map[string][]store.RunStack{}
-	for _, rs := range sorted {
-		env := firstNonEmpty(rs.Environment, v1.DefaultEnvironment)
-		byEnv[env] = append(byEnv[env], rs)
+	if mode == v1.ModeApply {
+		if maxParallel > 0 {
+			limit = min(limit, maxParallel)
+		}
+		for _, rs := range sorted {
+			env := firstNonEmpty(rs.Environment, v1.DefaultEnvironment)
+			byEnv[env] = append(byEnv[env], rs)
+		}
+	} else if len(sorted) > 0 {
+		byEnv[v1.DefaultEnvironment] = sorted
 	}
-	envs := make([]string, 0, len(byEnv))
-	for env := range byEnv {
-		envs = append(envs, env)
-	}
-	slices.Sort(envs)
 	var out []dispatchGroup
-	for _, env := range envs {
-		for i, part := range chunk(byEnv[env], maxParallel) {
+	for _, env := range slices.Sorted(maps.Keys(byEnv)) {
+		for i, part := range packStacks(byEnv[env], limit, size) {
 			out = append(out, dispatchGroup{env: env, chunk: i, rows: part})
 		}
 	}
 	return out
+}
+
+func packStacks(rows []store.RunStack, limit int, size func(store.RunStack) int) [][]store.RunStack {
+	var out [][]store.RunStack
+	start, used := 0, len("[]")
+	for i, rs := range rows {
+		n := size(rs)
+		if i > start {
+			if i-start >= limit || used+len(",")+n > maxStacksInput {
+				out = append(out, rows[start:i])
+				start, used = i, len("[]")
+			} else {
+				n += len(",")
+			}
+		}
+		used += n
+	}
+	if start < len(rows) {
+		out = append(out, rows[start:])
+	}
+	return out
+}
+
+func entrySize(run store.Run, rs store.RunStack, nodes map[string]v1.Stack, cfg *v1.RepoConfig) int {
+	b, err := json.Marshal(matrixEntries(run, []store.RunStack{rs}, nodes, cfg)[0])
+	if err != nil {
+		return maxStacksInput
+	}
+	return len(b)
 }
 
 func (s *Service) graphNodes(ctx context.Context, run store.Run) (map[string]v1.Stack, error) {
