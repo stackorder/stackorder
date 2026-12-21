@@ -38,6 +38,9 @@ exit "${FAKE_TF_EXIT:-0}"
 var fakeBinDir string
 
 func TestMain(m *testing.M) {
+	for _, name := range []string{"GITHUB_TOKEN", EnvGitHubToken} {
+		_ = os.Unsetenv(name)
+	}
 	dir, err := os.MkdirTemp("", "stackorder-faketf-")
 	if err != nil {
 		panic(err)
