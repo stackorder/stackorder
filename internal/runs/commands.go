@@ -255,12 +255,7 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 		keys: keys, prior: view.stored, trigger: trigger, requester: login,
 	}
 	if len(req.keys) == 0 {
-		req.keys = view.keys()
-		for _, key := range view.refused {
-			if !slices.Contains(req.keys, key) {
-				req.keys = append(req.keys, key)
-			}
-		}
+		req.keys = append(view.keys(), view.unplannedRefused()...)
 	}
 	if len(req.keys) == 0 {
 		var listed int
@@ -448,7 +443,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 }
 
 func nothingToApply(res gateResult) bool {
-	return len(res.view.runs) > 0 && len(res.keys) == 0
+	return len(res.view.runs) > 0 && len(res.keys) == 0 && len(res.view.unplannedRefused()) == 0
 }
 
 func gateSummary(failures []report.GateFailure) string {

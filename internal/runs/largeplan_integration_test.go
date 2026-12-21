@@ -144,14 +144,15 @@ func TestABarePlanCommentAfterARefusalPlansMoreThanASubsetPlannedSince(t *testin
 	var invalid *principal.InvalidError
 	require.ErrorAs(t, err, &invalid)
 
-	e.comment(7, applier, "stackorder plan stacks/prod/eu-west-1/network-000")
-	subset := e.gh.Dispatches()
-	require.Len(t, subset, 1)
-	require.Equal(t, []string{"stacks/prod/eu-west-1/network-000"}, entryKeys(entries(t, subset[0])))
+	e.planAgain(7, "stacks/prod/eu-west-1/network-000", 1)
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion, "the refused stacks still have no plan")
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "more than one matrix runs; comment `stackorder plan` to plan them", "an apply does not leave the refused stacks behind")
 
+	from := len(e.gh.Dispatches())
 	e.comment(7, applier, "stackorder plan")
 	seen := map[string]bool{}
-	for _, d := range e.dispatchesFrom(len(subset)) {
+	for _, d := range e.dispatchesFrom(from) {
 		for _, en := range entries(t, d) {
 			seen[en.Key] = true
 		}
