@@ -473,8 +473,8 @@ func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
 // again, except a --lock-timeout given on the command line, which is passed
 // even when it is 0. A -lock they carry decides whether the command locks.
 func (s *session) lockOptions(command string) (*bool, *time.Duration) {
-	args := append(shellFields(s.toolEnv(envCLIArgs)), shellFields(s.toolEnv(envCLIArgs+"_"+command))...)
-	envLock, envSetsLock := cliArg(args, "lock")
+	flags := cliFlags(append(shellFields(s.toolEnv(envCLIArgs+"_"+command)), shellFields(s.toolEnv(envCLIArgs))...))
+	envLock, envSetsLock := cliBool(flags, "lock")
 	switch {
 	case !envSetsLock && !s.st.eff.StateLockFor(s.mode):
 		return tf.Bool(false), nil
@@ -482,7 +482,7 @@ func (s *session) lockOptions(command string) (*bool, *time.Duration) {
 		return nil, nil
 	case s.lockTimeout != nil:
 		return nil, s.lockTimeout
-	case cliArgsSet(args, "lock-timeout"):
+	case cliFlagSet(flags, "lock-timeout"):
 		return nil, nil
 	}
 	if d := s.st.eff.LockTimeoutFor(s.mode); d > 0 {
@@ -491,26 +491,40 @@ func (s *session) lockOptions(command string) (*bool, *time.Duration) {
 	return nil, nil
 }
 
-func cliArgsSet(args []string, name string) bool {
-	for _, arg := range args {
-		if !strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if flag, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); flag == name {
-			return true
-		}
-	}
-	return false
+var cliValueFlags = map[string]bool{
+	"backup": true, "exclude": true, "exclude-file": true, "generate-config-out": true, "lock-timeout": true, "out": true,
+	"parallelism": true, "replace": true, "state": true, "state-out": true, "target": true, "target-file": true, "var": true, "var-file": true,
 }
 
-// cliArg reports whether args set the boolean flag name, and its last value.
-func cliArg(args []string, name string) (value, set bool) {
-	for _, arg := range args {
-		if !strings.HasPrefix(arg, "-") {
+// cliFlags returns the flags in args without their dashes, skipping the word
+// after a flag that takes a value, which the tool reads as that value.
+func cliFlags(args []string) []string {
+	var flags []string
+	for i := 0; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "-") {
 			continue
 		}
-		flag, v, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-		if flag != name {
+		flag := strings.TrimLeft(args[i], "-")
+		flags = append(flags, flag)
+		if name, _, hasValue := strings.Cut(flag, "="); !hasValue && cliValueFlags[name] {
+			i++
+		}
+	}
+	return flags
+}
+
+func cliFlagSet(flags []string, name string) bool {
+	return slices.ContainsFunc(flags, func(f string) bool {
+		n, _, _ := strings.Cut(f, "=")
+		return n == name
+	})
+}
+
+// cliBool reports whether flags set the boolean flag name, and its last value.
+func cliBool(flags []string, name string) (value, set bool) {
+	for _, f := range flags {
+		n, v, hasValue := strings.Cut(f, "=")
+		if n != name {
 			continue
 		}
 		set, value = true, true
