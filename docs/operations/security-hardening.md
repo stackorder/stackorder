@@ -59,7 +59,7 @@ Copy `sub_claim_prefix` into every condition, in place of `repo:acme/infra`. For
 
 The Stackorder server does not read `sub`. It binds runner tokens with the `repository` and `repository_id` claims, so the subject format matters only to the AWS trust policies.
 
-### The plan role
+### The plan role {#plan-role}
 
 It must trust both plan subjects: pull request jobs, and server-dispatched plan and drift jobs.
 
@@ -88,6 +88,8 @@ It must trust both plan subjects: pull request jobs, and server-dispatched plan 
 ```
 
 Give it read access to state, write access to the state lock (`plan` takes it: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB table), and the read-only permissions your providers need to plan. Nothing else: anyone who can push a branch to the repository can run a plan job with it.
+
+To keep the role read-only on state, set [`state_lock: false`](/configuration/workflows#state-lock) in `stackorder.yaml`: plans and drift checks then run with `-lock=false` and never write the lock. A plan made without the lock can read a state an apply is replacing at that moment; Terraform and OpenTofu refuse to apply such a saved plan as stale, so the apply job fails instead of applying it. An apply always takes the lock, with the apply role.
 
 Pass it to both wrappers: `aws-role-arn` in `stackorder-plan.yml` and `aws-plan-role-arn` in `stackorder-run.yml`. Without `aws-plan-role-arn`, dispatched plans and drift checks use `aws-role-arn` and, when that is empty too, run without AWS credentials.
 

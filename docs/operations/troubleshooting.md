@@ -15,6 +15,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
 | `stackorder/plan` in progress after the plan workflow run finished, or a plan check titled `Result unknown: the job ended without reporting` | [Plan job ended without reporting](#plan-unreported) |
 | A plan check failed with "the plan job ended (…) after it reported the plan", or an apply refused because "the plan job … has not finished", "job … of workflow run … is named after no stack", "the plan artifact is missing" or "workflow run … that made the plan no longer exists" | [Plan job failed after reporting](#plan-job-failed) |
+| A plan, apply or drift check failed with `Error acquiring the state lock` | [State lock held](#state-lock-held) |
 | `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
 | No reaction to a comment command | [Command ignored](#command-ignored) |
@@ -154,9 +155,25 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 
 **Fix.** Read the failed job's log and fix the cause, then plan again: re-run the stack's `stackorder/plan: <key>` check, or `stackorder/plan` for every affected stack, comment `stackorder plan`, re-run all jobs of the workflow run, or push. "Re-run failed jobs" reports to the finished run and its plan job gets `409 conflict`, as for any [finished plan run](#oidc).
 
+## State lock held {#state-lock-held}
+
+**Symptom.** A plan, apply or drift job failed with `Error acquiring the state lock`. The error text of its result, on the stack's check and the run page, includes the tool's lock info: the lock id, the operation and who holds it.
+
+**Why.** Every plan, apply and drift job waits for a state lock another process holds, up to its [lock timeout](/configuration/workflows#state-lock), 5 minutes by default, and fails when the lock is still held after that. Two causes look the same:
+
+- **Contention.** Another job used the stack for longer than the timeout: an apply of another pull request, a pull request plan, which runs outside the per-stack concurrency group of `stackorder-run.yml`, or a drift check. The lock info shows a job that is still running or has just finished. Nothing is wrong with the stack.
+- **A stale lock.** A job died while it held the lock and nobody releases it; every later job of the stack fails the same way after waiting. The lock info names a job that ended long ago. See [Cancelled job left the state lock](#cancelled-job) and [Runner died mid-apply](#force-state).
+
+**Fix.**
+
+- For contention, run the job again once the other one has finished: comment `stackorder apply` again for an apply, whose pull request kept its locks as in [Apply failed in a wave](#apply-failed), or push or comment `stackorder plan` for a plan. If applies of the stack regularly take longer than the timeout, raise `state_lock_timeout`, for `apply` or for every mode, in `stackorder.yaml` or the stack's `.stackorder.yaml`.
+- For a stale lock, make sure no job is using the stack's state and release the lock as in step 2 of [Runner died mid-apply](#force-state), then run the job again.
+
+A timeout of `0` makes jobs fail at once on a held lock, as before Stackorder waited for it. A `-lock-timeout` in `TF_CLI_ARGS`, `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` takes the place of the setting; see [The state lock](/reference/cli#state-lock).
+
 ## Cancelled job left the state lock {#cancelled-job}
 
-**Symptom.** A plan or drift check fails with `Error acquiring the state lock` after a newer push cancelled a plan of the same stack, or a cancelled job's log has the warning `stackorder <mode> of <stack> was interrupted`.
+**Symptom.** A plan or drift check fails with `Error acquiring the state lock`, after waiting out its [lock timeout](/configuration/workflows#state-lock), after a newer push cancelled a plan of the same stack, or a cancelled job's log has the warning `stackorder <mode> of <stack> was interrupted`.
 
 **Why.** When GitHub cancels a job, the runner gives it about 10 s before killing it. The CLI passes the interrupt on to Terraform or OpenTofu, which normally stops and releases the state lock in that time (see [Cancelling a job](/reference/cli#cancel)). A tool still refreshing or applying 5 s after the interrupt is killed by the CLI, or with the job by the runner, and leaves the lock held: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB lock item. With `stackorder/actions` v1.3.1 or earlier the interrupt never reaches the CLI, so any cancelled job that held the lock leaves it.
 

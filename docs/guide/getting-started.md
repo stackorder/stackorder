@@ -150,7 +150,7 @@ A repository created after July 15, 2026 answers with an immutable prefix that c
 
 ### The plan role
 
-Trusted by two kinds of job of `acme/infra`: pull request plan jobs, whose token subject is `repo:acme/infra:pull_request`, and the plan and drift jobs the server dispatches to `stackorder-run.yml`, which always run under the environment `default` and so carry `repo:acme/infra:environment:default`. Give it read access to state and the read-only permissions your providers need to plan. `plan` takes the state lock by default, so it also needs to write the lock: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB table.
+Trusted by two kinds of job of `acme/infra`: pull request plan jobs, whose token subject is `repo:acme/infra:pull_request`, and the plan and drift jobs the server dispatches to `stackorder-run.yml`, which always run under the environment `default` and so carry `repo:acme/infra:environment:default`. Give it read access to state and the read-only permissions your providers need to plan. `plan` takes the state lock by default, so it also needs to write the lock: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB table. With [`state_lock: false`](/configuration/workflows#state-lock) in `stackorder.yaml`, plans and drift checks run without the lock and the role can be read-only on state.
 
 ```json
 {

@@ -92,7 +92,7 @@ instances:
       TF_VAR_replicas: "3"
 ```
 
-An override may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred` and `outputs`. The map is the instance set, like the list, so name every instance, even those with nothing to override. A map that lists only `production` drops `staging` from the directory.
+An override may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock` and `outputs`. The map is the instance set, like the list, so name every instance, even those with nothing to override. A map that lists only `production` drops `staging` from the directory.
 
 In JSON, such as a stack's `config` in the API, `instances` is always a map.
 
@@ -123,6 +123,7 @@ The settings of an instance come from three levels: the root `stackorder.yaml`, 
 | `backend_config` | Root entries, then stack entries, then instance entries, in that order |
 | `var_files` | Root entries, then stack entries, then the instance's `from_var_files` file if any, then instance entries, in that order |
 | `env` | Per variable name: the instance's value, else the stack's, else the root's |
+| `state_lock_timeout`, `state_lock` | Per mode: the instance's value, else the stack's, else the root's, else `5m` and `true`; in the object form `drift` falls back to the same level's `plan` |
 | `depends_on`, `ignore_inferred` | The stack's list followed by the instance's |
 | `environment` | The first of the instance's `environment`, the stack's and the best match in the root `environments` map that renders non-empty, else the instance name, else `default` |
 | `workspace` | The instance's, else the stack's, rendered; none when neither is set or it renders empty or `default` |
