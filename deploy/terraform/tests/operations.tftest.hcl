@@ -421,6 +421,48 @@ run "stop_timeout_below_fargate_minimum" {
   expect_failures = [var.stop_timeout_seconds]
 }
 
+run "health_check_grace_period_default" {
+  command = plan
+
+  assert {
+    condition     = aws_ecs_service.this.health_check_grace_period_seconds == 60
+    error_message = "The health check grace period must stay 60 s by default."
+  }
+}
+
+run "health_check_grace_period" {
+  command = plan
+
+  variables {
+    health_check_grace_period_seconds = 900
+  }
+
+  assert {
+    condition     = aws_ecs_service.this.health_check_grace_period_seconds == 900
+    error_message = "health_check_grace_period_seconds must become the service's health check grace period, so a long start-up migration is not cut short."
+  }
+}
+
+run "health_check_grace_period_fractional" {
+  command = plan
+
+  variables {
+    health_check_grace_period_seconds = 1.5
+  }
+
+  expect_failures = [var.health_check_grace_period_seconds]
+}
+
+run "health_check_grace_period_negative" {
+  command = plan
+
+  variables {
+    health_check_grace_period_seconds = -1
+  }
+
+  expect_failures = [var.health_check_grace_period_seconds]
+}
+
 run "image_digest_and_arm64" {
   command = plan
 

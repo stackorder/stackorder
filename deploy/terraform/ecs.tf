@@ -153,7 +153,7 @@ resource "aws_ecs_service" "this" {
   wait_for_steady_state  = var.wait_for_steady_state
 
   enable_ecs_managed_tags            = true
-  health_check_grace_period_seconds  = 60
+  health_check_grace_period_seconds  = var.health_check_grace_period_seconds
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
 

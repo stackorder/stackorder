@@ -549,6 +549,18 @@ old task keeps serving. The deployment circuit breaker rolls back a task
 that never becomes healthy, and `wait_for_steady_state` makes the apply
 fail in that case.
 
+While the new task migrates, `/healthz` answers, so the container health
+check passes, but `/readyz` answers 503 until the migrations finish. ECS
+ignores the load balancer check for `health_check_grace_period_seconds`
+(60) after the task starts; after that, three failed checks 15 seconds
+apart make ECS replace the task, which kills a migration still running and
+leaves the schema dirty (see
+[Recover from a dirty migration](https://docs.stackorder.io/operations/troubleshooting#dirty-migration)).
+Before an upgrade whose release notes warn of a long migration, raise
+`health_check_grace_period_seconds` above the time the migrations take,
+or apply them beforehand with the new image's `stackorder-server migrate`
+from somewhere that reaches the database.
+
 ECS retries a failed image pull until the deployment times out, so a
 private package or a tag that does not exist yet would hold an apply for
 the whole timeout. `verify_image` (on by default) prevents that for images
@@ -597,7 +609,9 @@ container that fails it is replaced.
 
 `/healthz` answers as long as the process serves HTTP and does not touch
 the database, so the container check fails only when the process itself
-stops answering. Readiness, database included, stays with the load
+stops answering. The server answers it from the moment it binds the listen
+port, before it waits for the migration lock and runs the migrations, so a
+long migration does not fail the container check. Readiness, database included, stays with the load
 balancer's `/readyz` check, which gates deployments and drives the circuit
 breaker. ECS also marks a task that fails the load balancer check
 unhealthy and replaces it, so a database outage still makes ECS replace
@@ -825,6 +839,7 @@ No modules.
 | <a name="input_enable_execute_command"></a> [enable\_execute\_command](#input\_enable\_execute\_command) | Enable ECS Exec. The SSM agent needs a writable root file system, so this also turns readonlyRootFilesystem off and grants the task role the ssmmessages permissions. | `bool` | `false` | no |
 | <a name="input_health_check_command"></a> [health\_check\_command](#input\_health\_check\_command) | Container health check command, starting with CMD or CMD-SHELL. The default runs the server's healthcheck subcommand, which GETs /healthz on the listen port. The distroless image has no shell or curl, so a replacement must be a command the image itself provides. Empty turns the container health check off and leaves task health to the load balancer check on /readyz. | `list(string)` | `["CMD", "/stackorder-server", "healthcheck"]` | no |
 | <a name="input_stop_timeout_seconds"></a> [stop\_timeout\_seconds](#input\_stop\_timeout\_seconds) | Seconds ECS waits after SIGTERM before it kills the container (stopTimeout), 2 to 120 on Fargate. The server drains HTTP for up to 15 s, then its workers for up to 30 s plus 5 s for cancelled handlers, so a value under 50 can cut the drain short. | `number` | `60` | no |
+| <a name="input_health_check_grace_period_seconds"></a> [health\_check\_grace\_period\_seconds](#input\_health\_check\_grace\_period\_seconds) | Seconds ECS ignores failing load balancer health checks of a new task (health\_check\_grace\_period\_seconds). A task fails /readyz until its start-up migrations finish, and the load balancer marks it unhealthy after three failed checks 15 s apart, so a task still migrating about 45 s after this period is replaced and its migration killed, which leaves the schema dirty. Raise it before an upgrade with a long migration, or run the migrate command before the upgrade. | `number` | `60` | no |
 | <a name="input_wait_for_steady_state"></a> [wait\_for\_steady\_state](#input\_wait\_for\_steady\_state) | Make terraform apply wait until the new tasks pass /readyz, so an apply of an upgrade fails when the deployment rolls back. | `bool` | `true` | no |
 | <a name="input_deployment_timeout"></a> [deployment\_timeout](#input\_deployment\_timeout) | How long terraform apply waits for the service to reach a steady state when wait\_for\_steady\_state is true, as the create and update timeout of the ECS service, such as 20m or 1h. | `string` | `"20m"` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the server log group in days. | `number` | `30` | no |
