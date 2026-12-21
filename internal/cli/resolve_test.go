@@ -696,3 +696,58 @@ func TestRepositoryRoot(t *testing.T) {
 	assert.Equal(t, ExitFailure, r.code)
 	assert.Contains(t, r.stderr, "is not a directory")
 }
+
+func wideResolve(n int) *v1.ResolveResponse {
+	resp := &v1.ResolveResponse{Waves: [][]string{{}}}
+	for i := range n {
+		key := fmt.Sprintf("stacks/s%03d", i)
+		resp.Affected = append(resp.Affected, v1.AffectedStack{Key: key, Reasons: []v1.Reason{v1.ReasonModule}})
+		resp.Waves[0] = append(resp.Waves[0], key)
+		resp.Matrix.Include = append(resp.Matrix.Include, v1.MatrixEntry{Stack: key, Key: key, Environment: v1.DefaultEnvironment, SHA: headSHA})
+	}
+	return resp
+}
+
+func TestResolveAboveTheMatrixLimit(t *testing.T) {
+	t.Run("resolved locally", func(t *testing.T) {
+		h := newHarness(t)
+		fs := newFakeServer(t)
+		h.ci(fs, "pull_request", prPayload())
+		t.Setenv(EnvServerURL, deadURL(t))
+		installDeps(t, &fakeDeps{graph: sampleGraph(), changed: []string{"modules/vpc/main.tf"}, resolve: wideResolve(257)})
+
+		r := h.run("resolve")
+		assert.Equal(t, ExitFailure, r.code, r.stderr)
+		assert.Contains(t, r.stderr, "affects 257 stacks, more than the 256 jobs")
+		assert.NotContains(t, h.outputs(), "matrix", "the plan job gets no matrix GitHub cannot expand")
+		checks := fs.neutralChecks()
+		require.Len(t, checks, 1)
+		assert.Equal(t, "stackorder/resolve", checks[0].Name)
+		assert.Equal(t, "failure", checks[0].Conclusion)
+		assert.Equal(t, "Too many stacks to plan", checks[0].Output.Title)
+		assert.Contains(t, checks[0].Output.Summary, "#large-repositories")
+	})
+	t.Run("from a server that did not refuse it", func(t *testing.T) {
+		h := newHarness(t)
+		fs := newFakeServer(t)
+		h.ci(fs, "pull_request", prPayload())
+		installDeps(t, &fakeDeps{graph: sampleGraph(), changed: []string{"modules/vpc/main.tf"}, resolveErr: errors.New("must not resolve locally")})
+		fs.setResolve(*wideResolve(300))
+
+		r := h.run("resolve")
+		assert.Equal(t, ExitFailure, r.code, r.stderr)
+		assert.Contains(t, r.stderr, "affects 300 stacks")
+		assert.Empty(t, fs.neutralChecks(), "the server owns the checks of a run it resolved")
+	})
+	t.Run("at the limit", func(t *testing.T) {
+		h := newHarness(t)
+		fs := newFakeServer(t)
+		h.ci(fs, "pull_request", prPayload())
+		t.Setenv(EnvServerURL, deadURL(t))
+		installDeps(t, &fakeDeps{graph: sampleGraph(), changed: []string{"modules/vpc/main.tf"}, resolve: wideResolve(256)})
+
+		r := h.run("resolve")
+		require.Equal(t, 0, r.code, r.stderr)
+		assert.Equal(t, "256", h.outputs()["count"])
+	})
+}
