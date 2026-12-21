@@ -20,13 +20,14 @@ import (
 	"github.com/stackorder/stackorder/internal/store"
 )
 
-// DispatchWave dispatches stackorder-run.yml for one wave of a run: once
-// per environment for an apply, chunked to apply.max_parallel stacks per
-// dispatch, and once under the default environment for every pending stack
-// of a plan or drift run, which only has wave 0. Calling it again for a
-// wave already dispatched, for a wave behind the run, or before the wave
-// before it finished cleanly does nothing. A wave with nothing to dispatch
-// advances the run at once.
+// DispatchWave dispatches stackorder-run.yml for one wave of a run: per
+// environment for an apply, and under the default environment for every
+// pending stack of a plan or drift run, which only has wave 0. Each is
+// split into chunks of at most v1.MaxMatrixJobs stacks, apply.max_parallel
+// for an apply, whose stacks input stays within maxStacksInput characters.
+// Calling it again for a wave already dispatched, for a wave behind the
+// run, or before the wave before it finished cleanly does nothing. A wave
+// with nothing to dispatch advances the run at once.
 func (s *Service) DispatchWave(ctx context.Context, runID string, wave int) error {
 	id, err := parseRunID(runID)
 	if err != nil {
@@ -188,16 +189,9 @@ type dispatchGroup struct {
 	rows  []store.RunStack
 }
 
-// maxStacksInput leaves room under GitHub's 65,535-character limit on all
-// workflow_dispatch inputs for run_id, mode, wave and sha.
+// Leaves room under maxDispatchInputs for run_id, mode, wave and sha.
 const maxStacksInput = 60000
 
-// dispatchGroups splits the stacks of one wave into dispatches: one group
-// per environment for an apply, the default environment for any other
-// mode. Each group is cut into chunks, in key order, that hold at most
-// v1.MaxMatrixJobs stacks, at most maxParallel for an apply, and whose
-// stacks input, as size measures each entry, stays within maxStacksInput
-// characters. A single entry larger than that gets a chunk of its own.
 func dispatchGroups(mode v1.RunMode, rows []store.RunStack, maxParallel int, size func(store.RunStack) int) []dispatchGroup {
 	sorted := slices.Clone(rows)
 	slices.SortFunc(sorted, func(a, b store.RunStack) int { return strings.Compare(a.Key, b.Key) })
@@ -417,8 +411,7 @@ func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d s
 	return s.settleUnknown(ctx, run, changed, "workflow run not found: "+repo.FullName+" was archived before the failed dispatch could be sent again")
 }
 
-// maxDispatchInputs is the most characters GitHub accepts in all the
-// inputs of one workflow_dispatch.
+// GitHub's limit on the characters of all the inputs of one workflow_dispatch.
 const maxDispatchInputs = 65535
 
 type dispatchError struct {
