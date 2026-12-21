@@ -34,7 +34,9 @@ var ReservedEnvNames = []string{"PATH", "HOME"}
 
 // GitHubProviderEnvNames are the GitHub Terraform provider's variables, which
 // may be configured although they start with the reserved GITHUB_ prefix.
-// The CLI reads none of them for itself.
+// The CLI reads only GITHUB_TOKEN for itself, from its own process
+// environment, as the fallback checks' token when STACKORDER_GITHUB_TOKEN is
+// unset or empty; a configured env value reaches the tool and the hooks only.
 var GitHubProviderEnvNames = []string{
 	"GITHUB_TOKEN", "GITHUB_OWNER", "GITHUB_BASE_URL",
 	"GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PEM_FILE",
