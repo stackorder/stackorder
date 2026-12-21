@@ -166,7 +166,7 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 
 **Fix.**
 
-- For contention, run the job again once the other one has finished: comment `stackorder apply` again for an apply, whose pull request kept its locks as in [Apply failed in a wave](#apply-failed), or push or comment `stackorder plan` for a plan. If applies of the stack regularly take longer than the timeout, raise `state_lock_timeout`, for `apply` or for every mode, in `stackorder.yaml` or the stack's `.stackorder.yaml`.
+- For contention, run the job again once the other one has finished. For a plan, push or comment `stackorder plan`. For an apply after a `stackorder apply` comment, comment `stackorder apply` again; the pull request kept its locks as in [Apply failed in a wave](#apply-failed). For an apply in `on_merge` mode, where `stackorder apply` is refused and the run released its locks when it ended, apply the failed stack and the stacks it blocked, wave by wave, with a [manual run](/reference/cli#apply) from a checkout of the default branch, `stackorder apply --local --stack <stack>`. If the other job regularly holds the lock for longer than the timeout, raise `state_lock_timeout` for the mode that timed out, `plan`, `apply` or `drift`, or for every mode, in `stackorder.yaml` or the stack's `.stackorder.yaml`.
 - For a stale lock, make sure no job is using the stack's state and release the lock as in step 2 of [Runner died mid-apply](#force-state), then run the job again.
 
 A timeout of `0` makes jobs fail at once on a held lock, as before Stackorder waited for it. A `-lock-timeout` in `TF_CLI_ARGS`, `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` takes the place of the setting; see [The state lock](/reference/cli#state-lock).
