@@ -741,6 +741,23 @@ func TestResultStatusAndDuplicates(t *testing.T) {
 	res.Artifact, res.Summary = "a", &v1.PlanSummary{Adds: 2}
 	assert.False(t, duplicateResult(row, v1.StackPlanned, res))
 	assert.False(t, duplicateResult(store.RunStack{Status: v1.StackPending}, v1.StackPlanned, res))
+
+	res.Summary = &v1.PlanSummary{Adds: 1}
+	row.Tool, row.ToolVersion = v1.ToolTerraform, "1.9.5"
+	res.Tool, res.ToolVersion = v1.ToolTerraform, "1.9.5"
+	assert.True(t, duplicateResult(row, v1.StackPlanned, res))
+	res.ToolVersion = "1.9.6"
+	assert.False(t, duplicateResult(row, v1.StackPlanned, res), "a plan made by another version is not a repeat")
+	res.Tool, res.ToolVersion = v1.ToolTofu, "1.9.5"
+	assert.False(t, duplicateResult(row, v1.StackPlanned, res), "a plan made by another tool is not a repeat")
+	res.Tool, res.ToolVersion = "", ""
+	assert.True(t, duplicateResult(row, v1.StackPlanned, res), "a result from a CLI that reports no version repeats the recorded one")
+	res.Tool, res.ToolVersion = v1.ToolTerraform, "1.9.6"
+	assert.True(t, duplicateResult(store.RunStack{Status: v1.StackPlanned, ExitCode: &zero, PlanArtifact: "a", Summary: &v1.PlanSummary{Adds: 1}, HasChanges: true, Mode: v1.ModePlan}, v1.StackPlanned, res),
+		"a row that recorded no version still accepts a repeat")
+	applied := store.RunStack{Status: v1.StackApplied, ExitCode: &zero, HasChanges: true, Mode: v1.ModeApply, Tool: v1.ToolTerraform, ToolVersion: "1.9.5"}
+	assert.True(t, duplicateResult(applied, v1.StackApplied, v1.StackResult{Status: v1.ResultSuccess, HasChanges: true, Tool: v1.ToolTerraform, ToolVersion: "1.9.6"}),
+		"an apply row keeps its plan's version and compares no tool")
 }
 
 func TestCutUTF8(t *testing.T) {

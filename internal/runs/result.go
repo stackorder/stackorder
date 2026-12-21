@@ -218,6 +218,9 @@ func duplicateResult(row store.RunStack, target v1.StackStatus, res v1.StackResu
 	if res.Artifact != "" && row.Mode != v1.ModeApply && row.PlanArtifact != res.Artifact {
 		return false
 	}
+	if tool, version := plannedTool(res); version != "" && row.Mode != v1.ModeApply && row.ToolVersion != "" && (row.Tool != tool || row.ToolVersion != version) {
+		return false
+	}
 	return res.Summary == nil || reflect.DeepEqual(row.Summary, res.Summary)
 }
 
