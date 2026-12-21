@@ -8,9 +8,6 @@ import (
 	"github.com/stackorder/stackorder/internal/config"
 )
 
-// MaxMatrixJobs is the most jobs GitHub Actions generates from one matrix.
-const MaxMatrixJobs = 256
-
 // BuildMatrix turns affected stacks into the GitHub Actions matrix that plans
 // them at sha, one entry per stack ordered by wave and then key. An empty
 // environment becomes v1.DefaultEnvironment and an empty path is taken from
