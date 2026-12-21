@@ -122,7 +122,7 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 				}
 				applied = &v
 				res.keys = v.unapplied()
-				res.allApplied = len(view.rows) > 0 && len(res.keys) == 0 && len(view.unplannedRefused()) == 0
+				res.allApplied = len(view.rows) > 0 && len(res.keys) == 0 && len(view.unplanned()) == 0
 			}
 		}
 	}
@@ -151,9 +151,9 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
 		if in.stacks == nil && len(in.keys) == 0 {
-			if refused := res.view.unplannedRefused(); len(refused) > 0 {
-				res.failures = append(res.failures, report.GateFailure{Layer: report.LayerPlans, Stacks: refused,
-					Reason: fmt.Sprintf("the plan workflow refused these stacks of the head commit %s, more than one matrix runs; comment `stackorder plan` to plan them", shortSHA(pull.HeadSHA))})
+			if unplanned := res.view.unplanned(); len(unplanned) > 0 {
+				res.failures = append(res.failures, report.GateFailure{Layer: report.LayerPlans, Stacks: unplanned,
+					Reason: fmt.Sprintf("a plan of the head commit %s failed before it planned these stacks; comment `stackorder plan` to plan them", shortSHA(pull.HeadSHA))})
 			}
 		}
 		stale, err := staleAppliedNoops(ctx, s.st, res.view, in.pr, res.keys, pull.Merged)
