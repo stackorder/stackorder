@@ -69,6 +69,7 @@ func TestStateLockFlagsOfPlanAndDrift(t *testing.T) {
 		{name: "a zero flag when TF_CLI_ARGS takes the lock over TF_CLI_ARGS_plan", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS": "-lock=true -lock-timeout=10m", "TF_CLI_ARGS_plan": "-lock=false"}, flags: []string{"--lock-timeout=0"}, want: []string{"-lock-timeout=0s"}},
 		{name: "a var file named like the lock flag", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": `-var-file "-lock=true"`}, want: []string{"-lock=false"}},
 		{name: "a var file named like the timeout flag", env: map[string]string{"TF_CLI_ARGS": "-var-file -lock-timeout=1m"}, want: []string{"-lock-timeout=5m0s"}},
+		{name: "an operator inside $() is part of the value", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-var x=$(a;b) -lock=true"}, want: []string{"-lock-timeout=5m0s"}},
 		{name: "the tool stops at a shell operator", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-parallelism=4 ; -lock=true"}, want: []string{"-lock=false"}},
 		{name: "a separate timeout value", env: map[string]string{"TF_CLI_ARGS": "-lock-timeout 2m -lock=true"}, want: []string{}},
 		{name: "a variable named lock is not the flag", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-var lock=true"}, want: []string{"-lock=false"}},
@@ -204,7 +205,8 @@ func TestStateLockRefusals(t *testing.T) {
 
 func TestShellFields(t *testing.T) {
 	tests := map[string][]string{
-		"":                                  nil,
+		"":                                  {},
+		"-var x=$(a;b) -lock=true":          {"-var", "x=$(a;b)", "-lock=true"},
 		"  -lock=false \t -parallelism=4\n": {"-lock=false", "-parallelism=4"},
 		`-var 'a=b c' -var "d=e f"`:         {"-var", "a=b c", "-var", "d=e f"},
 		`-var a\ b -var "x=\"y\""`:          {"-var", "a b", "-var", `x="y"`},
