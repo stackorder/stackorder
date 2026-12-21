@@ -193,6 +193,12 @@ function StackDetails({ runId, stack, onClose }: { runId: string; stack: RunStac
             <dd>{formatDuration(new Date(stack.finished_at).getTime() - new Date(stack.started_at).getTime())}</dd>
           </>
         )}
+        {stack.tool_version && (
+          <>
+            <dt>Planned with</dt>
+            <dd class="mono">{`${stack.tool ?? 'terraform'} ${stack.tool_version}`}</dd>
+          </>
+        )}
         {stack.plan_artifact && (
           <>
             <dt>Plan artifact</dt>
