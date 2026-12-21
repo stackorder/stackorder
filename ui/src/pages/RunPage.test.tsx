@@ -94,6 +94,7 @@ describe('RunPage', () => {
       'https://dashboard.infracost.io/org/acme/runs/7732',
     );
     expect(within(drawer).getByText('Exit code').nextElementSibling).toHaveTextContent('1');
+    expect(within(drawer).getByText('Planned with').nextElementSibling).toHaveTextContent('tofu 1.10.6');
     expect(within(drawer).getByText('11m 47s')).toBeInTheDocument();
     fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }));
     await waitFor(() => {
@@ -131,6 +132,19 @@ describe('RunPage', () => {
     const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
     expect(within(drawer).queryByText('Instance')).not.toBeInTheDocument();
     expect(within(drawer).queryByText('Workspace')).not.toBeInTheDocument();
+  });
+
+  it('leaves out the tool of a stack whose plan recorded no version', async () => {
+    const withoutVersion: Run = clone(run);
+    const eks = withoutVersion.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (eks) {
+      delete eks.tool;
+      delete eks.tool_version;
+    }
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(withoutVersion) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).queryByText('Planned with')).not.toBeInTheDocument();
   });
 
   it('explains why a stack has no plan text', async () => {

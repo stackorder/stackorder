@@ -118,6 +118,8 @@
       "exit_code": 1,
       "job_url": "https://github.com/acme/infra/actions/runs/17438203/job/48902313",
       "plan_artifact": "stackorder-plan-stacks-prod-eks-20025c95-4f9c2d1e8b7a6c5d3e2f1a0b9c8d7e6f5a4b3c2d",
+      "tool": "tofu",
+      "tool_version": "1.10.6",
       "plan_text": "OpenTofu used the selected providers to generate the following execution\nplan. Resource actions are indicated with the following symbols:\n  ~ update in-place\n-/+ destroy and then create replacement\n\nOpenTofu will perform the following actions:\n\n  # module.eks.aws_eks_node_group.default will be updated in-place\n  ~ resource \"aws_eks_node_group\" \"default\" {\n        id = \"prod:default\"\n      ~ scaling_config {\n          ~ desired_size = 3 -> 4\n            # (2 unchanged attributes hidden)\n        }\n    }\n\n  # module.eks.aws_launch_template.nodes must be replaced\n-/+ resource \"aws_launch_template\" \"nodes\" {\n      ~ id                   = \"lt-0123456789abcdef0\" -> (known after apply)\n      ~ vpc_security_group_ids = [ # forces replacement\n          - \"sg-0aa11bb22cc33dd44\",\n          + \"sg-0ee55ff66aa77bb88\",\n        ]\n        # (9 unchanged attributes hidden)\n    }\n\nPlan: 1 to add, 1 to change, 1 to destroy.\n\nError: waiting for EKS Node Group (prod:default) update: unexpected state 'Failed', wanted target 'Successful'.\n  last error: NodeCreationFailure: Instances failed to join the kubernetes cluster\n\n  with module.eks.aws_eks_node_group.default,\n  on .terraform/modules/eks/node_group.tf line 12, in resource \"aws_eks_node_group\" \"default\":\n  12: resource \"aws_eks_node_group\" \"default\" {\n",
       "checks": [
         {
