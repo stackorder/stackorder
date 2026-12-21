@@ -483,6 +483,8 @@ An apply or drift result also carries `resources`, the [resource list](#stack-re
   "exit_code": 2,
   "job_url": "https://github.com/acme/infra/actions/runs/12345678901",
   "plan_artifact": "stackorder-plan-stacks-prod-vpc-69df0ef0-9b2f7c1d4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
+  "tool": "tofu",
+  "tool_version": "1.10.0",
   "plan_text": "OpenTofu will perform the following actions: ...",
   "plan_output": "full",
   "started_at": "2026-09-28T09:14:03Z",
@@ -490,7 +492,7 @@ An apply or drift result also carries `resources`, the [resource list](#stack-re
 }
 ```
 
-A row can also carry `instance`, `workspace`, `truncated`, `checks` (the stack's named checks), `blocked_by` (the failed predecessors of a `blocked` stack), `replan_after` (in an apply run, the stacks before this one whose plans change outputs; its apply job plans it again after they apply, see [Waves](/guide/how-it-works#waves)), `lock` (the orchestration lock on the stack now, whichever run holds it; `stackorder apply` applies only while it names its own run) and `plan_url` (the full plan text in the [artifact bucket](/reference/server-configuration#artifact-bucket), when `plan_text` holds only its beginning).
+A row can also carry `instance`, `workspace`, `truncated`, `checks` (the stack's named checks), `blocked_by` (the failed predecessors of a `blocked` stack), `replan_after` (in an apply run, the stacks before this one whose plans change outputs; its apply job plans it again after they apply, see [Waves](/guide/how-it-works#waves)), `lock` (the orchestration lock on the stack now, whichever run holds it; `stackorder apply` applies only while it names its own run) and `plan_url` (the full plan text in the [artifact bucket](/reference/server-configuration#artifact-bucket), when `plan_text` holds only its beginning). `tool` and `tool_version` are the exact tool and version that made the stack's plan, as the plan job reported them; an apply row carries its plan's, and the apply is dispatched with that version (see [Tool version](/guide/how-it-works#tool-version)). A plan recorded by an older server has neither.
 
 ### `POST /v1/runs/{id}/stacks/{key}/checks/{name}` {#check-verdict}
 
@@ -546,6 +548,8 @@ The run with its per-stack rows. A `pull_request` token may read only its own pu
       "status": "applying",
       "reasons": ["module"],
       "plan_artifact": "stackorder-plan-stacks-prod-vpc-69df0ef0-9b2f7c1d4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
+      "tool": "tofu",
+      "tool_version": "1.10.0",
       "plan_output": "full"
     },
     {
@@ -557,6 +561,8 @@ The run with its per-stack rows. A `pull_request` token may read only its own pu
       "status": "planned",
       "reasons": ["dependent"],
       "plan_artifact": "stackorder-plan-stacks-prod-apps-4b32b4c4-9b2f7c1d4e5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c",
+      "tool": "tofu",
+      "tool_version": "1.10.0",
       "plan_output": "full"
     }
   ],
