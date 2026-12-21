@@ -557,6 +557,11 @@ func shellFields(s string) []string {
 			word.WriteRune(r)
 		case r == '\'' || r == '"':
 			quote, inWord = r, true
+		case strings.ContainsRune(";&|<>", r):
+			if inWord {
+				fields = append(fields, word.String())
+			}
+			return fields
 		case r == ' ' || r == '\t' || r == '\n':
 			if inWord {
 				fields = append(fields, word.String())
