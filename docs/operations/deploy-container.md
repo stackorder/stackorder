@@ -122,7 +122,7 @@ spec:
     spec:
       containers:
         - name: stackorder
-          image: ghcr.io/stackorder/stackorder:latest
+          image: ghcr.io/stackorder/stackorder:X.Y.Z
           ports:
             - containerPort: 8080
           envFrom:
@@ -155,7 +155,7 @@ To apply migrations before the server starts, so a long one finishes before any 
 ```yaml
       initContainers:
         - name: migrate
-          image: ghcr.io/stackorder/stackorder:latest
+          image: ghcr.io/stackorder/stackorder:X.Y.Z
           args: [migrate]
           env:
             - name: DATABASE_URL
@@ -163,7 +163,7 @@ To apply migrations before the server starts, so a long one finishes before any 
                 secretKeyRef: { name: stackorder, key: DATABASE_URL }
 ```
 
-Here the Secret `stackorder` holds `DATABASE_URL`, `STACKORDER_SESSION_KEY` and the five `GITHUB_*` values. The image declares its user by name, `nonroot`, and Kubernetes can only verify `runAsNonRoot` against a numeric user, so the example sets `runAsUser` to the distroless `nonroot` id, 65532.
+Replace `X.Y.Z` with the release to run. Here the Secret `stackorder` holds `DATABASE_URL`, `STACKORDER_SESSION_KEY` and the five `GITHUB_*` values. The image declares its user by name, `nonroot`, and Kubernetes can only verify `runAsNonRoot` against a numeric user, so the example sets `runAsUser` to the distroless `nonroot` id, 65532.
 
 ## Postgres {#postgres}
 
