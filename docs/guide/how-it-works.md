@@ -120,6 +120,14 @@ Every plan of a pull request reads the outputs of the stacks it depends on as th
 
 Stacks after predecessors whose plans change no outputs apply their saved plans as before. Only predecessors the run applies, or an earlier apply of the same commit applied, count: a stack a subset apply leaves out, and no earlier apply applied, changes no outputs in it. So `stackorder apply` again without a new plan plans a refused stack again and refuses it again; after `stackorder plan`, its new plan already reads the applied outputs and is applied. An earlier apply counts only while the newest plan of the stack it applied still changes outputs, so after a `stackorder plan` of only that stack, plan the stacks after it again too before applying them. Consumers in other repositories are outside the run's waves.
 
+### Tool version {#tool-version}
+
+Each plan job installs the version that `tool_version` sets for the stack, or the reusable workflow's `tool-version` input, `latest` by default, and reports the exact version it ran. The server records it with the plan, and the run page shows it. An apply installs that recorded version, whatever `tool_version` or `tool-version` says by then, because Terraform and OpenTofu refuse a plan file another version wrote. So a release published between the plan and the apply, or a `tool_version` changed on the default branch meanwhile, does not make the saved plan unusable. An apply that plans again, after an expired artifact, with `apply.from_plan: false` or after earlier stacks changed outputs, runs the recorded version too. A plan recorded by a server older than this release carries no version, and its apply installs the configured one.
+
+Before it reads a saved plan, `stackorder apply` compares the tool and version it runs with the recorded ones and [refuses](/operations/troubleshooting#tool-version) with exit 3 when they differ, so a workflow that installs another version gets a refusal that names both instead of the tool's error.
+
+A floating version, such as `latest` or `"1.9"`, is resolved by each plan job when it starts, so two plans of one run can use different releases when one is published while the run waits for a free runner. Each stack's apply still runs the version of its own plan. Pin an exact version, such as `tool_version: "1.10.6"`, so plans are reproducible.
+
 ### Locks {#locks}
 
 A stack lock is an orchestration lock in Postgres, separate from the S3 state lock. The server takes locks on all affected stacks before it dispatches wave 0. It releases them when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).

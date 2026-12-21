@@ -195,7 +195,7 @@ GitHub cancels a job when a newer push supersedes a plan under `cancel-in-progre
 | `aws-role-session-name` | both | empty | The AWS role session name: a name, or a JSON object with `plan`, `apply` and `drift` keys, `drift` falling back to `plan`; `plan.yml` uses `plan`. Every character outside `[A-Za-z0-9_+=,.@-]` becomes `-` and the name is cut at 64 characters. Empty keeps the credentials action's default, `GitHubActions`. |
 | `aws-region` | both | `us-east-1` | The AWS region for the credentials. |
 | `tool` | both | `terraform` | `terraform` or `tofu`, for stacks whose matrix entry names no tool. |
-| `tool-version` | both | `latest` | The tool version to install, for stacks whose matrix entry pins none. |
+| `tool-version` | both | `latest` | The tool version to install, for stacks whose matrix entry pins none. An apply's matrix entry pins the exact version that made the stack's plan, so this applies to plans and drift checks; see [Tool version](/guide/how-it-works#tool-version). |
 | `stackorder-version` | both | `latest` | The `stackorder` CLI release to install: `1.2.3`, `v1.2.3` or `latest`. `plan.yml` resolves `latest` once, in the resolve job. |
 | `runner` | both | `ubuntu-latest` | The runner label jobs run on, or a JSON array or object for `runs-on`. |
 | `max-parallel` | both | `6` | The most matrix jobs that run at once. |
