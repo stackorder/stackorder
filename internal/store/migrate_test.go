@@ -269,7 +269,8 @@ func TestMigrateWithProgress(t *testing.T) {
 	}
 	require.NoError(t, s.MigrateWithProgress(ctx, progress))
 
-	want := []any{locked{3, all[3:]}}
+	want := make([]any, 0, len(all)-2)
+	want = append(want, locked{3, all[3:]})
 	for _, m := range all[3:] {
 		want = append(want, m)
 	}
