@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -255,8 +256,13 @@ func TestServerStartRefusesDirtySchema(t *testing.T) {
 	cfg, err := server.LoadConfig(func(name string) string { return vars[name] })
 	require.NoError(t, err)
 
-	_, err = server.New(t.Context(), cfg, server.WithLogger(slog.New(slog.DiscardHandler)))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	_, err = server.New(t.Context(), cfg, server.WithListener(ln), server.WithLogger(slog.New(slog.DiscardHandler)))
 	require.Error(t, err)
+	_, acceptErr := ln.Accept()
+	assert.ErrorIs(t, acceptErr, net.ErrClosed, "a failed start closes the listener it was answering on")
 	assert.Contains(t, err.Error(), fmt.Sprintf("schema is dirty at version %d", target),
 		"the start-up error names the dirty version")
 	assert.Contains(t, err.Error(), "stackorder-server migrate --force N",
@@ -266,4 +272,85 @@ func TestServerStartRefusesDirtySchema(t *testing.T) {
 
 	var dirty *store.SchemaDirtyError
 	assert.ErrorAs(t, err, &dirty, "the start-up error carries the typed dirty error")
+}
+
+func get(t *testing.T, url string) (int, string) {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(body)
+}
+
+func TestStartupAnswersLivenessUntilMigrationsFinish(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	holder, err := pgx.Connect(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close(context.Background()) })
+	_, err = holder.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, store.MigrationLockKey)
+	require.NoError(t, err)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	base := "http://" + ln.Addr().String()
+	vars := map[string]string{server.EnvDatabaseURL: dsn, server.EnvBaseURL: base}
+	cfg, err := server.LoadConfig(func(name string) string { return vars[name] })
+	require.NoError(t, err)
+	var logs lockedBuffer
+	created := make(chan error, 1)
+	var srv *server.Server
+	go func() {
+		var err error
+		srv, err = server.New(context.Background(), cfg, server.WithListener(ln), server.WithLogger(server.NewLogger(&logs, slog.LevelInfo, server.LogFormatJSON)))
+		created <- err
+	}()
+
+	require.Eventually(t, func() bool {
+		code, _ := get(t, base+"/healthz")
+		return code == http.StatusOK
+	}, waitFor, 20*time.Millisecond, "liveness passes while the instance waits for the migration lock")
+	code, body := get(t, base+"/readyz")
+	assert.Equal(t, http.StatusServiceUnavailable, code)
+	assert.Contains(t, body, "the server is starting: waiting for the migration lock")
+	code, _ = get(t, base+"/setup")
+	assert.Equal(t, http.StatusServiceUnavailable, code, "nothing else is served before the migrations")
+	assert.Contains(t, logs.String(), `"msg":"waiting for the migration lock"`)
+	select {
+	case err := <-created:
+		t.Fatalf("New returned while another instance held the migration lock: %v", err)
+	default:
+	}
+
+	_, err = holder.Exec(t.Context(), `SELECT pg_advisory_unlock($1)`, store.MigrationLockKey)
+	require.NoError(t, err)
+	select {
+	case err := <-created:
+		require.NoError(t, err)
+	case <-time.After(waitFor):
+		t.Fatal("New did not return once the migration lock was released")
+	}
+	latest, err := store.LatestMigration()
+	require.NoError(t, err)
+	assert.Contains(t, logs.String(), `"msg":"acquired the migration lock"`)
+	assert.Contains(t, logs.String(), fmt.Sprintf(`"msg":"applying migration","version":%d`, latest))
+	assert.Contains(t, logs.String(), `"msg":"applied migrations"`)
+	code, body = get(t, base+"/readyz")
+	assert.Equal(t, http.StatusServiceUnavailable, code, "not ready until Run serves the full handler")
+	assert.Contains(t, body, "migrations are done")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	require.Eventually(t, func() bool {
+		code, _ := get(t, base+"/readyz")
+		return code == http.StatusOK
+	}, waitFor, 20*time.Millisecond)
+	code, _ = get(t, base+"/setup")
+	assert.NotEqual(t, http.StatusServiceUnavailable, code, "Run serves the full handler on the same listener")
+	cancel()
+	require.NoError(t, <-done)
 }

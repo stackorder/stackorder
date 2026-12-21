@@ -4,6 +4,11 @@
 // metrics registry and the HTTP API with the embedded UI, behind one
 // http.Server. cmd/stackorder-server and the integration tests use it.
 //
+// New binds the listener before it runs the migrations and answers on it
+// with api.Starting until Run serves the full handler, so liveness checks
+// pass while an instance waits for the migration lock or migrates, and
+// readiness checks fail until it can serve.
+//
 // Without GitHub App credentials the server runs in setup mode: it
 // migrates the database and serves only the /setup pages, /healthz and
 // /readyz, with no GitHub client, workers or scheduler. Whenever /setup can
@@ -119,14 +124,19 @@ type Server struct {
 	handler http.Handler
 	http    *http.Server
 	ln      net.Listener
+	served  chan error
+	stage   atomic.Pointer[string]
+	serving atomic.Pointer[http.Handler]
 
 	started   atomic.Bool
 	closeOnce sync.Once
 	closeErr  error
 }
 
-// New validates cfg, opens the store and runs the migrations, builds every
-// component and binds the listener, but starts nothing: Run does. In setup
+// New validates cfg, opens the store, binds the listener, runs the
+// migrations and builds every component, but starts nothing else: Run does.
+// From binding the listener until Run, it answers on it with api.Starting:
+// /healthz answers 200 and /readyz 503 with the start-up stage. In setup
 // mode only the store, the metrics registry and the API in setup mode are
 // built. On error everything opened so far is closed.
 func New(ctx context.Context, cfg Config, opts ...Option) (_ *Server, err error) {
@@ -174,12 +184,11 @@ func New(ctx context.Context, cfg Config, opts ...Option) (_ *Server, err error)
 	if s.st, err = store.Open(ctx, cfg.DatabaseURL, store.WithDefaultMaxConns(cfg.PoolMaxConns())); err != nil {
 		return nil, fmt.Errorf("server: open the database: %w", err)
 	}
-	if err := s.st.Migrate(ctx); err != nil {
-		var dirty *store.SchemaDirtyError
-		if errors.As(err, &dirty) {
-			return nil, fmt.Errorf("server: cannot start: %w. Repair the schema at the version named, then run `stackorder-server migrate --force N` with the recovered version N before starting; see the dirty-migration recovery steps in docs/operations/troubleshooting.md", dirty)
-		}
-		return nil, fmt.Errorf("server: migrate the database: %w", err)
+	if err := s.listen(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.migrate(ctx); err != nil {
+		return nil, err
 	}
 	s.metrics = metrics.New()
 
@@ -198,14 +207,41 @@ func New(ctx context.Context, cfg Config, opts ...Option) (_ *Server, err error)
 	if s.tracing != nil {
 		s.handler = s.tracing.wrap(s.handler)
 	}
+	return s, nil
+}
+
+const (
+	stageLock     = "waiting for the migration lock"
+	stageMigrated = "migrations are done; setting up"
+)
+
+func (s *Server) setStage(stage string) { s.stage.Store(&stage) }
+
+func (s *Server) stageName() string {
+	if p := s.stage.Load(); p != nil {
+		return *p
+	}
+	return stageLock
+}
+
+func (s *Server) listen(ctx context.Context) error {
 	if s.ln == nil {
 		lc := net.ListenConfig{}
-		if s.ln, err = lc.Listen(ctx, "tcp", cfg.Listen); err != nil {
-			return nil, fmt.Errorf("server: listen on %s: %w", cfg.Listen, err)
+		ln, err := lc.Listen(ctx, "tcp", s.cfg.Listen)
+		if err != nil {
+			return fmt.Errorf("server: listen on %s: %w", s.cfg.Listen, err)
 		}
+		s.ln = ln
 	}
+	starting := api.Starting(s.stageName, s.cfg.SetupMode)
 	s.http = &http.Server{
-		Handler:           s.handler,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if h := s.serving.Load(); h != nil {
+				(*h).ServeHTTP(w, r)
+				return
+			}
+			starting.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: ReadHeaderTimeout,
 		ReadTimeout:       ReadTimeout,
 		WriteTimeout:      WriteTimeout,
@@ -213,7 +249,40 @@ func New(ctx context.Context, cfg Config, opts ...Option) (_ *Server, err error)
 		MaxHeaderBytes:    MaxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
-	return s, nil
+	s.served = make(chan error, 1)
+	go func() { s.served <- s.http.Serve(s.ln) }()
+	s.log.InfoContext(ctx, "listening; /healthz answers, /readyz answers 503 until start-up finishes", "addr", s.Addr())
+	return nil
+}
+
+func (s *Server) migrate(ctx context.Context) error {
+	s.setStage(stageLock)
+	s.log.InfoContext(ctx, "waiting for the migration lock")
+	var started time.Time
+	var applied int
+	err := s.st.MigrateWithProgress(ctx, store.MigrateProgress{
+		Locked: func(current uint, pending []store.Migration) {
+			started = time.Now()
+			s.log.InfoContext(ctx, "acquired the migration lock", "schema_version", current, "pending_migrations", len(pending))
+		},
+		Applying: func(m store.Migration) {
+			applied++
+			s.setStage(fmt.Sprintf("migrating to version %d (%s)", m.Version, m.Name))
+			s.log.InfoContext(ctx, "applying migration", "version", m.Version, "name", m.Name)
+		},
+	})
+	if err != nil {
+		var dirty *store.SchemaDirtyError
+		if errors.As(err, &dirty) {
+			return fmt.Errorf("server: cannot start: %w. Repair the schema at the version named, then run `stackorder-server migrate --force N` with the recovered version N before starting; see the dirty-migration recovery steps in docs/operations/troubleshooting.md", dirty)
+		}
+		return fmt.Errorf("server: migrate the database: %w", err)
+	}
+	if applied > 0 {
+		s.log.InfoContext(ctx, "applied migrations", "count", applied, "duration", time.Since(started).String())
+	}
+	s.setStage(stageMigrated)
+	return nil
 }
 
 func (s *Server) compose(ctx context.Context, deps *api.Deps) error {
@@ -372,9 +441,9 @@ func (s *Server) Config() Config { return s.cfg }
 // Store returns the server's store, for in-process tests and diagnostics.
 func (s *Server) Store() *store.Store { return s.st }
 
-// Run serves until ctx ends, then shuts down: the listener stops
-// accepting and in-flight requests get up to ShutdownTimeout to finish,
-// then the scheduler stops and the worker pool drains its handlers, and
+// Run serves the full handler on the listener New bound until ctx ends,
+// then shuts down: the listener stops accepting and in-flight requests get
+// up to ShutdownTimeout to finish, then the scheduler stops and the worker pool drains its handlers, and
 // finally the store is closed. Outside setup mode it first enqueues an
 // installation sync and starts the worker pool and the scheduler. It
 // returns nil after a clean shutdown, the listener's error when serving
@@ -392,8 +461,9 @@ func (s *Server) Run(ctx context.Context) error {
 		wg.Go(func() { poolErr = s.pool.Run(background) })
 		wg.Go(func() { _ = s.sched.Run(background) })
 	}
-	served := make(chan error, 1)
-	go func() { served <- s.http.Serve(s.ln) }()
+	handler := s.handler
+	s.serving.Store(&handler)
+	served := s.served
 	s.log.InfoContext(ctx, "stackorder server started", "addr", s.Addr(), "base_url", s.cfg.BaseURL,
 		"setup_mode", s.cfg.SetupMode, "version", version.Version, "commit", version.Commit)
 	s.logSetupURL(ctx)
@@ -453,13 +523,17 @@ func (s *Server) enqueueStartupSync(ctx context.Context) {
 	}
 }
 
-// Close releases what New opened: the listener, the store and the trace
+// Close releases what New opened: the HTTP server and its listener, the
+// store and the trace
 // exporter, flushing pending spans. Run calls it on return; call it
 // directly only for a Server that is never run. It is safe to call more
 // than once.
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		var errs []error
+		if s.http != nil {
+			_ = s.http.Close()
+		}
 		if s.ln != nil {
 			if err := s.ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				errs = append(errs, fmt.Errorf("server: close listener: %w", err))
