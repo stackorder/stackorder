@@ -53,6 +53,12 @@
 // function; any other error is logged and answered with 500 internal
 // without its message.
 //
+// # Start-up
+//
+// Until New's handler takes over, the server answers with Starting: /healthz
+// answers 200, /readyz answers 503 unavailable naming the start-up stage,
+// and everything else answers 503 unavailable.
+//
 // # Setup mode
 //
 // A server started without App credentials serves only /setup*, /healthz
