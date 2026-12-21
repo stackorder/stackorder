@@ -1357,7 +1357,9 @@ Waves are the longest-path layering of the affected subgraph over
 (256, GitHub's matrix limit) stacks, at most `apply.max_parallel` for an
 apply, and an encoded `stacks` input of at most 60,000 characters, which
 keeps the whole dispatch under GitHub's 65,535-character input limit. A
-refused dispatch's error names its stack count and input size, and one past
+stack a dispatch already carries is never packed again, so dispatching a
+wave a second time sends nothing new even if the packing would now cut it
+differently. A refused dispatch's error names its stack count and input size, and one past
 the input limit is reported as that rather than as a missing workflow. A
 pull request whose resolution affects more than `v1.MaxMatrixJobs` stacks
 cannot be planned by `stackorder-plan.yml`'s single matrix, so `UploadGraph`
