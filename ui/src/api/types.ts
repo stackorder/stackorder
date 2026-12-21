@@ -336,7 +336,6 @@ export interface RunStack {
   exit_code?: number;
   job_url?: string;
   plan_artifact?: string;
-  /** The exact tool and version that made the stack's plan. */
   tool?: Tool;
   tool_version?: string;
   plan_text?: string;
