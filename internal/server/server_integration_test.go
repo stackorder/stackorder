@@ -318,7 +318,9 @@ func TestStartupAnswersLivenessUntilMigrationsFinish(t *testing.T) {
 	assert.Contains(t, body, "the server is starting: waiting for the migration lock")
 	code, _ = get(t, base+"/setup")
 	assert.Equal(t, http.StatusServiceUnavailable, code, "nothing else is served before the migrations")
-	assert.Contains(t, logs.String(), `"msg":"waiting for the migration lock"`)
+	assert.Eventually(t, func() bool {
+		return strings.Contains(logs.String(), `"msg":"waiting for the migration lock"`)
+	}, waitFor, 20*time.Millisecond)
 	select {
 	case err := <-created:
 		t.Fatalf("New returned while another instance held the migration lock: %v", err)
