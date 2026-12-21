@@ -1365,9 +1365,12 @@ pull request whose resolution affects more than `v1.MaxMatrixJobs` stacks
 cannot be planned by `stackorder-plan.yml`'s single matrix, so `UploadGraph`
 records the graph and the affected stacks on the run and fails it as a
 resolve failure that points to a `stackorder plan` comment, which plans
-those stacks through chunked dispatches. Until a later plan run at the head
-covers each refused stack, `planView.status()` is failed and the gate refuses
-a bare or on-merge apply at layer 3; the CLI
+those stacks through chunked dispatches. The stacks a failed plan run at the
+head never planned, those of such a refusal or of a chunk GitHub refused
+after accepting another, stay outstanding (`planView.unplanned()`) until
+another plan run at the head covers them: `planView.status()` is failed, a
+bare `stackorder plan` requests them, and the gate refuses a bare or
+on-merge apply at layer 3; the CLI
 fails `resolve` the same way on a local resolution. Wave n+1 is dispatched
 when every stack of wave n is terminal and none failed. Locks are taken on all affected stacks before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
