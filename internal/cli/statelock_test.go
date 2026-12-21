@@ -62,6 +62,9 @@ func TestStateLockFlagsOfPlanAndDrift(t *testing.T) {
 		{name: "drift keeps its own state lock", command: "drift", root: "state_lock: { plan: false, drift: true }\n", want: []string{"-lock-timeout=5m0s"}},
 		{name: "an instance takes the lock again", root: "state_lock: false\n", stack: "instances:\n  prod: { state_lock: true }\n  dev: {}\n", key: "stacks/app:prod", want: []string{"-lock-timeout=5m0s"}},
 		{name: "TF_CLI_ARGS carries -lock", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS": "-lock=true"}, want: []string{}},
+		{name: "a variable named lock is not the flag", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-var lock=true"}, want: []string{"-lock=false"}},
+		{name: "a quoted value is not a flag", env: map[string]string{"TF_CLI_ARGS_plan": `-var "tags=a -lock-timeout=1m"`}, want: []string{"-lock-timeout=5m0s"}},
+		{name: "a quoted flag", env: map[string]string{"TF_CLI_ARGS_plan": `'-lock-timeout=2m'`}, want: []string{}},
 		{name: "the flag overrides the configuration", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout", "45s"}, want: []string{"-lock-timeout=45s"}},
 		{name: "the flag overrides TF_CLI_ARGS_plan", env: map[string]string{"TF_CLI_ARGS_plan": "-lock-timeout=2m"}, flags: []string{"--lock-timeout=45s"}, want: []string{"-lock-timeout=45s"}},
 		{name: "a zero flag overrides the configuration", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout=0"}, want: []string{"-lock-timeout=0s"}},
@@ -187,4 +190,17 @@ func TestStateLockRefusals(t *testing.T) {
 		assert.Contains(t, r.stderr, "state_lock.apply: an apply always takes the state lock")
 		assert.NotContains(t, h.tfCommands(), "plan")
 	})
+}
+
+func TestShellFields(t *testing.T) {
+	tests := map[string][]string{
+		"":                                  nil,
+		"  -lock=false \t -parallelism=4\n": {"-lock=false", "-parallelism=4"},
+		`-var 'a=b c' -var "d=e f"`:         {"-var", "a=b c", "-var", "d=e f"},
+		`-var a\ b -var "x=\"y\""`:          {"-var", "a b", "-var", `x="y"`},
+		`-var 'a=\n' ''`:                    {"-var", `a=\n`, ""},
+	}
+	for in, want := range tests {
+		assert.Equal(t, want, shellFields(in), in)
+	}
 }
