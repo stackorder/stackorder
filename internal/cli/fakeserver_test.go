@@ -150,6 +150,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		}
 		f.mu.Lock()
 		f.checkRuns = append(f.checkRuns, req)
+		f.auth["check-runs"] = append(f.auth["check-runs"], r.Header.Get("Authorization"))
 		status := f.fail["check-runs"]
 		f.mu.Unlock()
 		if status != 0 {

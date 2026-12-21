@@ -153,6 +153,26 @@ func TestPlanDegradesWhenTheServerIsUnreachable(t *testing.T) {
 	}
 }
 
+func TestPlanKeepsTheFallbackCheckTokenFromTheTool(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	t.Setenv(EnvServerURL, deadURL(t))
+	actions := "ghs_" + strings.Repeat("a", 36)
+	t.Setenv("STACKORDER_GITHUB_TOKEN", actions)
+	t.Setenv("GITHUB_TOKEN", "ghp_"+strings.Repeat("p", 36))
+
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, 0, r.code, r.stderr)
+	require.Len(t, fs.neutralChecks(), 1)
+	assert.Equal(t, []string{"Bearer " + actions}, fs.auth["check-runs"])
+	calls := h.tfLog()
+	require.NotEmpty(t, calls)
+	for _, c := range calls {
+		assert.NotContains(t, c.env, "STACKORDER_GITHUB_TOKEN", c.args)
+	}
+}
+
 func TestPlanFailures(t *testing.T) {
 	tests := []struct {
 		name       string

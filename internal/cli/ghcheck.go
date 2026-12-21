@@ -98,7 +98,7 @@ func (a *app) postCheck(ctx context.Context, gh *Context, conclusion, name, titl
 		return
 	}
 	if gh.Token == "" {
-		msg := fmt.Sprintf("GITHUB_TOKEN is not set, so the %s %q check was not created", conclusion, name)
+		msg := fmt.Sprintf("neither %s nor GITHUB_TOKEN is set, so the %s %q check was not created", tf.EnvGitHubToken, conclusion, name)
 		a.log.Warn(msg)
 		a.annotate("warning", msg)
 		return

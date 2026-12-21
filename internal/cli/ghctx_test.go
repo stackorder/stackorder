@@ -131,6 +131,24 @@ func TestLoadContext(t *testing.T) {
 			},
 		},
 		{
+			name:  "the fallback check token of the actions wins over GITHUB_TOKEN",
+			event: "schedule",
+			env:   map[string]string{"STACKORDER_GITHUB_TOKEN": "ghs_actions", "GITHUB_TOKEN": "ghp_provider"},
+			want: func(c Context) Context {
+				c.EventName, c.SHA, c.Token = "schedule", mergeSHA, "ghs_actions"
+				return c
+			},
+		},
+		{
+			name:  "GITHUB_TOKEN when the actions pass no token",
+			event: "schedule",
+			env:   map[string]string{"STACKORDER_GITHUB_TOKEN": ""},
+			want: func(c Context) Context {
+				c.EventName, c.SHA = "schedule", mergeSHA
+				return c
+			},
+		},
+		{
 			name:  "no payload",
 			event: "schedule",
 			env:   map[string]string{"GITHUB_SERVER_URL": "", "GITHUB_API_URL": "", "GITHUB_RUN_ID": "x"},

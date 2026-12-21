@@ -166,7 +166,7 @@ func TestResolveNeutralCheckProblems(t *testing.T) {
 		setup func(t *testing.T, fs *fakeServer)
 		want  string
 	}{
-		{name: "no token", setup: func(t *testing.T, _ *fakeServer) { t.Setenv("GITHUB_TOKEN", "") }, want: "GITHUB_TOKEN is not set"},
+		{name: "no token", setup: func(t *testing.T, _ *fakeServer) { t.Setenv("GITHUB_TOKEN", "") }, want: "neither STACKORDER_GITHUB_TOKEN nor GITHUB_TOKEN is set"},
 		{name: "token cannot write checks", setup: func(_ *testing.T, fs *fakeServer) { fs.failWith("check-runs", 403, "") }, want: "GitHub returned 403"},
 		{name: "no repository", setup: func(t *testing.T, _ *fakeServer) { t.Setenv("GITHUB_REPOSITORY", "") }, want: "the repository and commit are unknown"},
 	}

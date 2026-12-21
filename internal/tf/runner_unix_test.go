@@ -81,6 +81,16 @@ func TestRunnerDirAndEnv(t *testing.T) {
 	assert.Equal(t, "override", call.Env["TF_IN_AUTOMATION"])
 }
 
+func TestRunnerLeavesOutTheFallbackCheckToken(t *testing.T) {
+	t.Setenv(EnvGitHubToken, "ghs_actions")
+	t.Setenv("GITHUB_TOKEN", "ghp_provider")
+	f := newFakeTF(t, "terraform")
+	require.NoError(t, f.runner().Init(f.ctx(), nil, InitOptions{}))
+	call := f.lastCall()
+	assert.NotContains(t, call.Env, EnvGitHubToken)
+	assert.Equal(t, "ghp_provider", call.Env["GITHUB_TOKEN"])
+}
+
 func TestSelectWorkspaceArgv(t *testing.T) {
 	tests := []struct {
 		workspace string

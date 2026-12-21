@@ -71,7 +71,7 @@ func HookPath(repoRoot, name string) string {
 }
 
 // RunHook runs HookPath(repoRoot, name) with bash in repoRoot, with env added
-// to the process environment, streaming its output to stdout and stderr (nil
+// to the process environment without EnvGitHubToken, streaming its output to stdout and stderr (nil
 // discards). It returns ran == false and no error when the script does not
 // exist. A script without the executable bit is refused with
 // ErrHookNotExecutable, except on Windows, which has no such bit. A non-zero
