@@ -26,7 +26,9 @@ import (
 // split into chunks of at most v1.MaxMatrixJobs stacks, apply.max_parallel
 // for an apply, whose stacks input stays within maxStacksInput characters.
 // Calling it again for a wave already dispatched, for a wave behind the
-// run, or before the wave before it finished cleanly does nothing. A wave
+// run, or before the wave before it finished cleanly does nothing: a stack
+// a dispatch already carries is never packed again, even when the packing
+// would now cut its chunk differently. A wave
 // with nothing to dispatch advances the run at once.
 func (s *Service) DispatchWave(ctx context.Context, runID string, wave int) error {
 	id, err := parseRunID(runID)
@@ -94,6 +96,12 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	started := v1.RunApplying
 	if run.Mode != v1.ModeApply {
 		started = v1.RunPlanning
+	}
+	if len(targets) > 0 {
+		targets = slices.DeleteFunc(slices.Clone(targets), func(rs store.RunStack) bool { return rs.DispatchID != nil })
+		if len(targets) == 0 {
+			return nil
+		}
 	}
 	if len(targets) == 0 {
 		if run.Mode == v1.ModeApply {
