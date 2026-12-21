@@ -460,7 +460,8 @@ func TestDispatchGroupsKeepPlansWithinTheMatrixLimit(t *testing.T) {
 		}
 	}
 	assert.True(t, slices.IsSorted(keys), "chunks follow key order")
-	assert.Len(t, keys, 600, "every stack is in exactly one chunk")
+	assert.Len(t, keys, 600, "every stack is in a chunk")
+	assert.Len(t, slices.Compact(keys), 600, "no stack is in two chunks")
 
 	drift := dispatchGroups(v1.ModeDrift, rows[:257], 6, unitSize)
 	assert.Equal(t, []string{"default/0:256", "default/1:1"}, groupSummary(drift))
