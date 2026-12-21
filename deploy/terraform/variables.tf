@@ -446,6 +446,17 @@ variable "stop_timeout_seconds" {
   }
 }
 
+variable "health_check_grace_period_seconds" {
+  description = "Seconds ECS ignores failing load balancer health checks of a new task (health_check_grace_period_seconds). A task fails /readyz until its start-up migrations finish, and the load balancer marks it unhealthy after three failed checks 15 s apart, so a task still migrating about 45 s after this period is replaced and its migration killed, which leaves the schema dirty. Raise it before an upgrade with a long migration, or run the migrate command before the upgrade."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.health_check_grace_period_seconds >= 0 && var.health_check_grace_period_seconds <= 2147483647 && floor(var.health_check_grace_period_seconds) == var.health_check_grace_period_seconds
+    error_message = "health_check_grace_period_seconds must be a whole number between 0 and 2147483647."
+  }
+}
+
 variable "wait_for_steady_state" {
   description = "Make terraform apply wait until the new tasks pass /readyz, so an apply of an upgrade fails when the deployment rolls back."
   type        = bool
