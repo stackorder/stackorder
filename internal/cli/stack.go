@@ -448,7 +448,6 @@ func (s *session) runner() *tf.Runner {
 // lockTimeoutFlag holds the --lock-timeout flag of plan, apply and drift.
 type lockTimeoutFlag struct {
 	value string
-	set   bool
 }
 
 func (f *lockTimeoutFlag) register(cmd *cobra.Command) {
