@@ -104,24 +104,21 @@ func (a *app) runApply(ctx context.Context, o applyOptions, lockTimeout *time.Du
 	if err := s.loadStack(); err != nil {
 		return failed("%w", err)
 	}
-	var (
-		recorded *v1.PlanSummary
-		upstream []string
-	)
+	var row *v1.RunStack
 	sha := gh.SHA
 	if o.local {
 		if err := s.startLocalRun(ctx); err != nil {
 			return err
 		}
 	} else {
-		run, row, err := s.confirmRun(ctx)
-		if err != nil {
+		var run *v1.Run
+		if run, row, err = s.confirmRun(ctx); err != nil {
 			return err
 		}
-		recorded, upstream, sha = row.Summary, row.ReplanAfter, run.SHA
+		sha = run.SHA
 	}
 	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}}
-	oc.err = s.apply(ctx, sha, o.planFile, o.local, recorded, upstream, oc)
+	oc.err = s.apply(ctx, sha, o.planFile, row, oc)
 	switch {
 	case oc.err != nil:
 		s.fail(&oc.res, oc.err)
@@ -222,7 +219,15 @@ func (s *session) startLocalRun(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, recorded *v1.PlanSummary, upstream []string, oc *applyOutcome) error {
+func (s *session) apply(ctx context.Context, sha, planFlag string, row *v1.RunStack, oc *applyOutcome) error {
+	fresh := row == nil
+	var (
+		recorded *v1.PlanSummary
+		upstream []string
+	)
+	if row != nil {
+		recorded, upstream = row.Summary, row.ReplanAfter
+	}
 	oc.res.Artifact = s.artifact(sha)
 	if err := s.detectTool(ctx); err != nil {
 		return err
@@ -241,12 +246,17 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		}
 	}
 	jsonFile := planJSONPath(oc.planFile)
+	replanning := len(upstream) > 0 && !fresh
 	if !fresh && fileExists(oc.planFile) {
+		if replanning || s.st.cfg.Apply.FromPlanEnabled() {
+			if err := s.checkPlanTool(row); err != nil {
+				return err
+			}
+		}
 		if err := s.restorePlanFiles(ctx, oc.planFile); err != nil {
 			return err
 		}
 	}
-	replanning := len(upstream) > 0 && !fresh
 	if replanning {
 		if err := s.runHook(ctx, tf.HookPrePlan, "", ""); err != nil {
 			return err
@@ -305,6 +315,15 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 		oc.res.Resources = s.readResources(ctx, r)
 	}
 	return err
+}
+
+func (s *session) checkPlanTool(row *v1.RunStack) error {
+	planned := cmp.Or(row.Tool, s.tool)
+	if row.ToolVersion == "" || (planned == s.tool && row.ToolVersion == s.toolVersion) {
+		return nil
+	}
+	return refused("the plan of %s was made with %s %s but this job runs %s %s, and a saved plan can only be applied by the version that made it; comment `stackorder plan` to plan again, then apply; refusing to apply",
+		s.key, planned, row.ToolVersion, s.tool, s.toolVersion)
 }
 
 func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile string, fresh bool, recorded *v1.PlanSummary, why string) (*tfjson.Plan, error) {
