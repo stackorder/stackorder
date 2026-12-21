@@ -1200,13 +1200,15 @@ This route has no API body limit; the webhook receiver bounds it. See [GitHub Ap
 
 | Endpoint | Answer |
 | --- | --- |
-| `GET /healthz` | Always `200` while the process serves |
-| `GET /readyz` | `200` when the database answers within 2 s, in setup mode too; `503 unavailable` otherwise |
+| `GET /healthz` | Always `200` while the process serves, from the moment it binds its port, also while it starts and migrates |
+| `GET /readyz` | `200` when the database answers within 2 s, in setup mode too; `503 unavailable` otherwise. While the server starts, `503 unavailable` whose message names the stage: `the server is starting: waiting for the migration lock`, `migrating to version N (name)` or `migrations are done; setting up` |
 | `GET /metrics` | Prometheus metrics; with `STACKORDER_METRICS_TOKEN` set, `401` without `Authorization: Bearer <token>`. See [Metrics and tracing](/reference/metrics). |
 
 ```json
 { "status": "ok", "version": "0.2.0" }
 ```
+
+While the server starts, every other endpoint answers `503 unavailable` with the message `the server is starting; try again shortly` and a `Retry-After` header.
 
 In setup mode both health endpoints add `"setup_mode": true`.
 

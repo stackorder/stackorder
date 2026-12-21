@@ -1032,7 +1032,11 @@ Everything else under `/` serves the embedded UI with SPA fallback to
 `index.html`. `GET /metrics` is open unless
 `STACKORDER_METRICS_TOKEN` is set, in which case it requires
 `Authorization: Bearer <token>`. `GET /readyz` returns 200 when the database
-answers, in setup mode too. `GET /setup` shows the App manifest form, in
+answers, in setup mode too. Until `server.New` has run the migrations and
+`Run` serves the full handler, the listener answers with `api.Starting`:
+`/healthz` 200, `/readyz` 503 `unavailable` naming the start-up stage
+(`waiting for the migration lock`, `migrating to version N (name)`, then
+`migrations are done; setting up`), and every other request 503. `GET /setup` shows the App manifest form, in
 setup mode and for `?force=1` with `STACKORDER_ALLOW_RESETUP`, only to a
 browser holding the setup token: `?token=<token>`, compared in constant
 time, sets the signed `stackorder_setup_auth` cookie (path `/setup`, one
@@ -1717,7 +1721,7 @@ connections (`server.PoolConnsBeyondWorkers`) unless the DSN's
 connection outside the pool (`store.TryAdvisoryLock` opens its own
 `pgx.Conn`), so a running instance opens at most `pool_max_conns` + 1. The
 leader holds that connection; a non-leader opens and closes one every tick
-(30 s) to test the lock. The start-up migration lock (`store.Migrate`) takes a
+(30 s) to test the lock. The start-up migration lock (`store.MigrateWithProgress`) takes a
 dedicated connection the same way, before the scheduler runs, so at most one
 connection beyond the pool is open at a time.
 

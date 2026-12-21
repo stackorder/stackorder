@@ -23,8 +23,10 @@ The API between the CLI and the server is `v1`. Fields are only ever added and b
 1. Read the release notes for the new version.
 2. Take a database snapshot if the release includes migrations.
 3. Deploy the new image tag.
-4. The new instance runs pending migrations at start-up, under a migration lock, so only one instance applies them.
+4. The new instance runs pending migrations at start-up, under a migration lock, so only one instance applies them. While it waits for the lock and migrates, `/healthz` answers `200` and `/readyz` answers `503` naming the stage, such as `migrating to version N`, and the log shows each migration as it starts.
 5. The previous instance keeps serving until the new one passes `/readyz`.
+
+Health checks must not restart an instance that is still migrating: a migration killed part way leaves the schema `dirty` (see below). Liveness checks on `/healthz` pass throughout, but a platform that replaces an instance that stays unready, such as ECS after its health check grace period, can still cut a long migration short. When the release notes warn of a migration whose cost grows with the size of a table, raise that limit or run `migrate` first.
 
 On AWS with the Terraform module, this is a change of the image tag and an apply. See [Deploy on AWS](./deploy-aws#upgrades).
 

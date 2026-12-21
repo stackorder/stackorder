@@ -100,9 +100,9 @@ Kubernetes, Nomad, Cloud Run, a VM with systemd: the requirements are the same.
 | Configuration | Environment variables only. Load secrets from the platform's secret store. See [Server configuration](/reference/server-configuration). |
 | Inbound | HTTPS from GitHub to `/webhooks/github`, and from people to the UI. |
 | Outbound | HTTPS to the GitHub API and to GitHub's OIDC key endpoint, and the Postgres port. Nothing else, unless the artifact bucket, the state buckets and STS of [shared outputs](/configuration/outputs), or tracing is enabled; the buckets can be on AWS S3 or an [S3-compatible service](/reference/server-configuration#s3-compatible). |
-| Health checks | Liveness on `GET /healthz`, readiness on `GET /readyz` (the database is reachable). |
+| Health checks | Liveness on `GET /healthz`, which answers `200` from the moment the server binds its port, also while it waits for the migration lock and runs the migrations. Readiness on `GET /readyz`, which answers `503` naming the start-up stage until the migrations have finished and the server serves, then reports whether the database is reachable. |
 | Replicas | One or two. All coordination goes through Postgres; every replica needs the same `STACKORDER_SESSION_KEY`. |
-| Rollouts | Start the new replica and wait for `/readyz` before stopping the old one. Migrations run at start-up under a lock. |
+| Rollouts | Start the new replica and wait for `/readyz` before stopping the old one. Migrations run at start-up under a lock. A migration killed part way, by a deadline or an eviction, leaves the schema [dirty](./troubleshooting#dirty-migration) and every later start refuses it, so give a starting replica time and do not restart it while it migrates. For a release whose notes warn of a long migration, [run `migrate` first](./upgrades-and-backups#server), from an init container or a Job before the rollout. |
 | Resources | 0.25 vCPU and 512 MB serve an org with a few hundred stacks. |
 
 A Kubernetes Deployment, for example:
@@ -130,6 +130,10 @@ spec:
           env:
             - name: STACKORDER_BASE_URL
               value: https://stackorder.example.com
+          startupProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 30
           livenessProbe:
             httpGet: { path: /healthz, port: 8080 }
           readinessProbe:
@@ -142,6 +146,19 @@ spec:
             runAsGroup: 65532
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
+```
+
+The startup probe gives a replica up to five minutes to bind its port, which it does right after it connects to the database and before it migrates; the liveness probe takes over once `/healthz` answers, and the readiness probe keeps the replica out of the Service until `/readyz` does.
+
+To apply migrations before the server starts, so a long one finishes before any probe runs, add an init container to the same pod spec. It takes the same migration lock as the servers and does nothing when the schema is already current:
+
+```yaml
+      initContainers:
+        - name: migrate
+          image: ghcr.io/stackorder/stackorder:latest
+          args: [migrate]
+          envFrom:
+            - secretRef: { name: stackorder }
 ```
 
 Here the Secret `stackorder` holds `DATABASE_URL`, `STACKORDER_SESSION_KEY` and the five `GITHUB_*` values. The image declares its user by name, `nonroot`, and Kubernetes can only verify `runAsNonRoot` against a numeric user, so the example sets `runAsUser` to the distroless `nonroot` id, 65532.
