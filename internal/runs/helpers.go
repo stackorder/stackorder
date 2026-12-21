@@ -21,8 +21,10 @@ var displayTitle = regexp.MustCompile(`^stackorder (plan|apply|drift) ([0-9a-fA-
 
 var exactToolVersion = regexp.MustCompile(`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$`)
 
+const maxToolVersionLen = 64
+
 func plannedTool(res v1.StackResult) (v1.Tool, string) {
-	if (res.Tool != v1.ToolTerraform && res.Tool != v1.ToolTofu) || !exactToolVersion.MatchString(res.ToolVersion) {
+	if (res.Tool != v1.ToolTerraform && res.Tool != v1.ToolTofu) || len(res.ToolVersion) > maxToolVersionLen || !exactToolVersion.MatchString(res.ToolVersion) {
 		return "", ""
 	}
 	return res.Tool, res.ToolVersion
