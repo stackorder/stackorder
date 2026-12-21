@@ -703,10 +703,22 @@ func (v planView) keys() []string {
 	return out
 }
 
+func (v planView) unplannedRefused() []string {
+	var out []string
+	for _, key := range v.refused {
+		if _, ok := v.row(key); !ok && !slices.Contains(out, key) {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 func (v planView) status() v1.RunStatus {
 	switch {
 	case len(v.runs) == 0:
 		return v1.RunPending
+	case len(v.unplannedRefused()) > 0:
+		return v1.RunFailed
 	case len(v.rows) == 0 || v.newestEmpty && v.runs[0].Status == v1.RunFailed:
 		return v.runs[0].Status
 	}
