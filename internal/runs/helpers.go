@@ -19,7 +19,7 @@ import (
 
 var displayTitle = regexp.MustCompile(`^stackorder (plan|apply|drift) ([0-9a-fA-F-]{36}) wave (\d+)$`)
 
-var exactToolVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
+var exactToolVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
 
 func plannedTool(res v1.StackResult) (v1.Tool, string) {
 	if (res.Tool != v1.ToolTerraform && res.Tool != v1.ToolTofu) || !exactToolVersion.MatchString(res.ToolVersion) {
