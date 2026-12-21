@@ -788,6 +788,8 @@ func TestResultStatusAndDuplicates(t *testing.T) {
 	assert.False(t, duplicateResult(row, v1.StackPlanned, res), "a plan made by another tool is not a repeat")
 	res.Tool, res.ToolVersion = "", ""
 	assert.True(t, duplicateResult(row, v1.StackPlanned, res), "a result from a CLI that reports no version repeats the recorded one")
+	artifactless := v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Adds: 1}, HasChanges: true, Tool: v1.ToolTerraform, ToolVersion: "1.9.6"}
+	assert.True(t, duplicateResult(row, v1.StackPlanned, artifactless), "a result without an artifact records no version, so its version cannot conflict")
 	res.Tool, res.ToolVersion = v1.ToolTerraform, "1.9.6"
 	assert.True(t, duplicateResult(store.RunStack{Status: v1.StackPlanned, ExitCode: &zero, PlanArtifact: "a", Summary: &v1.PlanSummary{Adds: 1}, HasChanges: true, Mode: v1.ModePlan}, v1.StackPlanned, res),
 		"a row that recorded no version still accepts a repeat")
