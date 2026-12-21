@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,8 +15,9 @@ import (
 )
 
 type driftOptions struct {
-	stack string
-	runID string
+	stack       string
+	runID       string
+	lockTimeout lockTimeoutFlag
 }
 
 func (a *app) driftCommand() *cobra.Command {
@@ -25,17 +27,22 @@ func (a *app) driftCommand() *cobra.Command {
 		Short: "Check one stack for drift; exits 2 when it drifted",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.runDrift(cmd.Context(), o)
+			lockTimeout, err := o.lockTimeout.parse(cmd)
+			if err != nil {
+				return err
+			}
+			return a.runDrift(cmd.Context(), o, lockTimeout)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.stack, "stack", "", "stack key: path or path:instance")
 	f.StringVar(&o.runID, "run-id", "", "server run id (env "+EnvRunID+")")
+	o.lockTimeout.register(cmd)
 	_ = cmd.MarkFlagRequired("stack")
 	return cmd
 }
 
-func (a *app) runDrift(ctx context.Context, o driftOptions) error {
+func (a *app) runDrift(ctx context.Context, o driftOptions, lockTimeout *time.Duration) error {
 	if err := a.requireFormat(false); err != nil {
 		return err
 	}
@@ -44,6 +51,7 @@ func (a *app) runDrift(ctx context.Context, o driftOptions) error {
 		return err
 	}
 	defer s.close()
+	s.lockTimeout = lockTimeout
 	res := v1.StackResult{Mode: v1.ModeDrift}
 	driftErr := s.drift(ctx, &res)
 	if driftErr != nil {
@@ -121,7 +129,7 @@ func (s *session) driftPlan(ctx context.Context, r *tf.Runner, varFiles []string
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	planFile := filepath.Join(tmp, "drift.tfplan")
-	pr, err := r.Plan(ctx, tf.PlanOptions{Out: planFile, DetailedExitCode: true, VarFiles: varFiles})
+	pr, err := r.Plan(ctx, s.planOptions(planFile, varFiles))
 	if pr != nil {
 		res.ExitCode, res.HasChanges = pr.ExitCode, pr.HasChanges
 	}

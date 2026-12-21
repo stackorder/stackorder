@@ -83,7 +83,7 @@ func TestPlanReportsTheResult(t *testing.T) {
 	require.Len(t, calls, 5)
 	assert.Equal(t, []string{"version", "-json"}, calls[0])
 	assert.Equal(t, []string{"init", "-input=false", "-no-color"}, calls[1])
-	assert.Equal(t, []string{"plan", "-input=false", "-no-color", "-detailed-exitcode", "-out=" + planFile}, calls[2])
+	assert.Equal(t, []string{"plan", "-input=false", "-no-color", "-detailed-exitcode", "-out=" + planFile, "-lock-timeout=5m0s"}, calls[2])
 	assert.Equal(t, []string{"show", "-json", "-no-color", planFile}, calls[3])
 	assert.Equal(t, []string{"show", "-no-color", planFile}, calls[4])
 

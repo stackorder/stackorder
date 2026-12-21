@@ -48,7 +48,7 @@ func TestApplySavedPlan(t *testing.T) {
 
 	assert.Equal(t, []string{"version", "init", "show", "apply", "show"}, h.tfCommands())
 	calls := h.tfCalls()
-	assert.Equal(t, []string{"apply", "-input=false", "-no-color", planFile}, calls[3])
+	assert.Equal(t, []string{"apply", "-input=false", "-no-color", "-lock-timeout=5m0s", planFile}, calls[3])
 	assert.Equal(t, []string{"show", "-json", "-no-color"}, calls[4])
 	assert.Equal(t, []string{"Bearer oidc-token"}, fs.auth["run"])
 
@@ -361,7 +361,7 @@ func TestApplyReplansAfterUpstreamOutputs(t *testing.T) {
 				assert.Empty(t, got.PlanText)
 				assert.False(t, got.ReplanRefused)
 				if slices.Contains(tt.wantCmds, "apply") {
-					assert.Equal(t, []string{"apply", "-input=false", "-no-color", replanned(h)}, h.tfCall("apply").args, "the new plan is applied")
+					assert.Equal(t, []string{"apply", "-input=false", "-no-color", "-lock-timeout=5m0s", replanned(h)}, h.tfCall("apply").args, "the new plan is applied")
 				}
 				return
 			}
@@ -464,7 +464,7 @@ func TestApplyFailures(t *testing.T) {
 		assert.Equal(t, []string{"version", "init", "plan", "show", "apply", "show"}, h.tfCommands())
 		calls := h.tfCalls()
 		assert.Contains(t, calls[2], "-out="+planFile)
-		assert.Equal(t, []string{"apply", "-input=false", "-no-color", planFile}, calls[4])
+		assert.Equal(t, []string{"apply", "-input=false", "-no-color", "-lock-timeout=5m0s", planFile}, calls[4])
 		assert.Contains(t, r.stderr, "::warning::the plan file for stacks/app is not available")
 		assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
 	})
@@ -606,11 +606,11 @@ func TestApplyReplansALongKeyUnderABoundedName(t *testing.T) {
 			require.Equal(t, 0, r.code, r.stderr)
 			assert.Equal(t, []string{"version", "init", "show", "plan", "show", "apply", "show"}, h.tfCommands())
 			applied := h.tfCall("apply").args
-			require.Len(t, applied, 4)
-			assert.Equal(t, v1.PlanArtifactNameWithin(key, h.sha, 238)+".replanned.tfplan", filepath.Base(applied[3]))
-			assert.Len(t, filepath.Base(applied[3]), 255)
-			assert.Equal(t, dir, filepath.Dir(filepath.Dir(applied[3])), "a new directory next to the plan file")
-			assert.FileExists(t, applied[3])
+			require.Len(t, applied, 5)
+			assert.Equal(t, v1.PlanArtifactNameWithin(key, h.sha, 238)+".replanned.tfplan", filepath.Base(applied[4]))
+			assert.Len(t, filepath.Base(applied[4]), 255)
+			assert.Equal(t, dir, filepath.Dir(filepath.Dir(applied[4])), "a new directory next to the plan file")
+			assert.FileExists(t, applied[4])
 			data, err := os.ReadFile(reviewed)
 			require.NoError(t, err)
 			assert.Equal(t, "saved plan", string(data), "the reviewed plan file is kept")

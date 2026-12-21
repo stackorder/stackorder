@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,4 +131,88 @@ func stripMaskCommands(s string) string {
 		}
 	}
 	return b.String()
+}
+
+type promptWriter struct {
+	mu     sync.Mutex
+	buf    strings.Builder
+	prompt chan struct{}
+	once   sync.Once
+}
+
+func (w *promptWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	if strings.Contains(w.buf.String(), "Enter a value") {
+		w.once.Do(func() { close(w.prompt) })
+	}
+	return len(p), nil
+}
+
+func (w *promptWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func TestRealToolWaitsForAHeldStateLock(t *testing.T) {
+	for _, tool := range []v1.Tool{v1.ToolTerraform, v1.ToolTofu} {
+		t.Run(string(tool), func(t *testing.T) {
+			h := newHarness(t)
+			t.Setenv(tf.EnvTerraformBin, "")
+			t.Setenv(tf.EnvTofuBin, "")
+			bin, err := tf.Detect(tool)
+			if errors.Is(err, tf.ErrToolNotFound) {
+				t.Skipf("%s is not on PATH", tool)
+			}
+			require.NoError(t, err)
+			fs := newFakeServer(t)
+			writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\ntool: "+string(tool)+"\nstate_lock_timeout: 0s\n")
+			dir := filepath.Dir(writeFile(t, filepath.Join(h.root, "stacks", "app", "main.tf"), realStack))
+			sha := initGit(t, h.root)
+			pr := prPayload()
+			pr["pull_request"].(map[string]any)["head"].(map[string]any)["sha"] = sha
+			h.ci(fs, "pull_request", pr)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			initCmd := exec.CommandContext(ctx, bin, "init", "-input=false", "-no-color")
+			initCmd.Dir = dir
+			out, err := initCmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+			holder := exec.CommandContext(ctx, bin, "apply", "-no-color")
+			holder.Dir = dir
+			stdin, err := holder.StdinPipe()
+			require.NoError(t, err)
+			held := &promptWriter{prompt: make(chan struct{})}
+			holder.Stdout, holder.Stderr = held, held
+			require.NoError(t, holder.Start())
+			select {
+			case <-held.prompt:
+			case <-ctx.Done():
+				t.Fatalf("%s apply never asked for approval:\n%s", tool, held.String())
+			}
+
+			r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+			require.Equal(t, ExitFailure, r.code, r.stdout+r.stderr)
+			failed := fs.lastResult().Result
+			assert.Equal(t, v1.ResultFailure, failed.Status)
+			assert.Contains(t, failed.ErrorText, "Error acquiring the state lock")
+
+			const hold = 2 * time.Second
+			go func() {
+				time.Sleep(hold)
+				_, _ = io.WriteString(stdin, "no\n")
+				_ = stdin.Close()
+			}()
+			start := time.Now()
+			r = h.run("plan", "--stack", "stacks/app", "--run-id", "run-1", "--lock-timeout", "1m")
+			require.Equal(t, 0, r.code, r.stdout+r.stderr)
+			assert.GreaterOrEqual(t, time.Since(start), hold, "the plan waited for the lock")
+			assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
+			_ = holder.Wait()
+			assert.Contains(t, held.String(), "Apply cancelled")
+		})
+	}
 }

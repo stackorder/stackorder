@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	tfjson "github.com/hashicorp/terraform-json"
 	"github.com/spf13/cobra"
@@ -18,10 +19,11 @@ import (
 )
 
 type applyOptions struct {
-	stack    string
-	runID    string
-	planFile string
-	local    bool
+	stack       string
+	runID       string
+	planFile    string
+	local       bool
+	lockTimeout lockTimeoutFlag
 }
 
 func (a *app) applyCommand() *cobra.Command {
@@ -31,7 +33,11 @@ func (a *app) applyCommand() *cobra.Command {
 		Short: "Apply one stack's plan after confirming the run, its commit and its lock with the server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.runApply(cmd.Context(), o)
+			lockTimeout, err := o.lockTimeout.parse(cmd)
+			if err != nil {
+				return err
+			}
+			return a.runApply(cmd.Context(), o, lockTimeout)
 		},
 	}
 	f := cmd.Flags()
@@ -39,6 +45,7 @@ func (a *app) applyCommand() *cobra.Command {
 	f.StringVar(&o.runID, "run-id", "", "server run id (env "+EnvRunID+")")
 	f.StringVar(&o.planFile, "plan-file", "", "saved plan to apply (default <plan dir>/<artifact>.tfplan)")
 	f.BoolVar(&o.local, "local", false, "apply from outside GitHub Actions through a manual run; needs "+EnvAPIKey)
+	o.lockTimeout.register(cmd)
 	_ = cmd.MarkFlagRequired("stack")
 	return cmd
 }
@@ -77,7 +84,7 @@ func (a *app) checkApplyUsage(gh *Context, o applyOptions) error {
 	return nil
 }
 
-func (a *app) runApply(ctx context.Context, o applyOptions) error {
+func (a *app) runApply(ctx context.Context, o applyOptions, lockTimeout *time.Duration) error {
 	if err := a.requireFormat(false); err != nil {
 		return err
 	}
@@ -93,6 +100,7 @@ func (a *app) runApply(ctx context.Context, o applyOptions) error {
 		return err
 	}
 	defer s.close()
+	s.lockTimeout = lockTimeout
 	if err := s.loadStack(); err != nil {
 		return failed("%w", err)
 	}
@@ -285,7 +293,8 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, fresh bool, r
 	if err := s.runHook(ctx, tf.HookPreApply, oc.planFile, jsonFile); err != nil {
 		return err
 	}
-	ar, err := r.Apply(ctx, oc.planFile, tf.ApplyOptions{})
+	lock, lockTimeout := s.lockOptions("apply")
+	ar, err := r.Apply(ctx, oc.planFile, tf.ApplyOptions{Lock: lock, LockTimeout: lockTimeout})
 	if ar != nil {
 		oc.res.ExitCode = ar.ExitCode
 	}
@@ -309,7 +318,7 @@ func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile s
 	if !fresh {
 		s.a.warn(why)
 	}
-	if _, err := r.Plan(ctx, tf.PlanOptions{Out: planFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {
+	if _, err := r.Plan(ctx, s.planOptions(planFile, varFiles)); err != nil {
 		return nil, err
 	}
 	p, err := s.writePlanJSON(ctx, r, planFile, jsonFile)
@@ -348,7 +357,7 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 		name := v1.PlanArtifactNameWithin(s.key, cmp.Or(sha, "local"), maxFileNameLength-len(".replanned.tfplan"))
 		newFile = filepath.Join(dir, name+".replanned.tfplan")
 	}
-	if _, err := r.Plan(ctx, tf.PlanOptions{Out: newFile, DetailedExitCode: true, VarFiles: varFiles}); err != nil {
+	if _, err := r.Plan(ctx, s.planOptions(newFile, varFiles)); err != nil {
 		return nil, err
 	}
 	p, err := s.writePlanJSON(ctx, r, newFile, planJSONPath(newFile))
