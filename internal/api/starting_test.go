@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,7 +14,7 @@ import (
 
 func TestStarting(t *testing.T) {
 	stage := "waiting for the migration lock"
-	h := Starting(func() string { return stage }, true)
+	h := Starting(Config{BaseURL: "http://stackorder.acme.test", SetupMode: true}, func() string { return stage })
 	do := func(method, target string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
@@ -25,6 +26,9 @@ func TestStarting(t *testing.T) {
 	assert.Equal(t, healthBody{Status: "ok", Version: version.Version, SetupMode: true}, decodeBody[healthBody](t, rec))
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	assert.Equal(t, "nosniff", rec.Header().Get("X-Content-Type-Options"))
+	assert.Equal(t, "DENY", rec.Header().Get("X-Frame-Options"))
+	assert.Equal(t, "same-origin", rec.Header().Get("Referrer-Policy"))
+	assert.Empty(t, rec.Header().Get("Strict-Transport-Security"))
 
 	rec = do(http.MethodHead, "/healthz")
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -50,5 +54,27 @@ func TestStarting(t *testing.T) {
 		rec := do(tc.method, tc.target)
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code, tc.method+" "+tc.target)
 		assert.Equal(t, codeUnavailable, errorOf(t, rec).Code, tc.method+" "+tc.target)
+	}
+}
+
+func TestStartingHSTS(t *testing.T) {
+	hsts := Config{BaseURL: "https://stackorder.acme.test", HSTSMaxAge: 8760 * time.Hour, HSTSIncludeSubdomains: true}
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"https with a max-age", hsts, "max-age=31536000; includeSubDomains"},
+		{"https without a max-age", Config{BaseURL: "https://stackorder.acme.test"}, ""},
+		{"http with a max-age", Config{BaseURL: "http://stackorder.acme.test", HSTSMaxAge: time.Hour}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Starting(tc.cfg, func() string { return "waiting for the migration lock" })
+			for _, target := range []string{"/healthz", "/readyz", "/"} {
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+				assert.Equal(t, tc.want, rec.Header().Get("Strict-Transport-Security"), target)
+			}
+		})
 	}
 }

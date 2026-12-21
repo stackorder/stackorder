@@ -233,7 +233,7 @@ func (s *Server) listen(ctx context.Context) error {
 		}
 		s.ln = ln
 	}
-	starting := api.Starting(s.stageName, s.cfg.SetupMode)
+	starting := api.Starting(s.apiConfig(), s.stageName)
 	s.http = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if h := s.serving.Load(); h != nil {
