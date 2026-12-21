@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -147,7 +148,7 @@ func TestABarePlanCommentAfterARefusalPlansMoreThanASubsetPlannedSince(t *testin
 	e.planAgain(7, "stacks/prod/eu-west-1/network-000", 1)
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion, "the refused stacks still have no plan")
 	e.comment(7, applier, "stackorder apply")
-	assert.Contains(t, e.lastComment(7), "more than one matrix runs; comment `stackorder plan` to plan them", "an apply does not leave the refused stacks behind")
+	assert.Contains(t, e.lastComment(7), "failed before it planned these stacks; comment `stackorder plan` to plan them", "an apply does not leave the refused stacks behind")
 
 	from := len(e.gh.Dispatches())
 	e.comment(7, applier, "stackorder plan")
@@ -187,4 +188,37 @@ func TestDispatchingAWaveAgainLeavesStacksADispatchCarries(t *testing.T) {
 	ds, err = e.st.ListDispatches(e.ctx, planRun)
 	require.NoError(t, err)
 	assert.Len(t, ds, 1)
+}
+
+func TestAPlanWhoseLaterChunkGitHubRefusesLeavesItsStacksOutstanding(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	g := moduleFanOutGraph(headSHA, 300)
+	_, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	e.gh.SetFiles(repoName, 7, []string{"modules/vpc/main.tf"})
+	route := "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e.gh.OnDispatch(func(ghfake.Dispatch) { e.gh.FailNext(route, http.StatusUnprocessableEntity, 1) })
+
+	e.comment(7, applier, "stackorder plan")
+	e.gh.OnDispatch(nil)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1, "GitHub refuses the second chunk")
+	require.Equal(t, v1.RunFailed, e.run(ds[0].Inputs["run_id"]).Status)
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: ds[0].RunID})))
+	for _, en := range entries(t, ds[0]) {
+		p := e.dispatchJob(ds[0].RunID, en.Environment)
+		_, err := e.svc.RecordResult(e.ctx, p, ds[0].Inputs["run_id"], en.Key, planResult(en.Key, headSHA, 1))
+		require.NoError(t, err, "result of %s", en.Key)
+	}
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckPlan).Conclusion, "the stacks of the refused chunk still have no plan")
+
+	e.comment(7, applier, "stackorder plan")
+	seen := map[string]bool{}
+	for _, d := range e.dispatchesFrom(len(ds)) {
+		for _, en := range entries(t, d) {
+			seen[en.Key] = true
+		}
+	}
+	assert.Len(t, seen, 300, "a bare plan covers the planned chunk and the refused one")
 }

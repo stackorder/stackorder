@@ -603,7 +603,7 @@ type planView struct {
 	rows        []v1.RunStack
 	stored      map[string]store.RunStack
 	newestEmpty bool
-	refused     []string
+	dropped     []string
 }
 
 func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (planView, error) {
@@ -625,9 +625,9 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 		if len(v.runs) == 1 {
 			v.newestEmpty = len(detail.Stacks) == 0
 		}
-		if resolveFailureOf(r) != nil {
-			for _, rs := range detail.Stacks {
-				v.refused = append(v.refused, rs.Key)
+		for _, rs := range detail.Stacks {
+			if neverPlanned(r, rs.Status) {
+				v.dropped = append(v.dropped, rs.Key)
 			}
 		}
 		rows, err := db.GetRunStacksWithText(ctx, r.ID)
@@ -703,9 +703,9 @@ func (v planView) keys() []string {
 	return out
 }
 
-func (v planView) unplannedRefused() []string {
+func (v planView) unplanned() []string {
 	var out []string
-	for _, key := range v.refused {
+	for _, key := range v.dropped {
 		if _, ok := v.row(key); !ok && !slices.Contains(out, key) {
 			out = append(out, key)
 		}
@@ -717,7 +717,7 @@ func (v planView) status() v1.RunStatus {
 	switch {
 	case len(v.runs) == 0:
 		return v1.RunPending
-	case len(v.unplannedRefused()) > 0:
+	case len(v.unplanned()) > 0:
 		return v1.RunFailed
 	case len(v.rows) == 0 || v.newestEmpty && v.runs[0].Status == v1.RunFailed:
 		return v.runs[0].Status
