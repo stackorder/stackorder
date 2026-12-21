@@ -368,19 +368,6 @@ func lastWave(rows []store.RunStack) int {
 	return last
 }
 
-func chunk[T any](items []T, size int) [][]T {
-	if size <= 0 {
-		size = len(items)
-	}
-	var out [][]T
-	for len(items) > 0 {
-		n := min(size, len(items))
-		out = append(out, items[:n])
-		items = items[n:]
-	}
-	return out
-}
-
 func cutUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s

@@ -1,6 +1,9 @@
 package runs
 
 import (
+	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -391,6 +394,16 @@ func TestPlanTarget(t *testing.T) {
 	assert.Equal(t, v1.RunUnconfirmed, planTarget(rows(v1.StackPlanned, v1.StackUnconfirmed)))
 }
 
+func groupSummary(groups []dispatchGroup) []string {
+	out := make([]string, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, fmt.Sprintf("%s/%d:%d", g.env, g.chunk, len(g.rows)))
+	}
+	return out
+}
+
+func unitSize(store.RunStack) int { return 10 }
+
 func TestDispatchGroups(t *testing.T) {
 	keys := []string{"p5", "p1", "s1", "p3", "p2", "p4", "d1"}
 	rows := make([]store.RunStack, 0, len(keys))
@@ -398,7 +411,7 @@ func TestDispatchGroups(t *testing.T) {
 		env := map[byte]string{'p': "production", 's': "staging", 'd': ""}[k[0]]
 		rows = append(rows, store.RunStack{Key: k, Environment: env})
 	}
-	groups := dispatchGroups(v1.ModeApply, rows, 2)
+	groups := dispatchGroups(v1.ModeApply, rows, 2, unitSize)
 	type g struct {
 		env   string
 		chunk int
@@ -420,16 +433,95 @@ func TestDispatchGroups(t *testing.T) {
 		{"staging", 0, "s1"},
 	}, got)
 
-	plan := dispatchGroups(v1.ModePlan, rows, 2)
-	require.Len(t, plan, 1, "plans go out in one dispatch")
+	plan := dispatchGroups(v1.ModePlan, rows, 2, unitSize)
+	require.Len(t, plan, 1, "apply.max_parallel does not cut a plan")
 	assert.Equal(t, v1.DefaultEnvironment, plan[0].env)
 	assert.Len(t, plan[0].rows, len(rows))
+
+	assert.Empty(t, dispatchGroups(v1.ModePlan, nil, 2, unitSize))
 }
 
-func TestChunk(t *testing.T) {
-	assert.Equal(t, [][]int{{1, 2}, {3, 4}, {5}}, chunk([]int{1, 2, 3, 4, 5}, 2))
-	assert.Equal(t, [][]int{{1, 2, 3}}, chunk([]int{1, 2, 3}, 0))
-	assert.Nil(t, chunk([]int{}, 3))
+func manyStacks(n int, key func(i int) string) []store.RunStack {
+	rows := make([]store.RunStack, n)
+	for i := range rows {
+		rows[i] = store.RunStack{Key: key(i), Environment: "production", Status: v1.StackPlanned}
+	}
+	return rows
+}
+
+func TestDispatchGroupsKeepPlansWithinTheMatrixLimit(t *testing.T) {
+	rows := manyStacks(600, func(i int) string { return fmt.Sprintf("stacks/s%03d", i) })
+	groups := dispatchGroups(v1.ModePlan, rows, 6, unitSize)
+	assert.Equal(t, []string{"default/0:256", "default/1:256", "default/2:88"}, groupSummary(groups))
+	var keys []string
+	for _, g := range groups {
+		for _, rs := range g.rows {
+			keys = append(keys, rs.Key)
+		}
+	}
+	assert.True(t, slices.IsSorted(keys), "chunks follow key order")
+	assert.Len(t, keys, 600, "every stack is in exactly one chunk")
+
+	drift := dispatchGroups(v1.ModeDrift, rows[:257], 6, unitSize)
+	assert.Equal(t, []string{"default/0:256", "default/1:1"}, groupSummary(drift))
+}
+
+func TestDispatchGroupsCapApplyMaxParallel(t *testing.T) {
+	rows := manyStacks(300, func(i int) string { return fmt.Sprintf("stacks/prod/s%03d", i) })
+	assert.Equal(t, []string{"production/0:256", "production/1:44"}, groupSummary(dispatchGroups(v1.ModeApply, rows, 1000, unitSize)))
+	assert.Equal(t, []string{"production/0:256", "production/1:44"}, groupSummary(dispatchGroups(v1.ModeApply, rows, 256, unitSize)))
+}
+
+func TestDispatchGroupsKeepTheStacksInputWithinGitHubsLimit(t *testing.T) {
+	run := store.Run{ID: uuid.New(), Mode: v1.ModeApply, SHA: strings.Repeat("a", 40)}
+	rows := manyStacks(256, func(i int) string {
+		return fmt.Sprintf("stacks/prod/eu-west-1/platform/networking/transit-gateway-attachments/s%03d", i)
+	})
+	for i := range rows {
+		rows[i].PlanRunID = 12345678901 + int64(i)
+		rows[i].PlanArtifact = v1.PlanArtifactName(rows[i].Key, run.SHA)
+	}
+	cfg := &v1.RepoConfig{Version: 1}
+	nodes := map[string]v1.Stack{}
+	size := func(rs store.RunStack) int { return entrySize(run, rs, nodes, cfg) }
+	whole, err := json.Marshal(matrixEntries(run, rows, nodes, cfg))
+	require.NoError(t, err)
+	require.Greater(t, len(whole), maxStacksInput, "the test needs entries that overflow one dispatch")
+
+	groups := dispatchGroups(v1.ModeApply, rows, 256, size)
+	require.Greater(t, len(groups), 1, "split by size, not by count")
+	total := 0
+	for _, g := range groups {
+		encoded, err := json.Marshal(matrixEntries(run, g.rows, nodes, cfg))
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(encoded), maxStacksInput, "chunk %d", g.chunk)
+		total += len(g.rows)
+	}
+	assert.Equal(t, len(rows), total)
+
+	measured := 2 + len(rows) - 1
+	for _, rs := range rows {
+		measured += size(rs)
+	}
+	assert.Equal(t, len(whole), measured, "the size accounting matches the encoded input")
+}
+
+func TestDispatchGroupsSizeBoundary(t *testing.T) {
+	rows := []store.RunStack{{Key: "a"}, {Key: "b"}}
+	sized := func(a, b int) func(store.RunStack) int {
+		return func(rs store.RunStack) int {
+			if rs.Key == "a" {
+				return a
+			}
+			return b
+		}
+	}
+	assert.Equal(t, []string{"default/0:2"}, groupSummary(dispatchGroups(v1.ModePlan, rows, 0, sized(30000, maxStacksInput-30000-3))),
+		"[a,b] of exactly maxStacksInput characters stays in one dispatch")
+	assert.Equal(t, []string{"default/0:1", "default/1:1"}, groupSummary(dispatchGroups(v1.ModePlan, rows, 0, sized(30000, maxStacksInput-30000-2))),
+		"one character more splits it")
+	assert.Equal(t, []string{"default/0:1", "default/1:1"}, groupSummary(dispatchGroups(v1.ModePlan, rows, 0, sized(maxStacksInput+1, 1))),
+		"an entry too large on its own still goes out, alone")
 }
 
 func TestSubsetWaves(t *testing.T) {
