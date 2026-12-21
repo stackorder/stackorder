@@ -20,7 +20,7 @@ trap 'kill "$sleeper" 2>/dev/null; printf "interrupted\n" >&2; exit 130' INT
 {
   printf 'cwd=%s\n' "$PWD"
   for a in "$@"; do printf 'arg=%s\n' "$a"; done
-  env | grep -E '^(TF_|CHECKPOINT_|FAKE_EXTRA)' | sort | sed 's/^/env=/'
+  env | grep -E '^(TF_|CHECKPOINT_|FAKE_EXTRA|GITHUB_TOKEN=|STACKORDER_GITHUB_TOKEN=)' | sort | sed 's/^/env=/'
   printf -- '--\n'
 } >> "$FAKE_TF_LOG"
 if [ -n "$FAKE_TF_STDOUT" ]; then cat "$FAKE_TF_STDOUT"; fi

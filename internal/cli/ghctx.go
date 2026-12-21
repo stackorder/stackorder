@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/tf"
 )
 
 // Context is the repository, commit, event and workflow run a command works
@@ -48,7 +49,8 @@ type Context struct {
 	APIURL string
 	// Workspace is GITHUB_WORKSPACE, the checkout directory.
 	Workspace string
-	// Token is GITHUB_TOKEN, used only for the neutral fallback checks.
+	// Token is STACKORDER_GITHUB_TOKEN, else GITHUB_TOKEN, used only for the
+	// fallback checks.
 	Token string
 	// Actor is GITHUB_ACTOR.
 	Actor string
@@ -99,7 +101,7 @@ func LoadContext(ctx context.Context, root string) (*Context, error) {
 		ServerURL:  cmp.Or(strings.TrimRight(os.Getenv("GITHUB_SERVER_URL"), "/"), "https://github.com"),
 		APIURL:     cmp.Or(strings.TrimRight(os.Getenv("GITHUB_API_URL"), "/"), "https://api.github.com"),
 		Workspace:  os.Getenv("GITHUB_WORKSPACE"),
-		Token:      os.Getenv("GITHUB_TOKEN"),
+		Token:      cmp.Or(os.Getenv(tf.EnvGitHubToken), os.Getenv("GITHUB_TOKEN")),
 		Actor:      os.Getenv("GITHUB_ACTOR"),
 	}
 	c.RunID, _ = strconv.ParseInt(os.Getenv("GITHUB_RUN_ID"), 10, 64)

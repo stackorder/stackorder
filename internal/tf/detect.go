@@ -66,7 +66,7 @@ func Detect(tool v1.Tool) (string, error) {
 func Version(ctx context.Context, binPath string) (version string, isTofu bool, err error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, binPath, "version", "-json")
-	cmd.Env = append(os.Environ(), automationEnv...)
+	cmd.Env = append(processEnv(""), automationEnv...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

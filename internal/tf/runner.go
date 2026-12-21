@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,10 +25,17 @@ const DefaultInterruptTimeout = 2 * time.Minute
 
 var automationEnv = []string{"TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1"}
 
+// EnvGitHubToken names the variable holding the token the CLI posts its
+// fallback checks with. It is removed from the environment of every process
+// the package starts, so the token never reaches a stack's providers or the
+// hooks.
+const EnvGitHubToken = "STACKORDER_GITHUB_TOKEN" //nolint:gosec
+
 // Runner runs terraform or tofu commands in one stack directory.
 //
 // Every command runs with TF_IN_AUTOMATION=1, TF_INPUT=0 and
-// CHECKPOINT_DISABLE=1 on top of the process environment, then Env. When the
+// CHECKPOINT_DISABLE=1 on top of the process environment without
+// EnvGitHubToken, then Env. When the
 // context passed to a method is cancelled the command receives a single
 // interrupt, so Terraform can release locks and persist state, and is killed
 // only if it has not exited after InterruptTimeout. On Unix the command runs
@@ -496,7 +504,9 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 }
 
 func processEnv(dir string) []string {
-	env := os.Environ()
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, EnvGitHubToken+"=")
+	})
 	if dir == "" {
 		return env
 	}

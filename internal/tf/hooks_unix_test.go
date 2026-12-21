@@ -118,6 +118,18 @@ func TestRunHook(t *testing.T) {
 	}
 }
 
+func TestRunHookLeavesOutTheFallbackCheckToken(t *testing.T) {
+	t.Setenv(EnvGitHubToken, "ghs_actions")
+	t.Setenv("GITHUB_TOKEN", "ghp_provider")
+	root := t.TempDir()
+	writeHook(t, root, HookPrePlan, "echo \"check=${STACKORDER_GITHUB_TOKEN-unset} provider=$GITHUB_TOKEN\"\n", 0o755)
+	var stdout bytes.Buffer
+	ran, err := RunHook(execContext(t), root, HookPrePlan, nil, &stdout, nil, 0)
+	require.NoError(t, err)
+	assert.True(t, ran)
+	assert.Equal(t, "check=unset provider=ghp_provider\n", stdout.String())
+}
+
 func TestRunHookDirectory(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(HookPath(root, HookPrePlan), 0o755))
