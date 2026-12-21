@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -470,15 +471,15 @@ func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
 // apply command. TF_CLI_ARGS and TF_CLI_ARGS_<command> come before the
 // arguments the CLI passes, so a flag they already carry is not passed
 // again, except a --lock-timeout given on the command line, which is passed
-// even when it is 0.
+// even when it is 0. A -lock they carry decides whether the command locks.
 func (s *session) lockOptions(command string) (*bool, *time.Duration) {
 	args := append(shellFields(s.toolEnv(envCLIArgs)), shellFields(s.toolEnv(envCLIArgs+"_"+command))...)
+	envLock, envSetsLock := cliArg(args, "lock")
 	switch {
-	case !s.st.eff.StateLockFor(s.mode):
-		if cliArgsSet(args, "lock") {
-			return nil, nil
-		}
+	case !envSetsLock && !s.st.eff.StateLockFor(s.mode):
 		return tf.Bool(false), nil
+	case envSetsLock && !envLock:
+		return nil, nil
 	case s.lockTimeout != nil:
 		return nil, s.lockTimeout
 	case cliArgsSet(args, "lock-timeout"):
@@ -500,6 +501,24 @@ func cliArgsSet(args []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// cliArg reports whether args set the boolean flag name, and its last value.
+func cliArg(args []string, name string) (value, set bool) {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		flag, v, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if flag != name {
+			continue
+		}
+		set, value = true, true
+		if b, err := strconv.ParseBool(v); hasValue && err == nil {
+			value = b
+		}
+	}
+	return value, set
 }
 
 // shellFields splits s into words the way the tool splits TF_CLI_ARGS.

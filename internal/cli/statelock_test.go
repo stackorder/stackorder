@@ -61,7 +61,11 @@ func TestStateLockFlagsOfPlanAndDrift(t *testing.T) {
 		{name: "drift falls back to the plan's state lock", command: "drift", root: "state_lock: { plan: false }\n", want: []string{"-lock=false"}},
 		{name: "drift keeps its own state lock", command: "drift", root: "state_lock: { plan: false, drift: true }\n", want: []string{"-lock-timeout=5m0s"}},
 		{name: "an instance takes the lock again", root: "state_lock: false\n", stack: "instances:\n  prod: { state_lock: true }\n  dev: {}\n", key: "stacks/app:prod", want: []string{"-lock-timeout=5m0s"}},
-		{name: "TF_CLI_ARGS carries -lock", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS": "-lock=true"}, want: []string{}},
+		{name: "TF_CLI_ARGS takes the lock", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS": "-lock=true"}, want: []string{"-lock-timeout=5m0s"}},
+		{name: "TF_CLI_ARGS_plan takes the lock with a bare flag", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-lock"}, want: []string{"-lock-timeout=5m0s"}},
+		{name: "a zero flag when TF_CLI_ARGS_plan takes the lock", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-lock=true -lock-timeout=10m"}, flags: []string{"--lock-timeout=0"}, want: []string{"-lock-timeout=0s"}},
+		{name: "TF_CLI_ARGS turns the lock off", env: map[string]string{"TF_CLI_ARGS": "-lock=false"}, flags: []string{"--lock-timeout=1m"}, want: []string{}},
+		{name: "the last -lock wins", env: map[string]string{"TF_CLI_ARGS": "-lock=false", "TF_CLI_ARGS_plan": "-lock=true"}, want: []string{"-lock-timeout=5m0s"}},
 		{name: "a variable named lock is not the flag", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS_plan": "-var lock=true"}, want: []string{"-lock=false"}},
 		{name: "a quoted value is not a flag", env: map[string]string{"TF_CLI_ARGS_plan": `-var "tags=a -lock-timeout=1m"`}, want: []string{"-lock-timeout=5m0s"}},
 		{name: "a quoted flag", env: map[string]string{"TF_CLI_ARGS_plan": `'-lock-timeout=2m'`}, want: []string{}},
@@ -143,6 +147,7 @@ func TestStateLockFlagsOfApply(t *testing.T) {
 		{name: "zero passes nothing", root: "state_lock_timeout: { apply: 0 }\n", wantApply: []string{}},
 		{name: "the flag", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout", "2m"}, wantApply: []string{"-lock-timeout=2m0s"}},
 		{name: "a zero flag overrides TF_CLI_ARGS_apply", env: map[string]string{"TF_CLI_ARGS_apply": "-lock-timeout=10m"}, flags: []string{"--lock-timeout=0"}, wantApply: []string{"-lock-timeout=0s"}},
+		{name: "TF_CLI_ARGS_apply turns the lock off", env: map[string]string{"TF_CLI_ARGS_apply": "-lock=false"}, wantApply: []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
