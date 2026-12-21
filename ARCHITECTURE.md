@@ -1377,7 +1377,7 @@ Waves are the longest-path layering of the affected subgraph over
 `tool_version` from the graph node and configuration, except for an apply
 row that records a `tool_version`: `resultPatch` stores the tool and exact
 version a plan or drift result reports in `run_stacks.tool` and
-`tool_version`, or neither unless `plannedTool` finds `terraform` or `tofu`
+`tool_version` whenever it records the result's artifact, or neither unless `plannedTool` finds `terraform` or `tofu`
 and an exact release of at most 64 characters, `startApply` copies them to
 the apply row, and the entry carries them, so the apply installs the version
 that wrote the saved plan even when the configured version floats.
