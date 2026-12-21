@@ -23,7 +23,8 @@ import (
 // run's check runs and sticky comment. A dependency cycle fails the run and
 // is reported in the response with a nil error. More affected stacks than
 // v1.MaxMatrixJobs, which the plan workflow's matrix cannot hold, fail
-// the run as a resolve failure that points to a `stackorder plan` comment.
+// the run as a resolve failure that points to a `stackorder plan` comment;
+// the run keeps its graph and affected stacks, which that comment plans.
 //
 // When the uploaded stackorder.yaml differs from the stored default-branch
 // configuration, the graph is resolved under both and the affected sets
@@ -140,11 +141,6 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: rerr})
 		return nil, &principal.InvalidError{Field: "graph", Reason: rerr.Error()}
 	}
-	if n := len(resp.Affected); n > v1.MaxMatrixJobs {
-		reason := matrixLimitReason(n)
-		s.failResolution(ctx, run, repo, c, errors.New(reason))
-		return nil, &principal.InvalidError{Field: "graph", Reason: reason}
-	}
 	if err := s.enforcePlanOutput(ctx, repo, resp.Affected); err != nil {
 		return nil, err
 	}
@@ -164,6 +160,14 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	warnings := slices.Clone(resp.Warnings)
 	for _, e := range resp.External {
 		warnings = append(warnings, "external dependent "+e+" is not scheduled by this run")
+	}
+	if n := len(resp.Affected); n > v1.MaxMatrixJobs {
+		reason := matrixLimitReason(n)
+		if err := s.recordResolution(ctx, run, rows, graphID, len(resp.Waves), append(warnings, resolveFailurePrefix+reason), v1.RunFailed); err != nil {
+			return nil, err
+		}
+		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
+		return nil, &principal.InvalidError{Field: "graph", Reason: reason}
 	}
 	target := v1.RunPlanning
 	if len(rows) == 0 {
@@ -264,7 +268,7 @@ func (s *Service) failResolve(ctx context.Context, run store.Run, repo store.Rep
 const resolveFailurePrefix = "the resolve job failed: "
 
 func resolveFailureOf(run store.Run) error {
-	if run.Mode != v1.ModePlan || run.Status != v1.RunFailed || run.GraphID != nil {
+	if run.Mode != v1.ModePlan || run.Status != v1.RunFailed {
 		return nil
 	}
 	for _, w := range run.Warnings {

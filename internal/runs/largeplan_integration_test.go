@@ -4,8 +4,10 @@ package runs_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
 )
 
 func moduleFanOutGraph(sha string, n int) v1.Graph {
@@ -32,19 +35,28 @@ func moduleFanOutGraph(sha string, n int) v1.Graph {
 func TestAPullRequestPlanAboveTheMatrixLimitFailsWithItsCause(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
-	e.gh.SetFiles(repoName, 7, []string{"modules/vpc/main.tf"})
 	job := e.planJob(7)
 	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7, Mode: v1.ModePlan})
 	require.NoError(t, err)
 
+	earlier := moduleFanOutGraph(strings.Repeat("6", 40), 300)
+	_, _, err = e.st.SaveGraph(e.ctx, repoID, &earlier)
+	require.NoError(t, err)
+	g := moduleFanOutGraph(headSHA, 300)
+	g.TreeHash = earlier.TreeHash
 	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
-		Graph: moduleFanOutGraph(headSHA, 300), ChangedPaths: []string{"modules/vpc/main.tf"},
+		Graph: g, ChangedPaths: []string{"modules/vpc/main.tf"},
 	})
 	var invalid *principal.InvalidError
 	require.ErrorAs(t, err, &invalid)
 	assert.Contains(t, invalid.Reason, "affects 300 stacks, more than the 256 jobs")
 
-	assert.Equal(t, v1.RunFailed, e.run(created.RunID).Status, "the run does not wait for plans that never start")
+	refused := e.run(created.RunID)
+	assert.Equal(t, v1.RunFailed, refused.Status, "the run does not wait for plans that never start")
+	stored, err := e.st.GetRun(e.ctx, uuid.MustParse(created.RunID))
+	require.NoError(t, err)
+	assert.NotNil(t, stored.GraphID, "the run keeps the graph it reused from another commit")
+	assert.Len(t, refused.Stacks, 300, "the run keeps the stacks the comment plans")
 	resolve := e.check(report.CheckResolve)
 	assert.Equal(t, gh.ConclusionFailure, resolve.Conclusion)
 	assert.Contains(t, resolve.Output.Summary, "comment `stackorder plan`")
@@ -52,6 +64,11 @@ func TestAPullRequestPlanAboveTheMatrixLimitFailsWithItsCause(t *testing.T) {
 	assert.Contains(t, e.sticky(7), "affects 300 stacks")
 	assert.Empty(t, e.gh.Dispatches())
 
+	paths := make([]string, 0, ghfake.MaxPullFiles+1)
+	for i := range ghfake.MaxPullFiles {
+		paths = append(paths, fmt.Sprintf("docs/page%04d.md", i))
+	}
+	e.gh.SetFiles(repoName, 7, append(paths, "modules/vpc/main.tf"))
 	e.comment(7, applier, "stackorder plan")
 	dispatches := e.gh.Dispatches()
 	require.Len(t, dispatches, 2, "the server plans the 300 stacks in two dispatches")
@@ -90,4 +107,27 @@ func TestAPullRequestPlanAboveTheMatrixLimitFailsWithItsCause(t *testing.T) {
 		}
 		assert.ElementsMatch(t, entryKeys(entries(t, d)), carried)
 	}
+}
+
+func TestARetriedResolveAboveTheMatrixLimitFailsAPlanningRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
+		Graph: moduleFanOutGraph(headSHA, 300), ChangedPaths: []string{"stacks/prod/eu-west-1/network-000/main.tf"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, v1.RunPlanning, e.run(created.RunID).Status)
+
+	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
+		Graph: moduleFanOutGraph(headSHA, 300), ChangedPaths: []string{"modules/vpc/main.tf"},
+	})
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid)
+	run := e.run(created.RunID)
+	assert.Equal(t, v1.RunFailed, run.Status, "a planning run is refused like a pending one")
+	assert.Contains(t, run.Warnings, "the resolve job failed: "+invalid.Reason)
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckResolve).Conclusion)
 }

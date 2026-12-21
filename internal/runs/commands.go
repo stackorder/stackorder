@@ -258,6 +258,9 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 		req.keys = view.keys()
 	}
 	if len(req.keys) == 0 {
+		req.keys = view.refused
+	}
+	if len(req.keys) == 0 {
 		var listed int
 		if req.changed, listed, err = c.ListPullFiles(ctx, repo.FullName, pr); err != nil {
 			return store.Run{}, "", fmt.Errorf("runs: files of %s#%d: %w", repo.FullName, pr, err)
