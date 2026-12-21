@@ -624,10 +624,10 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 		}
 		if len(v.runs) == 1 {
 			v.newestEmpty = len(detail.Stacks) == 0
-			if resolveFailureOf(r) != nil {
-				for _, rs := range detail.Stacks {
-					v.refused = append(v.refused, rs.Key)
-				}
+		}
+		if resolveFailureOf(r) != nil {
+			for _, rs := range detail.Stacks {
+				v.refused = append(v.refused, rs.Key)
 			}
 		}
 		rows, err := db.GetRunStacksWithText(ctx, r.ID)

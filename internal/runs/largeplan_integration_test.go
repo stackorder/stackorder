@@ -131,3 +131,30 @@ func TestARetriedResolveAboveTheMatrixLimitFailsAPlanningRun(t *testing.T) {
 	assert.Contains(t, run.Warnings, "the resolve job failed: "+invalid.Reason)
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckResolve).Conclusion)
 }
+
+func TestABarePlanCommentAfterARefusalPlansMoreThanASubsetPlannedSince(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
+		Graph: moduleFanOutGraph(headSHA, 300), ChangedPaths: []string{"modules/vpc/main.tf"},
+	})
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid)
+
+	e.comment(7, applier, "stackorder plan stacks/prod/eu-west-1/network-000")
+	subset := e.gh.Dispatches()
+	require.Len(t, subset, 1)
+	require.Equal(t, []string{"stacks/prod/eu-west-1/network-000"}, entryKeys(entries(t, subset[0])))
+
+	e.comment(7, applier, "stackorder plan")
+	seen := map[string]bool{}
+	for _, d := range e.dispatchesFrom(len(subset)) {
+		for _, en := range entries(t, d) {
+			seen[en.Key] = true
+		}
+	}
+	assert.Len(t, seen, 300, "the comment plans the refused set, not only the subset planned since")
+}

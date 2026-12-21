@@ -256,9 +256,11 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 	}
 	if len(req.keys) == 0 {
 		req.keys = view.keys()
-	}
-	if len(req.keys) == 0 {
-		req.keys = view.refused
+		for _, key := range view.refused {
+			if !slices.Contains(req.keys, key) {
+				req.keys = append(req.keys, key)
+			}
+		}
 	}
 	if len(req.keys) == 0 {
 		var listed int
