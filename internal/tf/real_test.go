@@ -92,7 +92,7 @@ func TestRealBinaries(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, text, "terraform_data.example will be created")
 
-			applied, err := r.Apply(ctx, "plan.tfplan", ApplyOptions{LockTimeout: 10 * time.Second})
+			applied, err := r.Apply(ctx, "plan.tfplan", ApplyOptions{LockTimeout: Duration(10 * time.Second)})
 			require.NoError(t, err, log.String())
 			assert.Equal(t, 0, applied.ExitCode)
 			assert.Contains(t, applied.Output, "Apply complete!")

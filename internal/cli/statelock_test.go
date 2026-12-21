@@ -64,7 +64,9 @@ func TestStateLockFlagsOfPlanAndDrift(t *testing.T) {
 		{name: "TF_CLI_ARGS carries -lock", root: "state_lock: false\n", env: map[string]string{"TF_CLI_ARGS": "-lock=true"}, want: []string{}},
 		{name: "the flag overrides the configuration", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout", "45s"}, want: []string{"-lock-timeout=45s"}},
 		{name: "the flag overrides TF_CLI_ARGS_plan", env: map[string]string{"TF_CLI_ARGS_plan": "-lock-timeout=2m"}, flags: []string{"--lock-timeout=45s"}, want: []string{"-lock-timeout=45s"}},
-		{name: "a zero flag passes nothing", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout=0"}, want: []string{}},
+		{name: "a zero flag overrides the configuration", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout=0"}, want: []string{"-lock-timeout=0s"}},
+		{name: "a zero flag overrides TF_CLI_ARGS_plan", env: map[string]string{"TF_CLI_ARGS_plan": "-lock-timeout=10m"}, flags: []string{"--lock-timeout=0"}, want: []string{"-lock-timeout=0s"}},
+		{name: "a zero flag overrides TF_CLI_ARGS", env: map[string]string{"TF_CLI_ARGS": "-lock-timeout=10m"}, flags: []string{"--lock-timeout", "0s"}, want: []string{"-lock-timeout=0s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -137,6 +139,7 @@ func TestStateLockFlagsOfApply(t *testing.T) {
 		{name: "TF_CLI_ARGS_apply carries the timeout", env: map[string]string{"TF_CLI_ARGS_apply": "-lock-timeout=1m"}, wantApply: []string{}},
 		{name: "zero passes nothing", root: "state_lock_timeout: { apply: 0 }\n", wantApply: []string{}},
 		{name: "the flag", root: "state_lock_timeout: 10m\n", flags: []string{"--lock-timeout", "2m"}, wantApply: []string{"-lock-timeout=2m0s"}},
+		{name: "a zero flag overrides TF_CLI_ARGS_apply", env: map[string]string{"TF_CLI_ARGS_apply": "-lock-timeout=10m"}, flags: []string{"--lock-timeout=0"}, wantApply: []string{"-lock-timeout=0s"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
