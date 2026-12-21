@@ -525,11 +525,11 @@ stackorder 1.0.0 (a1b2c3d, 2026-09-28T09:00:00Z, go1.26.0, linux/amd64)
 
 ## The state lock {#state-lock}
 
-Terraform and OpenTofu take the stack's state lock for every `plan` and `apply`. `plan`, `apply` and `drift` pass `-lock-timeout=<duration>`, so a command that finds the lock held by another job waits for it instead of failing at once. The duration is `--lock-timeout` when given, else the stack's [`state_lock_timeout`](/configuration/stackorder-yaml#top-level) for the command's mode, else 5 minutes; `0` passes nothing, and the tool fails at once as it does by default. A re-plan inside `apply` uses the `apply` value. When the wait runs out, the stack fails with the tool's `Error acquiring the state lock`, whose lock info names the holder, unchanged in the result's error text.
+Terraform and OpenTofu take the stack's state lock for every `plan` and `apply`. `plan`, `apply` and `drift` pass `-lock-timeout=<duration>`, so a command that finds the lock held by another job waits for it instead of failing at once. The duration is `--lock-timeout` when given, else the stack's [`state_lock_timeout`](/configuration/stackorder-yaml#top-level) for the command's mode, else 5 minutes. A `state_lock_timeout` of `0` passes nothing, and the tool fails at once as it does by default; `--lock-timeout=0` passes `-lock-timeout=0s`. A re-plan inside `apply` uses the `apply` value. When the wait runs out, the stack fails with the tool's `Error acquiring the state lock`, whose lock info names the holder, unchanged in the result's error text.
 
 With [`state_lock: false`](/configuration/workflows#state-lock) for the mode, `plan` and `drift` pass `-lock=false` and no timeout. `apply` always takes the lock.
 
-The tool reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` from its environment, the job's or the stack's [`env`](/configuration/instances#env), and puts them before the arguments the CLI passes, so a flag the CLI passed would override one set there. When either variable already holds `-lock-timeout`, the CLI passes no timeout unless `--lock-timeout` is given, and when either holds `-lock`, it passes no `-lock=false`.
+The tool reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` from its environment, the job's or the stack's [`env`](/configuration/instances#env), and puts them before the arguments the CLI passes, so a flag the CLI passed would override one set there. When either variable already holds `-lock-timeout`, the CLI passes no timeout unless `--lock-timeout` is given, `0` included, and when either holds `-lock`, it passes no `-lock=false`.
 
 ## Cancelling a job {#cancel}
 

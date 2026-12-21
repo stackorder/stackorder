@@ -647,7 +647,7 @@ and `outputs`.
   The tool puts `TF_CLI_ARGS` and `TF_CLI_ARGS_<command>` before explicit
   arguments, so a `-lock-timeout` or `-lock` either already holds, in the
   tool's environment (`EnvFor(mode)` over the process environment), is not
-  passed again; an explicit `--lock-timeout` still is. Jobs of
+  passed again; an explicit `--lock-timeout` still is, even `0`. Jobs of
   `stackorder-run.yml` queue per stack in `stackorder-stack-<key>`, but
   pull request plans run outside that group, so the wait on the state lock
   is what keeps them from failing on contention.
