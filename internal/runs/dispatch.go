@@ -282,8 +282,12 @@ func matrixEntries(run store.Run, rows []store.RunStack, nodes map[string]v1.Sta
 			path = strings.TrimSuffix(rs.Key, ":"+instance)
 		}
 		env := v1.DefaultEnvironment
+		tool, version := v1.Tool(firstNonEmpty(string(node.Tool), string(sc.Tool), string(cfg.Tool))), firstNonEmpty(node.ToolVersion, sc.ToolVersion, cfg.ToolVersion)
 		if run.Mode == v1.ModeApply {
 			env = firstNonEmpty(rs.Environment, v1.DefaultEnvironment)
+			if rs.ToolVersion != "" {
+				tool, version = v1.Tool(firstNonEmpty(string(rs.Tool), string(tool))), rs.ToolVersion
+			}
 		}
 		e := v1.MatrixEntry{
 			Stack:       path,
@@ -292,8 +296,8 @@ func matrixEntries(run store.Run, rows []store.RunStack, nodes map[string]v1.Sta
 			Workspace:   rs.Workspace,
 			Environment: env,
 			Wave:        rs.Wave,
-			Tool:        v1.Tool(firstNonEmpty(string(node.Tool), string(sc.Tool), string(cfg.Tool))),
-			ToolVersion: firstNonEmpty(node.ToolVersion, sc.ToolVersion, cfg.ToolVersion),
+			Tool:        tool,
+			ToolVersion: version,
 			PlanOutput:  firstNonEmpty(rs.PlanOutput, node.PlanOutput, resolvedPlanOutput(cfg, path, node.Config, instance)),
 			SHA:         run.SHA,
 		}
