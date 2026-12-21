@@ -150,15 +150,17 @@ spec:
 
 The startup probe gives a replica up to five minutes to bind its port, which it does right after it connects to the database and before it migrates; the liveness probe takes over once `/healthz` answers, and the readiness probe keeps the replica out of the Service until `/readyz` does.
 
-To apply migrations before the server starts, so a long one finishes before any probe runs, add an init container to the same pod spec. It takes the same migration lock as the servers and does nothing when the schema is already current:
+To apply migrations before the server starts, so a long one finishes before any probe runs, add an init container to the same pod spec. It takes the same migration lock as the servers and does nothing when the schema is already current. `migrate` reads only `DATABASE_URL`, so give it that key alone, and run the same image as the server container: pin both to the same `X.Y.Z` tag rather than `latest`, which can resolve to a different release in each, so the init container applies exactly the migrations the server expects:
 
 ```yaml
       initContainers:
         - name: migrate
           image: ghcr.io/stackorder/stackorder:latest
           args: [migrate]
-          envFrom:
-            - secretRef: { name: stackorder }
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: stackorder, key: DATABASE_URL }
 ```
 
 Here the Secret `stackorder` holds `DATABASE_URL`, `STACKORDER_SESSION_KEY` and the five `GITHUB_*` values. The image declares its user by name, `nonroot`, and Kubernetes can only verify `runAsNonRoot` against a numeric user, so the example sets `runAsUser` to the distroless `nonroot` id, 65532.
