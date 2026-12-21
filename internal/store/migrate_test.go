@@ -240,6 +240,50 @@ func TestMigrateUp(t *testing.T) {
 	assert.False(t, dirty)
 }
 
+func TestMigrateWithProgress(t *testing.T) {
+	ctx := t.Context()
+	s, err := store.Open(ctx, pgtest.DSN(t))
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	_, err = s.MigrateUp(ctx, 3)
+	require.NoError(t, err)
+	all, err := store.Migrations()
+	require.NoError(t, err)
+	latest := all[len(all)-1].Version
+
+	type locked struct {
+		current uint
+		pending []store.Migration
+	}
+	var events []any
+	progress := store.MigrateProgress{
+		Locked: func(current uint, pending []store.Migration) {
+			events = append(events, locked{current, pending})
+		},
+		Applying: func(m store.Migration) {
+			var ver uint
+			require.NoError(t, s.Pool().QueryRow(ctx, `SELECT version FROM schema_migrations WHERE NOT dirty`).Scan(&ver))
+			assert.Less(t, ver, m.Version, "Applying is called before the migration runs")
+			events = append(events, m)
+		},
+	}
+	require.NoError(t, s.MigrateWithProgress(ctx, progress))
+
+	want := []any{locked{3, all[3:]}}
+	for _, m := range all[3:] {
+		want = append(want, m)
+	}
+	assert.Equal(t, want, events, "the lock first, then every pending migration in order")
+	ver, dirty, err := s.SchemaVersion(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, latest, ver)
+	assert.False(t, dirty)
+
+	events = nil
+	require.NoError(t, s.MigrateWithProgress(ctx, progress))
+	assert.Equal(t, []any{locked{latest, nil}}, events, "an up-to-date schema reports the lock and nothing pending")
+}
+
 func TestSchemaVersionDoesNotCreateTable(t *testing.T) {
 	ctx := t.Context()
 	s, err := store.Open(ctx, pgtest.DSN(t))
