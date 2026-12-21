@@ -659,3 +659,65 @@ func TestApplyKeepsThePlanDirectoryOverride(t *testing.T) {
 	_, err := os.Stat(filepath.Join(h.root, ".stackorder"))
 	assert.True(t, os.IsNotExist(err))
 }
+
+func TestApplyChecksTheToolThatMadeTheSavedPlan(t *testing.T) {
+	tests := []struct {
+		name      string
+		tool      v1.Tool
+		version   string
+		fromPlan  string
+		saved     bool
+		upstream  []string
+		wantCmds  []string
+		wantError string
+	}{
+		{name: "same tool and version", tool: v1.ToolTerraform, version: "1.14.4", saved: true,
+			wantCmds: []string{"version", "init", "show", "apply", "show"}},
+		{name: "no recorded version", saved: true,
+			wantCmds: []string{"version", "init", "show", "apply", "show"}},
+		{name: "another patch release", tool: v1.ToolTerraform, version: "1.14.3", saved: true,
+			wantCmds:  []string{"version"},
+			wantError: "the plan of stacks/app was made with terraform 1.14.3 but this job runs terraform 1.14.4"},
+		{name: "another tool", tool: v1.ToolTofu, version: "1.14.4", saved: true,
+			wantCmds:  []string{"version"},
+			wantError: "the plan of stacks/app was made with tofu 1.14.4 but this job runs terraform 1.14.4"},
+		{name: "a version prefix is not the version", tool: v1.ToolTerraform, version: "1.14", saved: true,
+			wantCmds:  []string{"version"},
+			wantError: "made with terraform 1.14 but this job runs terraform 1.14.4"},
+		{name: "planned again after upstream outputs", tool: v1.ToolTerraform, version: "1.14.3", saved: true, upstream: []string{"stacks/net"},
+			wantCmds:  []string{"version"},
+			wantError: "the plan of stacks/app was made with terraform 1.14.3"},
+		{name: "from_plan disabled plans again", tool: v1.ToolTerraform, version: "1.14.3", fromPlan: "false", saved: true,
+			wantCmds: []string{"version", "init", "plan", "show", "apply", "show"}},
+		{name: "a missing plan file is planned again", tool: v1.ToolTerraform, version: "1.14.3",
+			wantCmds: []string{"version", "init", "plan", "show", "apply", "show"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, fs := newApplyHarness(t)
+			row := plannedRow()
+			row.Tool, row.ToolVersion, row.ReplanAfter = tt.tool, tt.version, tt.upstream
+			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
+			if tt.fromPlan != "" {
+				writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\napply:\n  from_plan: "+tt.fromPlan+"\n")
+			}
+			if tt.saved {
+				h.savedPlan(h.sha)
+			}
+			r := h.run("apply", "--stack", "stacks/app")
+			assert.Equal(t, tt.wantCmds, h.tfCommands())
+			got := fs.lastResult().Result
+			if tt.wantError == "" {
+				require.Equal(t, 0, r.code, r.stderr)
+				assert.Equal(t, v1.ResultSuccess, got.Status)
+				return
+			}
+			require.Equal(t, ExitRefused, r.code, r.stderr)
+			assert.Contains(t, r.stderr, tt.wantError)
+			assert.Contains(t, r.stderr, "comment `stackorder plan` to plan again")
+			assert.Equal(t, v1.ResultFailure, got.Status)
+			assert.Equal(t, ExitRefused, got.ExitCode)
+			assert.Contains(t, got.ErrorText, tt.wantError)
+		})
+	}
+}
