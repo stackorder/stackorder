@@ -17,7 +17,6 @@ import (
 	"github.com/stackorder/stackorder/internal/command"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/gh"
-	"github.com/stackorder/stackorder/internal/graph"
 	"github.com/stackorder/stackorder/internal/store"
 )
 
@@ -196,13 +195,13 @@ const maxStacksInput = 60000
 // dispatchGroups splits the stacks of one wave into dispatches: one group
 // per environment for an apply, the default environment for any other
 // mode. Each group is cut into chunks, in key order, that hold at most
-// graph.MaxMatrixJobs stacks, at most maxParallel for an apply, and whose
+// v1.MaxMatrixJobs stacks, at most maxParallel for an apply, and whose
 // stacks input, as size measures each entry, stays within maxStacksInput
 // characters. A single entry larger than that gets a chunk of its own.
 func dispatchGroups(mode v1.RunMode, rows []store.RunStack, maxParallel int, size func(store.RunStack) int) []dispatchGroup {
 	sorted := slices.Clone(rows)
 	slices.SortFunc(sorted, func(a, b store.RunStack) int { return strings.Compare(a.Key, b.Key) })
-	limit := graph.MaxMatrixJobs
+	limit := v1.MaxMatrixJobs
 	byEnv := map[string][]store.RunStack{}
 	if mode == v1.ModeApply {
 		if maxParallel > 0 {

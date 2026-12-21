@@ -22,7 +22,7 @@ import (
 // the affected stacks against it, records them on the run and creates the
 // run's check runs and sticky comment. A dependency cycle fails the run and
 // is reported in the response with a nil error. More affected stacks than
-// graph.MaxMatrixJobs, which the plan workflow's matrix cannot hold, fail
+// v1.MaxMatrixJobs, which the plan workflow's matrix cannot hold, fail
 // the run as a resolve failure that points to a `stackorder plan` comment.
 //
 // When the uploaded stackorder.yaml differs from the stored default-branch
@@ -140,7 +140,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: rerr})
 		return nil, &principal.InvalidError{Field: "graph", Reason: rerr.Error()}
 	}
-	if n := len(resp.Affected); n > graph.MaxMatrixJobs {
+	if n := len(resp.Affected); n > v1.MaxMatrixJobs {
 		reason := matrixLimitReason(n)
 		s.failResolution(ctx, run, repo, c, errors.New(reason))
 		return nil, &principal.InvalidError{Field: "graph", Reason: reason}
@@ -181,7 +181,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 func matrixLimitReason(n int) string {
 	return fmt.Sprintf("this commit affects %d stacks, more than the %d jobs GitHub Actions runs from one matrix, so the plan workflow cannot plan them; "+
 		"comment `stackorder plan` to have the server plan them through stackorder-run.yml in dispatches of at most %d stacks, or split the pull request",
-		n, graph.MaxMatrixJobs, graph.MaxMatrixJobs)
+		n, v1.MaxMatrixJobs, v1.MaxMatrixJobs)
 }
 
 func (s *Service) failResolution(ctx context.Context, run store.Run, repo store.Repo, c *oidc.Claims, cause error) {

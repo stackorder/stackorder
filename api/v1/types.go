@@ -380,6 +380,9 @@ func keySlugSuffix(stackKey string, hashBytes int) string {
 	return "-" + hex.EncodeToString(sum[:hashBytes])
 }
 
+// MaxMatrixJobs is the most jobs GitHub Actions generates from one matrix.
+const MaxMatrixJobs = 256
+
 // Matrix is the JSON GitHub Actions expects in a strategy.matrix expression.
 type Matrix struct {
 	Include []MatrixEntry `json:"include"`
