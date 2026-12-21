@@ -196,7 +196,7 @@ function StackDetails({ runId, stack, onClose }: { runId: string; stack: RunStac
         {stack.tool_version && (
           <>
             <dt>Planned with</dt>
-            <dd class="mono">{`${stack.tool ?? 'terraform'} ${stack.tool_version}`}</dd>
+            <dd class="mono">{[stack.tool, stack.tool_version].filter(Boolean).join(' ')}</dd>
           </>
         )}
         {stack.plan_artifact && (
