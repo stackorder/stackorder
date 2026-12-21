@@ -180,7 +180,7 @@ Inputs: `server-url` (required), `aws-role-arn`, `aws-role-arn-map`, `aws-role-s
 
 Called from `stackorder-run.yml`, which the server dispatches once per wave and environment. One job, `run`, fans out over the `stacks` input with `fail-fast: false` and `max-parallel`, named `<mode> wave <n> <key>`. Each job:
 
-- runs under `environment: ${{ matrix.environment }}` and in the concurrency group `stackorder-stack-<key>`, without cancel-in-progress;
+- runs under `environment: ${{ matrix.environment }}` and in the concurrency group `stackorder-stack-<key>`, without cancel-in-progress, and from the release after v1.3.2 with `queue: max`, so up to 100 jobs of a stack wait in the order they were queued instead of a later one replacing the one waiting. The group orders only the jobs the server dispatches; pull request plans from `plan.yml` run outside it and wait for the state lock instead (see [Waiting for the state lock](/configuration/workflows#state-lock));
 - fails before checkout unless `mode` is `plan`, `apply` or `drift`;
 - checks out `sha`, falling back to the entry's `sha`, then to the dispatched ref;
 - installs the entry's tool and `stackorder`, exports `env`, selects and assumes the AWS role, restores the [plugin cache](/configuration/workflows#plugin-cache) (from v1.3.2, only when the stack has a lock file);

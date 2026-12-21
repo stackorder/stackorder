@@ -18,7 +18,7 @@ The server reads the file through the GitHub Contents API when it first sees a r
 | --- | --- |
 | `stacks`, `modules`, `tool`, `tool_version`, `propagate.dependents` | The pull request's copy, for that pull request's plans; when it differs from the default branch's, the stacks the default branch's copy finds affected are planned too, with a warning, so a PR cannot drop stacks from its own plan |
 | `apply`, `environments` for applies, `plan_output: summary`, `propagate.cross_repo`, `drift`, `outputs` | The default branch |
-| `backend_config`, `var_files`, `env` | The commit being planned or applied, read by the CLI from its checkout |
+| `backend_config`, `var_files`, `env`, `state_lock_timeout`, `state_lock` | The commit being planned or applied, read by the CLI from its checkout |
 
 ## Full example
 
@@ -79,6 +79,8 @@ outputs:                          # who may read every stack's outputs through t
 | `var_files` | list of paths | `[]` | `-var-file` values for every plan, relative to each stack directory. Templates. See [`var_files`](./instances#var-files). |
 | `env` | map of name to string or `{plan, apply, drift}` | `{}` | Environment variables for the tool and the hooks, for every stack. Templates. See [`env`](./instances#env). |
 | `plan_output` | `full` or `summary` | `full` | How much of a plan reaches the server and the PR comment. `summary` sends no plan text, only resource counts and the addresses of changes; apply and drift jobs still report the stack's [resource list](/guide/concepts#resources). Overridable per stack. |
+| `state_lock_timeout` | duration or `{plan, apply, drift}` | `5m` | How long `plan`, `apply` and `drift` wait for a state lock another job holds before failing, such as `90s` or `10m`; `0` fails at once. In the object form `drift` falls back to `plan`. Overridable per stack and instance, per mode. See [Waiting for the state lock](./workflows#state-lock). |
+| `state_lock` | `true`, `false` or `{plan, drift}` | `true` | `false` runs plans and drift checks without taking the state lock, so the plan role can be read-only on state. An apply always takes it. Overridable per stack and instance, per mode. See [Waiting for the state lock](./workflows#state-lock). |
 | `outputs` | `readers` and `sensitive` | unset | The stacks that may read the root-module outputs of every stack through the server, and whether sensitive outputs are served. A stack or an instance that sets its own `readers` replaces these. Read from the default branch. See [Shared outputs](./outputs). |
 
 ### `stacks`
@@ -228,6 +230,8 @@ The file is parsed strictly. The CLI and the server reject:
 - a template that does not parse, uses an action or builtin outside the [allowed set](./instances#templates), fails to render for a stack, or renders more than 4096 bytes;
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;
+- a `state_lock_timeout` that is not a duration such as `5m`, or is negative, an object with a key other than `plan`, `apply` and `drift`, or one with none of them;
+- a `state_lock` that is not `true`, `false` or an object with `plan`, `apply` and `drift` keys, one with none of them, or `apply: false`;
 - an `env` name that is not a valid variable name or is reserved (`STACKORDER_*`, `GITHUB_*` other than the [GitHub provider's variables](./instances#env), `ACTIONS_*`, `RUNNER_*`, `PATH`, `HOME`, in any letter case), a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
 - a `from_var_files` match whose derived name is not a valid instance name, or two matches in one stack that derive the same name;
 - an `outputs` or `outputs.readers` key with no value, an empty `outputs.readers` item, a reader that is not a valid glob, is not spelled as a stack key, or names a repository other than a literal `owner/repo`, or an `outputs.sensitive` other than `share` or `withhold`.
@@ -236,4 +240,4 @@ All problems are reported together, each with the key that caused it.
 
 ## Per-stack overrides
 
-A `.stackorder.yaml` in a stack directory declares dependencies and instances, adds `backend_config`, `var_files`, `env` and the [files the apply needs](./stack-yaml#plan-files) (`apply.plan_files`), and overrides `tool`, `tool_version`, `workspace`, `environment`, `plan_output`, `apply.allowed_teams` and `outputs` for that stack. See [`.stackorder.yaml`](./stack-yaml) and [Stack instances](./instances).
+A `.stackorder.yaml` in a stack directory declares dependencies and instances, adds `backend_config`, `var_files`, `env` and the [files the apply needs](./stack-yaml#plan-files) (`apply.plan_files`), and overrides `tool`, `tool_version`, `workspace`, `environment`, `plan_output`, `apply.allowed_teams`, `state_lock_timeout`, `state_lock` and `outputs` for that stack. See [`.stackorder.yaml`](./stack-yaml) and [Stack instances](./instances).

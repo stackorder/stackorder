@@ -436,7 +436,10 @@ and `outputs`.
   var file, is the one place that merges and renders. `path` carries no
   suffix and an instance `default` means none. `Effective` carries
   `Instance`, `EnvironmentConfigured`, `BackendConfig`, `VarFiles` and
-  `Env` (rendered, per mode; `EnvFor(mode)`). It does not need to know
+  `Env` (rendered, per mode; `EnvFor(mode)`), `LockTimeouts` and
+  `StateLocks` (per mode, only the modes some level sets;
+  `LockTimeoutFor(mode)` defaults to `DefaultStateLockTimeout`, 5m, and
+  `StateLockFor(mode)` to true, always true for `apply`). It does not need to know
   where an instance came from: the server calls it with the instance it
   splits off a key. `config.EnvironmentFor` returns the raw, unrendered
   `environments` value and never decides an environment. Environment
@@ -637,6 +640,17 @@ and `outputs`.
   `apply <planfile>` passes none. Plan-time values of non-ephemeral variables are
   frozen in the plan file; only `ephemeral` variables take the `apply`
   value of `env` on an apply from a saved plan.
+- Every `plan` and `apply` the CLI runs passes `-lock-timeout` from
+  `--lock-timeout`, else `LockTimeoutFor(mode)` (the re-plan inside
+  `apply` uses the `apply` value; nothing when it is 0), or `-lock=false`
+  and no timeout when `StateLockFor(mode)` is false (`session.lockOptions`).
+  The tool puts `TF_CLI_ARGS` and `TF_CLI_ARGS_<command>` before explicit
+  arguments, so a `-lock-timeout` or `-lock` either already holds, in the
+  tool's environment (`EnvFor(mode)` over the process environment), is not
+  passed again; an explicit `--lock-timeout` still is. Jobs of
+  `stackorder-run.yml` queue per stack in `stackorder-stack-<key>`, but
+  pull request plans run outside that group, so the wait on the state lock
+  is what keeps them from failing on contention.
 - The tool process and the hooks get the process environment without
   `STACKORDER_GITHUB_TOKEN` (`tf.EnvGitHubToken`, stripped in
   `tf.processEnv`), then `EnvFor(mode)` after the automation
@@ -725,7 +739,9 @@ Reusable `run.yml` inputs: `run-id`, `mode`, `wave`, `sha`, `stacks`
 `tool-version`, `stackorder-version`, `runner`, `max-parallel`,
 `working-directory`. Every job runs under
 `environment: ${{ matrix.environment }}` and in concurrency group
-`stackorder-stack-<key>` without cancel-in-progress. Role selection: `apply` uses the first match of
+`stackorder-stack-<key>` without cancel-in-progress, with `queue: max`
+from the `stackorder/actions` release after v1.3.2 so that a later job
+never replaces one waiting. Role selection: `apply` uses the first match of
 `aws-role-arn-map`, whose keys are `prefix/`, `path:instance` or
 `:instance`, in the order exact key, `:instance`, longest prefix (a key
 with `:` is never a prefix), falling back to `aws-role-arn`; `plan` and `drift` use `aws-plan-role-arn`, falling

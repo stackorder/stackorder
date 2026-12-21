@@ -109,7 +109,9 @@ The `run-name` line matters. The server recognises the workflow runs it dispatch
 - An App registered as a [deployment protection rule](/configuration/environments-and-authorization#layer-4) rejects the deployment, because GitHub asks it before any job has run.
 - A dispatch that no job has called within 30 minutes, such as an apply waiting for an environment's reviewers, is taken for lost: its stacks become `unknown` and the run gets the warning `workflow run not found`.
 
-The file has no `concurrency` group and is never cancelled in progress. Inside `run.yml`, each stack's job joins the concurrency group `stackorder-stack-<key>` without `cancel-in-progress`, so two jobs never run on the same stack at once; keep your own concurrency groups clear of that prefix. GitHub keeps at most one job waiting in a group and a newer one replaces it, so the server dispatches no [drift check](/configuration/drift#applied) for a locked stack, whose apply job may be waiting there.
+The file has no `concurrency` group and is never cancelled in progress. Inside `run.yml`, each stack's job joins the concurrency group `stackorder-stack-<key>` without `cancel-in-progress`; keep your own concurrency groups clear of that prefix. The group orders the jobs the server dispatches for one stack, its plans, applies and drift checks, so that they run one at a time. From the `stackorder/actions` release after v1.3.2 it sets `queue: max`: up to 100 jobs wait in the group, in the order they were queued, and a later job no longer replaces one already waiting. With v1.3.2 or earlier GitHub keeps one job waiting and a newer one cancels it, so a `stackorder plan` comment or a re-run queued behind a running job of the stack cancels an apply job waiting for its turn, and the stack becomes `unknown`. Either way the server dispatches no [drift check](/configuration/drift#applied) for a locked stack. GitHub Enterprise Server documents no `queue` key up to 3.23, and a workflow with a key GitHub does not know is refused as a whole; on a server that refuses it, call `run.yml` at `v1.3.2`.
+
+The group does not cover pull request plans: `stackorder-plan.yml` runs them in the caller's `stackorder-plan-<number>` group, so a plan of one pull request can run while another's apply holds the stack's state lock. Every plan, apply and drift job waits for the state lock instead; see [Waiting for the state lock](#state-lock).
 
 | Dispatch input | Meaning |
 | --- | --- |
@@ -160,11 +162,26 @@ For a repository with 500 or more stacks, such as `acme/infrastructure`:
 - leave `apply.max_parallel` at its default, or raise it for environments without required reviewers so that a wave takes fewer workflow runs;
 - expect a `stackorder plan` comment of 600 stacks to start three workflow runs of `stackorder-run.yml`.
 
+## Waiting for the state lock {#state-lock}
+
+Terraform and OpenTofu take a stack's state lock for every plan and apply: the `<key>.tflock` object with `use_lockfile`, or the DynamoDB lock item. Jobs Stackorder starts can reach one stack's state at the same time: a pull request plan and an apply of another pull request, plans of two pull requests pushed at about the same time, or a drift check and a pull request plan. `stackorder plan`, `apply` and `drift` therefore wait up to 5 minutes for a lock another job holds before failing. The timeout is set by `state_lock_timeout`, in `stackorder.yaml`, in a stack's `.stackorder.yaml` or for an instance, as a duration or per mode:
+
+```yaml
+state_lock_timeout:
+  plan: 2m
+  apply: 15m        # drift takes the plan value
+```
+
+Each mode takes the value of the most specific level that sets it, the instance's, else the stack's, else the root's; in the object form `drift` falls back to `plan`. `0` fails at once on a held lock. `--lock-timeout` on the command overrides the setting for one run. When the wait runs out, the stack fails with the tool's `Error acquiring the state lock`, which names the holder; see [State lock held](/operations/troubleshooting#state-lock-held).
+
+- **`TF_CLI_ARGS`.** A repository that already sets `-lock-timeout` in `TF_CLI_ARGS`, `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply`, in the job's environment or through [`env`](./instances#env), keeps its value: the CLI passes no `-lock-timeout` when the variable for the command holds one, since the tool puts those variables before the CLI's arguments and the CLI's value would win.
+- **Plans without the lock.** `state_lock: false` makes plans and drift checks run with `-lock=false`, so the plan role needs no write access to the state lock (see [Security hardening](/operations/security-hardening#plan-role)). It takes `true`, `false` or `{ plan, drift }` and merges like `state_lock_timeout`. An apply always takes the lock, and `state_lock: { apply: false }` is refused. A plan made without the lock can read a state that an apply is replacing at that moment. Terraform and OpenTofu refuse to apply a saved plan whose state has changed since, so the apply job of such a plan fails with `Saved plan is stale` instead of applying it; with `apply.from_plan: false` the apply job plans again under the lock, as it always does.
+
 ## Cancelling a job {#cancel}
 
 GitHub cancels a job when a newer push supersedes a plan under `cancel-in-progress: true`, when someone cancels the workflow run, and when the job reaches its `timeout-minutes`. The runner then sends `SIGINT` to the running step, `SIGTERM` 7.5 s later, and kills it about 10 s after the first signal. The CLI passes the interrupt on to `terraform` or `tofu` at once, kills the tool if it has not exited after 5 s, reports the result within 3 s, and writes a warning annotation naming the stack; the [CLI reference](/reference/cli#cancel) has the details. From `stackorder/actions` v1.3.2 the composite actions pass the signal on to the CLI: `plan` and `apply` run it as the step's own process, and `drift` forwards the signal to it.
 
-- **Plans.** Terraform and OpenTofu take the state lock during a plan. A plan cancelled by a newer push usually exits in time and releases it, but one still running when the CLI or the runner kills it leaves the `.tflock` object or the DynamoDB lock item behind, and the next plan or drift check of the stack fails with `Error acquiring the state lock`. See [Cancelled job left the state lock](/operations/troubleshooting#cancelled-job).
+- **Plans.** Terraform and OpenTofu take the state lock during a plan. A plan cancelled by a newer push usually exits in time and releases it, but one still running when the CLI or the runner kills it leaves the `.tflock` object or the DynamoDB lock item behind, and the next plan or drift check of the stack waits out its [lock timeout](#state-lock) and fails with `Error acquiring the state lock`. See [Cancelled job left the state lock](/operations/troubleshooting#cancelled-job).
 - **Applies.** Do not cancel a `stackorder-run.yml` run while an apply is in progress. An apply interrupted while it creates resources rarely finishes within the window, so resources can exist without being in state, and the state lock can stay held.
 
 ## Reusable workflow inputs {#inputs}

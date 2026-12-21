@@ -168,10 +168,11 @@ Usage:
   stackorder plan --stack <key> [flags]
 
 Flags:
-  -h, --help            help for plan
-      --out string      plan file to write (default <plan dir>/<artifact>.tfplan)
-      --run-id string   server run id (env STACKORDER_RUN_ID)
-      --stack string    stack key: path or path:instance
+  -h, --help                  help for plan
+      --lock-timeout string   how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default state_lock_timeout, else 5m)
+      --out string            plan file to write (default <plan dir>/<artifact>.tfplan)
+      --run-id string         server run id (env STACKORDER_RUN_ID)
+      --stack string          stack key: path or path:instance
 
 Global Flags:
       --format string      output format: text, json, or dot where it applies (default "text")
@@ -183,7 +184,7 @@ Global Flags:
 1. Loads the stack's effective configuration and detects the tool (see [Tool selection](#tool)). Every step below runs with the `plan` values of the stack's [`env`](/configuration/instances#env).
 2. Runs the `pre-plan` [hook](/configuration/workflows#hooks).
 3. Runs `init -input=false -no-color`, with one `-backend-config=<value>` per entry of the stack's [`backend_config`](/configuration/instances#backend-config) (files as absolute paths), then one per item of `STACKORDER_BACKEND_CONFIG`, and `-reconfigure` when the stack has a `backend_config`. Then, for a stack with a workspace, it runs `workspace select -or-create <workspace>`. When the stack had a `.terraform.lock.hcl` and `init` added an `h1:` checksum to it, the CLI warns that the [provider plugin cache](/configuration/workflows#plugin-cache) could not serve those providers.
-4. Runs `plan -input=false -no-color -detailed-exitcode -out=<plan file>`, with one `-var-file=<path>` per [var file](/configuration/instances#var-files) of the stack. A var file that does not exist fails the plan with an error that names it.
+4. Runs `plan -input=false -no-color -detailed-exitcode -out=<plan file>`, with one `-var-file=<path>` per [var file](/configuration/instances#var-files) of the stack, then the [state lock flags](#state-lock). A var file that does not exist fails the plan with an error that names it.
 5. Writes `show -json` of the plan next to the plan file, as `<artifact>.json`, and builds the summary: adds, changes, destroys, replaces, imports, moves, forgets, output changes and the addresses of each.
 6. Unless the stack's `plan_output` is `summary`, captures `show -no-color`, redacts it and cuts it at 256 KB.
 7. Runs the `post-plan` hook, with `STACKORDER_PLAN_FILE` and `STACKORDER_PLAN_JSON` set.
@@ -219,11 +220,12 @@ Usage:
   stackorder apply --stack <key> --run-id <id> [flags]
 
 Flags:
-  -h, --help               help for apply
-      --local              apply from outside GitHub Actions through a manual run; needs STACKORDER_API_KEY
-      --plan-file string   saved plan to apply (default <plan dir>/<artifact>.tfplan)
-      --run-id string      server run id (env STACKORDER_RUN_ID)
-      --stack string       stack key: path or path:instance
+  -h, --help                  help for apply
+      --local                 apply from outside GitHub Actions through a manual run; needs STACKORDER_API_KEY
+      --lock-timeout string   how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default state_lock_timeout, else 5m)
+      --plan-file string      saved plan to apply (default <plan dir>/<artifact>.tfplan)
+      --run-id string         server run id (env STACKORDER_RUN_ID)
+      --stack string          stack key: path or path:instance
 
 Global Flags:
       --format string      output format: text, json, or dot where it applies (default "text")
@@ -253,7 +255,7 @@ Then it runs `init`, with the same backend configuration as `plan`, and chooses 
 
 A re-plan passes the stack's var files. `apply <plan file>` passes none: the plan file holds the values of every variable, and only [ephemeral variables](/configuration/instances#ephemeral) take their value from the apply's environment.
 
-A re-plan whose addresses differ, or a run that recorded no summary to compare with, is refused with exit 3 and the differing addresses. A re-plan after `replan_after` stacks whose changes differ from the saved plan, or with no saved plan to compare with, is refused with exit 3, names those stacks, and reports the new plan's summary and text. The `pre-apply` hook runs before `apply -input=false -no-color <plan file>`, and the `post-apply` hook after a successful apply. Once the tool has run, whether the apply succeeded or failed, `apply` reads the resource list from the stack's state, after the `post-apply` hook, as its last step before reporting. An apply that stops before the tool runs, refused or failing in `init` or the `pre-apply` hook, reads none. Once the run is confirmed, the result is posted whatever happens: a failed apply exits 1 after reporting, and a failed post after a successful apply exits 1. A failing `post-apply` hook reports the stack as `failed` too, with the hook's exit code and its output as the error text; the apply's resources and state are still reported, because the state did change, but the server blocks the stack's dependents in later waves, and the command exits 1.
+A re-plan whose addresses differ, or a run that recorded no summary to compare with, is refused with exit 3 and the differing addresses. A re-plan after `replan_after` stacks whose changes differ from the saved plan, or with no saved plan to compare with, is refused with exit 3, names those stacks, and reports the new plan's summary and text. The `pre-apply` hook runs before `apply -input=false -no-color <plan file>`, with the [state lock flags](#state-lock) before the plan file, and the `post-apply` hook after a successful apply. Once the tool has run, whether the apply succeeded or failed, `apply` reads the resource list from the stack's state, after the `post-apply` hook, as its last step before reporting. An apply that stops before the tool runs, refused or failing in `init` or the `pre-apply` hook, reads none. Once the run is confirmed, the result is posted whatever happens: a failed apply exits 1 after reporting, and a failed post after a successful apply exits 1. A failing `post-apply` hook reports the stack as `failed` too, with the hook's exit code and its output as the error text; the apply's resources and state are still reported, because the state did change, but the server blocks the stack's dependents in later waves, and the command exits 1.
 
 **`--local`.** Outside Actions, `apply` needs `--local`, a server and `STACKORDER_API_KEY`, and takes neither `--run-id` nor `--plan-file`. It starts a manual run with `POST /v1/runs` (`trigger: manual`, `mode: apply`, `stacks: [<key>]`), which makes the server take the stack's lock before it answers, plans afresh, applies, and posts the result, which releases the lock. It warns when the working tree has uncommitted changes, because it applies what is on disk. An unreachable server is a refusal, exit 3.
 
@@ -271,9 +273,10 @@ Usage:
   stackorder drift --stack <key> [flags]
 
 Flags:
-  -h, --help            help for drift
-      --run-id string   server run id (env STACKORDER_RUN_ID)
-      --stack string    stack key: path or path:instance
+  -h, --help                  help for drift
+      --lock-timeout string   how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default state_lock_timeout, else 5m)
+      --run-id string         server run id (env STACKORDER_RUN_ID)
+      --stack string          stack key: path or path:instance
 
 Global Flags:
       --format string      output format: text, json, or dot where it applies (default "text")
@@ -282,7 +285,7 @@ Global Flags:
   -v, --verbose            log debug output
 ```
 
-Runs `init` and `plan -detailed-exitcode` into a temporary plan file, with the same backend configuration and var files as `plan` and the `drift` values of the stack's `env`, summarizes it, and posts the result like `plan` does. It runs no hooks. After the plan, whatever its outcome, as long as `init` succeeded, it reads the resource list from the stack's state as `apply` does. That is the state as stored, not the plan's refreshed copy, so a resource deleted outside Terraform stays listed and the drift summary marks it. The text output is `stacks/prod/vpc: no drift` or `stacks/prod/vpc: drifted: …`.
+Runs `init` and `plan -detailed-exitcode` into a temporary plan file, with the same backend configuration and var files as `plan`, the `drift` values of the stack's `env` and the `drift` values of its [state lock settings](#state-lock), summarizes it, and posts the result like `plan` does. It runs no hooks. After the plan, whatever its outcome, as long as `init` succeeded, it reads the resource list from the stack's state as `apply` does. That is the state as stored, not the plan's refreshed copy, so a resource deleted outside Terraform stays listed and the drift summary marks it. The text output is `stacks/prod/vpc: no drift` or `stacks/prod/vpc: drifted: …`.
 
 | Output | Meaning |
 | --- | --- |
@@ -519,6 +522,14 @@ stackorder 1.0.0 (a1b2c3d, 2026-09-28T09:00:00Z, go1.26.0, linux/amd64)
 | `3` | Refused: the server answered `forbidden`, `conflict`, `refused`, `locked` or `superseded`, or `apply` failed closed. |
 
 [Exit codes](/reference/exit-codes) has the full table, command by command.
+
+## The state lock {#state-lock}
+
+Terraform and OpenTofu take the stack's state lock for every `plan` and `apply`. `plan`, `apply` and `drift` pass `-lock-timeout=<duration>`, so a command that finds the lock held by another job waits for it instead of failing at once. The duration is `--lock-timeout` when given, else the stack's [`state_lock_timeout`](/configuration/stackorder-yaml#top-level) for the command's mode, else 5 minutes; `0` passes nothing, and the tool fails at once as it does by default. A re-plan inside `apply` uses the `apply` value. When the wait runs out, the stack fails with the tool's `Error acquiring the state lock`, whose lock info names the holder, unchanged in the result's error text.
+
+With [`state_lock: false`](/configuration/workflows#state-lock) for the mode, `plan` and `drift` pass `-lock=false` and no timeout. `apply` always takes the lock.
+
+The tool reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` from its environment, the job's or the stack's [`env`](/configuration/instances#env), and puts them before the arguments the CLI passes, so a flag the CLI passed would override one set there. When either variable already holds `-lock-timeout`, the CLI passes no timeout unless `--lock-timeout` is given, and when either holds `-lock`, it passes no `-lock=false`.
 
 ## Cancelling a job {#cancel}
 
