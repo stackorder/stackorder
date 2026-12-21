@@ -23,6 +23,27 @@ import (
 // one after the other and a pool of one connection is enough. It refuses a
 // dirty schema with a *SchemaDirtyError rather than a bare driver error.
 func (s *Store) Migrate(ctx context.Context) error {
+	return s.MigrateWithProgress(ctx, MigrateProgress{})
+}
+
+// MigrateProgress receives the progress of MigrateWithProgress, so a caller
+// can report why it is not ready yet. Either func may be nil.
+type MigrateProgress struct {
+	// Locked is called once MigrationLockKey is held and the schema is not
+	// dirty, with the applied version and the migrations about to run in
+	// order, which is empty when the schema is up to date.
+	Locked func(current uint, pending []Migration)
+	// Applying is called before each pending migration runs.
+	Applying func(Migration)
+}
+
+// MigrateWithProgress is Migrate reporting its progress to p: it applies the
+// pending migrations one at a time, calling p.Applying before each.
+func (s *Store) MigrateWithProgress(ctx context.Context, p MigrateProgress) error {
+	all, err := Migrations()
+	if err != nil {
+		return err
+	}
 	return s.withMigrator(ctx, "migrate up", func(m *migrate.Migrate) error {
 		current, dirty, err := migratorVersion(m)
 		if err != nil {
@@ -31,7 +52,27 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if dirty {
 			return &SchemaDirtyError{Version: current}
 		}
-		return m.Up()
+		var pending []Migration
+		for _, mg := range all {
+			if mg.Version > current {
+				pending = append(pending, mg)
+			}
+		}
+		if p.Locked != nil {
+			p.Locked(current, pending)
+		}
+		if len(pending) == 0 {
+			return m.Up()
+		}
+		for _, mg := range pending {
+			if p.Applying != nil {
+				p.Applying(mg)
+			}
+			if err := m.Migrate(mg.Version); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
