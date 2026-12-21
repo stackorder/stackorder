@@ -443,11 +443,11 @@ func (s *Server) Store() *store.Store { return s.st }
 
 // Run serves the full handler on the listener New bound until ctx ends,
 // then shuts down: the listener stops accepting and in-flight requests get
-// up to ShutdownTimeout to finish, then the scheduler stops and the worker pool drains its handlers, and
-// finally the store is closed. Outside setup mode it first enqueues an
-// installation sync and starts the worker pool and the scheduler. It
-// returns nil after a clean shutdown, the listener's error when serving
-// fails, and ErrRunning when called twice.
+// up to ShutdownTimeout to finish, then the scheduler stops and the worker
+// pool drains its handlers, and finally the store is closed. Outside setup
+// mode it first enqueues an installation sync and starts the worker pool
+// and the scheduler. It returns nil after a clean shutdown, the listener's
+// error when serving fails, and ErrRunning when called twice.
 func (s *Server) Run(ctx context.Context) error {
 	if !s.started.CompareAndSwap(false, true) {
 		return ErrRunning
@@ -524,10 +524,9 @@ func (s *Server) enqueueStartupSync(ctx context.Context) {
 }
 
 // Close releases what New opened: the HTTP server and its listener, the
-// store and the trace
-// exporter, flushing pending spans. Run calls it on return; call it
-// directly only for a Server that is never run. It is safe to call more
-// than once.
+// store and the trace exporter, flushing pending spans. Run calls it on
+// return; call it directly only for a Server that is never run. It is safe
+// to call more than once.
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		var errs []error
