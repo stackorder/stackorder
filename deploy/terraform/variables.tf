@@ -447,7 +447,7 @@ variable "stop_timeout_seconds" {
 }
 
 variable "health_check_grace_period_seconds" {
-  description = "Seconds ECS ignores failing load balancer health checks of a new task (health_check_grace_period_seconds). A task fails /readyz until its start-up migrations finish, and the load balancer marks it unhealthy after three failed checks 15 s apart, so a task still migrating about 45 s after this period is replaced and its migration killed, which leaves the schema dirty. Raise it before an upgrade with a long migration, or run the migrate command before the upgrade."
+  description = "Seconds ECS ignores failing load balancer health checks of a new task (health_check_grace_period_seconds). A task fails /readyz until its start-up migrations finish, and the load balancer keeps checking during this period, so a task still migrating when it ends is replaced at once and its migration killed, which leaves the schema dirty. Raise it above the time the migrations take before an upgrade with a long migration, or run the migrate command before the upgrade."
   type        = number
   default     = 60
 
