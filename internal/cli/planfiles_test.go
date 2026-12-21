@@ -370,7 +370,7 @@ func TestApplyRestoresThePlanFiles(t *testing.T) {
 	r := h.run("apply", "--stack", "stacks/app")
 	require.Equal(t, 0, r.code, r.stderr)
 
-	assert.Equal(t, []string{"apply", "-input=false", "-no-color", planFile}, h.tfCalls()[3])
+	assert.Equal(t, []string{"apply", "-input=false", "-no-color", "-lock-timeout=5m0s", planFile}, h.tfCalls()[3])
 	lock, err := os.ReadFile(seen) //nolint:gosec
 	require.NoError(t, err, "init ran without the plan's lock file")
 	assert.Equal(t, bothLock, string(lock))

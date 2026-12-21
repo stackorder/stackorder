@@ -19,6 +19,7 @@ import (
 	"time"
 
 	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/spf13/cobra"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/client"
@@ -31,6 +32,7 @@ const (
 	errorTailLines = 40
 	envDataDir     = "TF_DATA_DIR"
 	envWorkspace   = "TF_WORKSPACE"
+	envCLIArgs     = "TF_CLI_ARGS"
 	workspaceFile  = "environment"
 	stateTimeout   = 5 * time.Minute
 	resultMargin   = 64 * 1024
@@ -231,6 +233,8 @@ type session struct {
 	flushers []func() error
 	start    time.Time
 	unwatch  func()
+	// lockTimeout is the --lock-timeout flag; nil when it was not given.
+	lockTimeout *time.Duration
 
 	tool        v1.Tool
 	bin         string
@@ -439,6 +443,63 @@ func (s *session) runner() *tf.Runner {
 		vars = append(vars, k+"="+env[k])
 	}
 	return &tf.Runner{Bin: s.bin, Dir: s.st.dir, Env: vars, Stdout: s.out, Stderr: s.errOut, Workspace: s.st.workspace, InterruptTimeout: s.interruptTimeout()}
+}
+
+// lockTimeoutFlag holds the --lock-timeout flag of plan, apply and drift.
+type lockTimeoutFlag struct {
+	value string
+	set   bool
+}
+
+func (f *lockTimeoutFlag) register(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&f.value, "lock-timeout", "",
+		"how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default: state_lock_timeout, else "+config.DefaultStateLockTimeout.String()+")")
+}
+
+func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
+	if !cmd.Flags().Changed("lock-timeout") {
+		return nil, nil
+	}
+	d, err := config.ParseLockTimeout(f.value)
+	if err != nil {
+		return nil, failed("--lock-timeout: %w", err)
+	}
+	return &d, nil
+}
+
+// lockOptions returns the -lock and -lock-timeout values for a plan or an
+// apply command. TF_CLI_ARGS and TF_CLI_ARGS_<command> come before the
+// arguments the CLI passes, so a flag they already carry is not passed
+// again, except a --lock-timeout given on the command line.
+func (s *session) lockOptions(command string) (*bool, time.Duration) {
+	args := s.toolEnv(envCLIArgs) + " " + s.toolEnv(envCLIArgs+"_"+command)
+	switch {
+	case !s.st.eff.StateLockFor(s.mode):
+		if cliArgsSet(args, "lock") {
+			return nil, 0
+		}
+		return tf.Bool(false), 0
+	case s.lockTimeout != nil:
+		return nil, *s.lockTimeout
+	case cliArgsSet(args, "lock-timeout"):
+		return nil, 0
+	}
+	return nil, s.st.eff.LockTimeoutFor(s.mode)
+}
+
+func cliArgsSet(args, name string) bool {
+	for _, arg := range strings.Fields(args) {
+		flag, _, _ := strings.Cut(strings.TrimLeft(strings.Trim(arg, `"'`), "-"), "=")
+		if flag == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *session) planOptions(out string, varFiles []string) tf.PlanOptions {
+	lock, timeout := s.lockOptions("plan")
+	return tf.PlanOptions{Out: out, DetailedExitCode: true, VarFiles: varFiles, Lock: lock, LockTimeout: timeout}
 }
 
 func (s *session) init(ctx context.Context, r *tf.Runner) error {

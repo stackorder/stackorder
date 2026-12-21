@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -13,9 +14,10 @@ import (
 )
 
 type planOptions struct {
-	stack string
-	runID string
-	out   string
+	stack       string
+	runID       string
+	out         string
+	lockTimeout lockTimeoutFlag
 }
 
 func (a *app) planCommand() *cobra.Command {
@@ -25,13 +27,18 @@ func (a *app) planCommand() *cobra.Command {
 		Short: "Plan one stack, summarize and redact the plan, and report it to the server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.runPlan(cmd.Context(), o)
+			lockTimeout, err := o.lockTimeout.parse(cmd)
+			if err != nil {
+				return err
+			}
+			return a.runPlan(cmd.Context(), o, lockTimeout)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.stack, "stack", "", "stack key: path or path:instance")
 	f.StringVar(&o.runID, "run-id", "", "server run id (env "+EnvRunID+")")
 	f.StringVar(&o.out, "out", "", "plan file to write (default <plan dir>/<artifact>.tfplan)")
+	o.lockTimeout.register(cmd)
 	_ = cmd.MarkFlagRequired("stack")
 	return cmd
 }
@@ -44,7 +51,7 @@ type planOutcome struct {
 	err       error
 }
 
-func (a *app) runPlan(ctx context.Context, o planOptions) error {
+func (a *app) runPlan(ctx context.Context, o planOptions, lockTimeout *time.Duration) error {
 	if err := a.requireFormat(false); err != nil {
 		return err
 	}
@@ -53,6 +60,7 @@ func (a *app) runPlan(ctx context.Context, o planOptions) error {
 		return err
 	}
 	defer s.close()
+	s.lockTimeout = lockTimeout
 	oc := &planOutcome{res: v1.StackResult{Mode: v1.ModePlan}}
 	oc.err = s.plan(ctx, o.out, oc)
 	if oc.err != nil {
@@ -95,7 +103,7 @@ func (s *session) plan(ctx context.Context, out string, oc *planOutcome) error {
 	if err := s.init(ctx, r); err != nil {
 		return err
 	}
-	pr, err := r.Plan(ctx, tf.PlanOptions{Out: oc.planFile, DetailedExitCode: true, VarFiles: varFiles})
+	pr, err := r.Plan(ctx, s.planOptions(oc.planFile, varFiles))
 	if pr != nil {
 		oc.res.ExitCode, oc.res.HasChanges = pr.ExitCode, pr.HasChanges
 	}
