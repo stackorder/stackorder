@@ -23,6 +23,8 @@ func TestEnvSecrets(t *testing.T) {
 		"STACKORDER_API_KEY":        "sk_live_abc",
 		"ARM_CLIENT_SECRET":         "arm-secret-1",
 		"GITHUB_APP_PRIVATE_KEY":    "-----BEGIN RSA PRIVATE KEY-----",
+		"GITHUB_APP_PEM_FILE":       "MIIEowIBAAKCAQEA",
+		"PEMBERTON_MODE":            "pemberton-mode",
 		"GOOGLE_CREDENTIALS":        "{\"type\":\"service_account\"}",
 		"SHORT_TOKEN":               "abc",
 		"TOKENIZER_MODE":            "strict-mode",
@@ -36,6 +38,7 @@ func TestEnvSecrets(t *testing.T) {
 	assert.Subset(t, got, []string{
 		"-----BEGIN RSA PRIVATE KEY-----",
 		"FwoGZXIvYXdzE",
+		"MIIEowIBAAKCAQEA",
 		"arm-secret-1",
 		"correct-horse",
 		"sk_live_abc",
@@ -43,7 +46,7 @@ func TestEnvSecrets(t *testing.T) {
 		"wJalrXUtnFEMI/K7MDENG",
 		"{\"type\":\"service_account\"}",
 	})
-	for _, v := range []string{"false", "3600", "abc", "strict-mode", "alice-smith"} {
+	for _, v := range []string{"false", "3600", "abc", "strict-mode", "alice-smith", "pemberton-mode"} {
 		assert.NotContains(t, got, v)
 	}
 	assert.True(t, slices.IsSorted(got))
@@ -62,9 +65,9 @@ func TestConfiguredSecrets(t *testing.T) {
 			env: map[v1.RunMode]map[string]string{
 				v1.ModePlan:  {"TF_VAR_db_password": "plan-pass-1", "TF_VAR_region": "eu-west-1", "API_TOKEN": "tok-shared"},
 				v1.ModeApply: {"TF_VAR_db_password": "apply-pass-1", "API_TOKEN": "tok-shared"},
-				v1.ModeDrift: {"TF_VAR_db_password": "plan-pass-1"},
+				v1.ModeDrift: {"TF_VAR_db_password": "plan-pass-1", "GITHUB_APP_PEM_FILE": "pem-body-1"},
 			},
-			want: []string{"apply-pass-1", "plan-pass-1", "tok-shared"},
+			want: []string{"apply-pass-1", "pem-body-1", "plan-pass-1", "tok-shared"},
 		},
 		{
 			name: "plain values are not secrets",
