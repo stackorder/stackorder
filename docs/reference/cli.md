@@ -132,7 +132,7 @@ On a push to the default branch in Actions, `resolve` does not resolve a pull re
 Outside Actions, `resolve` asks the server only when both a server and `STACKORDER_API_KEY` are set, and the server refuses to register a plan run for an API key (`400 invalid`, "a manual run applies"), so the command exits 1. On a laptop, use [`affected`](#affected), which never talks to the server, or unset `STACKORDER_SERVER_URL` or `STACKORDER_API_KEY` for `resolve`.
 :::
 
-For a pull request from a fork it plans nothing: it writes empty outputs with `unconfirmed=true`, a notice, and a neutral `stackorder/resolve` check. A dependency cycle prints each cycle, `cycle: a -> b -> a`, and exits 1.
+For a pull request from a fork it plans nothing: it writes empty outputs with `unconfirmed=true`, a notice, and a neutral `stackorder/resolve` check. A dependency cycle prints each cycle, `cycle: a -> b -> a`, and exits 1. In Actions, a matrix of more than 256 entries, the most jobs GitHub Actions generates from one matrix, exits 1 with the count and writes no outputs; a local resolution also creates a failed `stackorder/resolve` check. The server refuses such a graph upload itself and fails the run, so the command fails on the server's answer. See [Large repositories](/configuration/workflows#large-repositories).
 
 The text output is the run id, when there is one, and a table:
 

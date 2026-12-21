@@ -743,7 +743,7 @@ prefix, or from GitHub's default matrix form `<job> (<key>, …)`, to match
 `workflow_job` events and to choose among dispatches that share a title.
 
 `apply.max_parallel` in `stackorder.yaml` caps the number of stacks the
-server puts in one dispatch; job level parallelism is the caller's
+server puts in one apply dispatch; job level parallelism is the caller's
 `max-parallel` input, because dispatch inputs are fixed by the wrapper file.
 
 ## Runner endpoints
@@ -1352,9 +1352,19 @@ Waves are the longest-path layering of the affected subgraph over
 `depends_on` and `reads_state` edges. The server dispatches
 `stackorder-run.yml` once per (wave, environment) with inputs `run_id`,
 `mode`, `wave`, `sha` and `stacks` (JSON array of `v1.MatrixEntry` carrying
-`plan_run_id` and `artifact` for applies), at most `apply.max_parallel`
-stacks per dispatch. Wave n+1 is dispatched when every stack of wave n is
-terminal and none failed. Locks are taken on all affected stacks before wave
+`plan_run_id` and `artifact` for applies). `dispatchGroups` cuts each
+(wave, environment) into chunks in key order: at most `v1.MaxMatrixJobs`
+(256, GitHub's matrix limit) stacks, at most `apply.max_parallel` for an
+apply, and an encoded `stacks` input of at most 60,000 characters, which
+keeps the whole dispatch under GitHub's 65,535-character input limit. A
+refused dispatch's error names its stack count and input size, and one past
+the input limit is reported as that rather than as a missing workflow. A
+pull request whose resolution affects more than `v1.MaxMatrixJobs` stacks
+cannot be planned by `stackorder-plan.yml`'s single matrix, so `UploadGraph`
+stores the graph and fails the run as a resolve failure that points to a
+`stackorder plan` comment, which plans through chunked dispatches; the CLI
+fails `resolve` the same way on a local resolution. Wave n+1 is dispatched
+when every stack of wave n is terminal and none failed. Locks are taken on all affected stacks before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
 (`on_merge` and manual runs). A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
@@ -1395,7 +1405,7 @@ and `store.RepoSummaries` leave its stacks out of the drifted counts and the
 gauge; its runs, drift rows and audit entries are kept.
 
 Dispatches are unique per (run, wave, environment, mode, chunk), where
-chunks split one (wave, environment) by `apply.max_parallel`; `sent_at`
+chunks split one (wave, environment) as `dispatchGroups` describes above; `sent_at`
 marks a dispatch GitHub accepted, and Reconcile resends unsent ones after
 60 s, unless a workflow run is already bound to one whose `sent_at` failed
 to record. An apply run (manual runs excepted) with no dispatch row two minutes

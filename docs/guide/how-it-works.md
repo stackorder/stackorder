@@ -96,7 +96,7 @@ These checks are the fast, friendly layer. The hard stops are the GitHub environ
 
 ### Waves {#waves}
 
-Waves are the longest-path layering of the affected stacks over `depends_on` and `reads_state` edges. The server dispatches `stackorder-run.yml` once per wave and environment, so a mixed run does not hold staging behind a production reviewer, and splits a dispatch that would carry more than `apply.max_parallel` stacks.
+Waves are the longest-path layering of the affected stacks over `depends_on` and `reads_state` edges. The server dispatches `stackorder-run.yml` once per wave and environment, so a mixed run does not hold staging behind a production reviewer, and splits a dispatch that would carry more than `apply.max_parallel` stacks, or more than GitHub's matrix and input limits allow (see [Large repositories](/configuration/workflows#large-repositories)).
 
 - Wave n+1 is dispatched only when every stack of wave n has finished and none failed.
 - Within a wave the matrix runs with `fail-fast: false`, so unrelated stacks complete.
