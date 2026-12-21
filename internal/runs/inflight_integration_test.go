@@ -205,7 +205,7 @@ func (e *env) undispatchedPlan(pr int, planRunID string, status v1.RunStatus) st
 	return id.String()
 }
 
-func TestReconcileDispatchesAPlanLeftWithoutDispatch(t *testing.T) {
+func TestReconcileClosesAPlanLeftWithoutDispatch(t *testing.T) {
 	for _, status := range []v1.RunStatus{v1.RunPending, v1.RunPlanning} {
 		t.Run(string(status), func(t *testing.T) {
 			e := newEnv(t, baseConfig())
@@ -213,36 +213,47 @@ func TestReconcileDispatchesAPlanLeftWithoutDispatch(t *testing.T) {
 			created := e.run(stuck).CreatedAt
 
 			e.comment(7, applier, "stackorder plan "+vpc)
-			assert.Empty(t, e.gh.Dispatches())
 			assert.Contains(t, e.lastComment(7), "is already running (run `"+stuck+"`)")
 
 			e.clock.Set(created.Add(time.Minute))
 			require.NoError(t, e.svc.Reconcile(e.ctx))
-			assert.Empty(t, e.gh.Dispatches(), "a young plan is left to its own first dispatch")
+			assert.Equal(t, status, e.run(stuck).Status, "a young plan is left to its own first dispatch")
 
 			e.clock.Set(created.Add(2*time.Minute + time.Second))
 			require.NoError(t, e.svc.Reconcile(e.ctx))
-			ds := e.gh.Dispatches()
-			require.Len(t, ds, 1)
-			assert.Equal(t, stuck, ds[0].Inputs["run_id"])
-			assert.Equal(t, "plan", ds[0].Inputs["mode"])
-			assert.Equal(t, v1.RunPlanning, e.run(stuck).Status)
-			require.NoError(t, e.svc.Reconcile(e.ctx))
-			assert.Len(t, e.gh.Dispatches(), 1, "a recovered plan is dispatched once")
+			r := e.run(stuck)
+			assert.Equal(t, v1.RunFailed, r.Status)
+			assert.Contains(t, r.Warnings, "the server stopped before dispatching this plan; ask for it again")
+			for key, st := range stackStatuses(r) {
+				assert.Equal(t, v1.StackUnknown, st, key)
+			}
+			assert.Empty(t, e.gh.Dispatches(), "a plan left without a dispatch is never sent late")
 
-			e.finishPlan(stuck, ds[0].RunID, vpc)
 			e.comment(7, applier, "stackorder plan "+vpc)
-			assert.Len(t, e.gh.Dispatches(), 2, "the stack is planned again once the recovered plan finished")
+			ds := e.gh.Dispatches()
+			require.Len(t, ds, 1, "the stacks are planned again once the stuck plan is closed")
+			assert.NotEqual(t, stuck, ds[0].Inputs["run_id"])
 		})
 	}
 }
 
-func TestReconcileSupersedesAnUndispatchedPlanOfAnOldHead(t *testing.T) {
+func TestReconcileClosesAPlanWhoseDispatchesAllCompleted(t *testing.T) {
 	e := newEnv(t, baseConfig())
-	stuck := e.undispatchedPlan(7, e.planned(7, headSHA), v1.RunPending)
-	e.openPull(7, newHeadSHA)
+	stuck := e.undispatchedPlan(7, e.planned(7, headSHA), v1.RunPlanning)
+	d, created, err := e.st.CreateDispatchChunk(e.ctx, uuid.MustParse(stuck), 0, v1.DefaultEnvironment, v1.ModePlan, 0)
+	require.NoError(t, err)
+	require.True(t, created)
+
 	e.clock.Set(e.run(stuck).CreatedAt.Add(3 * time.Minute))
+	_, err = e.st.CompleteDispatch(e.ctx, d.ID, "timed_out")
+	require.NoError(t, err)
+	require.Equal(t, v1.StackPending, stackStatuses(e.run(stuck))[vpc], "completed without its stacks settled")
+
 	require.NoError(t, e.svc.Reconcile(e.ctx))
-	assert.Equal(t, v1.RunSuperseded, e.run(stuck).Status)
-	assert.Empty(t, e.gh.Dispatches())
+	r := e.run(stuck)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
+	assert.NotContains(t, r.Warnings, "the server stopped before dispatching this plan; ask for it again")
+	e.comment(7, applier, "stackorder plan "+vpc)
+	assert.Len(t, e.gh.Dispatches(), 1)
 }

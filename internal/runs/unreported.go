@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 const (
 	unreportedKeysListed = 10
 	unreportedPlanPage   = 500
+	undispatchedWarning  = "the server stopped before dispatching this plan; ask for it again"
 )
 
 type sweepCursors struct {
@@ -244,35 +246,37 @@ func (s *Service) sweepRepo(ctx context.Context, repos map[int64]store.Repo, run
 }
 
 func (s *Service) sweepServerPlan(ctx context.Context, repos map[int64]store.Repo, run store.Run, now time.Time) error {
-	if run.Mode != v1.ModePlan || run.Trigger == v1.TriggerPullRequest || run.PRNumber <= 0 ||
-		(run.Status != v1.RunPending && run.Status != v1.RunPlanning) || now.Sub(run.CreatedAt) < stalledPlanAge {
+	if run.Trigger == v1.TriggerPullRequest || run.PRNumber <= 0 || now.Sub(run.CreatedAt) < stalledPlanAge {
 		return nil
 	}
 	dispatches, err := s.st.ListDispatches(ctx, run.ID)
 	if err != nil {
 		return storeErr(err, "dispatches of run %s", run.ID)
 	}
-	if len(dispatches) > 0 {
+	if slices.ContainsFunc(dispatches, func(d store.Dispatch) bool { return d.CompletedAt == nil }) {
 		return nil
 	}
 	repo, err := s.sweepRepo(ctx, repos, run)
 	if err != nil || repo.Suspended {
 		return err
 	}
-	c, err := s.client(ctx, repo)
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return storeErr(err, "stacks of run %s", run.ID)
+	}
+	marked, err := markRowsUnknown(ctx, s.st, run, rows)
+	for range marked {
+		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+	}
 	if err != nil {
 		return err
 	}
-	head, err := s.pullHead(ctx, c, repo, run.PRNumber)
-	if err != nil {
-		return err
+	warning := ""
+	if len(dispatches) == 0 && len(marked) > 0 {
+		warning = undispatchedWarning
 	}
-	if head != run.SHA {
-		s.supersedeRun(ctx, run, head)
-		return nil
-	}
-	s.log.InfoContext(ctx, "dispatching a plan left without a dispatch", "run_id", run.ID)
-	return s.dispatchWave(ctx, run.ID, 0)
+	s.log.InfoContext(ctx, "closed a server plan run left without an open dispatch", "run_id", run.ID, "dispatches", len(dispatches), "marked", len(marked))
+	return s.settleUnknown(ctx, run, marked, warning)
 }
 
 func (s *Service) reconcilePullPlan(ctx context.Context, repo store.Repo, run store.Run) error {
