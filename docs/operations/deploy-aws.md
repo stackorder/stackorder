@@ -378,6 +378,8 @@ Set `desired_count = 2` for availability. No other change is needed:
 
 Both tasks read the same `STACKORDER_SESSION_KEY` from the App secret. Raise `cpu` and `memory` before adding tasks, and consider `db.t4g.small` or Aurora once the database is the bottleneck.
 
+More server tasks do not change how many stacks one plan or apply can carry: GitHub's matrix and dispatch input limits do. See [Large repositories](/configuration/workflows#large-repositories) for how Stackorder splits its dispatches, what a pull request that affects more than 256 stacks does, and what to set for a repository with several hundred stacks.
+
 ## Testing the module {#testing}
 
 ```sh

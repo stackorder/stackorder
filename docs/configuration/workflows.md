@@ -127,7 +127,38 @@ The file has no `concurrency` group and is never cancelled in progress. Inside `
 | `plan` | A `stackorder plan` comment, a re-run from the UI or the checks tab, a cross-repository plan | Always `default` | `aws-plan-role-arn`, else `aws-role-arn` |
 | `drift` | The drift schedule | Always `default` | `aws-plan-role-arn`, else `aws-role-arn` |
 
-An apply is dispatched once per wave and environment, at most `apply.max_parallel` stacks per dispatch. Each job declares `environment: ${{ matrix.environment }}`, so that environment's protection rules gate the job and its OIDC token carries `environment:<name>` in its subject. Plan and drift dispatches run under `default` so that an environment with required reviewers never holds a read-only job, and so that the plan role's trust policy covers them: see [Security hardening](/operations/security-hardening#trust-policies).
+An apply is dispatched once per wave and environment, at most `apply.max_parallel` stacks per dispatch, and a plan or drift dispatch is split the same way to stay within GitHub's limits (see [Large repositories](#large-repositories)). Each job declares `environment: ${{ matrix.environment }}`, so that environment's protection rules gate the job and its OIDC token carries `environment:<name>` in its subject. Plan and drift dispatches run under `default` so that an environment with required reviewers never holds a read-only job, and so that the plan role's trust policy covers them: see [Security hardening](/operations/security-hardening#trust-policies).
+
+## Large repositories {#large-repositories}
+
+GitHub Actions sets two limits that a change to a widely used module can reach in a repository with a few hundred stacks:
+
+- a matrix generates at most 256 jobs in one workflow run;
+- the inputs of one `workflow_dispatch` take at most 65,535 characters in all.
+
+Stackorder stays within them as follows.
+
+- **Dispatches of `stackorder-run.yml`.** The server splits every plan, drift and apply dispatch, in stack key order, into chunks of at most 256 stacks whose `stacks` input stays within 60,000 characters, which leaves room for `run_id`, `mode`, `wave` and `sha`. An apply chunk also holds at most [`apply.max_parallel`](./stackorder-yaml#apply) stacks; values above 256 act as 256. A plan entry for a key such as `stacks/prod/eu-west-1/network` takes about 240 characters and an apply entry, which also names its plan's workflow run and artifact, about 380, so the input limit only splits a chunk below 256 stacks when keys are long. A `stackorder plan` comment of any size therefore starts several workflow runs, each a chunk of the plan.
+- **Pull request plans in `stackorder-plan.yml`.** The `plan` job expands the matrix the `resolve` job writes in one workflow run, so it cannot plan more than 256 stacks. When a commit affects more, the server fails the plan run and the `stackorder/resolve` and `stackorder/plan` checks with the count and the limit, and the sticky comment says the same, instead of leaving GitHub to refuse the matrix. Comment `stackorder plan` to have the server plan every affected stack through `stackorder-run.yml` in chunks, as above, or split the pull request. Without a server, `resolve` fails the same way and posts a failed `stackorder/resolve` check.
+
+Two settings bound how much of this runs at once, and they are not the same:
+
+| Setting | Where | Bounds |
+| --- | --- | --- |
+| `max-parallel` | The caller's `stackorder-plan.yml` and `stackorder-run.yml` | The jobs of one workflow run that run at once. Several chunks of one plan or wave run side by side, each up to this many jobs. |
+| `apply.max_parallel` | `stackorder.yaml` | The stacks in one apply dispatch, so the size of one workflow run and, for an environment with required reviewers, what one approval covers. |
+
+Two limits outside Stackorder apply as well:
+
+- **Concurrent jobs.** GitHub caps the jobs that run at once across the account or organization, by plan, for GitHub-hosted runners. Jobs above it queue; they do not fail. Self-hosted runners are bounded by the runners available.
+- **The installation's GitHub API budget.** The server creates and updates a `stackorder/plan: <key>` check for every stack and reads the jobs of a workflow run to tell apart chunks that share its title, so the requests grow with the number of stacks a change plans. Watch `stackorder_github_rate_limit_remaining` (see [Metrics](/reference/metrics)) when changes regularly affect hundreds of stacks.
+
+For a repository with 500 or more stacks, such as `acme/infrastructure`:
+
+- keep shared modules versioned, or split them into narrower modules, so that one change affects fewer stacks; a pull request that affects more than 256 still has to be planned by comment;
+- set `max-parallel` in both caller workflows to what the account's concurrent-job limit and your state backend tolerate, remembering that several chunks run side by side;
+- leave `apply.max_parallel` at its default, or raise it for environments without required reviewers so that a wave takes fewer workflow runs;
+- expect a `stackorder plan` comment of 600 stacks to start three workflow runs of `stackorder-run.yml`.
 
 ## Cancelling a job {#cancel}
 

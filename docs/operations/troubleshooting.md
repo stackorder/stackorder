@@ -24,6 +24,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | `stackorder/plan` never appears or shows `Expected`, or `stackorder/resolve` failed as `Resolve failed` | [`stackorder/plan` never appears](#plan-missing) |
 | The `resolve` job failed with an error that lists `file:line` syntax errors | [Syntax error in a scanned file](#scan-syntax) |
 | A comment refusing `stackorder plan` because GitHub lists only some of the pull request's files | [Too many changed files to plan](#plan-too-many-files) |
+| `stackorder/resolve` failed because the commit "affects 300 stacks, more than the 256 jobs GitHub Actions runs from one matrix" | [Too many stacks for one matrix](#too-many-stacks) |
 | API errors `unauthorized` or `forbidden` in a job log | [OIDC rejected](#oidc) |
 | A `stackorder_outputs` read refused, such as `outputs_not_shared` or `state_location_unknown` | [Shared outputs refused](#shared-outputs) |
 | The server serves only `/setup` | [Server start-up](#server-start) |
@@ -188,7 +189,7 @@ The App adds an eyes reaction when it receives a command, and a rocket when it d
 | Eyes, no rocket | The command was refused, or needed no dispatch (`help`, `unlock`); look for the reply comment |
 | Rocket on an apply, no reply yet | The apply is still running, or a wave is waiting for an environment approval. The apply comment under the command shows the current wave and links each pending approval, and the run details page lists every stack. The App replies when the apply succeeds or fails. |
 | Rocket, but no apply comment | Every stack of the apply was a no-op, so it finished before its first update and the reply is its only comment; GitHub refused the dispatch, and the reply says the apply could not start (see the row below); or GitHub refused the comment, logged as `update github for run`, and the next update of the run posts it. A running apply whose comment was deleted, or whose comment the App can no longer edit after the App was replaced, is posted again on the next update; only a finished run keeps no comment. |
-| Rocket, nothing in Actions | Check that `.github/workflows/stackorder-run.yml` exists on the default branch and declares the inputs `run_id`, `mode`, `wave`, `sha` and `stacks`. A dispatch GitHub refuses is recorded as a warning on the run. |
+| Rocket, nothing in Actions | Check that `.github/workflows/stackorder-run.yml` exists on the default branch and declares the inputs `run_id`, `mode`, `wave`, `sha` and `stacks`. A dispatch GitHub refuses is recorded as a warning on the run that names its stack count and input size; one whose inputs pass GitHub's 65,535-character limit says so instead (see [Large repositories](/configuration/workflows#large-repositories)). |
 
 The command is the first line whose first word is `stackorder` and second word a known verb, both case insensitive.
 
@@ -247,6 +248,14 @@ A server error the CLI retries past its limit does not fail the run: the job pla
 **Why.** When no stack of the head commit has been planned yet, for example because the workflow's plan failed before it planned any stack, the server works out the affected stacks from the files GitHub lists for the pull request. GitHub lists at most 3000, so for a larger pull request, such as a provider upgrade that rewrites every `.terraform.lock.hcl`, the server cannot tell which stacks it affects and refuses rather than plan a subset.
 
 **Fix.** Push a commit so the workflow plans the pull request: it reads the changes with git, which has no such limit. Or name the stacks to plan, such as `stackorder plan stacks/prod/vpc stacks/prod/eks`.
+
+## Too many stacks for one matrix {#too-many-stacks}
+
+**Symptom.** The `resolve` job of a pull request failed, and `stackorder/resolve`, `stackorder/plan` and the sticky comment say the commit "affects 300 stacks, more than the 256 jobs GitHub Actions runs from one matrix".
+
+**Why.** The plan workflow plans the affected stacks as one matrix, and GitHub generates at most 256 jobs from a matrix. A change to a module that hundreds of stacks use goes past that, so the server fails the plan run rather than hand the `plan` job a matrix GitHub refuses to expand. The graph of the commit is stored before the run fails.
+
+**Fix.** Comment `stackorder plan`. The server plans every affected stack through `stackorder-run.yml`, split into dispatches of at most 256 stacks, and reports them on the same checks and sticky comment. Or split the pull request so each part affects fewer stacks. See [Large repositories](/configuration/workflows#large-repositories).
 
 ## Plans invalidated by a push {#head-sha}
 
