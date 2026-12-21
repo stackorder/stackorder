@@ -339,3 +339,72 @@ func TestStackKeyWithInstance(t *testing.T) {
 		})
 	}
 }
+
+func TestStateLockSettingShapes(t *testing.T) {
+	off, on := false, true
+	tests := []struct {
+		name string
+		yaml string
+		json string
+		want v1.StackConfig
+	}{
+		{
+			name: "duration and boolean",
+			yaml: "state_lock_timeout: 5m\nstate_lock: false\n",
+			json: `{"state_lock_timeout":"5m","state_lock":false}`,
+			want: v1.StackConfig{StateLockTimeout: &v1.LockTimeout{Value: "5m"}, StateLock: &v1.StateLock{Value: false}},
+		},
+		{
+			name: "per mode",
+			yaml: "state_lock_timeout: {plan: 90s, apply: 10m}\nstate_lock: {plan: false, apply: true}\n",
+			json: `{"state_lock_timeout":{"plan":"90s","apply":"10m"},"state_lock":{"plan":false,"apply":true}}`,
+			want: v1.StackConfig{
+				StateLockTimeout: &v1.LockTimeout{Modes: &v1.LockTimeoutModes{Plan: ptr("90s"), Apply: ptr("10m")}},
+				StateLock:        &v1.StateLock{Modes: &v1.StateLockModes{Plan: &off, Apply: &on}},
+			},
+		},
+		{
+			name: "number spelled in YAML",
+			yaml: "state_lock_timeout: 0\n",
+			json: `{"state_lock_timeout":"0"}`,
+			want: v1.StackConfig{StateLockTimeout: &v1.LockTimeout{Value: "0"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var fromYAML v1.StackConfig
+			require.NoError(t, strictYAML(tt.yaml, &fromYAML))
+			if diff := cmp.Diff(tt.want, fromYAML); diff != "" {
+				t.Errorf("YAML mismatch (-want +got):\n%s", diff)
+			}
+
+			var fromJSON v1.StackConfig
+			require.NoError(t, json.Unmarshal([]byte(tt.json), &fromJSON))
+			if diff := cmp.Diff(tt.want, fromJSON); diff != "" {
+				t.Errorf("JSON mismatch (-want +got):\n%s", diff)
+			}
+
+			encoded, err := json.Marshal(tt.want)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.json, string(encoded))
+
+			out, err := yaml.Marshal(tt.want)
+			require.NoError(t, err)
+			var yamlTrip v1.StackConfig
+			require.NoError(t, strictYAML(string(out), &yamlTrip))
+			if diff := cmp.Diff(tt.want, v1.StackConfig{StateLockTimeout: yamlTrip.StateLockTimeout, StateLock: yamlTrip.StateLock}); diff != "" {
+				t.Errorf("YAML round trip mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestStateLockSettingErrors(t *testing.T) {
+	var c v1.StackConfig
+	assert.ErrorContains(t, strictYAML("state_lock_timeout: [5m]\n", &c), "state_lock_timeout must be a duration or a map")
+	assert.ErrorContains(t, strictYAML("state_lock_timeout: {deploy: 5m}\n", &c), "field deploy not found")
+	assert.ErrorContains(t, strictYAML("state_lock: off-ish\n", &c), "state_lock must be true, false or a map")
+	assert.ErrorContains(t, strictYAML("state_lock: [false]\n", &c), "state_lock must be true, false or a map")
+	assert.Error(t, json.Unmarshal([]byte(`{"state_lock_timeout":300}`), &c))
+	assert.Error(t, json.Unmarshal([]byte(`{"state_lock":"false"}`), &c))
+}

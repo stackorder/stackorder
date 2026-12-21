@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -891,4 +892,92 @@ func TestNormalizePath(t *testing.T) {
 	for in, want := range tests {
 		assert.Equal(t, want, NormalizePath(in), in)
 	}
+}
+
+func TestResolveStateLock(t *testing.T) {
+	dur := func(s string) *v1.LockTimeout { return &v1.LockTimeout{Value: s} }
+	off, on := false, true
+	tests := []struct {
+		name        string
+		root        *v1.LockTimeout
+		rootLock    *v1.StateLock
+		stack       *v1.StackConfig
+		wantTimeout map[v1.RunMode]time.Duration
+		wantLock    map[v1.RunMode]bool
+	}{
+		{
+			name:        "nothing set uses the defaults",
+			wantTimeout: map[v1.RunMode]time.Duration{v1.ModePlan: 5 * time.Minute, v1.ModeApply: 5 * time.Minute, v1.ModeDrift: 5 * time.Minute},
+			wantLock:    map[v1.RunMode]bool{v1.ModePlan: true, v1.ModeApply: true, v1.ModeDrift: true},
+		},
+		{
+			name:        "a root duration sets every mode",
+			root:        dur("90s"),
+			rootLock:    &v1.StateLock{Value: false},
+			wantTimeout: map[v1.RunMode]time.Duration{v1.ModePlan: 90 * time.Second, v1.ModeApply: 90 * time.Second, v1.ModeDrift: 90 * time.Second},
+			wantLock:    map[v1.RunMode]bool{v1.ModePlan: false, v1.ModeApply: true, v1.ModeDrift: false},
+		},
+		{
+			name: "drift falls back to plan within a level",
+			root: &v1.LockTimeout{Modes: &v1.LockTimeoutModes{Plan: ptr("2m"), Apply: ptr("10m")}},
+			stack: &v1.StackConfig{
+				StateLock: &v1.StateLock{Modes: &v1.StateLockModes{Plan: &off}},
+			},
+			wantTimeout: map[v1.RunMode]time.Duration{v1.ModePlan: 2 * time.Minute, v1.ModeApply: 10 * time.Minute, v1.ModeDrift: 2 * time.Minute},
+			wantLock:    map[v1.RunMode]bool{v1.ModePlan: false, v1.ModeApply: true, v1.ModeDrift: false},
+		},
+		{
+			name:     "each mode takes the most specific level that sets it",
+			root:     dur("1m"),
+			rootLock: &v1.StateLock{Value: false},
+			stack: &v1.StackConfig{
+				StateLockTimeout: &v1.LockTimeout{Modes: &v1.LockTimeoutModes{Apply: ptr("20m"), Drift: ptr("0")}},
+				Instances: v1.Instances{"prod": {
+					StateLockTimeout: &v1.LockTimeout{Modes: &v1.LockTimeoutModes{Plan: ptr("30s")}},
+					StateLock:        &v1.StateLock{Modes: &v1.StateLockModes{Drift: &on, Apply: &on}},
+				}},
+			},
+			wantTimeout: map[v1.RunMode]time.Duration{v1.ModePlan: 30 * time.Second, v1.ModeApply: 20 * time.Minute, v1.ModeDrift: 30 * time.Second},
+			wantLock:    map[v1.RunMode]bool{v1.ModePlan: false, v1.ModeApply: true, v1.ModeDrift: true},
+		},
+		{
+			name: "zero keeps failing at once",
+			stack: &v1.StackConfig{
+				StateLockTimeout: dur("0"),
+				Instances:        v1.Instances{"prod": {StateLock: &v1.StateLock{Value: true}}},
+			},
+			wantTimeout: map[v1.RunMode]time.Duration{v1.ModePlan: 0, v1.ModeApply: 0, v1.ModeDrift: 0},
+			wantLock:    map[v1.RunMode]bool{v1.ModePlan: true, v1.ModeApply: true, v1.ModeDrift: true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := Default()
+			root.StateLockTimeout, root.StateLock = tt.root, tt.rootLock
+			instance := ""
+			if tt.stack != nil && len(tt.stack.Instances) > 0 {
+				instance = "prod"
+			}
+			e, err := Resolve(root, "stacks/app", tt.stack, instance)
+			require.NoError(t, err)
+			for _, mode := range []v1.RunMode{v1.ModePlan, v1.ModeApply, v1.ModeDrift} {
+				assert.Equal(t, tt.wantTimeout[mode], e.LockTimeoutFor(mode), "timeout of %s", mode)
+				assert.Equal(t, tt.wantLock[mode], e.StateLockFor(mode), "state lock of %s", mode)
+			}
+		})
+	}
+}
+
+func TestResolveStateLockErrors(t *testing.T) {
+	root := Default()
+	root.StateLockTimeout = &v1.LockTimeout{Value: "soon"}
+	stack := &v1.StackConfig{Instances: v1.Instances{"prod": {StateLockTimeout: &v1.LockTimeout{Modes: &v1.LockTimeoutModes{Drift: ptr("-1s")}}}}}
+	_, err := Resolve(root, "stacks/app", stack, "prod")
+	assert.ErrorContains(t, err, `stackorder.yaml: state_lock_timeout: "soon" is not a duration`)
+	assert.ErrorContains(t, err, `stacks/app/.stackorder.yaml: instances.prod.state_lock_timeout.drift: "-1s" is negative`)
+}
+
+func TestStateLockForApplyIsAlwaysOn(t *testing.T) {
+	e := Effective{StateLocks: map[v1.RunMode]bool{v1.ModeApply: false}}
+	assert.True(t, e.StateLockFor(v1.ModeApply))
 }

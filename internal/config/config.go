@@ -216,6 +216,7 @@ func Validate(c *v1.RepoConfig) error {
 	validateBackendConfig(add, "backend_config", c.BackendConfig)
 	validateVarFiles(add, "var_files", c.VarFiles)
 	validateEnv(add, "env", c.Env)
+	validateStateLock(add, "", c.StateLockTimeout, c.StateLock)
 	for i, p := range c.Stacks.Include {
 		if p == "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "..") {
 			add("stacks.include[%d]: %q must be a repository relative path", i, p)
@@ -295,6 +296,7 @@ func ValidateStack(s *v1.StackConfig) error {
 	validateBackendConfig(add, "backend_config", s.BackendConfig)
 	validateVarFiles(add, "var_files", s.VarFiles)
 	validateEnv(add, "env", s.Env)
+	validateStateLock(add, "", s.StateLockTimeout, s.StateLock)
 	validateOutputs(add, "outputs.", s.Outputs)
 	for _, name := range s.Instances.Names() {
 		if err := ValidateInstanceName(name); err != nil {

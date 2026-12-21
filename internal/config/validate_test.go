@@ -114,6 +114,16 @@ func TestParseRootValidation(t *testing.T) {
 		{name: "unknown env mode", src: "env:\n  X: { deploy: x }\n", want: []string{"field deploy not found"}},
 		{name: "env value template", src: "env:\n  X: { drift: \"{{ .Nope }}\" }\n", want: []string{"env.X.drift:"}},
 		{name: "env list value", src: "env:\n  X: [a]\n", want: []string{"env value must be a string or a map"}},
+		{name: "state_lock_timeout without a unit", src: "state_lock_timeout: \"300\"\n", want: []string{`state_lock_timeout: "300" is not a duration`}},
+		{name: "negative state_lock_timeout", src: "state_lock_timeout: -1m\n", want: []string{`state_lock_timeout: "-1m" is negative`}},
+		{name: "empty state_lock_timeout", src: "state_lock_timeout: \"\"\n", want: []string{`state_lock_timeout: "" is not a duration`}},
+		{name: "empty state_lock_timeout object", src: "state_lock_timeout: {}\n", want: []string{"state_lock_timeout: set at least one of plan, apply and drift"}},
+		{name: "state_lock_timeout mode", src: "state_lock_timeout: { apply: soon }\n", want: []string{`state_lock_timeout.apply: "soon" is not a duration`}},
+		{name: "unknown state_lock_timeout mode", src: "state_lock_timeout: { deploy: 1m }\n", want: []string{"field deploy not found"}},
+		{name: "state_lock_timeout list", src: "state_lock_timeout: [1m]\n", want: []string{"state_lock_timeout must be a duration or a map"}},
+		{name: "state_lock off for apply", src: "state_lock: { plan: false, apply: false }\n", want: []string{"state_lock.apply: an apply always takes the state lock"}},
+		{name: "empty state_lock object", src: "state_lock: {}\n", want: []string{"state_lock: set at least one of plan, apply and drift"}},
+		{name: "state_lock string", src: "state_lock: \"no\"\n", want: []string{"state_lock must be true, false or a map"}},
 		{name: "environments key with an empty instance", src: "environments:\n  \"infra/:\": x\n", want: []string{`environments["infra/:"]: empty instance name`}},
 		{name: "environments key with a reserved instance", src: "environments:\n  \":default\": x\n", want: []string{`environments[":default"]:`, "reserved"}},
 		{name: "environments value template", src: "environments:\n  infra/: \"{{ .Nope }}\"\n", want: []string{`environments["infra/"]:`, "Nope"}},
@@ -168,6 +178,8 @@ func TestParseStackValidation(t *testing.T) {
 		{name: "ignore_inferred template", src: "ignore_inferred: [\"{{ .Nope }}\"]\n", want: []string{"ignore_inferred[0]:"}},
 		{name: "stack env name", src: "env:\n  RUNNER_TEMP: x\n", want: []string{"env.RUNNER_TEMP:", "reserved prefix RUNNER_"}},
 		{name: "stack var_files", src: "var_files: [\"\"]\n", want: []string{"var_files[0]: empty path"}},
+		{name: "stack state_lock_timeout", src: "state_lock_timeout: 5\n", want: []string{`state_lock_timeout: "5" is not a duration`}},
+		{name: "stack state_lock for apply", src: "state_lock: { apply: false }\n", want: []string{"state_lock.apply: an apply always takes the state lock"}},
 		{name: "stack backend_config", src: "backend_config: [\"\"]\n", want: []string{"backend_config[0]: empty entry"}},
 		{name: "stack allowed_teams", src: "apply: { allowed_teams: [\"\"] }\n", want: []string{"apply.allowed_teams[0]: empty team"}},
 		{name: "empty plan_files glob", src: "apply: { plan_files: [\" \"] }\n", want: []string{"apply.plan_files[0]: empty glob"}},
@@ -188,6 +200,8 @@ func TestParseStackValidation(t *testing.T) {
     apply: { allowed_teams: [""], plan_files: [""] }
     depends_on: [../escape]
     ignore_inferred: [""]
+    state_lock_timeout: { drift: 1h- }
+    state_lock: { apply: false }
 `,
 			want: []string{
 				"instances.prod.environment:",
@@ -200,6 +214,8 @@ func TestParseStackValidation(t *testing.T) {
 				"instances.prod.apply.plan_files[0]: empty glob",
 				"instances.prod.depends_on[0]:",
 				"instances.prod.ignore_inferred[0]: empty stack key",
+				`instances.prod.state_lock_timeout.drift: "1h-" is not a duration`,
+				"instances.prod.state_lock.apply: an apply always takes the state lock",
 			},
 		},
 	}
@@ -223,6 +239,7 @@ func TestParseStackAccepts(t *testing.T) {
 		"literal workspace with instances":   "workspace: shared\ninstances: [a, b]\n",
 		"templated depends_on":               "depends_on: [\"infra/vpc:{{ .Instance }}\", \"acme/net//{{ dir .Path }}/tgw\"]\n",
 		"env string and object":              "env:\n  TF_VAR_a: \"{{ upper .Instance }}\"\n  _b: { plan: x, drift: \"\" }\n",
+		"state lock settings":                "state_lock_timeout: { plan: 90s, apply: 0 }\nstate_lock: false\ninstances:\n  a: { state_lock_timeout: 1h, state_lock: { drift: true, apply: true } }\n",
 		"plan_files globs":                   "apply:\n  plan_files: [build/*.zip, \"../shared/**/*.zip\", ./out.json]\n",
 	}
 	for name, src := range tests {

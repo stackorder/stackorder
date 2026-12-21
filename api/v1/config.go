@@ -66,6 +66,12 @@ type RepoConfig struct {
 	VarFiles []string `json:"var_files,omitempty" yaml:"var_files"`
 	// Env sets environment variables for the tool and the hooks.
 	Env EnvConfig `json:"env,omitempty" yaml:"env"`
+	// StateLockTimeout is how long plan, apply and drift wait for a state
+	// lock another process holds.
+	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
+	// StateLock set to false makes plan and drift run without taking the
+	// state lock; an apply always takes it.
+	StateLock *StateLock `json:"state_lock,omitempty" yaml:"state_lock"`
 	// Outputs shares the outputs of every stack; the readers of a stack or
 	// an instance that sets its own replace these.
 	Outputs *OutputsConfig `json:"outputs,omitempty" yaml:"outputs,omitempty"`
@@ -157,6 +163,9 @@ type StackConfig struct {
 	BackendConfig []string  `json:"backend_config,omitempty" yaml:"backend_config"`
 	VarFiles      []string  `json:"var_files,omitempty" yaml:"var_files"`
 	Env           EnvConfig `json:"env,omitempty" yaml:"env"`
+	// StateLockTimeout and StateLock replace the root's per run mode.
+	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
+	StateLock        *StateLock   `json:"state_lock,omitempty" yaml:"state_lock"`
 	// Outputs shares the outputs of every instance of the stack; its
 	// readers replace the root's, and an instance that sets readers
 	// replaces them.
@@ -183,6 +192,10 @@ type InstanceConfig struct {
 	Apply          *StackApplyConfig `json:"apply,omitempty" yaml:"apply"`
 	DependsOn      []string          `json:"depends_on,omitempty" yaml:"depends_on"`
 	IgnoreInferred []string          `json:"ignore_inferred,omitempty" yaml:"ignore_inferred"`
+	// StateLockTimeout and StateLock replace those of the stack and the
+	// root per run mode.
+	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
+	StateLock        *StateLock   `json:"state_lock,omitempty" yaml:"state_lock"`
 	// Outputs shares the outputs of the instance; its readers replace
 	// those of the stack and the root.
 	Outputs *OutputsConfig `json:"outputs,omitempty" yaml:"outputs,omitempty"`
@@ -442,5 +455,161 @@ func (v *EnvValue) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("an env value must be a string or an object with plan, apply and drift: %w", err)
 	}
 	*v = EnvValue{Value: s}
+	return nil
+}
+
+// LockTimeout is how long a run waits for a held state lock: a duration
+// such as "5m" for every mode, or per-mode durations where a drift run falls
+// back to Plan.
+type LockTimeout struct {
+	// Value is the string form, used when Modes is nil.
+	Value string
+	// Modes is the object form.
+	Modes *LockTimeoutModes
+}
+
+// LockTimeoutModes holds the per-mode state lock timeouts.
+type LockTimeoutModes struct {
+	Plan  *string `json:"plan,omitempty" yaml:"plan"`
+	Apply *string `json:"apply,omitempty" yaml:"apply"`
+	Drift *string `json:"drift,omitempty" yaml:"drift"`
+}
+
+// MarshalYAML encodes the string or the object form, whichever was set.
+func (v LockTimeout) MarshalYAML() (any, error) {
+	if v.Modes != nil {
+		return v.Modes, nil
+	}
+	return v.Value, nil
+}
+
+// UnmarshalYAML decodes a scalar or a mapping with plan, apply and drift
+// keys, strictly when the decoder is strict.
+func (v *LockTimeout) UnmarshalYAML(unmarshal func(any) error) error {
+	var raw any
+	if err := unmarshal(&raw); err != nil {
+		return err
+	}
+	switch raw.(type) {
+	case []any:
+		return errors.New("state_lock_timeout must be a duration or a map with plan, apply and drift")
+	case map[string]any, map[any]any:
+		modes := &LockTimeoutModes{}
+		if err := unmarshal(modes); err != nil {
+			return err
+		}
+		*v = LockTimeout{Modes: modes}
+		return nil
+	default:
+		var s string
+		if err := unmarshal(&s); err != nil {
+			return err
+		}
+		*v = LockTimeout{Value: s}
+		return nil
+	}
+}
+
+// MarshalJSON encodes the string or the object form, whichever was set.
+func (v LockTimeout) MarshalJSON() ([]byte, error) {
+	if v.Modes != nil {
+		return json.Marshal(v.Modes)
+	}
+	return json.Marshal(v.Value)
+}
+
+// UnmarshalJSON decodes a string or an object with plan, apply and drift
+// keys.
+func (v *LockTimeout) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		modes := &LockTimeoutModes{}
+		if err := json.Unmarshal(trimmed, modes); err != nil {
+			return err
+		}
+		*v = LockTimeout{Modes: modes}
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return fmt.Errorf("state_lock_timeout must be a duration or an object with plan, apply and drift: %w", err)
+	}
+	*v = LockTimeout{Value: s}
+	return nil
+}
+
+// StateLock says whether a run takes the state lock: a boolean for plan and
+// drift, or per-mode values where a drift run falls back to Plan. An apply
+// always takes the lock, so Apply may only be true.
+type StateLock struct {
+	// Value is the boolean form, used when Modes is nil.
+	Value bool
+	// Modes is the object form.
+	Modes *StateLockModes
+}
+
+// StateLockModes holds the per-mode state lock settings.
+type StateLockModes struct {
+	Plan  *bool `json:"plan,omitempty" yaml:"plan"`
+	Apply *bool `json:"apply,omitempty" yaml:"apply"`
+	Drift *bool `json:"drift,omitempty" yaml:"drift"`
+}
+
+// MarshalYAML encodes the boolean or the object form, whichever was set.
+func (v StateLock) MarshalYAML() (any, error) {
+	if v.Modes != nil {
+		return v.Modes, nil
+	}
+	return v.Value, nil
+}
+
+// UnmarshalYAML decodes a boolean or a mapping with plan, apply and drift
+// keys, strictly when the decoder is strict.
+func (v *StateLock) UnmarshalYAML(unmarshal func(any) error) error {
+	var raw any
+	if err := unmarshal(&raw); err != nil {
+		return err
+	}
+	switch r := raw.(type) {
+	case bool:
+		*v = StateLock{Value: r}
+		return nil
+	case map[string]any, map[any]any:
+		modes := &StateLockModes{}
+		if err := unmarshal(modes); err != nil {
+			return err
+		}
+		*v = StateLock{Modes: modes}
+		return nil
+	default:
+		return errors.New("state_lock must be true, false or a map with plan, apply and drift")
+	}
+}
+
+// MarshalJSON encodes the boolean or the object form, whichever was set.
+func (v StateLock) MarshalJSON() ([]byte, error) {
+	if v.Modes != nil {
+		return json.Marshal(v.Modes)
+	}
+	return json.Marshal(v.Value)
+}
+
+// UnmarshalJSON decodes a boolean or an object with plan, apply and drift
+// keys.
+func (v *StateLock) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		modes := &StateLockModes{}
+		if err := json.Unmarshal(trimmed, modes); err != nil {
+			return err
+		}
+		*v = StateLock{Modes: modes}
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(trimmed, &b); err != nil {
+		return fmt.Errorf("state_lock must be true, false or an object with plan, apply and drift: %w", err)
+	}
+	*v = StateLock{Value: b}
 	return nil
 }

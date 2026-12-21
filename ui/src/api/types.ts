@@ -132,6 +132,26 @@ export type EnvValue = string | EnvModes;
 /** Environment variable names mapped to their values. */
 export type EnvConfig = Record<string, EnvValue>;
 
+/** The per-mode state lock timeouts; drift falls back to plan. */
+export interface LockTimeoutModes {
+  plan?: string;
+  apply?: string;
+  drift?: string;
+}
+
+/** How long a run waits for a held state lock: a duration for every mode, or per-mode durations. */
+export type LockTimeout = string | LockTimeoutModes;
+
+/** The per-mode state lock settings; drift falls back to plan, and apply is always true. */
+export interface StateLockModes {
+  plan?: boolean;
+  apply?: boolean;
+  drift?: boolean;
+}
+
+/** Whether a run takes the state lock: a boolean for plan and drift, or per-mode values. */
+export type StateLock = boolean | StateLockModes;
+
 /** The stacks that may read the root module outputs of a stack; null readers means not shared. */
 export interface OutputsConfig {
   readers: string[] | null;
@@ -149,6 +169,8 @@ export interface InstanceConfig {
   apply?: StackApplyConfig;
   depends_on?: string[];
   ignore_inferred?: string[];
+  state_lock_timeout?: LockTimeout;
+  state_lock?: StateLock;
   outputs?: OutputsConfig;
 }
 
@@ -169,6 +191,8 @@ export interface StackConfig {
   backend_config?: string[];
   var_files?: string[];
   env?: EnvConfig;
+  state_lock_timeout?: LockTimeout;
+  state_lock?: StateLock;
   outputs?: OutputsConfig;
 }
 
