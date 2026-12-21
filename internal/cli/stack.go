@@ -453,7 +453,7 @@ type lockTimeoutFlag struct {
 
 func (f *lockTimeoutFlag) register(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.value, "lock-timeout", "",
-		"how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default: state_lock_timeout, else "+config.DefaultStateLockTimeout.String()+")")
+		"how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default state_lock_timeout, else 5m)")
 }
 
 func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
