@@ -472,7 +472,7 @@ func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
 // again, except a --lock-timeout given on the command line, which is passed
 // even when it is 0.
 func (s *session) lockOptions(command string) (*bool, *time.Duration) {
-	args := s.toolEnv(envCLIArgs) + " " + s.toolEnv(envCLIArgs+"_"+command)
+	args := append(shellFields(s.toolEnv(envCLIArgs)), shellFields(s.toolEnv(envCLIArgs+"_"+command))...)
 	switch {
 	case !s.st.eff.StateLockFor(s.mode):
 		if cliArgsSet(args, "lock") {
@@ -490,14 +490,55 @@ func (s *session) lockOptions(command string) (*bool, *time.Duration) {
 	return nil, nil
 }
 
-func cliArgsSet(args, name string) bool {
-	for _, arg := range strings.Fields(args) {
-		flag, _, _ := strings.Cut(strings.TrimLeft(strings.Trim(arg, `"'`), "-"), "=")
-		if flag == name {
+func cliArgsSet(args []string, name string) bool {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if flag, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "="); flag == name {
 			return true
 		}
 	}
 	return false
+}
+
+// shellFields splits s into words the way the tool splits TF_CLI_ARGS.
+func shellFields(s string) []string {
+	var (
+		fields  []string
+		word    strings.Builder
+		inWord  bool
+		quote   rune
+		escaped bool
+	)
+	for _, r := range s {
+		switch {
+		case escaped:
+			word.WriteRune(r)
+			escaped = false
+		case r == '\\' && quote != '\'':
+			escaped, inWord = true, true
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			word.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote, inWord = r, true
+		case r == ' ' || r == '\t' || r == '\n':
+			if inWord {
+				fields = append(fields, word.String())
+				word.Reset()
+				inWord = false
+			}
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if inWord {
+		fields = append(fields, word.String())
+	}
+	return fields
 }
 
 func (s *session) planOptions(out string, varFiles []string) tf.PlanOptions {
