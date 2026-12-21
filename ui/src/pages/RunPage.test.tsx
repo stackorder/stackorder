@@ -147,6 +147,18 @@ describe('RunPage', () => {
     expect(within(drawer).queryByText('Planned with')).not.toBeInTheDocument();
   });
 
+  it('does not name a tool the plan did not record', async () => {
+    const versionOnly: Run = clone(run);
+    const eks = versionOnly.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (eks) {
+      delete eks.tool;
+    }
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(versionOnly) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).getByText('Planned with').nextElementSibling).toHaveTextContent(/^1\.10\.6$/);
+  });
+
   it('explains why a stack has no plan text', async () => {
     renderWithApp(page, { url });
     fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/apps' }));
