@@ -685,6 +685,30 @@ func TestMatrixEntriesOfAnApplyUseThePlansToolVersion(t *testing.T) {
 		"a plan resolves the configured version")
 }
 
+func TestPlannedToolKeepsOnlyAnExactTerraformOrTofuVersion(t *testing.T) {
+	for _, tc := range []struct {
+		tool        v1.Tool
+		version     string
+		wantTool    v1.Tool
+		wantVersion string
+	}{
+		{v1.ToolTerraform, "1.9.5", v1.ToolTerraform, "1.9.5"},
+		{v1.ToolTofu, "1.10.0-rc1", v1.ToolTofu, "1.10.0-rc1"},
+		{"", "1.10.6", "", ""},
+		{"pulumi", "1.10.6", "", ""},
+		{v1.ToolTerraform, "", "", ""},
+		{v1.ToolTerraform, "latest", "", ""},
+		{v1.ToolTerraform, "1.9", "", ""},
+		{v1.ToolTerraform, "~> 1.9.0", "", ""},
+		{v1.ToolTerraform, "v1.9.5", "", ""},
+		{v1.ToolTerraform, "1.9.5\n", "", ""},
+	} {
+		tool, version := plannedTool(v1.StackResult{Tool: tc.tool, ToolVersion: tc.version})
+		assert.Equal(t, tc.wantTool, tool, "%s %q", tc.tool, tc.version)
+		assert.Equal(t, tc.wantVersion, version, "%s %q", tc.tool, tc.version)
+	}
+}
+
 func TestResultStatusAndDuplicates(t *testing.T) {
 	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModePlan, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess}))
 	assert.Equal(t, v1.StackPlanned, resultStatus(v1.ModeDrift, store.RunStack{}, v1.StackResult{Status: v1.ResultSuccess, HasChanges: true}))
