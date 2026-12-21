@@ -702,6 +702,10 @@ func TestPlannedToolKeepsOnlyAnExactTerraformOrTofuVersion(t *testing.T) {
 		{v1.ToolTerraform, "~> 1.9.0", "", ""},
 		{v1.ToolTerraform, "v1.9.5", "", ""},
 		{v1.ToolTerraform, "1.9.5\n", "", ""},
+		{v1.ToolTofu, "1.11.0-beta.1", v1.ToolTofu, "1.11.0-beta.1"},
+		{v1.ToolTerraform, "1.2.3-..", "", ""},
+		{v1.ToolTerraform, "1.2.3-rc1.", "", ""},
+		{v1.ToolTerraform, "1.2.3-", "", ""},
 	} {
 		tool, version := plannedTool(v1.StackResult{Tool: tc.tool, ToolVersion: tc.version})
 		assert.Equal(t, tc.wantTool, tool, "%s %q", tc.tool, tc.version)
