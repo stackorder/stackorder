@@ -253,7 +253,7 @@ A server error the CLI retries past its limit does not fail the run: the job pla
 
 **Symptom.** The `resolve` job of a pull request failed, and `stackorder/resolve`, `stackorder/plan` and the sticky comment say the commit "affects 300 stacks, more than the 256 jobs GitHub Actions runs from one matrix".
 
-**Why.** The plan workflow plans the affected stacks as one matrix, and GitHub generates at most 256 jobs from a matrix. A change to a module that hundreds of stacks use goes past that, so the server fails the plan run rather than hand the `plan` job a matrix GitHub refuses to expand. The graph of the commit is stored before the run fails.
+**Why.** The plan workflow plans the affected stacks as one matrix, and GitHub generates at most 256 jobs from a matrix. A change to a module that hundreds of stacks use goes past that, so the server fails the plan run rather than hand the `plan` job a matrix GitHub refuses to expand. The run keeps the commit's graph and its affected stacks, so the server can plan them without listing the pull request's files again.
 
 **Fix.** Comment `stackorder plan`. The server plans every affected stack through `stackorder-run.yml`, split into dispatches of at most 256 stacks, and reports them on the same checks and sticky comment. Or split the pull request so each part affects fewer stacks. See [Large repositories](/configuration/workflows#large-repositories).
 

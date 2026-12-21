@@ -1361,8 +1361,9 @@ refused dispatch's error names its stack count and input size, and one past
 the input limit is reported as that rather than as a missing workflow. A
 pull request whose resolution affects more than `v1.MaxMatrixJobs` stacks
 cannot be planned by `stackorder-plan.yml`'s single matrix, so `UploadGraph`
-stores the graph and fails the run as a resolve failure that points to a
-`stackorder plan` comment, which plans through chunked dispatches; the CLI
+records the graph and the affected stacks on the run and fails it as a
+resolve failure that points to a `stackorder plan` comment, which plans
+those stacks through chunked dispatches; the CLI
 fails `resolve` the same way on a local resolution. Wave n+1 is dispatched
 when every stack of wave n is terminal and none failed. Locks are taken on all affected stacks before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
