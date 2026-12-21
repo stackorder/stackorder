@@ -241,7 +241,8 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 		if claimRunID > 0 {
 			p.PlanRunID, p.PlanRunAttempt = &claimRunID, &attempt
 		}
-		p.Tool, p.ToolVersion = &res.Tool, &res.ToolVersion
+		tool, version := plannedTool(res)
+		p.Tool, p.ToolVersion = &tool, &version
 	}
 	if res.DurationMS > 0 && row.StartedAt == nil {
 		started := s.now().Add(-time.Duration(res.DurationMS) * time.Millisecond)
