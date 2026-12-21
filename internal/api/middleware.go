@@ -140,16 +140,23 @@ func (s *server) access(r *http.Request, info *requestInfo, sw *statusWriter, st
 }
 
 func (s *server) securityHeaders(next http.Handler) http.Handler {
+	hsts := ""
+	if s.secure {
+		hsts = s.hsts
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		h.Set("X-Frame-Options", "DENY")
-		if s.secure && s.hsts != "" {
-			h.Set("Strict-Transport-Security", s.hsts)
-		}
+		setSecurityHeaders(w.Header(), hsts)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func setSecurityHeaders(h http.Header, hsts string) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("X-Frame-Options", "DENY")
+	if hsts != "" {
+		h.Set("Strict-Transport-Security", hsts)
+	}
 }
 
 // hstsHeader builds the Strict-Transport-Security value from the HSTS
