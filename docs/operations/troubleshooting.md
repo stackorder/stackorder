@@ -315,6 +315,14 @@ apply:
 
 The lock file needs no entry. Upgrade the CLI and the [`plan` action](/reference/actions#plan) if they are older than that. Then comment `stackorder plan`, review the new plan and apply again; the plan job writes the files to `<artifact>.tgz`, which the `plan` action uploads in the plan's artifact and `stackorder apply` restores before `init`. Committing the lock file, with checksums for every platform that runs `init`, remains the better fix for the second case, since it also lets the [provider plugin cache](/configuration/workflows#plugin-cache) serve the providers. Rebuilding the file in `pre-apply.sh` works only if it reproduces the file byte for byte, because the plan recorded its hash.
 
+## Plan made by another tool version {#tool-version}
+
+**Symptom.** An apply job failed with exit 3 and "the plan of stacks/prod/vpc was made with terraform 1.9.5 but this job runs terraform 1.9.6, and a saved plan can only be applied by the version that made it". Or, for a plan recorded before the server recorded tool versions, Terraform or OpenTofu itself failed the apply: the plan file was created by another version, and "plan files cannot be transferred between different Terraform versions". The stack is `failed` and its dependents are `blocked`.
+
+**Why.** The apply job ran another tool or version than the plan job that wrote the saved plan, and neither tool applies such a plan. The server dispatches each apply with the exact version that made its plan, so the refusal comes from a workflow that installs the tool itself, or ignores `matrix.tool_version`, or sets `STACKORDER_TOOL` to the other tool. The tool's own error comes from a plan an older server recorded without its version: with a floating `tool_version` or `tool-version`, such as the default `latest`, its apply installed a release published after the plan. See [Tool version](/guide/how-it-works#tool-version).
+
+**Fix.** Make the apply job install `matrix.tool_version` of its matrix entry. Then comment `stackorder plan`, review the new plan and comment `stackorder apply`; the stacks already applied are not applied again. Pin an exact version, such as `tool_version: "1.10.6"` in `stackorder.yaml`, so plans are reproducible. In `on_merge` mode the pull request can no longer be planned: apply each stack the apply left `planned`, `failed` or `blocked`, wave by wave as the apply comment lists them, with a [manual run](/reference/cli#apply) from the default branch, `stackorder apply --local --stack <stack>`, which plans afresh.
+
 ## Expired plan artifacts {#artifact-expired}
 
 **Symptom.** An apply re-planned instead of using the saved plan, then refused.
