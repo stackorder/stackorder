@@ -130,11 +130,16 @@ func TestPlanArgv(t *testing.T) {
 				Refresh:     Bool(false),
 				Targets:     []string{"aws_s3_bucket.logs", `module.vpc.aws_subnet.private["a"]`},
 				Lock:        Bool(false),
-				LockTimeout: 90 * time.Second,
+				LockTimeout: Duration(90 * time.Second),
 			},
 			want: append(append([]string{}, base...),
 				"-refresh=false", "-target=aws_s3_bucket.logs", `-target=module.vpc.aws_subnet.private["a"]`,
 				"-lock=false", "-lock-timeout=1m30s"),
+		},
+		{
+			name: "a zero lock timeout",
+			opts: PlanOptions{LockTimeout: Duration(0)},
+			want: append(append([]string{}, base...), "-lock-timeout=0s"),
 		},
 		{
 			name: "var files in order before targets",
@@ -380,7 +385,7 @@ func TestApply(t *testing.T) {
 		},
 		{
 			name:     "lock options",
-			opts:     ApplyOptions{Lock: Bool(true), LockTimeout: 5 * time.Minute},
+			opts:     ApplyOptions{Lock: Bool(true), LockTimeout: Duration(5 * time.Minute)},
 			exit:     "0",
 			wantArgs: []string{"apply", "-input=false", "-no-color", "-lock=true", "-lock-timeout=5m0s", "plan.tfplan"},
 		},

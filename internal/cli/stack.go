@@ -469,21 +469,25 @@ func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
 // lockOptions returns the -lock and -lock-timeout values for a plan or an
 // apply command. TF_CLI_ARGS and TF_CLI_ARGS_<command> come before the
 // arguments the CLI passes, so a flag they already carry is not passed
-// again, except a --lock-timeout given on the command line.
-func (s *session) lockOptions(command string) (*bool, time.Duration) {
+// again, except a --lock-timeout given on the command line, which is passed
+// even when it is 0.
+func (s *session) lockOptions(command string) (*bool, *time.Duration) {
 	args := s.toolEnv(envCLIArgs) + " " + s.toolEnv(envCLIArgs+"_"+command)
 	switch {
 	case !s.st.eff.StateLockFor(s.mode):
 		if cliArgsSet(args, "lock") {
-			return nil, 0
+			return nil, nil
 		}
-		return tf.Bool(false), 0
+		return tf.Bool(false), nil
 	case s.lockTimeout != nil:
-		return nil, *s.lockTimeout
+		return nil, s.lockTimeout
 	case cliArgsSet(args, "lock-timeout"):
-		return nil, 0
+		return nil, nil
 	}
-	return nil, s.st.eff.LockTimeoutFor(s.mode)
+	if d := s.st.eff.LockTimeoutFor(s.mode); d > 0 {
+		return nil, &d
+	}
+	return nil, nil
 }
 
 func cliArgsSet(args, name string) bool {

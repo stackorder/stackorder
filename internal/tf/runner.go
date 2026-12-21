@@ -97,8 +97,9 @@ type PlanOptions struct {
 	// Lock passes -lock=<value> when non-nil; nil keeps the tool default of
 	// taking the state lock.
 	Lock *bool
-	// LockTimeout passes -lock-timeout=<duration> when positive.
-	LockTimeout time.Duration
+	// LockTimeout passes -lock-timeout=<duration> when non-nil; nil keeps
+	// the tool default of failing at once on a held lock.
+	LockTimeout *time.Duration
 }
 
 // PlanResult is the outcome of a plan that ran to completion or failed.
@@ -116,8 +117,9 @@ type PlanResult struct {
 type ApplyOptions struct {
 	// Lock passes -lock=<value> when non-nil; nil keeps the tool default.
 	Lock *bool
-	// LockTimeout passes -lock-timeout=<duration> when positive.
-	LockTimeout time.Duration
+	// LockTimeout passes -lock-timeout=<duration> when non-nil; nil keeps
+	// the tool default of failing at once on a held lock.
+	LockTimeout *time.Duration
 }
 
 // ApplyResult is the outcome of an apply that ran to completion or failed.
@@ -151,6 +153,9 @@ func (e *ExitError) Error() string {
 // Bool returns a pointer to v, for the optional flags of PlanOptions and
 // ApplyOptions.
 func Bool(v bool) *bool { return &v }
+
+// Duration returns a pointer to d, for the optional duration fields.
+func Duration(d time.Duration) *time.Duration { return &d }
 
 // Init runs `init -input=false -no-color` with one -backend-config=<v> per
 // non-empty backendConfig value.
@@ -286,11 +291,11 @@ func (r *Runner) Output(ctx context.Context) (map[string]tfjson.StateOutput, err
 	return outputs, nil
 }
 
-func appendLock(args []string, lock *bool, timeout time.Duration) []string {
+func appendLock(args []string, lock *bool, timeout *time.Duration) []string {
 	if lock != nil {
 		args = append(args, "-lock="+strconv.FormatBool(*lock))
 	}
-	if timeout > 0 {
+	if timeout != nil {
 		args = append(args, "-lock-timeout="+timeout.String())
 	}
 	return args
