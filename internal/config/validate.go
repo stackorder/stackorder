@@ -32,6 +32,14 @@ var ReservedEnvPrefixes = []string{"STACKORDER_", "GITHUB_", "ACTIONS_", "RUNNER
 // ReservedEnvNames are the env variable names that may not be configured.
 var ReservedEnvNames = []string{"PATH", "HOME"}
 
+// GitHubProviderEnvNames are the GitHub Terraform provider's variables, which
+// may be configured although they start with the reserved GITHUB_ prefix.
+// The CLI reads none of them for itself.
+var GitHubProviderEnvNames = []string{
+	"GITHUB_TOKEN", "GITHUB_OWNER", "GITHUB_BASE_URL",
+	"GITHUB_APP_ID", "GITHUB_APP_INSTALLATION_ID", "GITHUB_APP_PEM_FILE",
+}
+
 // ValidateInstanceName checks an instance name: [A-Za-z0-9][A-Za-z0-9._-]*,
 // at most MaxInstanceNameLength characters and never "default" in any
 // letter case.
@@ -50,13 +58,17 @@ func ValidateInstanceName(name string) error {
 }
 
 // ValidateEnvName checks the name of a configured env variable:
-// [A-Za-z_][A-Za-z0-9_]*, not starting with a ReservedEnvPrefixes entry and
-// not one of ReservedEnvNames, both compared without regard to case.
+// [A-Za-z_][A-Za-z0-9_]*, not starting with a ReservedEnvPrefixes entry
+// unless it is one of GitHubProviderEnvNames, and not one of
+// ReservedEnvNames, all compared without regard to case.
 func ValidateEnvName(name string) error {
 	if !envNamePattern.MatchString(name) {
 		return fmt.Errorf("variable name %q must match [A-Za-z_][A-Za-z0-9_]*", name)
 	}
 	upper := strings.ToUpper(name)
+	if slices.Contains(GitHubProviderEnvNames, upper) {
+		return nil
+	}
 	for _, prefix := range ReservedEnvPrefixes {
 		if strings.HasPrefix(upper, prefix) {
 			return fmt.Errorf("variable name %q uses the reserved prefix %s", name, prefix)
