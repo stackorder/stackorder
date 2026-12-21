@@ -20,6 +20,7 @@ import (
 	"time"
 
 	tfjson "github.com/hashicorp/terraform-json"
+	"github.com/mattn/go-shellwords"
 	"github.com/spf13/cobra"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -535,46 +536,12 @@ func cliBool(flags []string, name string) (value, set bool) {
 	return value, set
 }
 
-// shellFields splits s into words the way the tool splits TF_CLI_ARGS.
+// shellFields splits s into words with the parser and options the tool uses
+// for TF_CLI_ARGS.
 func shellFields(s string) []string {
-	var (
-		fields  []string
-		word    strings.Builder
-		inWord  bool
-		quote   rune
-		escaped bool
-	)
-	for _, r := range s {
-		switch {
-		case escaped:
-			word.WriteRune(r)
-			escaped = false
-		case r == '\\' && quote != '\'':
-			escaped, inWord = true, true
-		case quote != 0 && r == quote:
-			quote = 0
-		case quote != 0:
-			word.WriteRune(r)
-		case r == '\'' || r == '"':
-			quote, inWord = r, true
-		case strings.ContainsRune(";&|<>", r):
-			if inWord {
-				fields = append(fields, word.String())
-			}
-			return fields
-		case r == ' ' || r == '\t' || r == '\n':
-			if inWord {
-				fields = append(fields, word.String())
-				word.Reset()
-				inWord = false
-			}
-		default:
-			word.WriteRune(r)
-			inWord = true
-		}
-	}
-	if inWord {
-		fields = append(fields, word.String())
+	fields, err := shellwords.Parse(s)
+	if err != nil {
+		return nil
 	}
 	return fields
 }
