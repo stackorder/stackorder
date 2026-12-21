@@ -109,6 +109,9 @@ func (a *app) runResolve(ctx context.Context, o resolveOptions) error {
 	if len(resp.Cycles) > 0 {
 		return a.cycleError(resp)
 	}
+	if n := len(resp.Matrix.Include); gh.CI && n > v1.MaxMatrixJobs {
+		return a.matrixTooLarge(ctx, gh, resp.RunID, n)
+	}
 	note := ""
 	if resp.Unconfirmed && gh.CI {
 		note = "Unconfirmed: " + reason + ". The affected set was computed locally; plans run, applies are refused until the server confirms a plan of this commit."
@@ -123,6 +126,17 @@ func (a *app) runResolve(ctx context.Context, o resolveOptions) error {
 	}
 	a.stepSummary(resolveMarkdown(resp, note))
 	return a.printResolve(resp)
+}
+
+const largeRepositoriesURL = "https://docs.stackorder.io/configuration/workflows#large-repositories"
+
+func (a *app) matrixTooLarge(ctx context.Context, gh *Context, runID string, n int) error {
+	msg := fmt.Sprintf("this commit affects %d stacks, more than the %d jobs GitHub Actions runs from one matrix, so the plan job cannot plan them", n, v1.MaxMatrixJobs)
+	if runID == "" {
+		a.failureCheck(ctx, gh, "stackorder/resolve", "Too many stacks to plan",
+			msg+". Split the change, or plan a subset through the workflow's `stacks` input. See [Large repositories]("+largeRepositoriesURL+").\n")
+	}
+	return failed("%s", msg)
 }
 
 func (a *app) recordDefaultBranchGraph(ctx context.Context, gh *Context) error {
