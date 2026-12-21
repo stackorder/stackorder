@@ -188,6 +188,12 @@ func TestRealToolWaitsForAHeldStateLock(t *testing.T) {
 			held := &promptWriter{prompt: make(chan struct{})}
 			holder.Stdout, holder.Stderr = held, held
 			require.NoError(t, holder.Start())
+			wait := sync.OnceValue(holder.Wait)
+			t.Cleanup(func() {
+				_ = stdin.Close()
+				cancel()
+				_ = wait()
+			})
 			select {
 			case <-held.prompt:
 			case <-ctx.Done():
@@ -211,7 +217,7 @@ func TestRealToolWaitsForAHeldStateLock(t *testing.T) {
 			require.Equal(t, 0, r.code, r.stdout+r.stderr)
 			assert.GreaterOrEqual(t, time.Since(start), hold, "the plan waited for the lock")
 			assert.Equal(t, v1.ResultSuccess, fs.lastResult().Result.Status)
-			_ = holder.Wait()
+			_ = wait()
 			assert.Contains(t, held.String(), "Apply cancelled")
 		})
 	}
