@@ -354,6 +354,7 @@ The reading stack is the consumer and the stack it names is the producer. Refusa
 | Only `/setup`, `/healthz` and `/readyz` respond | Setup mode: the GitHub App variables are not set. |
 | `/setup` answers `403` "Setup needs the setup token" | `/setup` needs the one-time [setup token](/reference/server-configuration#setup-token). Open the `setup_url` from the server's log, in the same browser for the whole setup. A generated token changes at every start, so take the latest line; with two instances, each has its own token. With `STACKORDER_LOG_LEVEL=error` the line is not logged: use `info` or `warn`, or set `STACKORDER_SETUP_TOKEN`. |
 | `/setup` says the server already has a GitHub App, but it runs in setup mode | An App was already created with this start's token. Restart the server with that App's credentials; if they were lost, delete the App in its GitHub settings and restart the server for a new token. |
+| `/healthz` passes, `/readyz` fails with `the server is starting` | The instance is waiting for the migration lock, held by another instance or a `migrate` run, or is applying the migration the message names. Every other request answers `503` until it is done. Let it finish: a migration killed part way leaves the schema [dirty](#dirty-migration). |
 | `/healthz` passes, `/readyz` fails | The database is unreachable. |
 | Everyone was signed out | `STACKORDER_SESSION_KEY` changed, or differs between instances. |
 
