@@ -16,7 +16,7 @@ export interface Call {
 }
 
 /** Overrides one request; returning undefined falls through to the fixtures. */
-export type Handler = (call: Call) => Response | undefined;
+export type Handler = (call: Call) => Response | Promise<Response> | undefined;
 
 /** Builds a JSON response. */
 export function json(body: unknown, status = 200): Response {
