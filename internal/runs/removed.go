@@ -269,17 +269,22 @@ type removalRefused string
 func (r removalRefused) Error() string { return string(r) }
 
 func removalRefusedAt(ctx context.Context, db *store.Store, req serverPlan) (string, error) {
-	runs, _, err := db.ListRuns(ctx, store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 50})
-	if err != nil {
-		return "", storeErr(err, "plan runs of pull request %d", req.pr)
-	}
-	var v planView
-	for _, r := range runs {
-		if r.Status != v1.RunSuperseded {
-			v.runs = append(v.runs, r)
+	f := store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 500}
+	for {
+		runs, next, err := db.ListRuns(ctx, f)
+		if err != nil {
+			return "", storeErr(err, "plan runs of pull request %d", req.pr)
 		}
+		for _, r := range runs {
+			if r.Status != v1.RunSuperseded && r.GraphID != nil {
+				return planView{runs: []store.Run{r}}.removalRefusal(), nil
+			}
+		}
+		if next == "" {
+			return "", nil
+		}
+		f.Cursor = next
 	}
-	return v.removalRefusal(), nil
 }
 
 func (v planView) removed() []v1.RemovedStack {
