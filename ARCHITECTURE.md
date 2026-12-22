@@ -1830,11 +1830,13 @@ wraps the slog handler so records logged with a span in context also carry
 connections (`server.PoolConnsBeyondWorkers`) unless the DSN's
 `pool_max_conns` sizes it; the scheduler's leader lock takes one further
 connection outside the pool (`store.TryAdvisoryLock` opens its own
-`pgx.Conn`), so a running instance opens at most `pool_max_conns` + 1. The
-leader holds that connection; a non-leader opens and closes one every tick
+`pgx.Conn`), and so does each send of a comment-triggered apply's dispatch
+for `send:<dispatch id>` (`store.TryHoldKey`), at most one per worker, so a
+running instance opens at most `pool_max_conns` + 1 + `STACKORDER_WORKERS`. The
+leader holds its connection; a non-leader opens and closes one every tick
 (30 s) to test the lock. The start-up migration lock (`store.MigrateWithProgress`) takes a
-dedicated connection the same way, before the scheduler runs, so at most one
-connection beyond the pool is open at a time.
+dedicated connection the same way, before the scheduler and the workers run,
+so it never overlaps with the others.
 
 ## Store notes
 
