@@ -108,3 +108,40 @@ func TestTryAdvisoryLockSingleLeader(t *testing.T) {
 	}
 	assert.Equal(t, int32(1), leaders.Load())
 }
+
+func TestTryHoldKeyRefusesTheTransactionLockOfItsKey(t *testing.T) {
+	ctx := t.Context()
+	s := pgtest.New(t)
+	tryLock := func(key string) bool {
+		var got bool
+		require.NoError(t, s.InTx(ctx, func(tx *store.Store) error {
+			var err error
+			got, err = tx.TryLockKey(ctx, key)
+			return err
+		}))
+		return got
+	}
+
+	hold, ok, err := s.TryHoldKey(ctx, "send:a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.True(t, hold.Held(ctx))
+	assert.False(t, tryLock("send:a"), "a held key refuses a transaction")
+	assert.True(t, tryLock("send:b"), "another key is free")
+	again, ok, err := s.TryHoldKey(ctx, "send:a")
+	require.NoError(t, err)
+	assert.False(t, ok, "a second hold of a held key is refused")
+	again.Release()
+
+	hold.Release()
+	assert.True(t, tryLock("send:a"), "a released key can be locked")
+
+	err = s.InTx(ctx, func(tx *store.Store) error {
+		require.NoError(t, tx.LockKey(ctx, "send:a"))
+		_, ok, err := s.TryHoldKey(ctx, "send:a")
+		require.NoError(t, err)
+		assert.False(t, ok, "a key a transaction locked cannot be held")
+		return nil
+	})
+	require.NoError(t, err)
+}

@@ -25,14 +25,29 @@ type AdvisoryLock struct {
 // the lock and another server can take it, which Held then reports. When
 // not acquired, the returned lock is never held and Release is a no-op.
 func (s *Store) TryAdvisoryLock(ctx context.Context, key int64) (lock *AdvisoryLock, acquired bool, err error) {
+	return s.tryAdvisoryLock(ctx, `SELECT $1::bigint, pg_try_advisory_lock($1::bigint)`, key)
+}
+
+// TryHoldKey is TryAdvisoryLock for the lock LockKey names by key, so a
+// transaction's LockKey or TryLockKey on key waits for, or is refused by,
+// the returned lock until Release.
+func (s *Store) TryHoldKey(ctx context.Context, key string) (lock *AdvisoryLock, acquired bool, err error) {
+	if key == "" {
+		return &AdvisoryLock{}, false, invalid("hold key", "key is required")
+	}
+	return s.tryAdvisoryLock(ctx, `SELECT k, pg_try_advisory_lock(k) FROM (SELECT hashtextextended($1, 0) AS k) h`, key)
+}
+
+func (s *Store) tryAdvisoryLock(ctx context.Context, query string, arg any) (*AdvisoryLock, bool, error) {
 	const op = "try advisory lock"
 	conn, err := pgx.ConnectConfig(ctx, s.pool.Config().ConnConfig.Copy())
 	if err != nil {
 		return &AdvisoryLock{}, false, wrap(op, err)
 	}
 	configureConn(conn)
+	var key int64
 	var ok bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&ok); err != nil {
+	if err := conn.QueryRow(ctx, query, arg).Scan(&key, &ok); err != nil {
 		return &AdvisoryLock{}, false, errors.Join(wrap(op, err), closeConn(conn))
 	}
 	if !ok {
@@ -91,4 +106,16 @@ func (s *Store) LockKey(ctx context.Context, key string) error {
 	}
 	_, err := s.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
 	return wrap("lock key", err)
+}
+
+// TryLockKey takes the transaction-level advisory lock named by key, as
+// LockKey does, without waiting, and reports whether it got it. Like
+// LockKey it is only meaningful on a Store handed to an InTx callback.
+func (s *Store) TryLockKey(ctx context.Context, key string) (bool, error) {
+	if key == "" {
+		return false, invalid("lock key", "key is required")
+	}
+	var ok bool
+	err := s.db.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`, key).Scan(&ok)
+	return ok, wrap("try lock key", err)
 }
