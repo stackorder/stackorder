@@ -702,6 +702,22 @@ func TestClosingThePullRequestStopsAPendingApplyPastItsGrace(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestClosingThePullRequestStopsAStalePendingApplyBesideANewerOne(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planRun := e.planned(7, headSHA)
+	staleID := e.stalledApply(7, planRun)
+	e.clock.Set(e.run(staleID).CreatedAt.Add(3 * time.Minute))
+	e.comment(7, applier, "stackorder apply")
+	newer := e.applyRun(7)
+	require.NotEqual(t, staleID, newer.ID, "the gate let a new apply start beside the stale pending one")
+	require.Equal(t, v1.RunPending, e.run(staleID).Status)
+
+	e.closePull(7)
+	assert.Len(t, e.audit("apply_stopped"), 2, "the close stops both unfinished applies")
+	assert.True(t, e.run(staleID).Status.Terminal(), "the stale pending apply has nothing in flight and ends at once")
+	assert.Equal(t, v1.RunApplying, e.run(newer.ID).Status, "the newer apply waits for its dispatched stacks")
+}
+
 func TestReconcileStopsAnApplyNotDispatchedYetWhoseCloseWasMissed(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	planRun := e.planned(7, headSHA)

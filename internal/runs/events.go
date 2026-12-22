@@ -337,11 +337,15 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 }
 
 func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int, closedAt *time.Time, actor string) error {
-	run, found, err := unfinishedApply(ctx, s.st, repo.ID, pr)
+	runs, err := unfinishedApplies(ctx, s.st, repo.ID, pr)
 	if err != nil {
 		return storeErr(err, "apply runs of #%d", pr)
 	}
-	if found && stoppable(run) {
+	var stoppedAny bool
+	for _, run := range runs {
+		if !stoppable(run) {
+			continue
+		}
 		var stopped bool
 		switch {
 		case closedAt == nil || !run.CreatedAt.After(*closedAt):
@@ -350,9 +354,13 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int,
 			// closed_at has whole seconds, so only the pull request tells a close in the apply's second apart.
 			stopped, err = s.stopIfClosed(ctx, repo, run, actor)
 		}
-		if err != nil || stopped {
+		if err != nil {
 			return err
 		}
+		stoppedAny = stoppedAny || stopped
+	}
+	if stoppedAny {
+		return nil
 	}
 	locks, err := s.st.ListLocks(ctx, repo.ID)
 	if err != nil {

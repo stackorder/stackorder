@@ -1404,7 +1404,8 @@ fails `resolve` the same way on a local resolution. Wave n+1 is dispatched
 when every stack of wave n is terminal and none failed. Locks are taken on all affected stacks before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
 (`on_merge` and manual runs). A pull request closed without merging stops
-its comment-triggered apply (`runs.stopApply`), unless the apply was created
+each of its unfinished comment-triggered applies (`runs.stopApply`), a
+`pending` one past the gate's grace included, unless the apply was created
 after the event's `closed_at`, as after a late delivery that follows a
 reopen and a new apply; when both fall in the same second, which
 `closed_at` cannot split, the server reads the pull request and stops the
