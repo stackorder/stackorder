@@ -472,6 +472,25 @@ type ResolveResponse struct {
 	Cached bool `json:"cached"`
 	// Unconfirmed is true when the CLI produced this locally.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// Removed lists the stacks of the default-branch graph that the change
+	// removes. They are never affected and never planned.
+	Removed []RemovedStack `json:"removed,omitempty"`
+}
+
+// RemovedStack is a stack of the default-branch graph that a pull request
+// removes: the head commit's graph no longer lists it and the pull request
+// changes files in its directory, as deleting the directory does. Removing
+// a stack destroys nothing.
+type RemovedStack struct {
+	Key  string `json:"key"`
+	Path string `json:"path"`
+	// Resources counts the resources of the stack's last recorded resource
+	// list; nil when no apply or drift job has reported one.
+	Resources *int `json:"resources,omitempty"`
+	// State is where the stack keeps its state: the location an apply or
+	// drift job last recorded, else the one its default-branch backend
+	// names; nil when neither is known.
+	State *StateObject `json:"state,omitempty"`
 }
 
 // PlanSummary is the redacted, size independent digest of a plan.
@@ -695,6 +714,9 @@ type Run struct {
 	Summary    *PlanSummary `json:"summary,omitempty"`
 	Warnings   []string     `json:"warnings,omitempty"`
 	HTMLURL    string       `json:"html_url,omitempty"`
+	// Removed lists the stacks of the default-branch graph that the plan
+	// run's head commit removes.
+	Removed []RemovedStack `json:"removed,omitempty"`
 }
 
 // RunStack is one stack's row inside a run.
@@ -754,6 +776,17 @@ type StackDetail struct {
 	DependsOn   []string        `json:"depends_on,omitempty"`
 	Dependents  []string        `json:"dependents,omitempty"`
 	Modules     []ModuleConsume `json:"modules,omitempty"`
+	// RemovedAt is when the default-branch graph stopped listing the stack.
+	RemovedAt *time.Time `json:"removed_at,omitempty"`
+	// RemovedWithResources is true for a removed stack whose last recorded
+	// resource list was not empty, until someone acknowledges the removal.
+	RemovedWithResources bool `json:"removed_with_resources,omitempty"`
+}
+
+// AcknowledgeRemovalRequest is the optional body of
+// POST /v1/stacks/{id}/acknowledge-removal.
+type AcknowledgeRemovalRequest struct {
+	Reason string `json:"reason,omitempty"`
 }
 
 // RunStackRef points at one stack row in one run.
