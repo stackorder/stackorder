@@ -745,7 +745,7 @@ Reusable `run.yml` inputs: `run-id`, `mode`, `wave`, `sha`, `stacks`
 `working-directory`. Every job runs under
 `environment: ${{ matrix.environment }}` and in concurrency group
 `stackorder-stack-<key>` without cancel-in-progress, with `queue: max`
-from the `stackorder/actions` release after v1.3.2 so that a later job
+from `stackorder/actions` v1.4.0 so that a later job
 never replaces one waiting. Role selection: `apply` uses the first match of
 `aws-role-arn-map`, whose keys are `prefix/`, `path:instance` or
 `:instance`, in the order exact key, `:instance`, longest prefix (a key
