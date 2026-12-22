@@ -67,6 +67,7 @@ export function AcknowledgeRemovalDialog({ open, stackId, stackKey, onClose, onA
           aria-describedby={error ? 'acknowledge-removal-error' : undefined}
           onInput={(e) => {
             setReason(e.currentTarget.value);
+            setError(undefined);
           }}
         />
         {error && (
