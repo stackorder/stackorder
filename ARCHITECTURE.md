@@ -1429,8 +1429,8 @@ undispatched `noop` does not fail it, and
 `finishApply` reads the marker from the row its status update returns, so a
 close racing the last result still gets the "Apply stopped" comment rather
 than the generic one. The comment reads `store.ReachedStacks` over the
-run's stacks and the pull request's locks: it tells an unlocked stack no
-apply reached, whether the close or someone else released its lock, from a
+run's stacks and the pull request's locks: it tells a stack no apply reached
+that the pull request no longer locks, whoever released the lock, from a
 reached one whose lock was released some other way, and a
 kept lock on a reached stack from one on a stack no apply of the pull
 request reached. Reconcile advances every stopped apply run on each pass,

@@ -5,4 +5,4 @@
 - Not applied: `stacks/prod/eks`, `stacks/prod/apps`
 - Failed, blocked or unconfirmed: `stacks/prod/dns` (failed), `stacks/prod/records` (blocked)
 
-No apply of this pull request reached `stacks/prod/cdn`, `stacks/prod/records`, `stacks/prod/apps`, which are no longer locked. An apply of this pull request reached `stacks/prod/vpc`, `stacks/prod/eks`, which are no longer locked: bring the default branch in line with what was applied to them. This pull request holds no orchestration locks any more, so nothing needs releasing.
+No apply of this pull request reached `stacks/prod/cdn`, `stacks/prod/records`, `stacks/prod/apps`, which are no longer locked by this pull request. An apply of this pull request reached `stacks/prod/vpc`, `stacks/prod/eks`, which are no longer locked by this pull request: bring the default branch in line with what was applied to them. This pull request holds no orchestration locks any more, so nothing needs releasing.
