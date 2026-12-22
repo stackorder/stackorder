@@ -3,6 +3,7 @@ package runs
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -105,13 +106,16 @@ func TestBackendObject(t *testing.T) {
 
 func TestPlanViewRemovalRefusal(t *testing.T) {
 	reason := removalRefusal([]string{"stack stacks/prod/eks depends_on stack stacks/prod/vpc"})
-	failed := store.Run{Status: v1.RunFailed, Warnings: []string{"stack x has no environment mapping", resolveFailurePrefix + reason}}
+	graphID := uuid.New()
+	failed := store.Run{Status: v1.RunFailed, GraphID: &graphID, Warnings: []string{"stack x has no environment mapping", resolveFailurePrefix + reason}}
 	assert.Equal(t, "This pull request removes a stack that a stack left in the graph still depends on: stack stacks/prod/eks depends_on stack stacks/prod/vpc. "+
 		"Deleting a stack's directory destroys nothing, and the dependent would keep running against what the removed stack left behind. "+
 		"Remove each dependency in a pull request merged before this one, or keep the stack.",
-		planView{runs: []store.Run{{Status: v1.RunPlanned}, failed}}.removalRefusal())
-	assert.Empty(t, planView{runs: []store.Run{{Status: v1.RunFailed, Warnings: []string{resolveFailurePrefix + "too many stacks"}}}}.removalRefusal())
-	assert.Empty(t, planView{runs: []store.Run{{Status: v1.RunPlanned, Warnings: failed.Warnings}}}.removalRefusal(), "only a failed run refuses")
+		planView{runs: []store.Run{{Status: v1.RunPending}, failed}}.removalRefusal(), "a newer run that has no graph yet does not lift the refusal")
+	assert.Empty(t, planView{runs: []store.Run{{Status: v1.RunPlanned, GraphID: &graphID}, failed}}.removalRefusal(), "a newer resolution of the commit that passed lifts it")
+	assert.Empty(t, planView{runs: []store.Run{{Status: v1.RunFailed, GraphID: &graphID, Warnings: []string{resolveFailurePrefix + "too many stacks"}}}}.removalRefusal())
+	assert.Empty(t, planView{runs: []store.Run{{Status: v1.RunPlanned, GraphID: &graphID, Warnings: failed.Warnings}}}.removalRefusal(), "only a failed run refuses")
+	assert.Empty(t, planView{}.removalRefusal())
 
 	removed := []v1.RemovedStack{{Key: "stacks/prod/vpc"}}
 	assert.Equal(t, removed, planView{runs: []store.Run{{}, {Removed: removed}}}.removed())

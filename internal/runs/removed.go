@@ -155,14 +155,13 @@ func removalRefusal(refused []string) string {
 }
 
 func (v planView) removalRefusal() string {
-	for _, r := range v.runs {
-		if r.Status != v1.RunFailed {
-			continue
-		}
-		for _, w := range r.Warnings {
-			if reason, ok := strings.CutPrefix(w, resolveFailurePrefix); ok && strings.HasPrefix(reason, removalRefusalPrefix) {
-				return capitalizeFirst(reason) + "."
-			}
+	i := slices.IndexFunc(v.runs, func(r store.Run) bool { return r.GraphID != nil })
+	if i < 0 || v.runs[i].Status != v1.RunFailed {
+		return ""
+	}
+	for _, w := range v.runs[i].Warnings {
+		if reason, ok := strings.CutPrefix(w, resolveFailurePrefix); ok && strings.HasPrefix(reason, removalRefusalPrefix) {
+			return capitalizeFirst(reason) + "."
 		}
 	}
 	return ""
