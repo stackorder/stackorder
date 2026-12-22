@@ -126,10 +126,17 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 			slices.Sort(resp.Warnings)
 		}
 	}
+	gone, def, err := s.removedStacks(ctx, repo, stored, req.ChangedPaths)
+	if err != nil {
+		return nil, err
+	}
+	if resp != nil {
+		resp.Removed = gone
+	}
 	switch {
 	case errors.Is(rerr, graph.ErrCycle):
 		resp.RunID, resp.Cached = run.ID.String(), cached
-		if err := s.recordResolution(ctx, run, nil, graphID, 0, resp.Warnings, v1.RunFailed); err != nil {
+		if err := s.recordResolution(ctx, run, nil, graphID, 0, resp.Warnings, gone, v1.RunFailed); err != nil {
 			return nil, err
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{resolve: resp})
@@ -140,6 +147,18 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: rerr})
 		return nil, &principal.InvalidError{Field: "graph", Reason: rerr.Error()}
+	}
+	refused, unconfirmed := removalDependencies(stored, def, gone, resp.Affected)
+	if len(unconfirmed) > 0 {
+		resp.Warnings = slices.Sorted(slices.Values(append(slices.Clone(resp.Warnings), unconfirmed...)))
+	}
+	if len(refused) > 0 {
+		reason := removalRefusal(refused)
+		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(slices.Clone(resp.Warnings), resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
+			return nil, err
+		}
+		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
+		return nil, &principal.InvalidError{Field: "graph", Reason: reason}
 	}
 	if err := s.enforcePlanOutput(ctx, repo, resp.Affected); err != nil {
 		return nil, err
@@ -163,7 +182,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	if n := len(resp.Affected); n > v1.MaxMatrixJobs {
 		reason := matrixLimitReason(n)
-		if err := s.recordResolution(ctx, run, rows, graphID, len(resp.Waves), append(warnings, resolveFailurePrefix+reason), v1.RunFailed); err != nil {
+		if err := s.recordResolution(ctx, run, rows, graphID, len(resp.Waves), append(warnings, resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
 			return nil, err
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
@@ -173,7 +192,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	if len(rows) == 0 {
 		target = v1.RunPlanned
 	}
-	if err := s.recordResolution(ctx, run, rows, graphID, len(resp.Waves), warnings, target); err != nil {
+	if err := s.recordResolution(ctx, run, rows, graphID, len(resp.Waves), warnings, gone, target); err != nil {
 		return nil, err
 	}
 	resp.RunID, resp.Cached = run.ID.String(), cached
@@ -304,7 +323,7 @@ func resolveFailureText(text string) string {
 	return cutUTF8(text, maxResolveFailure)
 }
 
-func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []store.RunStack, graphID uuid.UUID, waves int, warnings []string, target v1.RunStatus) error {
+func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []store.RunStack, graphID uuid.UUID, waves int, warnings []string, removed []v1.RemovedStack, target v1.RunStatus) error {
 	var before, after store.Run
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, planRunKey(run.RepoID, run.SHA, run.PRNumber, run.Mode)); err != nil {
@@ -321,6 +340,9 @@ func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []st
 			return err
 		}
 		if err := tx.SetRunGraph(ctx, run.ID, graphID, waves, warnings); err != nil {
+			return err
+		}
+		if err := tx.SetRunRemoved(ctx, run.ID, removed); err != nil {
 			return err
 		}
 		after, err = tx.UpdateRunStatus(ctx, run.ID, target, v1.RunPending, v1.RunPlanning)

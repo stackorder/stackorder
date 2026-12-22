@@ -88,6 +88,7 @@ type recMetrics struct {
 	locks          int
 	pending        int
 	renders        int
+	removed        int
 	commands       map[string]int
 	artifactWrites map[bool]int
 }
@@ -166,6 +167,18 @@ func (m *recMetrics) SetPendingRenders(n int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.renders = n
+}
+
+func (m *recMetrics) SetRemovedWithResources(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.removed = n
+}
+
+func (m *recMetrics) removedWithResources() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.removed
 }
 
 func (m *recMetrics) pendingRenders() int {

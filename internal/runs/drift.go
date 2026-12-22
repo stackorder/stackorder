@@ -390,6 +390,9 @@ func (s *Service) defaultGraphChanged(ctx context.Context, repo store.Repo, sha 
 		return
 	}
 	s.refreshDriftGauge(ctx)
+	if err := s.refreshRemovedGauge(ctx); err != nil {
+		s.log.WarnContext(ctx, "count removed stacks with resources", "error", err)
+	}
 	for _, id := range change.Removed {
 		job := CloseDriftIssueJob{RepoID: repo.ID, StackID: id.String(), SHA: sha, RemovedAt: change.RemovedAt}
 		key := fmt.Sprintf("drift-removed:%s:%s:%d", id, sha, change.RemovedAt.UnixMicro())

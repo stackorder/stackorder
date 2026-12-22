@@ -243,6 +243,9 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 	if err != nil {
 		return store.Run{}, "", err
 	}
+	if refusal := view.removalRefusal(); refusal != "" {
+		return store.Run{}, refusal, nil
+	}
 	g, graphID, err := s.headGraph(ctx, repo, view, pull.HeadSHA)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Run{}, fmt.Sprintf("No graph was uploaded for the head commit %s yet; the stackorder plan workflow uploads it when it runs on a push.", shortSHA(pull.HeadSHA)), nil

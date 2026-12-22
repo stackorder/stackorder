@@ -1,0 +1,205 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+func (e *env) recordResources(st store.Stack, total int, obj *v1.StateObject) {
+	e.t.Helper()
+	run, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: mainSHA, Trigger: v1.TriggerSchedule, Mode: v1.ModeDrift})
+	require.NoError(e.t, err)
+	items := make([]v1.StackResource, total)
+	for i := range items {
+		items[i] = v1.StackResource{Address: "aws_route53_record.r" + string(rune('a'+i)), Type: "aws_route53_record"}
+	}
+	require.NoError(e.t, e.st.SetStackResources(e.ctx, st.ID, run.ID, v1.ResourceList{Total: total, Items: items}, store.ObservedAtRunCreation))
+	if obj != nil {
+		require.NoError(e.t, e.st.SetStackStateObject(e.ctx, st.ID, *obj, run.ID))
+	}
+}
+
+func (e *env) uploadPlan(pr int, g v1.Graph, changed ...string) (string, *v1.ResolveResponse, error) {
+	e.t.Helper()
+	job := e.planJob(pr)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: g.SHA, BaseSHA: baseSHA, PRNumber: pr, Mode: v1.ModePlan})
+	require.NoError(e.t, err)
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: g, ChangedPaths: changed})
+	return created.RunID, resp, err
+}
+
+func TestPullRequestThatDeletesAStackDirectoryListsTheStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	st := e.defaultGraphWithLegacy()
+	obj := &v1.StateObject{Bucket: "state", Key: legacy + ".tfstate", Region: "eu-west-1"}
+	e.recordResources(st, 3, obj)
+	e.openPull(7, headSHA)
+
+	runID, resp, err := e.uploadPlan(7, testGraph(headSHA), legacy+"/main.tf", legacy+"/versions.tf", "modules/vpc/main.tf")
+	require.NoError(t, err)
+	want := []v1.RemovedStack{{Key: legacy, Path: legacy, Resources: ptr(3), State: obj}}
+	assert.Equal(t, want, resp.Removed)
+	for _, a := range resp.Affected {
+		assert.NotEqual(t, legacy, a.Key, "a removed stack is not affected")
+	}
+	assert.Equal(t, want, e.storedRun(runID).Removed)
+	assert.Equal(t, want, e.run(runID).Removed)
+	assert.Empty(t, e.checksNamed("stackorder/plan: "+legacy), "a removed stack gets no plan check")
+
+	resolve := e.check("stackorder/resolve")
+	require.NotNil(t, resolve.Output)
+	assert.Equal(t, "success", resolve.Conclusion)
+	assert.Contains(t, resolve.Output.Summary, "**Removed stacks**")
+	assert.Contains(t, resolve.Output.Summary, "`stacks/prod/legacy`: 3 resources in its last recorded resource list, state in `s3://state/stacks/prod/legacy.tfstate`.")
+	sticky := e.sticky(7)
+	assert.Contains(t, sticky, "**Removed stacks**")
+	assert.Contains(t, sticky, "Deleting this directory does not destroy these resources.")
+	assert.Contains(t, sticky, "`stacks/prod/legacy`: 3 resources in its last recorded resource list")
+}
+
+func TestPullRequestBehindTheDefaultBranchRemovesNothing(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+
+	_, resp, err := e.uploadPlan(7, testGraph(headSHA), "modules/vpc/main.tf")
+	require.NoError(t, err)
+	assert.Empty(t, resp.Removed, "a stack the default branch added after the pull request's base is not removed by it")
+	assert.NotContains(t, e.sticky(7), "Removed stacks")
+}
+
+func TestRemovedStackWithoutARecordTakesItsStateFromTheBackend(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+
+	_, resp, err := e.uploadPlan(7, testGraph(headSHA), legacy+"/main.tf")
+	require.NoError(t, err)
+	assert.Equal(t, []v1.RemovedStack{{Key: legacy, Path: legacy, State: &v1.StateObject{Bucket: "state", Key: legacy + ".tfstate"}}}, resp.Removed)
+	assert.Contains(t, e.sticky(7), "`stacks/prod/legacy`: no resource list recorded, state in `s3://state/stacks/prod/legacy.tfstate`.")
+}
+
+func TestPullRequestCannotRemoveAStackThatAnotherDependsOn(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	e.openPull(7, headSHA)
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
+
+	runID, resp, err := e.uploadPlan(7, head, vpc+"/main.tf")
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid)
+	assert.Nil(t, resp)
+	assert.Contains(t, invalid.Reason, "stack stacks/prod/eks depends_on stack stacks/prod/vpc")
+
+	run := e.storedRun(runID)
+	assert.Equal(t, v1.RunFailed, run.Status)
+	assert.Equal(t, []v1.RemovedStack{{Key: vpc, Path: vpc, State: &v1.StateObject{Bucket: "state", Key: vpc + ".tfstate"}}}, run.Removed)
+	assert.Empty(t, e.run(runID).Stacks, "nothing is planned")
+	resolve := e.check("stackorder/resolve")
+	assert.Equal(t, "failure", resolve.Conclusion)
+	assert.Contains(t, resolve.Output.Summary, "stack stacks/prod/eks depends_on stack stacks/prod/vpc")
+	assert.Contains(t, resolve.Output.Summary, "**Removed stacks**")
+	assert.Equal(t, "failure", e.check("stackorder/plan").Conclusion)
+	assert.Contains(t, e.sticky(7), "**Removed stacks**")
+
+	e.comment(7, applier, "stackorder plan")
+	last := e.lastComment(7)
+	assert.Contains(t, last, "was refused.** This pull request removes a stack that a stack left in the graph still depends on: stack stacks/prod/eks depends_on stack stacks/prod/vpc.")
+	assert.Empty(t, e.gh.Dispatches(), "a comment cannot plan around the refusal")
+}
+
+func TestPullRequestCannotRemoveAStackWhoseStateAnotherReads(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	e.openPull(7, headSHA)
+
+	_, _, err := e.uploadPlan(7, withoutStack(testGraph(headSHA), eks), eks+"/main.tf")
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid)
+	assert.Contains(t, invalid.Reason, "stack stacks/prod/apps reads the state of stack stacks/prod/eks")
+	assert.NotContains(t, invalid.Reason, "depends_on", "the removed stack's own depends_on does not count")
+
+	e.openPull(8, newHeadSHA)
+	_, resp, err := e.uploadPlan(8, withoutStack(testGraph(newHeadSHA), eks), eks+"/main.tf", apps+"/remote.tf")
+	require.NoError(t, err, "a reader the pull request edits is warned about, not refused")
+	assert.True(t, slices.ContainsFunc(resp.Warnings, func(w string) bool {
+		return strings.HasPrefix(w, "stack stacks/prod/apps read the state of stack stacks/prod/eks on the default branch")
+	}), resp.Warnings)
+	assert.Equal(t, []string{eks}, removedKeys(resp.Removed))
+}
+
+func TestDependsOnAKeyThatNeverExistedStillOnlyWarns(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	e.openPull(7, headSHA)
+	head := testGraph(headSHA)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(apps), To: v1.StackRef("stacks/prod/typo"), Type: v1.EdgeDependsOn})
+
+	_, resp, err := e.uploadPlan(7, head, apps+"/main.tf")
+	require.NoError(t, err)
+	assert.Contains(t, resp.Warnings, "stack stacks/prod/apps depends_on unknown stack stacks/prod/typo")
+	assert.Empty(t, resp.Removed)
+}
+
+func removedKeys(removed []v1.RemovedStack) []string {
+	out := make([]string, len(removed))
+	for i, r := range removed {
+		out[i] = r.Key
+	}
+	return out
+}
+
+func TestRemovedStackWithResourcesStaysFlaggedUntilAcknowledged(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	st := e.defaultGraphWithLegacy()
+	e.recordResources(st, 2, nil)
+	e.pushWithoutLegacy()
+
+	got := e.stack(legacy)
+	require.NotNil(t, got.RemovedAt)
+	require.NotNil(t, got.RemovedWithResources)
+	assert.True(t, *got.RemovedWithResources)
+	assert.Equal(t, 1, e.m.removedWithResources())
+
+	err := e.svc.AcknowledgeRemoval(e.ctx, "mallory", st.ID.String(), v1.AcknowledgeRemovalRequest{})
+	require.ErrorIs(t, err, principal.ErrForbidden, "only someone with push permission acknowledges")
+	assert.NotNil(t, e.stack(legacy).RemovedWithResources)
+
+	require.NoError(t, e.svc.AcknowledgeRemoval(e.ctx, applier, st.ID.String(), v1.AcknowledgeRemovalRequest{Reason: "destroyed by hand"}))
+	assert.Nil(t, e.stack(legacy).RemovedWithResources)
+	assert.Equal(t, 0, e.m.removedWithResources())
+	entries := e.audit("acknowledge_removal")
+	require.Len(t, entries, 1)
+	assert.Equal(t, applier, entries[0].Actor)
+	assert.Equal(t, repoName+"//"+legacy, entries[0].Target)
+	assert.Equal(t, "destroyed by hand", entries[0].Details["reason"])
+
+	require.NoError(t, e.svc.AcknowledgeRemoval(e.ctx, applier, st.ID.String(), v1.AcknowledgeRemovalRequest{}))
+	assert.Len(t, e.audit("acknowledge_removal"), 1, "acknowledging again records nothing")
+
+	e.restoreLegacy()
+	assert.Nil(t, e.stack(legacy).RemovedWithResources)
+}
+
+func TestRemovedStackWithoutResourcesIsNotFlagged(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	st := e.defaultGraphWithLegacy()
+	e.recordResources(st, 0, nil)
+	e.pushWithoutLegacy()
+
+	got := e.stack(legacy)
+	require.NotNil(t, got.RemovedAt)
+	assert.Nil(t, got.RemovedWithResources)
+	assert.Equal(t, 0, e.m.removedWithResources())
+}
