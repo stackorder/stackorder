@@ -47,18 +47,23 @@ func dispatchKey(id uuid.UUID) string { return "dispatch:" + id.String() }
 
 func sendKey(id uuid.UUID) string { return "send:" + id.String() }
 
-func unfinishedApply(ctx context.Context, db *store.Store, repoID int64, pr int) (store.Run, bool, error) {
-	runs, _, err := db.ListRuns(ctx, store.RunFilter{RepoID: repoID, PRNumber: pr, Mode: v1.ModeApply, Limit: 20})
-	if err != nil {
-		return store.Run{}, false, err
-	}
-	for _, r := range runs {
-		switch r.Status {
-		case v1.RunPending, v1.RunPlanned, v1.RunApplying:
-			return r, true, nil
+func unfinishedApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]store.Run, error) {
+	var out []store.Run
+	for _, status := range []v1.RunStatus{v1.RunApplying, v1.RunPlanned, v1.RunPending} {
+		f := store.RunFilter{RepoID: repoID, PRNumber: pr, Status: status, Mode: v1.ModeApply, Limit: 500}
+		for {
+			runs, next, err := db.ListRuns(ctx, f)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, runs...)
+			if next == "" {
+				break
+			}
+			f.Cursor = next
 		}
 	}
-	return store.Run{}, false, nil
+	return out, nil
 }
 
 func stoppable(run store.Run) bool {
