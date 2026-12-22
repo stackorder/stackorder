@@ -64,6 +64,16 @@ func TestRemovalDependencies(t *testing.T) {
 				}},
 			removed: removedVPC,
 		},
+		"a reader of the same bucket and key on another storage service is still refused": {
+			head: &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{eks, apps, net},
+				Edges: []v1.Edge{
+					{From: v1.StackRef(eks.Key), To: v1.StackRef(net.Key), Type: v1.EdgeDependsOn},
+					{From: v1.StackRef(apps.Key), To: v1.StackRef(net.Key), Type: v1.EdgeReadsState, Inferred: true,
+						Meta: map[string]string{"bucket": "acme-state", "key": "prod/vpc.tfstate", "endpoint": "https://minio.acme.internal"}},
+				}},
+			removed: removedVPC,
+			refused: []string{"stack stacks/prod/apps reads the state of stack stacks/prod/vpc"},
+		},
 		"an external stack's edge and a removed dependent do not count": {
 			head: &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{tgw},
 				Edges: []v1.Edge{{From: v1.StackRef(tgw.Key), To: v1.StackRef(vpc.Key), Type: v1.EdgeDependsOn}}},
