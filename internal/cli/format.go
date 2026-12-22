@@ -81,6 +81,18 @@ func sortedAffected(resp *v1.ResolveResponse) []v1.AffectedStack {
 }
 
 func writeAffectedTable(w io.Writer, resp *v1.ResolveResponse) error {
+	if err := writeAffectedRows(w, resp); err != nil {
+		return err
+	}
+	for _, r := range resp.Removed {
+		if _, err := fmt.Fprintf(w, "removed %s: %s, nothing destroyed\n", r.Key, removedResources(r)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeAffectedRows(w io.Writer, resp *v1.ResolveResponse) error {
 	if len(resp.Affected) == 0 {
 		_, err := fmt.Fprintln(w, "no stacks affected")
 		return err
@@ -124,6 +136,7 @@ func resolveMarkdown(resp *v1.ResolveResponse, note string) string {
 	}
 	if len(resp.Affected) == 0 {
 		b.WriteString("No stacks affected.\n")
+		writeRemoved(&b, resp.Removed)
 		return b.String()
 	}
 	fmt.Fprintf(&b, "%d stacks affected in %d waves.\n\n", len(resp.Affected), len(resp.Waves))
@@ -141,7 +154,28 @@ func resolveMarkdown(resp *v1.ResolveResponse, note string) string {
 	if len(resp.Warnings) > 0 {
 		b.WriteString("\n")
 	}
+	writeRemoved(&b, resp.Removed)
 	return b.String()
+}
+
+func writeRemoved(b *strings.Builder, removed []v1.RemovedStack) {
+	if len(removed) == 0 {
+		return
+	}
+	b.WriteString("\nRemoved from the graph and not planned. Deleting a stack's directory does not destroy its resources.\n\n")
+	for _, r := range removed {
+		fmt.Fprintf(b, "- `%s`: %s\n", r.Key, removedResources(r))
+	}
+}
+
+func removedResources(r v1.RemovedStack) string {
+	if r.Resources == nil {
+		return "no resource list recorded"
+	}
+	if *r.Resources == 1 {
+		return "1 resource left"
+	}
+	return fmt.Sprintf("%d resources left", *r.Resources)
 }
 
 func writeAddressList(b *strings.Builder, title string, addrs []string) {
