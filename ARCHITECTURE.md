@@ -1417,7 +1417,9 @@ a dispatch that no apply run of the pull request dispatched or ran; a
 any wave, counts as never reached. `send` holds the session-level
 advisory lock `send:<dispatch id>` (`store.TryHoldKey`) from before it
 reads the marker until it records the dispatch sent, and sends nothing
-once the run is stopped or another send holds the lock, so after the close
+once the run is stopped or another send holds the lock; it reads the marker
+again before the GitHub client retries a refused or unsent request
+(`gh.WithRetryCheck`), so a rate-limit wait does not outlast a close. After the close
 neither the rest of a wave `dispatchStacks` is sending nor a resend that
 read the pull request as open reaches GitHub, while a request already on
 its way may, and its stacks count as dispatched unless Reconcile abandons
