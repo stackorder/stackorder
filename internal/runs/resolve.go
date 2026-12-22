@@ -104,7 +104,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		extended := withDefaultBranchStacks(stored, baseline, in, cfg, base)
 		extended, removed, err = s.withoutDeletedStacks(ctx, repo, run.SHA, stored, baseline, extended, req.ChangedPaths)
 		if err != nil {
-			return nil, err
+			return nil, s.failUnchecked(ctx, run, graphID, resp, err)
 		}
 		if extended != nil {
 			extended.SHA = run.SHA
@@ -128,16 +128,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	gone, def, err := s.removedStacks(ctx, repo, run.SHA, &g, req.ChangedPaths)
 	if err != nil {
-		var warnings []string
-		if resp != nil {
-			warnings = slices.Clone(resp.Warnings)
-		}
-		reason := removalUncheckedPrefix + err.Error() + ". Re-run the resolve job"
-		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(warnings, resolveFailurePrefix+reason), nil, v1.RunFailed); err != nil {
-			return nil, err
-		}
-		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
-		return nil, err
+		return nil, s.failUnchecked(ctx, run, graphID, resp, err)
 	}
 	if resp != nil {
 		resp.Removed = gone
@@ -205,6 +196,19 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	resp.Matrix = graph.BuildMatrix(resp.Affected, run.SHA)
 	s.renderQuiet(ctx, run.ID, renderOpts{resolve: resp, stacks: ids})
 	return resp, nil
+}
+
+func (s *Service) failUnchecked(ctx context.Context, run store.Run, graphID uuid.UUID, resp *v1.ResolveResponse, cause error) error {
+	var warnings []string
+	if resp != nil {
+		warnings = slices.Clone(resp.Warnings)
+	}
+	reason := removalUncheckedPrefix + cause.Error() + ". Re-run the resolve job"
+	if err := s.recordResolution(ctx, run, nil, graphID, 0, append(warnings, resolveFailurePrefix+reason), nil, v1.RunFailed); err != nil {
+		return err
+	}
+	s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
+	return cause
 }
 
 func matrixLimitReason(n int) string {
