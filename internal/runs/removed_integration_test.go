@@ -199,14 +199,28 @@ func TestRerunOfAnEarlierPlanKeepsTheRemovalRefusal(t *testing.T) {
 	e.openPull(7, headSHA)
 	head := withoutStack(testGraph(headSHA), vpc)
 	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
-	earlier, resp, err := e.uploadPlan(7, head, vpc+"/main.tf", eks+"/main.tf")
+	changed := []string{vpc + "/main.tf", eks + "/main.tf"}
+	earlier, resp, err := e.uploadPlan(7, head, changed...)
 	require.NoError(t, err, "with no default-branch graph there is nothing to remove")
 	require.NotEmpty(t, resp.Affected)
+	job := e.planJob(7)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, earlier, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	require.Equal(t, v1.RunPlanned, e.storedRun(earlier).Status)
 
 	e.saveDefaultGraph()
-	_, _, err = e.uploadPlan(7, head, vpc+"/main.tf", eks+"/main.tf")
+	claims := *job.p.Claims
+	claims.RunAttempt = "2"
+	again := principal.Principal{Kind: principal.OIDC, Login: claims.Actor, Claims: &claims}
+	created, err := e.svc.CreateRun(e.ctx, again, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	require.NotEqual(t, earlier, created.RunID, "the refusal is recorded on a run of its own")
+	_, err = e.svc.UploadGraph(e.ctx, again, created.RunID, v1.GraphUploadRequest{Graph: head, ChangedPaths: changed})
 	var invalid *principal.InvalidError
 	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, v1.RunFailed, e.storedRun(created.RunID).Status)
 
 	_, err = e.svc.Rerun(e.ctx, applier, earlier)
 	require.ErrorIs(t, err, principal.ErrConflict)
