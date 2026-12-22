@@ -2,8 +2,9 @@ import { useLocation } from 'preact-iso';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 
 import { useApi } from '../api/context';
-import type { Edge, GraphView, Run } from '../api/types';
+import type { Edge, GraphView, Run, StackDetail } from '../api/types';
 import { useResource } from '../api/useResource';
+import { AcknowledgeRemovalDialog } from '../components/AcknowledgeRemovalDialog';
 import { ErrorState } from '../components/ErrorState';
 import { Graph, GraphLegend } from '../components/Graph';
 import { Loading } from '../components/Loading';
@@ -11,7 +12,7 @@ import { RunLink, runTitle } from '../components/RunLink';
 import { RunsTable } from '../components/RunsTable';
 import { StatusBadge } from '../components/StatusBadge';
 import { Table } from '../components/Table';
-import { formatTimeAgo } from '../components/TimeAgo';
+import { formatTimeAgo, TimeAgo } from '../components/TimeAgo';
 import { humanize, moduleBaseKey, plural, repoPath, shortId, shortSha } from '../format';
 import { layoutGraph, type GraphLayout, type LayoutNode } from '../graph/layout';
 import { usePageTitle } from '../usePageTitle';
@@ -54,6 +55,75 @@ function Replay({ run, layout, runError }: { run: Run | undefined; layout: Graph
           </li>
         ))}
       </ol>
+    </section>
+  );
+}
+
+function RemovedStacks({ owner, repo }: { owner: string; repo: string }) {
+  const fullName = `${owner}/${repo}`;
+  const api = useApi();
+  const removed = useResource((signal) => api.removedStacks(owner, repo, { signal }), [owner, repo]);
+  const [target, setTarget] = useState<StackDetail>();
+  const [flash, setFlash] = useState<string>();
+  const items = removed.data?.items ?? [];
+  if (removed.error && !removed.data) {
+    return <p class="text-warning">Removed stacks are unavailable: {removed.error.message}</p>;
+  }
+  if (items.length === 0 && !flash) return null;
+  return (
+    <section class="card" aria-labelledby="repo-removed">
+      <h2 id="repo-removed">Removed, resources left</h2>
+      <p>
+        These stacks left the default branch while their last recorded resource list still held resources. Deleting a
+        stack's directory destroys nothing, so the resources and the state object are still there. Acknowledge a stack
+        once they are destroyed or moved.
+      </p>
+      {flash && (
+        <p class="flash" role="status">
+          {flash}
+        </p>
+      )}
+      {items.length > 0 && (
+        <Table
+          caption={`Removed stacks of ${fullName} with resources left`}
+          rows={items}
+          rowKey={(s) => s.id}
+          columns={[
+            { key: 'key', header: 'Stack', render: (s) => <a href={`/stacks/${encodeURIComponent(s.id)}`}>{s.key}</a> },
+            { key: 'removed', header: 'Removed', render: (s) => <TimeAgo value={s.removed_at} /> },
+            {
+              key: 'action',
+              header: 'Action',
+              render: (s) => (
+                <button
+                  type="button"
+                  class="button"
+                  aria-label={`Acknowledge the removal of ${s.key}…`}
+                  onClick={() => {
+                    setFlash(undefined);
+                    setTarget(s);
+                  }}
+                >
+                  Acknowledge…
+                </button>
+              ),
+            },
+          ]}
+        />
+      )}
+      <AcknowledgeRemovalDialog
+        open={target !== undefined}
+        stackId={target?.id ?? ''}
+        stackKey={target?.key ?? ''}
+        onClose={() => {
+          setTarget(undefined);
+        }}
+        onAcknowledged={(s) => {
+          setTarget(undefined);
+          setFlash(`Acknowledged the removal of ${s.key}.`);
+          removed.reload();
+        }}
+      />
     </section>
   );
 }
@@ -203,6 +273,7 @@ export function RepoGraphPage({ owner, repo }: { owner: string; repo: string }) 
           </details>
         </>
       )}
+      <RemovedStacks owner={owner} repo={repo} />
       <section aria-labelledby="repo-runs">
         <h2 id="repo-runs">Runs</h2>
         {runs.data ? (

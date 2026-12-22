@@ -1,4 +1,5 @@
 import type {
+  AcknowledgeRemovalRequest,
   ApiErrorBody,
   CreateRunResponse,
   GraphView,
@@ -149,6 +150,11 @@ export class ApiClient {
     return this.all(`/v1/repos/${segment(owner)}/${segment(repo)}/stacks`, opts);
   }
 
+  /** GET /v1/repos/{owner}/{repo}/stacks?removed_with_resources=true, every page: removed stacks that left resources behind. */
+  removedStacks(owner: string, repo: string, opts?: RequestOptions): Promise<Page<StackDetail>> {
+    return this.all(`/v1/repos/${segment(owner)}/${segment(repo)}/stacks`, opts, { removed_with_resources: 'true' });
+  }
+
   /** GET /v1/stacks, every page: the stacks of every repository the user can see. */
   stacks(opts?: RequestOptions): Promise<Page<StackDetail>> {
     return this.all('/v1/stacks', opts);
@@ -194,6 +200,11 @@ export class ApiClient {
     return this.send('POST', `/v1/stacks/${segment(id)}/unlock`, body, opts, true);
   }
 
+  /** POST /v1/stacks/{id}/acknowledge-removal: clear a removed stack's resources-left flag. */
+  acknowledgeRemoval(id: string, body: AcknowledgeRemovalRequest, opts?: RequestOptions): Promise<StackDetail> {
+    return this.send('POST', `/v1/stacks/${segment(id)}/acknowledge-removal`, body, opts);
+  }
+
   /** POST /v1/runs/{id}/rerun: start the run again; undefined when the server sends no body. */
   rerun(id: string, opts?: RequestOptions): Promise<CreateRunResponse | undefined> {
     return this.send('POST', `/v1/runs/${segment(id)}/rerun`, {}, opts, true);
@@ -208,13 +219,13 @@ export class ApiClient {
     return this.send('GET', path, undefined, opts);
   }
 
-  private async all<T>(path: string, opts?: RequestOptions): Promise<Page<T>> {
+  private async all<T>(path: string, opts?: RequestOptions, query: Record<string, string> = {}): Promise<Page<T>> {
     const items: T[] = [];
     const seen = new Set<string>();
     let total: number | undefined;
     let cursor = '';
     do {
-      const params = new URLSearchParams({ limit: String(LIST_PAGE_LIMIT) });
+      const params = new URLSearchParams({ ...query, limit: String(LIST_PAGE_LIMIT) });
       if (cursor) params.set('cursor', cursor);
       const page = await this.get<Page<T>>(`${path}?${params.toString()}`, opts);
       if (seen.size === 0) total = page.total;
