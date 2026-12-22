@@ -71,7 +71,17 @@ The server only migrates up: an older image refuses to start when the schema is 
 2. If the rollback reverts migration 0016 — any target below schema 16 — revoke every read-only, installation-scoped or expiring API key **first**. Reverting 0016 drops the scope columns, so the older schema and release honour every surviving key as a full, never-expiring administrator (see the version 15 row below). List the keys and their scopes with `stackorder-server api-key list` and revoke each restricted one with `stackorder-server api-key revoke <id>`.
 3. Take a database snapshot if the downgrade drops data you want to keep.
 4. Wait until no apply that its pull request's close [stopped](/guide/how-it-works#waves) is still running. Such a run is `pending`, `planned` or `applying` and carries the warning "Pull request #N was closed without merging during this apply"; list each repository's unfinished apply runs in the UI or with [`GET /v1/repos/{owner}/{repo}/runs`](/reference/api#repo-runs)`?mode=apply&status=applying`, and the same for `planned` and `pending`. A release that does not stop applies ignores the warning, so once it takes over it would dispatch such a run's next wave, or resend a dispatch of it GitHub had not accepted, and apply stacks of the closed pull request. A stopped run ends once its dispatched stacks finish.
-5. Stop every instance of the newer release, or scale it to zero. A newer instance left running fails once the columns and tables it uses are gone, and keeps writing data the older schema has no place for. Then list the unfinished apply runs again as in step 4, since a pull request closed between the two steps can have stopped an apply. If one is still `pending`, `planned` or `applying` with the warning, start the newer release again, wait for that run to finish, and repeat from step 4.
+5. Stop every instance of the newer release, or scale it to zero. A newer instance left running fails once the columns and tables it uses are gone, and keeps writing data the older schema has no place for. Then check again for unfinished stopped applies, since a pull request closed between the two steps can have stopped one. With no server running, the UI and the API are down, so query the database:
+
+   ```sql
+   SELECT p.full_name, r.pr_number, r.id, r.status
+   FROM runs r JOIN repos p ON p.id = r.repo_id
+   WHERE r.mode = 'apply' AND r.status IN ('pending', 'planned', 'applying')
+     AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.warnings) w
+                 WHERE w LIKE 'Pull request #% was closed without merging during this apply%');
+   ```
+
+   If it returns a row, start the newer release again, wait for that run to finish, and repeat from step 4.
 6. Preview the plan, then apply it, with the image you are rolling back **from**:
 
    ```sh
