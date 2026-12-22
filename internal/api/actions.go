@@ -44,6 +44,36 @@ func (s *server) unlockStack(w http.ResponseWriter, r *http.Request, id identity
 	return nil
 }
 
+func (s *server) acknowledgeRemoval(w http.ResponseWriter, r *http.Request, id identity) error {
+	st, repo, err := s.visibleStack(r, id)
+	if err != nil {
+		return err
+	}
+	var req v1.AcknowledgeRemovalRequest
+	if err := decodeJSON(r, &req, false); err != nil {
+		return err
+	}
+	if err := s.requirePush(r, id, repo); err != nil {
+		return err
+	}
+	if err := s.runs.AcknowledgeRemoval(r.Context(), id.Actor(), st.ID.String(), req); err != nil {
+		return err
+	}
+	if st, err = s.db.GetStack(r.Context(), st.ID); err != nil {
+		return fmt.Errorf("get stack: %w", err)
+	}
+	b, err := s.newDetailBuilder(r.Context(), repo, false)
+	if err != nil {
+		return err
+	}
+	d, err := b.detail(r.Context(), st)
+	if err != nil {
+		return err
+	}
+	s.writeJSON(w, r, http.StatusOK, d)
+	return nil
+}
+
 func (s *server) unlockByKey(w http.ResponseWriter, r *http.Request, id identity) error {
 	var req v1.UnlockRequest
 	if err := decodeJSON(r, &req, true); err != nil {
