@@ -2,4 +2,4 @@
 
 - Not applied: `stacks/prod/vpc`
 
-The lock of `stacks/prod/vpc` was released, because no apply of this pull request reached it. This pull request holds no orchestration locks any more, so nothing needs releasing.
+No apply of this pull request reached `stacks/prod/vpc`, which is no longer locked. This pull request holds no orchestration locks any more, so nothing needs releasing.

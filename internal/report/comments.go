@@ -247,8 +247,7 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 	}
 	var notes []string
 	if len(released) > 0 {
-		notes = append(notes, "The "+agree(len(released), "lock", "locks")+" of "+codeList(released, maxListItems)+" "+agree(len(released), "was", "were")+
-			" released, because no apply of this pull request reached "+agree(len(released), "it", "them")+".")
+		notes = append(notes, "No apply of this pull request reached "+codeList(released, maxListItems)+", which "+agree(len(released), "is", "are")+" no longer locked.")
 	}
 	if len(unlocked) > 0 {
 		notes = append(notes, "An apply of this pull request reached "+codeList(unlocked, maxListItems)+", which "+agree(len(unlocked), "is", "are")+

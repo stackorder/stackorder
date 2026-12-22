@@ -675,7 +675,7 @@ func TestClosingThePullRequestStopsAnApplyNotDispatchedYet(t *testing.T) {
 	body := e.lastComment(7)
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
 	assert.Contains(t, body, "- Not applied: `stacks/prod/vpc`, `stacks/staging/vpc`, `stacks/prod/eks`, `stacks/prod/apps`\n")
-	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
 	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
 
 	e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
@@ -706,7 +706,7 @@ func TestReconcileStopsAnApplyNotDispatchedYetWhoseCloseWasMissed(t *testing.T) 
 		"the stacks the earlier partial apply reached stay locked, the others are released")
 	body := e.lastComment(7)
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
-	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
 	assert.Len(t, e.audit("apply_stopped"), 1)
 }
 
