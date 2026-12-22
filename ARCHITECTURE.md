@@ -1540,7 +1540,10 @@ was created with no dispatch row left open, as a restart between creating
 the run and its dispatch, or between completing a dispatch and settling its
 stacks, leaves it, would otherwise hold its stacks in `plansInFlight` for
 good; Reconcile marks its unfinished stacks `unknown` and finishes it, with
-a warning when it was never dispatched. Each dispatch
+a warning when it was never dispatched. It reads the dispatch rows and marks
+the stacks under the run's `dispatchKey` advisory lock, which
+`dispatchStacks` also takes to create dispatch rows and which leaves out a
+stack settled meanwhile, so a dispatch created late is never closed under it. Each dispatch
 row binds at most one Actions `workflow_run_id`: a
 `workflow_run` event's `display_title` binds only when it names a single
 dispatch of that (run, wave, mode); otherwise the stacks named by the run's
