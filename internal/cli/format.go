@@ -162,7 +162,7 @@ func writeRemoved(b *strings.Builder, removed []v1.RemovedStack) {
 	if len(removed) == 0 {
 		return
 	}
-	b.WriteString("\nRemoved from the graph and not planned. Deleting a stack's directory does not destroy its resources.\n\n")
+	b.WriteString("\nRemoved from the graph, and planned only when the default branch's configuration still finds one affected. Deleting a stack's directory does not destroy its resources.\n\n")
 	for _, r := range removed {
 		fmt.Fprintf(b, "- `%s`: %s\n", r.Key, removedResources(r))
 	}
