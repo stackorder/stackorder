@@ -43,7 +43,7 @@ func TestResolveCheckKeepsRemovedStacksUnderTheCap(t *testing.T) {
 	o.Removed = removedFixture()
 	long := strings.Repeat("x", 300)
 	var resp v1.ResolveResponse
-	var cycle []string
+	cycle := make([]string, 0, 256)
 	for i := range 256 {
 		key := fmt.Sprintf("stacks/%s/%03d", long, i)
 		resp.Waves = append(resp.Waves, []string{key})
