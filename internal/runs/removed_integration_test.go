@@ -171,6 +171,29 @@ func TestPullRequestCannotRemoveAStackThatAnotherDependsOn(t *testing.T) {
 	assert.Empty(t, e.gh.Dispatches(), "a comment cannot plan around the refusal")
 }
 
+func TestRemovalRefusalOutranksADependencyCycle(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	e.openPull(7, headSHA)
+	const other = "stacks/dev/other"
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges,
+		v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn},
+		v1.Edge{From: v1.StackRef(staging), To: v1.StackRef(other), Type: v1.EdgeDependsOn},
+		v1.Edge{From: v1.StackRef(other), To: v1.StackRef(staging), Type: v1.EdgeDependsOn})
+
+	runID, resp, err := e.uploadPlan(7, head, vpc+"/main.tf", staging+"/main.tf", other+"/main.tf")
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid)
+	assert.Nil(t, resp)
+	assert.Contains(t, invalid.Reason, "stack stacks/prod/eks depends_on stack stacks/prod/vpc")
+	assert.Equal(t, v1.RunFailed, e.storedRun(runID).Status)
+
+	e.comment(7, applier, "stackorder plan "+eks)
+	assert.Contains(t, e.lastComment(7), "was refused.** This pull request removes a stack that a stack left in the graph still depends on")
+	assert.Empty(t, e.gh.Dispatches(), "a named plan cannot get around the refusal behind a cycle")
+}
+
 func TestPullRequestCannotRemoveAStackWhoseStateAnotherReads(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
