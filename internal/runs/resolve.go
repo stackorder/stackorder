@@ -133,22 +133,23 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	if resp != nil {
 		resp.Removed = gone
 	}
+	refused := removalDependencies(&g, def, gone)
 	switch {
-	case errors.Is(rerr, graph.ErrCycle):
+	case errors.Is(rerr, graph.ErrCycle) && len(refused) == 0:
 		resp.RunID, resp.Cached = run.ID.String(), cached
 		if err := s.recordResolution(ctx, run, nil, graphID, 0, resp.Warnings, gone, v1.RunFailed); err != nil {
 			return nil, err
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{resolve: resp})
 		return resp, nil
-	case rerr != nil:
+	case rerr != nil && !errors.Is(rerr, graph.ErrCycle):
 		if _, err := s.transition(ctx, run, v1.RunFailed, v1.RunPending, v1.RunPlanning); err != nil {
 			return nil, err
 		}
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: rerr})
 		return nil, &principal.InvalidError{Field: "graph", Reason: rerr.Error()}
 	}
-	if refused := removalDependencies(&g, def, gone); len(refused) > 0 {
+	if len(refused) > 0 {
 		reason := removalRefusal(refused)
 		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(slices.Clone(resp.Warnings), resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
 			return nil, err
