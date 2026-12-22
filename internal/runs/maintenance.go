@@ -426,6 +426,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 	if err != nil && !errors.Is(err, gh.ErrNotFound) {
 		return fmt.Errorf("runs: workflow runs of %s: %w", repo.FullName, err)
 	}
+	listed := err == nil
 	slices.SortStableFunc(runs, func(a, b gh.WorkflowRun) int {
 		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
 			return c
@@ -479,7 +480,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		if bound[d.ID] || undecided[title] > 0 {
 			continue
 		}
-		if d.SentAt == nil && unattributed[title] == 0 {
+		if listed && d.SentAt == nil && unattributed[title] == 0 {
 			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
 				errs = append(errs, err)
 				continue

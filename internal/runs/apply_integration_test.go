@@ -1825,6 +1825,30 @@ func TestClosingThePullRequestAbandonsADispatchGitHubNeverAccepted(t *testing.T)
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestClosingThePullRequestKeepsAnUnsentDispatchWhileItsWorkflowRunsCannotBeListed(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	require.Len(t, e.gh.Dispatches(), 1, "the production group's send failed and waits for Reconcile")
+	e.closePull(7)
+
+	e.clock.Advance(2 * time.Minute)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", http.StatusNotFound, 1)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a listing GitHub answers 404 for does not show that no workflow run is the dispatch's own")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.Nil(t, d.CompletedAt, "%s dispatch kept", d.Environment)
+	}
+
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{staging: 7}, e.locks(), "a listing that names no workflow run of its own abandons the dispatch")
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
 func TestALateCloseDoesNotStopAnApplyStartedAfterIt(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

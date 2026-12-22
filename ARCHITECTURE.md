@@ -1458,8 +1458,9 @@ left by a crash or a failed send, is not resent: Reconcile first looks
 for its workflow run by display title, as for any unbound dispatch, and
 binds it when GitHub accepted it after all, since the send may have
 succeeded before the server recorded it, and keeps it while a workflow run
-with its title could not be attributed. When no workflow run may be its
-own, Reconcile, under the same lock and only when `store.TryLockKey`
+with its title could not be attributed. When the listing succeeds and shows
+no workflow run that may be its own, since a 404 for the workflow's runs
+shows nothing and keeps the dispatch, Reconcile, under the same lock and only when `store.TryLockKey`
 gets `send:<dispatch id>`, so no send of it is under way, completes it
 `cancelled` through `store.AbandonDispatch`, which
 detaches its `planned` stacks so they count as never dispatched, and
