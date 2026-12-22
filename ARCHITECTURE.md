@@ -1152,7 +1152,9 @@ returned as `removed`, kept in `runs.removed_stacks` by
 `reads_state` edge of the default graph from a local stack the stored graph
 still lists, unless the stored graph has that reader read the same
 `bucket`/`key`/`endpoint` (a rename), even when the pull request edits the
-reader. A refusal fails the run like the matrix limit, with no stack
+reader. A removed reader counts as still listed under each stored-graph
+stack new to the default branch whose backend keeps its state object
+(`movedStacks`, a moved directory). A refusal fails the run like the matrix limit, with no stack
 rows and the warning `the resolve job failed: this pull request removes a
 stack …`, and `planPullRequest` refuses a `stackorder plan` comment while a
 failed plan run of the head commit carries that warning. `workflow_job` events of the pull-request plan workflow, matched
