@@ -1159,9 +1159,11 @@ stack new to the default branch whose backend keeps its state object
 (`movedStacks`, a moved directory). A refusal, checked before a dependency cycle fails the run, fails the run
 like the matrix limit, with no stack rows and the warning `the resolve job
 failed: this pull request removes a stack …`, and `planPullRequest` refuses
-a `stackorder plan` comment, and `Rerun` a re-run of a plan of the commit, while the newest plan run of the head commit
+a `stackorder plan` comment while the newest plan run of the head commit
 that has a graph failed with that warning; a newer run with no graph yet
-does not lift it. `workflow_job` events of the pull-request plan workflow, matched
+does not lift it. `stillFree` checks the same under the plan-run lock that
+`recordResolution` takes, so a server plan of the pull request (a comment
+or `Rerun`) cannot start between the refusal and its check. `workflow_job` events of the pull-request plan workflow, matched
 through `runs.workflow_run_id`, move stacks to `planning`. A plan job of
 that workflow or of a plan dispatch that completes with any conclusion
 but `success` or `skipped` (a skipped job ran no step, so it is another

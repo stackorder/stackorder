@@ -264,6 +264,24 @@ func (v planView) removalRefusal() string {
 	return ""
 }
 
+type removalRefused string
+
+func (r removalRefused) Error() string { return string(r) }
+
+func removalRefusedAt(ctx context.Context, db *store.Store, req serverPlan) (string, error) {
+	runs, _, err := db.ListRuns(ctx, store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 50})
+	if err != nil {
+		return "", storeErr(err, "plan runs of pull request %d", req.pr)
+	}
+	var v planView
+	for _, r := range runs {
+		if r.Status != v1.RunSuperseded {
+			v.runs = append(v.runs, r)
+		}
+	}
+	return v.removalRefusal(), nil
+}
+
 func (v planView) removed() []v1.RemovedStack {
 	for _, r := range v.runs {
 		if r.Removed != nil {

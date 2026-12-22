@@ -1058,15 +1058,6 @@ func (s *Service) Rerun(ctx context.Context, actor string, runID string) (*v1.Ru
 	if err := s.authorizeActor(ctx, actor, repo); err != nil {
 		return nil, err
 	}
-	if run.PRNumber != 0 {
-		view, err := planViewAt(ctx, s.st, repo.ID, run.PRNumber, run.SHA)
-		if err != nil {
-			return nil, err
-		}
-		if refusal := view.removalRefusal(); refusal != "" {
-			return nil, principal.Wrap(principal.ErrConflict, "%s", refusal)
-		}
-	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
 		return nil, storeErr(err, "stacks of run %s", run.ID)
