@@ -122,6 +122,36 @@ func TestRemovalCheckThatGitHubFailsRefusesPlansUntilItRuns(t *testing.T) {
 	assert.Equal(t, []string{legacy}, removedKeys(resp.Removed))
 }
 
+func TestBaselineProbeThatGitHubFailsRefusesPlansToo(t *testing.T) {
+	const dns = "legacy/dns"
+	cfg := baseConfig()
+	cfg.Stacks.Include = []string{dns}
+	e := newEnv(t, cfg)
+	onMain := testGraph(mainSHA)
+	onMain.Stacks = append(onMain.Stacks, v1.Stack{Key: dns, Path: dns, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: dns + ".tfstate"}})
+	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
+	e.openPull(7, headSHA)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/contents/{path...}", http.StatusServiceUnavailable, 100)
+
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
+		Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml", dns + "/main.tf", "stacks/staging/vpc/main.tf"}, Config: baseConfig(),
+	})
+	require.Error(t, err)
+	run := e.storedRun(created.RunID)
+	assert.Equal(t, v1.RunFailed, run.Status)
+	require.NotNil(t, run.GraphID, "the run records the graph it could not check")
+
+	e.comment(7, applier, "stackorder plan "+staging)
+	assert.Contains(t, e.lastComment(7), "was refused.** The server could not check whether this pull request removes a stack")
+	assert.Empty(t, e.gh.Dispatches())
+}
+
 func removedKeys(removed []v1.RemovedStack) []string {
 	keys := make([]string, 0, len(removed))
 	for _, r := range removed {
