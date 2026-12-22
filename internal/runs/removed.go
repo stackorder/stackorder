@@ -16,7 +16,10 @@ import (
 	"github.com/stackorder/stackorder/internal/store"
 )
 
-const removalRefusalPrefix = "this pull request removes a stack that a stack left in the graph still depends on: "
+const (
+	removalRefusalPrefix   = "this pull request removes a stack that a stack left in the graph still depends on: "
+	removalUncheckedPrefix = "the server could not check whether this pull request removes a stack that a stack left in the graph still depends on: "
+)
 
 func (s *Service) removedStacks(ctx context.Context, repo store.Repo, sha string, head *v1.Graph, changed []string) ([]v1.RemovedStack, *v1.Graph, error) {
 	def, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
@@ -257,7 +260,8 @@ func (v planView) removalRefusal() string {
 		return ""
 	}
 	for _, w := range v.runs[i].Warnings {
-		if reason, ok := strings.CutPrefix(w, resolveFailurePrefix); ok && strings.HasPrefix(reason, removalRefusalPrefix) {
+		reason, ok := strings.CutPrefix(w, resolveFailurePrefix)
+		if ok && (strings.HasPrefix(reason, removalRefusalPrefix) || strings.HasPrefix(reason, removalUncheckedPrefix)) {
 			return capitalizeFirst(reason) + "."
 		}
 	}

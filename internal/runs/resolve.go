@@ -128,6 +128,15 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	gone, def, err := s.removedStacks(ctx, repo, run.SHA, &g, req.ChangedPaths)
 	if err != nil {
+		var warnings []string
+		if resp != nil {
+			warnings = slices.Clone(resp.Warnings)
+		}
+		reason := removalUncheckedPrefix + err.Error() + ". Re-run the resolve job"
+		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(warnings, resolveFailurePrefix+reason), nil, v1.RunFailed); err != nil {
+			return nil, err
+		}
+		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
 		return nil, err
 	}
 	if resp != nil {

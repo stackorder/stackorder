@@ -1161,7 +1161,9 @@ like the matrix limit, with no stack rows and the warning `the resolve job
 failed: this pull request removes a stack …`, and `planPullRequest` refuses
 a `stackorder plan` comment while the newest plan run of the head commit
 that has a graph failed with that warning; a newer run with no graph yet
-does not lift it. `stillFree` checks the same under the plan-run lock that
+does not lift it. A GitHub error in `pathAt` fails the run the same way,
+graph recorded, with `the server could not check whether …`, so a plan
+comment cannot skip the check. `stillFree` checks the same under the plan-run lock that
 `recordResolution` takes, paging through every plan run of the commit to
 the newest one with a graph rather than the plan view's 50, so a server plan of the pull request (a comment
 or `Rerun`) cannot start between the refusal and its check. `workflow_job` events of the pull-request plan workflow, matched
