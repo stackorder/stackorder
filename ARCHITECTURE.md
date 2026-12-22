@@ -1470,7 +1470,10 @@ shows nothing and keeps the dispatch, Reconcile, under the same lock and only wh
 gets `send:<dispatch id>`, so no send of it is under way, completes it
 `cancelled` through `store.AbandonDispatch`, which
 detaches its `planned` stacks so they count as never dispatched, and
-releases their locks the same way. `store.SetDispatchWorkflowRun` binds no
+releases their locks the same way. While the listing fails, such a
+dispatch is kept until `UnboundDispatchTimeout` and then timed out like any
+unbound one, its stacks `unknown` and still locked, so the run can end.
+`store.SetDispatchWorkflowRun` binds no
 first workflow run to a completed dispatch, so a send that races the
 abandonment starts a workflow run whose claims are refused. A `stackorder plan` comment dispatches
 `mode: plan` for the named stacks under environment `default`; the
