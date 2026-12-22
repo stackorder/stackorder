@@ -76,6 +76,29 @@ func TestPullRequestBehindTheDefaultBranchRemovesNothing(t *testing.T) {
 	assert.NotContains(t, e.sticky(7), "Removed stacks")
 }
 
+func TestRootConfigurationChangeRemovesAStackWhoseDirectoryStays(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+	e.gh.SetContents(repoName, headSHA, legacy+"/main.tf", []byte("terraform {}\n"))
+
+	_, resp, err := e.uploadPlan(7, testGraph(headSHA), "stackorder.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, []v1.RemovedStack{{Key: legacy, Path: legacy, State: &v1.StateObject{Bucket: "state", Key: legacy + ".tfstate"}}}, resp.Removed,
+		"a stackorder.yaml change that stops discovering a directory or matching an instance file removes the stack")
+	assert.Contains(t, e.sticky(7), "**Removed stacks**")
+}
+
+func TestRootConfigurationChangeBehindTheDefaultBranchRemovesNothing(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+
+	_, resp, err := e.uploadPlan(7, testGraph(headSHA), "stackorder.yaml")
+	require.NoError(t, err)
+	assert.Empty(t, resp.Removed, "a stack whose directory the head commit lacks was added to the default branch after the pull request's base")
+}
+
 func TestRemovedStackWithoutARecordTakesItsStateFromTheBackend(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.defaultGraphWithLegacy()

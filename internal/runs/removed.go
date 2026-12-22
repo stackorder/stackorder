@@ -17,7 +17,7 @@ import (
 
 const removalRefusalPrefix = "this pull request removes a stack that a stack left in the graph still depends on: "
 
-func (s *Service) removedStacks(ctx context.Context, repo store.Repo, head *v1.Graph, changed []string) ([]v1.RemovedStack, *v1.Graph, error) {
+func (s *Service) removedStacks(ctx context.Context, repo store.Repo, sha string, head *v1.Graph, changed []string) ([]v1.RemovedStack, *v1.Graph, error) {
 	def, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -29,10 +29,27 @@ func (s *Service) removedStacks(ctx context.Context, repo store.Repo, head *v1.G
 	for _, st := range head.Stacks {
 		present[st.Key] = true
 	}
+	rootChanged := slices.ContainsFunc(changed, func(p string) bool { return strings.TrimPrefix(p, "./") == config.RootFile })
+	exists := map[string]bool{}
 	var out []v1.RemovedStack
 	for _, st := range def.Stacks {
-		if present[st.Key] || !localTo(def, st) || !changesUnder(changed, stackDir(st)) {
+		if present[st.Key] || !localTo(def, st) {
 			continue
+		}
+		if dir := stackDir(st); !changesUnder(changed, dir) {
+			if !rootChanged {
+				continue
+			}
+			ok, checked := exists[dir]
+			if !checked {
+				if ok, err = s.pathAt(ctx, repo, sha, dir); err != nil {
+					return nil, nil, err
+				}
+				exists[dir] = ok
+			}
+			if !ok {
+				continue
+			}
 		}
 		r, err := s.removedStack(ctx, repo, st)
 		if err != nil {
@@ -42,6 +59,18 @@ func (s *Service) removedStacks(ctx context.Context, repo store.Repo, head *v1.G
 	}
 	slices.SortFunc(out, func(a, b v1.RemovedStack) int { return strings.Compare(a.Key, b.Key) })
 	return out, def, nil
+}
+
+func (s *Service) pathAt(ctx context.Context, repo store.Repo, sha, dir string) (bool, error) {
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return false, err
+	}
+	ok, err := c.PathExists(ctx, repo.FullName, dir, sha)
+	if err != nil {
+		return false, fmt.Errorf("runs: %s of %s at %s: %w", dir, repo.FullName, shortSHA(sha), err)
+	}
+	return ok, nil
 }
 
 func changesUnder(changed []string, dir string) bool {

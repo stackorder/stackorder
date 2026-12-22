@@ -126,7 +126,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 			slices.Sort(resp.Warnings)
 		}
 	}
-	gone, def, err := s.removedStacks(ctx, repo, stored, req.ChangedPaths)
+	gone, def, err := s.removedStacks(ctx, repo, run.SHA, stored, req.ChangedPaths)
 	if err != nil {
 		return nil, err
 	}
