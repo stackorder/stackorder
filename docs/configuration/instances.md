@@ -61,7 +61,7 @@ infra/network/workspaces/staging.tfvars.json      ->  infra/network:staging
 - A stack directory with no matching file falls through to the next rule.
 - A derived name that is not a valid instance name, such as `default` from `default.tfvars.json`, is an error that names the file.
 
-Adding a file adds an instance, which the pull request plans. Deleting one removes the instance from the graph; nothing is destroyed.
+Adding a file adds an instance, which the pull request plans. Deleting one removes the instance from the graph; nothing is destroyed, and the pull request lists it as removed (see [Removing a stack](/guide/concepts#removing-a-stack)).
 
 ### An explicit list {#list}
 

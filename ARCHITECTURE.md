@@ -981,8 +981,8 @@ with `next_cursor`.
 | `GET /v1/repos` | `v1.Page[v1.RepoSummary]` |
 | `GET /v1/repos/{owner}/{repo}/graph?ref=&run=` | `v1.GraphView`; `ref` is a full commit SHA, a unique prefix of at least 7 characters of a recorded graph's SHA (ambiguous: 400 `invalid`) or `default` (the default-branch graph), never a branch name; without `ref` the repo's default-branch graph when known, else the latest |
 | `GET /v1/repos/{owner}/{repo}/runs?status=&pr=&mode=` | `v1.Page[v1.Run]`, newest first |
-| `GET /v1/repos/{owner}/{repo}/stacks` | `v1.Page[v1.StackDetail]` |
-| `GET /v1/stacks` | `v1.Page[v1.StackDetail]`, the live stacks of every visible repo, ordered by repo full name, then key |
+| `GET /v1/repos/{owner}/{repo}/stacks?removed_with_resources=` | `v1.Page[v1.StackDetail]`; `true` lists the removed stacks flagged with resources left instead of the live ones |
+| `GET /v1/stacks?removed_with_resources=` | `v1.Page[v1.StackDetail]`, the live stacks of every visible repo, ordered by repo full name, then key, or with `true` the flagged removed ones |
 | `GET /v1/stacks/{id}` | `v1.StackDetail` |
 | `GET /v1/stacks/{id}/runs` | `v1.Page[v1.RunStackRef]`, newest first |
 | `GET /v1/stacks/{id}/resources` | `v1.StackResources`: the recorded list with each item's `last_change` from `store.StackResourceChanges`; 200 with `items: []`, `total` 0 and no run fields when nothing is recorded; a removed stack keeps its last list; 404 through `visibleStack`; not paged, since a result body bounds the list |
@@ -991,6 +991,7 @@ with `next_cursor`.
 | `GET /v1/runs/{id}` | `v1.Run` |
 | `GET /v1/runs/{id}/stacks/{key}/plan` | `text/plain`: the run stack's full plan text, read from the artifact bucket at `store.PlanTextArtifactKey` (`runs/<run id>/<slug>/plan.txt`); 404 `not_found` when the row has no `plan_url`, the server has no artifact bucket or the object is gone |
 | `POST /v1/stacks/{id}/unlock` | `v1.UnlockResponse` |
+| `POST /v1/stacks/{id}/acknowledge-removal` | `v1.StackDetail`; optional `v1.AcknowledgeRemovalRequest` |
 | `POST /v1/runs/{id}/rerun` | `v1.CreateRunResponse` |
 | `GET /v1/audit` | `v1.Page[v1.AuditEntry]` |
 | `GET /v1/keys` | `v1.APIKeyList`; unscoped administrator API key only |
@@ -1136,7 +1137,24 @@ the latest graph) that only `repos.config` discovers and finds affected
 are added to the commit's graph, and the run warns with the keys that
 differ. Such a stack whose directory the pull request deletes (a changed
 path under it, and the directory gone at the head per the Contents API) is
-left out of the graph and the run warns that it is recorded as removed. `workflow_job` events of the pull-request plan workflow, matched
+left out of the graph and the run warns that it is recorded as removed.
+After resolving, `runs.removedStacks` diffs the stored graph against the
+default-branch graph (never the latest graph): a local stack of the default
+graph that the stored graph lacks and under whose directory a changed path
+lies is removed, with its `stack_resources.total` and `stacks.state_object`,
+else the state object its default-branch backend names. The list is
+returned as `removed`, kept in `runs.removed_stacks` by
+`recordResolution`, and rendered from there into `stackorder/resolve`
+(`report.Options.Removed` from the rendered run) and the sticky comment
+(from the plan view's runs). `runs.removalDependencies` then refuses a
+`depends_on` edge of the stored graph to a removed stack, and a
+`reads_state` edge of the default graph from a local stack the stored graph
+still lists, unless the stored graph has that reader read the same
+`bucket`/`key` (a rename); a reader with the `changed` reason is only
+warned about. A refusal fails the run like the matrix limit, with no stack
+rows and the warning `the resolve job failed: this pull request removes a
+stack …`, and `planPullRequest` refuses a `stackorder plan` comment while a
+failed plan run of the head commit carries that warning. `workflow_job` events of the pull-request plan workflow, matched
 through `runs.workflow_run_id`, move stacks to `planning`. A plan job of
 that workflow or of a plan dispatch that completes with any conclusion
 but `success` or `skipped` (a skipped job ran no step, so it is another
@@ -1932,8 +1950,13 @@ lists, so the stack lists and `/v1/overview`, which filter on
 `removed_at IS NULL`, follow the default branch; a stack never on the
 default branch, such as one an open pull request proposes, is left alone.
 It returns the ids of the stacks it newly stamped removed, with their
-removal time, and of those it restored. Once the transaction commits, the runs service refreshes the
-drifted-stacks gauge if either list is non-empty, and enqueues one
+removal time, and of those it restored. A stack it stamps removed while its
+`stack_resources.total` is above zero gets `removed_with_resources = true`,
+and a restored stack loses it; `store.AcknowledgeRemoval` resets it for
+`POST /v1/stacks/{id}/acknowledge-removal` (`runs.AcknowledgeRemoval`, audited
+as `acknowledge_removal`), and `store.ListRemovedWithResources` serves the
+`removed_with_resources=true` stack lists. Once the transaction commits, the runs service refreshes the
+drifted-stacks gauge and `stackorder_stacks_removed_with_resources` if either list is non-empty, and enqueues one
 `close_drift_issue` job per newly removed stack; the job reads the
 newest drift row that names an issue (`store.LatestDriftIssue`) and, while
 the stack is still removed by the removal the job carries (its

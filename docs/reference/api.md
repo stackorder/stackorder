@@ -118,13 +118,14 @@ The CLI maps these to [exit codes](/reference/exit-codes#server-answers).
 | [`POST /v1/runs/{id}/rerun`](#rerun) | Person with push permission, API key | | `201` or `200`, `CreateRunResponse` |
 | [`POST /v1/unlock`](#unlock-by-key) | Person with push permission, API key | `UnlockRequest` | `UnlockResponse` |
 | [`POST /v1/stacks/{id}/unlock`](#unlock-by-id) | Person with push permission, API key | `UnlockRequest`, optional | `UnlockResponse` |
+| [`POST /v1/stacks/{id}/acknowledge-removal`](#acknowledge-removal) | Person with push permission, API key | `AcknowledgeRemovalRequest`, optional | `StackDetail` |
 | [`GET /v1/me`](#me) | Person, API key | | `Whoami` |
 | [`GET /v1/overview`](#overview) | Person, API key | | `Overview` |
 | [`GET /v1/repos`](#repos) | Person, API key | | `Page` of `RepoSummary` |
 | [`GET /v1/repos/{owner}/{repo}/graph`](#repo-graph) | Person, API key | `?ref=&run=` | `GraphView` |
 | [`GET /v1/repos/{owner}/{repo}/runs`](#repo-runs) | Person, API key | `?status=&pr=&mode=` | `Page` of `Run` |
-| [`GET /v1/repos/{owner}/{repo}/stacks`](#repo-stacks) | Person, API key | | `Page` of `StackDetail` |
-| [`GET /v1/stacks`](#stacks) | Person, API key | | `Page` of `StackDetail` |
+| [`GET /v1/repos/{owner}/{repo}/stacks`](#repo-stacks) | Person, API key | `?removed_with_resources=` | `Page` of `StackDetail` |
+| [`GET /v1/stacks`](#stacks) | Person, API key | `?removed_with_resources=` | `Page` of `StackDetail` |
 | [`GET /v1/stacks/{id}`](#stack) | Person, API key | | `StackDetail` |
 | [`GET /v1/stacks/{id}/runs`](#stack-runs) | Person, API key | | `Page` of `RunStackRef` |
 | [`GET /v1/stacks/{id}/resources`](#stack-resources) | Person, API key | | `StackResources` |
@@ -356,7 +357,9 @@ The uploaded `config`, the pull request's own `stackorder.yaml` after defaults a
 }
 ```
 
-Other fields: `warnings`; `cycles`, set when resolution failed on a dependency cycle, each entry spelling one cycle (the response is still `200`, and the run fails); `external`, the cross-repository stacks with an ordering edge to a scheduled stack; `unconfirmed`, set only when the CLI produced the response locally; and `locked_by` on an affected stack another pull request holds a lock on. `reasons` are `changed`, `watch_path` (a file outside the stack directory that the stack reads changed), `module`, `reads_state`, `dependent`, `requested` and `applied` (an apply of the pull request applied the stack and the pull request still holds its lock), in that order. New reasons may be added, so treat an unknown one as opaque. Affected stacks and matrix entries carry `instance` next to `workspace`.
+Other fields: `warnings`; `cycles`, set when resolution failed on a dependency cycle, each entry spelling one cycle (the response is still `200`, and the run fails); `external`, the cross-repository stacks with an ordering edge to a scheduled stack; `unconfirmed`, set only when the CLI produced the response locally; `locked_by` on an affected stack another pull request holds a lock on; and `removed`, the stacks the commit [removes](/guide/concepts#removing-a-stack): stacks of the default-branch graph that the uploaded graph no longer lists and in whose directory `changed_paths` has a file. Each carries `key`, `path`, `resources`, the number of resources in its last recorded resource list (absent when none was recorded), and `state`, the location its last apply or drift job recorded or else the one its default-branch backend names. A removed stack is never affected. `reasons` are `changed`, `watch_path` (a file outside the stack directory that the stack reads changed), `module`, `reads_state`, `dependent`, `requested` and `applied` (an apply of the pull request applied the stack and the pull request still holds its lock), in that order. New reasons may be added, so treat an unknown one as opaque. Affected stacks and matrix entries carry `instance` next to `workspace`.
+
+A removed stack that a stack of the uploaded graph still depends on, through a `depends_on` edge of the uploaded graph or a `reads_state` edge of the default-branch graph from a stack the uploaded graph lists, answers `400 invalid` with `details.field` `graph` and a reason that names both stacks, and fails the run: the warning is `the resolve job failed: this pull request removes a stack that a stack left in the graph still depends on: <pairs>…`, `stackorder/resolve` and `stackorder/plan` fail with it, nothing is planned, and a `stackorder plan` comment on the commit is refused. A reader whose uploaded graph has it read the same state object from another stack, as after a rename, does not count; a reader whose directory `changed_paths` touches is named in `warnings` instead. A `depends_on` key that is not in the default-branch graph either keeps its warning.
 
 An uploaded `config` that fails validation answers `400 invalid` with `details.field` `config`, and fails the run as a [resolve failure](#resolve-failure) does, when the run is `pending` and bound to the job's workflow run attempt: the warning is `the resolve job failed: invalid config: <reason>`, `stackorder/resolve` fails with the reason, and `stackorder/plan` with it.
 
@@ -570,7 +573,7 @@ The run with its per-stack rows. A `pull_request` token may read only its own pu
 }
 ```
 
-`html_url` links to the run's page in the web UI; `warnings` lists anything the server wants people to see, such as a dispatch GitHub refused. Run `status` is `pending`, `planning`, `planned`, `applying`, `applied`, `failed`, `unconfirmed` or `superseded`. Stack `status` adds `blocked`, `noop`, `unknown` and `skipped`. See [Run states](/guide/how-it-works#run-states).
+`html_url` links to the run's page in the web UI; `warnings` lists anything the server wants people to see, such as a dispatch GitHub refused; `removed` lists, on a pull request plan run, the stacks its head commit [removes](/guide/concepts#removing-a-stack), as the graph upload returned them. Run `status` is `pending`, `planning`, `planned`, `applying`, `applied`, `failed`, `unconfirmed` or `superseded`. Stack `status` adds `blocked`, `noop`, `unknown` and `skipped`. See [Run states](/guide/how-it-works#run-states).
 
 ### `GET /v1/repos/{owner}/{repo}/stacks/{key}/outputs` {#stack-outputs}
 
@@ -722,6 +725,16 @@ The same release, addressed by stack id, as the UI does it. The body is optional
 
 The response is an `UnlockResponse`, as above.
 
+### `POST /v1/stacks/{id}/acknowledge-removal` {#acknowledge-removal}
+
+Clears the flag of a stack [removed with resources left](/guide/concepts#removing-a-stack), once its resources are destroyed or moved, so it leaves the repository page's **Removed, resources left** list and the `removed_with_resources=true` lists. A person needs push permission on the repository; an API key needs a scope that is not read-only. The body is optional and carries `reason`:
+
+```json
+{ "reason": "destroyed with terraform destroy, see acme/infra#57" }
+```
+
+The response is the stack's `StackDetail`, without `removed_with_resources`. Clearing the flag is audited as `acknowledge_removal` on `owner/repo//key`, with `repo`, `stack`, `stack_id`, `reason` and `removed_at`; a stack without the flag is left alone and nothing is audited. The flag comes back only if the stack returns to the default branch and is removed again.
+
 ### `GET /v1/me` {#me}
 
 For a person:
@@ -869,7 +882,7 @@ Instead of `stacks`, each run sums up its stacks, leaving out those an apply ski
 
 ### `GET /v1/repos/{owner}/{repo}/stacks` {#repo-stacks}
 
-A page of the repository's current stacks, ordered by key, each in the [`StackDetail`](#stack) shape, with `total`. A stack the default branch no longer has, because a merged pull request deleted its directory, is left out once the merge updates the default-branch graph; its id still resolves at [`GET /v1/stacks/{id}`](#stack).
+A page of the repository's current stacks, ordered by key, each in the [`StackDetail`](#stack) shape, with `total`. A stack the default branch no longer has, because a merged pull request deleted its directory, is left out once the merge updates the default-branch graph; its id still resolves at [`GET /v1/stacks/{id}`](#stack). With `removed_with_resources=true`, the page lists instead the removed stacks whose last recorded resource list was not empty and whose removal nobody has [acknowledged](#acknowledge-removal); `false`, the default, lists the current stacks, and any other value is `400 invalid`.
 
 ```json
 {
@@ -890,7 +903,7 @@ A page of the repository's current stacks, ordered by key, each in the [`StackDe
 
 ### `GET /v1/stacks` {#stacks}
 
-A page of the current stacks of every repository the caller sees, ordered by repository full name and then by key, each in the [`StackDetail`](#stack) shape, with `total`. Each item is the one [`GET /v1/repos/{owner}/{repo}/stacks`](#repo-stacks) returns for the stack.
+A page of the current stacks of every repository the caller sees, ordered by repository full name and then by key, each in the [`StackDetail`](#stack) shape, with `total`. Each item is the one [`GET /v1/repos/{owner}/{repo}/stacks`](#repo-stacks) returns for the stack, and `removed_with_resources=true` filters the same way.
 
 ```json
 {
@@ -957,7 +970,7 @@ Stack detail: last plan and apply, the latest drift result, the lock, dependenci
 }
 ```
 
-`last_plan` has the same shape as `last_apply`. A stack detail also carries `instance` and `workspace` when they are set. `lock` is a `LockInfo` while the stack is locked. A drifted stack's `drift` carries the plan `summary` and, with drift issues enabled, `issue_number` and `issue_url`.
+`last_plan` has the same shape as `last_apply`. A stack detail also carries `instance` and `workspace` when they are set. `lock` is a `LockInfo` while the stack is locked. A drifted stack's `drift` carries the plan `summary` and, with drift issues enabled, `issue_number` and `issue_url`. A removed stack carries `removed_at`, and `removed_with_resources: true` while it is flagged as [removed with resources left](/guide/concepts#removing-a-stack).
 
 ### `GET /v1/stacks/{id}/runs` {#stack-runs}
 
@@ -1078,7 +1091,7 @@ One module with its released versions and its consumers across repositories. `la
 
 ### `GET /v1/audit` {#audit}
 
-A page of audited actions, newest first: unlocks (`unlock`), re-runs (`rerun`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), cross-repository plans and invalid configuration notices.
+A page of audited actions, newest first: unlocks (`unlock`), acknowledged removals (`acknowledge_removal`), re-runs (`rerun`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), cross-repository plans and invalid configuration notices.
 
 ```json
 {
