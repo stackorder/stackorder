@@ -2,6 +2,7 @@ package report
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -35,6 +36,25 @@ func TestResolveCheckListsRemovedStacks(t *testing.T) {
 	cycle := ResolveCheck(&v1.ResolveResponse{Cycles: [][]string{{"stacks/a", "stacks/b"}}}, nil, o)
 	assert.Contains(t, cycle.Summary, "**Removed stacks**")
 	assert.NotContains(t, ResolveCheck(ok, nil, testOpts).Summary, "Removed stacks", "nothing removed, no section")
+}
+
+func TestResolveCheckKeepsRemovedStacksUnderTheCap(t *testing.T) {
+	o := testOpts
+	o.Removed = removedFixture()
+	long := strings.Repeat("x", 300)
+	var resp v1.ResolveResponse
+	var cycle []string
+	for i := range 256 {
+		key := fmt.Sprintf("stacks/%s/%03d", long, i)
+		resp.Waves = append(resp.Waves, []string{key})
+		cycle = append(cycle, key)
+	}
+	for _, out := range []CheckOutput{ResolveCheck(&resp, nil, o), ResolveCheck(&v1.ResolveResponse{Cycles: [][]string{cycle, cycle, cycle}}, nil, o)} {
+		assert.LessOrEqual(t, len(out.Summary), MaxCheckText)
+		assert.Contains(t, out.Summary, TruncationNote)
+		assert.Contains(t, out.Summary, "Deleting this directory does not destroy these resources.")
+		assert.Contains(t, out.Summary, "`stacks/sandbox/scratch`: no resource list recorded.")
+	}
 }
 
 const removedRefusalText = "this pull request removes a stack that a stack left in the graph still depends on: stack stacks/prod/apps depends_on stack stacks/prod/legacy"

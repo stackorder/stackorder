@@ -575,8 +575,7 @@ func ResolveCheck(resp *v1.ResolveResponse, err error, o Options) CheckOutput {
 		}
 		b.WriteString("**External dependents** in other repositories, planned after an apply when `propagate.cross_repo` is `plan`:\n\n" + bulletList(items, maxListItems) + "\n")
 	}
-	b.WriteString(removedSection(o.Removed))
-	out.Summary = b.String()
+	out.Summary = withTail(b.String(), removedSection(o.Removed))
 	out.Text = affectedTable(resp.Affected, o)
 	return out.capped()
 }
@@ -613,9 +612,16 @@ func resolveCycles(resp *v1.ResolveResponse, o Options) CheckOutput {
 	}
 	b.WriteString(bulletList(items, maxListItems) + "\n")
 	b.WriteString(warningsSection(resp.Warnings))
-	b.WriteString(removedSection(o.Removed))
-	out.Summary = b.String()
+	out.Summary = withTail(b.String(), removedSection(o.Removed))
 	return out.capped()
+}
+
+func withTail(head, tail string) string {
+	if len(head)+len(tail) <= MaxCheckText {
+		return head + tail
+	}
+	head, _ = TruncatePlan(head, MaxCheckText-len(tail)-1)
+	return head + "\n" + tail
 }
 
 // SpellCycle renders a cycle as "a → b → c → a". The input may or may not
