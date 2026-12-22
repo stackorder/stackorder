@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,6 +89,45 @@ func TestRootConfigurationChangeRemovesAStackWhoseDirectoryStays(t *testing.T) {
 	assert.Equal(t, []v1.RemovedStack{{Key: legacy, Path: legacy, State: &v1.StateObject{Bucket: "state", Key: legacy + ".tfstate"}}}, resp.Removed,
 		"a stackorder.yaml change that stops discovering a directory or matching an instance file removes the stack")
 	assert.Contains(t, e.sticky(7), "**Removed stacks**")
+}
+
+func TestRemovalCheckThatGitHubFailsRefusesPlansUntilItRuns(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+	e.gh.SetContents(repoName, headSHA, legacy+"/main.tf", []byte("terraform {}\n"))
+	e.gh.FailNext("GET /repos/{owner}/{repo}/contents/{path...}", http.StatusServiceUnavailable, 100)
+
+	runID, resp, err := e.uploadPlan(7, testGraph(headSHA), "stackorder.yaml")
+	require.Error(t, err)
+	assert.Nil(t, resp)
+	run := e.storedRun(runID)
+	assert.Equal(t, v1.RunFailed, run.Status)
+	require.NotNil(t, run.GraphID, "the run records the graph it could not check")
+	assert.Equal(t, "failure", e.check("stackorder/resolve").Conclusion)
+
+	e.comment(7, applier, "stackorder plan "+apps)
+	assert.Contains(t, e.lastComment(7), "was refused.** The server could not check whether this pull request removes a stack")
+	assert.Empty(t, e.gh.Dispatches(), "a plan comment cannot skip the removal check")
+
+	e.gh.ClearFailures()
+	job := e.planJob(7)
+	claims := *job.p.Claims
+	claims.RunAttempt = "2"
+	again := principal.Principal{Kind: principal.OIDC, Login: claims.Actor, Claims: &claims}
+	created, err := e.svc.CreateRun(e.ctx, again, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	resp, err = e.svc.UploadGraph(e.ctx, again, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml"}})
+	require.NoError(t, err, "a re-run of the resolve job checks again")
+	assert.Equal(t, []string{legacy}, removedKeys(resp.Removed))
+}
+
+func removedKeys(removed []v1.RemovedStack) []string {
+	keys := make([]string, 0, len(removed))
+	for _, r := range removed {
+		keys = append(keys, r.Key)
+	}
+	return keys
 }
 
 func TestRootConfigurationChangeThatExcludesAnEditedStackRemovesIt(t *testing.T) {
