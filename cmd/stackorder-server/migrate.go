@@ -325,6 +325,8 @@ func migrationLoss(version uint) string {
 		return "drops merge_default_graphs, which links each on_merge merge to the default-branch graph from before it (the graphs themselves are kept); a merge event retried after the downgrade checks the current base over the default graph it reads then, as the older release does"
 	case 22:
 		return "drops run_stacks.tool and run_stacks.tool_version; the older release dispatches an apply with the configured tool version instead of the one that made the plan, so with a floating version a release published after the plan makes the saved plan unusable"
+	case 23:
+		return "drops runs.removed_stacks and stacks.removed_with_resources; the older release lists no removed stack in the sticky comment or on the repository page, lets a pull request remove a stack another still depends on, and forgets which removed stacks left resources behind"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}

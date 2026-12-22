@@ -105,6 +105,7 @@ A downgrade is purely additive to undo only when every migration it reverts is a
 | v0.6.0 | 16 |
 | v0.7.0 | 17 |
 | v0.8.0 | 22 |
+| This release | 23 |
 
 Reverting down from version 23 drops, one version at a time:
 
