@@ -106,10 +106,11 @@ A downgrade is purely additive to undo only when every migration it reverts is a
 | v0.7.0 | 17 |
 | v0.8.0 | 22 |
 
-Reverting down from version 22 drops, one version at a time:
+Reverting down from version 23 drops, one version at a time:
 
 | To version | Reverting drops |
 | --- | --- |
+| 22 | The stacks each pull request plan run removes (`runs.removed_stacks`) and which removed stacks left resources behind (`stacks.removed_with_resources`); the older release lists no removed stack in the sticky comment and the repository page, and lets a pull request remove a stack that another still depends on. |
 | 21 | The tool and version that made each plan (`run_stacks.tool`, `run_stacks.tool_version`); the older release dispatches an apply with the configured `tool_version` instead of the [plan's version](/guide/how-it-works#tool-version), so with a floating version such as `latest`, a release published between the plan and the apply makes the saved plan unusable again. |
 | 20 | The link from each `on_merge` merge to the default-branch graph from before it (`merge_default_graphs`; the graphs themselves are kept). A merge event retried after the downgrade, such as one whose team check GitHub rate limited, checks the [current base](/guide/how-it-works#apply-gate) over the default graph it reads then, as the older release does. That can be the pull request's own graph, which its first attempt recorded, or a graph a later push recorded, so a change the default branch made after the plan, to a module or watch path that only the graph from before the merge tied to an applied stack, is missed. So before reverting, let the merge events the queue is still retrying finish: `SELECT count(*) FROM events WHERE kind = 'pull_request' AND done_at IS NULL` returns 0 once none is left. |
 | 19 | The workflow run attempt whose job reported each plan (`run_stacks.plan_run_attempt` and its index `run_stacks_plan_run_idx`); the older release neither fails a stack whose plan job ended without success after reporting its plan nor makes the [apply gate](/guide/how-it-works#apply-gate) wait for that job to succeed, so a plan whose plan file never uploaded, or whose job was cancelled or failed a later step, passes the gate again. |
