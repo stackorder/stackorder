@@ -15,7 +15,7 @@ func removedSection(removed []v1.RemovedStack) string {
 		items = append(items, removedItem(r))
 	}
 	return "**Removed stacks**\n\n" +
-		"The head commit's graph no longer lists these stacks of the default branch, so Stackorder plans nothing for them. " +
+		"The head commit's graph no longer lists these stacks of the default branch, so Stackorder plans none of them unless this pull request's `stackorder.yaml` stops discovering one that the default branch's configuration still finds affected. " +
 		"Deleting this directory does not destroy these resources. After the merge each one leaves the stack lists, and one whose resource list is not empty stays under " +
 		"\"Removed, resources left\" on the repository page until someone acknowledges it. " +
 		"A renamed or moved stack shows here as removed and in the plan as a new stack. See " + link("Removing a stack", removingStackURL) + ".\n\n" +

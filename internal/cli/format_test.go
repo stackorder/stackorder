@@ -87,7 +87,7 @@ func TestResolveOutputListsRemovedStacks(t *testing.T) {
 	removed := []v1.RemovedStack{{Key: "stacks/prod/legacy", Resources: intPtr(42)}, {Key: "stacks/prod/old", Resources: intPtr(1)}, {Key: "stacks/dev/scratch"}}
 	resp := sampleResolve()
 	resp.Warnings, resp.Removed = nil, removed
-	note := "\nRemoved from the graph and not planned. Deleting a stack's directory does not destroy its resources.\n\n" +
+	note := "\nRemoved from the graph, and planned only when the default branch's configuration still finds one affected. Deleting a stack's directory does not destroy its resources.\n\n" +
 		"- `stacks/prod/legacy`: 42 resources left\n- `stacks/prod/old`: 1 resource left\n- `stacks/dev/scratch`: no resource list recorded\n"
 	assert.True(t, strings.HasSuffix(resolveMarkdown(resp, ""), "| 1 | `stacks/b` | dependent | default |\n"+note))
 	assert.Equal(t, "### stackorder resolve\n\nNo stacks affected.\n"+note, resolveMarkdown(&v1.ResolveResponse{Removed: removed}, ""))

@@ -473,14 +473,17 @@ type ResolveResponse struct {
 	// Unconfirmed is true when the CLI produced this locally.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	// Removed lists the stacks of the default-branch graph that the change
-	// removes. They are never affected and never planned.
+	// removes. They are not affected, except one the change's stackorder.yaml
+	// stops discovering that the default branch's configuration still finds
+	// affected.
 	Removed []RemovedStack `json:"removed,omitempty"`
 }
 
 // RemovedStack is a stack of the default-branch graph that a pull request
 // removes: the head commit's graph no longer lists it and the pull request
-// changes files in its directory, as deleting the directory does. Removing
-// a stack destroys nothing.
+// changes files in its directory, as deleting the directory does, or
+// changes the root stackorder.yaml while the directory stays. Removing a
+// stack destroys nothing.
 type RemovedStack struct {
 	Key  string `json:"key"`
 	Path string `json:"path"`
