@@ -194,6 +194,26 @@ func TestRemovalRefusalOutranksADependencyCycle(t *testing.T) {
 	assert.Empty(t, e.gh.Dispatches(), "a named plan cannot get around the refusal behind a cycle")
 }
 
+func TestRerunOfAnEarlierPlanKeepsTheRemovalRefusal(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
+	earlier, resp, err := e.uploadPlan(7, head, vpc+"/main.tf", eks+"/main.tf")
+	require.NoError(t, err, "with no default-branch graph there is nothing to remove")
+	require.NotEmpty(t, resp.Affected)
+
+	e.saveDefaultGraph()
+	_, _, err = e.uploadPlan(7, head, vpc+"/main.tf", eks+"/main.tf")
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid)
+
+	_, err = e.svc.Rerun(e.ctx, applier, earlier)
+	require.ErrorIs(t, err, principal.ErrConflict)
+	assert.Contains(t, err.Error(), "stack stacks/prod/eks depends_on stack stacks/prod/vpc")
+	assert.Empty(t, e.gh.Dispatches(), "a rerun of the earlier plan cannot get around the refusal")
+}
+
 func TestPullRequestCannotRemoveAStackWhoseStateAnotherReads(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
