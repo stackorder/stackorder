@@ -435,6 +435,29 @@ func TestNonIdempotentRetriedOnRateLimit(t *testing.T) {
 	assert.Equal(t, []time.Duration{time.Second}, sl.all())
 }
 
+func TestRetryCheckEndsTheCallBeforeARetry(t *testing.T) {
+	stopped := errors.New("stopped")
+	h, calls := sequence(t, status(429, "Retry-After", "1"), okJSON(`{"id":1}`))
+	tr, _, _ := testTransport(t, h)
+	checks := 0
+	ctx := WithRetryCheck(context.Background(), func(context.Context) error {
+		checks++
+		return stopped
+	})
+	err := tr.call(ctx, post("/thing"), nil)
+	require.ErrorIs(t, err, stopped)
+	assert.Equal(t, int32(1), calls.Load(), "the request is not sent again")
+	assert.Equal(t, 1, checks, "the first attempt runs no check")
+}
+
+func TestRetryCheckLetsARetryThrough(t *testing.T) {
+	h, calls := sequence(t, status(429, "Retry-After", "1"), okJSON(`{"id":1}`))
+	tr, _, _ := testTransport(t, h)
+	ctx := WithRetryCheck(context.Background(), func(context.Context) error { return nil })
+	require.NoError(t, tr.call(ctx, post("/thing"), nil))
+	assert.Equal(t, int32(2), calls.Load())
+}
+
 func TestNonIdempotentRateLimitHasKnownOutcome(t *testing.T) {
 	h, _ := sequence(t, status(429, "Retry-After", "3600"))
 	tr, _, _ := testTransport(t, h)
