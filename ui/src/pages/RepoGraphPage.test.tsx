@@ -188,6 +188,54 @@ describe('RepoGraphPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('keeps a newer dialog open when an earlier acknowledgement finishes', async () => {
+    const legacy: StackDetail = {
+      id: 'b6f1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+      repo: 'acme/infra',
+      key: 'stacks/prod/legacy',
+      path: 'stacks/prod/legacy',
+      removed_at: '2026-12-20T10:00:00Z',
+      removed_with_resources: true,
+    };
+    const old: StackDetail = { ...legacy, id: 'c7a2d3e4-5f6a-4b7c-8d9e-0f1a2b3c4d5e', key: 'stacks/prod/old', path: 'stacks/prod/old' };
+    let finish: (r: Response) => void = () => undefined;
+    let acknowledged = false;
+    const handler: Handler = (c) => {
+      if (c.method === 'POST' && c.path === `/v1/stacks/${legacy.id}/acknowledge-removal`) {
+        return new Promise<Response>((resolve) => {
+          finish = (r) => {
+            acknowledged = true;
+            resolve(r);
+          };
+        });
+      }
+      if (c.path === '/v1/repos/acme/infra/stacks' && new URLSearchParams(c.search).get('removed_with_resources') === 'true') {
+        return json({ items: acknowledged ? [old] : [legacy, old] });
+      }
+      return undefined;
+    };
+    renderWithApp(page, { url: '/repos/acme/infra', handler });
+    const section = await screen.findByRole('region', { name: 'Removed, resources left' });
+    fireEvent.click(await within(section).findByRole('button', { name: 'Acknowledge the removal of stacks/prod/legacy…' }));
+    const first = screen.getByRole('dialog', { name: 'Acknowledge the removal of stacks/prod/legacy' });
+    fireEvent.input(within(first).getByLabelText('Reason'), { target: { value: 'destroyed' } });
+    fireEvent.click(within(first).getByRole('button', { name: 'Acknowledge' }));
+    fireEvent.click(within(first).getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Acknowledge the removal of stacks/prod/old…' }));
+    const second = screen.getByRole('dialog', { name: 'Acknowledge the removal of stacks/prod/old' });
+    fireEvent.input(within(second).getByLabelText('Reason'), { target: { value: 'moved to stacks/prod/new' } });
+    finish(json({ ...legacy, removed_with_resources: undefined }));
+
+    expect(await within(section).findByText('Acknowledged the removal of stacks/prod/legacy.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(section).queryByRole('link', { name: 'stacks/prod/legacy' })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('dialog', { name: 'Acknowledge the removal of stacks/prod/old' })).toBeInTheDocument();
+    expect(within(second).getByLabelText('Reason')).toHaveValue('moved to stacks/prod/new');
+    expect(within(second).getByRole('button', { name: 'Acknowledge' })).toBeEnabled();
+  });
+
   it('shows no removed section when no stack left resources behind', async () => {
     const { calls } = renderWithApp(page, { url: '/repos/acme/infra' });
     await screen.findByRole('group', { name: 'Dependency graph of acme/infra' });

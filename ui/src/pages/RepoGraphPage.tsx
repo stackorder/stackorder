@@ -1,5 +1,5 @@
 import { useLocation } from 'preact-iso';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import { useApi } from '../api/context';
 import type { Edge, GraphView, Run, StackDetail } from '../api/types';
@@ -63,7 +63,8 @@ function RemovedStacks({ owner, repo }: { owner: string; repo: string }) {
   const fullName = `${owner}/${repo}`;
   const api = useApi();
   const removed = useResource((signal) => api.removedStacks(owner, repo, { signal }), [owner, repo]);
-  const [target, setTarget] = useState<StackDetail>();
+  const [target, setTarget] = useState<{ stack: StackDetail; session: number }>();
+  const sessions = useRef(0);
   const [flash, setFlash] = useState<string>();
   const items = removed.data?.items ?? [];
   if (removed.error && !removed.data) {
@@ -101,7 +102,8 @@ function RemovedStacks({ owner, repo }: { owner: string; repo: string }) {
                   aria-label={`Acknowledge the removal of ${s.key}…`}
                   onClick={() => {
                     setFlash(undefined);
-                    setTarget(s);
+                    sessions.current += 1;
+                    setTarget({ stack: s, session: sessions.current });
                   }}
                 >
                   Acknowledge…
@@ -112,14 +114,16 @@ function RemovedStacks({ owner, repo }: { owner: string; repo: string }) {
         />
       )}
       <AcknowledgeRemovalDialog
+        key={target?.session ?? 0}
         open={target !== undefined}
-        stackId={target?.id ?? ''}
-        stackKey={target?.key ?? ''}
+        stackId={target?.stack.id ?? ''}
+        stackKey={target?.stack.key ?? ''}
         onClose={() => {
           setTarget(undefined);
         }}
         onAcknowledged={(s) => {
-          setTarget(undefined);
+          const session = target?.session;
+          setTarget((t) => (t?.session === session ? undefined : t));
           setFlash(`Acknowledged the removal of ${s.key}.`);
           removed.reload();
         }}
