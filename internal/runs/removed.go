@@ -112,15 +112,15 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 			instance[st.Key] = st.Instance
 		}
 	}
-	reads := map[string]map[[2]string]bool{}
+	reads := map[string]map[stateObjectRef]bool{}
 	for _, e := range head.Edges {
 		if e.Type != v1.EdgeReadsState || e.Meta["bucket"] == "" {
 			continue
 		}
 		if reads[e.From.Key] == nil {
-			reads[e.From.Key] = map[[2]string]bool{}
+			reads[e.From.Key] = map[stateObjectRef]bool{}
 		}
-		reads[e.From.Key][[2]string{e.Meta["bucket"], e.Meta["key"]}] = true
+		reads[e.From.Key][stateObjectOf(e)] = true
 	}
 	edited := map[string]bool{}
 	for _, a := range affected {
@@ -145,7 +145,7 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 			if e.Type != v1.EdgeReadsState || e.From.Kind != v1.NodeStack || !local[e.From.Key] || !gone[e.To.Key] {
 				continue
 			}
-			if e.Meta["bucket"] != "" && reads[e.From.Key][[2]string{e.Meta["bucket"], e.Meta["key"]}] {
+			if e.Meta["bucket"] != "" && reads[e.From.Key][stateObjectOf(e)] {
 				continue
 			}
 			if edited[e.From.Key] {
@@ -157,6 +157,12 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 		}
 	}
 	return slices.Compact(slices.Sorted(slices.Values(refused))), slices.Compact(slices.Sorted(slices.Values(warned)))
+}
+
+type stateObjectRef struct{ bucket, key, endpoint string }
+
+func stateObjectOf(e v1.Edge) stateObjectRef {
+	return stateObjectRef{bucket: e.Meta["bucket"], key: e.Meta["key"], endpoint: e.Meta["endpoint"]}
 }
 
 func defaultBranchTarget(def *v1.Graph, instance, target string) string {
