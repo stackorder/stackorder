@@ -67,6 +67,26 @@ describe('ApiClient requests', () => {
     expect(fetch.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
   });
 
+  it('lists the removed stacks with resources left through every page', async () => {
+    const pages = [{ items: [1], next_cursor: 'c1' }, { items: [2] }];
+    let served = 0;
+    const fetch = vi.fn<FetchLike>(() => Promise.resolve(respond(pages[served++])));
+    await expect(new ApiClient({ fetch }).removedStacks('acme', 'infra')).resolves.toEqual({ items: [1, 2] });
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/v1/repos/acme/infra/stacks?removed_with_resources=true&limit=500',
+      '/v1/repos/acme/infra/stacks?removed_with_resources=true&limit=500&cursor=c1',
+    ]);
+  });
+
+  it('acknowledges a removal with a POST and returns the stack', async () => {
+    const { api, fetch } = client(respond({ id, key: 'stacks/prod/legacy' }));
+    await expect(api.acknowledgeRemoval(id, { reason: 'destroyed by hand' })).resolves.toEqual({ id, key: 'stacks/prod/legacy' });
+    const { url, init } = lastCall(fetch);
+    expect(url).toBe(`/v1/stacks/${id}/acknowledge-removal`);
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe(JSON.stringify({ reason: 'destroyed by hand' }));
+  });
+
   it('stops paging when the server repeats a cursor', async () => {
     const { api, fetch } = client(() => Promise.resolve(respond({ items: ['x'], next_cursor: 'same' })));
     await expect(api.repos()).resolves.toEqual({ items: ['x', 'x'] });

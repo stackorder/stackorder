@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { Routes } from '../app';
 import { ids } from '../fixtures';
-import { json, renderWithApp } from '../test/render';
+import type { StackDetail } from '../api/types';
+import { json, renderWithApp, type Handler } from '../test/render';
 import { RepoGraphPage } from './RepoGraphPage';
 
 const page = <RepoGraphPage owner="acme" repo="infra" />;
@@ -142,5 +143,55 @@ describe('RepoGraphPage', () => {
     renderWithApp(<RepoGraphPage owner="acme" repo="nope" />, { url: '/repos/acme/nope' });
     expect(await screen.findByRole('heading', { name: 'Not found' })).toBeInTheDocument();
     expect(screen.getByText('This repository does not exist or you do not have access to it.')).toBeInTheDocument();
+  });
+
+  it('lists removed stacks with resources left and acknowledges one with a reason', async () => {
+    const legacy: StackDetail = {
+      id: 'b6f1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+      repo: 'acme/infra',
+      key: 'stacks/prod/legacy',
+      path: 'stacks/prod/legacy',
+      removed_at: '2026-12-20T10:00:00Z',
+      removed_with_resources: true,
+    };
+    let acknowledged = false;
+    const handler: Handler = (c) => {
+      if (c.method === 'POST' && c.path === `/v1/stacks/${legacy.id}/acknowledge-removal`) {
+        acknowledged = true;
+        return json({ ...legacy, removed_with_resources: undefined });
+      }
+      if (c.path === '/v1/repos/acme/infra/stacks' && new URLSearchParams(c.search).get('removed_with_resources') === 'true') {
+        return json({ items: acknowledged ? [] : [legacy] });
+      }
+      return undefined;
+    };
+    const { calls } = renderWithApp(page, { url: '/repos/acme/infra', handler });
+    const section = await screen.findByRole('region', { name: 'Removed, resources left' });
+    const table = within(section).getByRole('table', { name: 'Removed stacks of acme/infra with resources left' });
+    expect(within(table).getByRole('link', { name: 'stacks/prod/legacy' })).toHaveAttribute('href', `/stacks/${legacy.id}`);
+
+    fireEvent.click(within(table).getByRole('button', { name: 'Acknowledge the removal of stacks/prod/legacy…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Acknowledge the removal of stacks/prod/legacy' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Acknowledge' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Say what happened to the resources');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+
+    fireEvent.input(within(dialog).getByLabelText('Reason'), { target: { value: ' destroyed with terraform destroy ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Acknowledge' }));
+    expect(await within(section).findByText('Acknowledged the removal of stacks/prod/legacy.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ reason: 'destroyed with terraform destroy' });
+    await waitFor(() => {
+      expect(within(section).queryByRole('table')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows no removed section when no stack left resources behind', async () => {
+    const { calls } = renderWithApp(page, { url: '/repos/acme/infra' });
+    await screen.findByRole('group', { name: 'Dependency graph of acme/infra' });
+    await waitFor(() => {
+      expect(calls.some((c) => c.path === '/v1/repos/acme/infra/stacks' && c.search.includes('removed_with_resources=true'))).toBe(true);
+    });
+    expect(screen.queryByRole('region', { name: 'Removed, resources left' })).not.toBeInTheDocument();
   });
 });

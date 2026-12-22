@@ -112,7 +112,11 @@ export const routes: FixtureRoute[] = [
     body: (url) => (url.searchParams.get('run') ? graphRun : graph),
   },
   { method: 'GET', pattern: /^\/v1\/repos\/acme\/infra\/runs$/, body: () => runs },
-  { method: 'GET', pattern: /^\/v1\/repos\/acme\/infra\/stacks$/, body: () => repoStacks },
+  {
+    method: 'GET',
+    pattern: /^\/v1\/repos\/acme\/infra\/stacks$/,
+    body: (url) => (url.searchParams.get('removed_with_resources') === 'true' ? { items: [] } : repoStacks),
+  },
   { method: 'GET', pattern: /^\/v1\/stacks$/, body: () => stacks },
   { method: 'GET', pattern: new RegExp(`^/v1/stacks/${stack.id}$`), body: () => stack },
   { method: 'GET', pattern: new RegExp(`^/v1/stacks/${stack.id}/runs$`), body: () => stackRuns },

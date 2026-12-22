@@ -428,6 +428,15 @@ export interface StackDetail {
   depends_on?: string[];
   dependents?: string[];
   modules?: ModuleConsume[];
+  /** When the default-branch graph stopped listing the stack. */
+  removed_at?: string;
+  /** A removed stack whose last recorded resource list was not empty, until someone acknowledges the removal. */
+  removed_with_resources?: boolean;
+}
+
+/** The optional body of POST /v1/stacks/{id}/acknowledge-removal. */
+export interface AcknowledgeRemovalRequest {
+  reason?: string;
 }
 
 /** How an applied plan changed a resource. */
