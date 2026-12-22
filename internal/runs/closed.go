@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ var (
 	errRunFinished    = errors.New("runs: the run finished")
 	errStoppedAlready = errors.New("runs: the run was stopped already")
 	errNotAbandoned   = errors.New("runs: the dispatch was not abandoned")
+	errNotSent        = errors.New("runs: the dispatch was not sent")
 )
 
 func closedWarning(pr int) string {
@@ -42,6 +44,8 @@ func inFlight(rs store.RunStack) bool {
 }
 
 func dispatchKey(id uuid.UUID) string { return "dispatch:" + id.String() }
+
+func sendKey(id uuid.UUID) string { return "send:" + id.String() }
 
 func stoppable(run store.Run) bool {
 	return run.Mode == v1.ModeApply && run.Trigger == v1.TriggerComment && run.PRNumber > 0
@@ -132,8 +136,8 @@ func (s *Service) dispatchStopped(ctx context.Context, d store.Dispatch) (bool, 
 // stopped instead of sending it, once GitHub lists no workflow run that
 // may be its own: its stacks count as never dispatched, and the locks of
 // those no apply of the pull request reached are released. It reports
-// false when the run was not stopped or the dispatch may have reached
-// GitHub.
+// false when the run was not stopped, a send of the dispatch is under way,
+// or the dispatch may have reached GitHub.
 func (s *Service) abandonStopped(ctx context.Context, repo store.Repo, d store.Dispatch) (bool, error) {
 	if d.Mode != v1.ModeApply {
 		return false, nil
@@ -150,6 +154,9 @@ func (s *Service) abandonStopped(ctx context.Context, repo store.Repo, d store.D
 		}
 		if !stoppedByClose(run) {
 			return errNotAbandoned
+		}
+		if idle, err := tx.TryLockKey(ctx, sendKey(d.ID)); err != nil || !idle {
+			return cmp.Or(err, errNotAbandoned)
 		}
 		ids, err := tx.AbandonDispatch(ctx, d.ID, "cancelled")
 		if err != nil {
@@ -169,6 +176,29 @@ func (s *Service) abandonStopped(ctx context.Context, repo store.Repo, d store.D
 	}
 	s.auditClosedUnlocks(ctx, repo, run, "", released)
 	return true, s.settleStopped(ctx, run.ID)
+}
+
+// holdSend keeps abandonStopped off a dispatch while it is sent. It
+// returns errNotSent, holding nothing, when a close stopped the run or
+// another send of the dispatch is under way.
+func (s *Service) holdSend(ctx context.Context, runID, dispatchID uuid.UUID) (*store.AdvisoryLock, error) {
+	hold, held, err := s.st.TryHoldKey(ctx, sendKey(dispatchID))
+	if err != nil {
+		return nil, storeErr(err, "hold send of dispatch %s", dispatchID)
+	}
+	if !held {
+		return nil, errNotSent
+	}
+	run, err := s.st.GetRun(ctx, runID)
+	if err != nil {
+		hold.Release()
+		return nil, storeErr(err, "run %s", runID)
+	}
+	if stoppedByClose(run) {
+		hold.Release()
+		return nil, errNotSent
+	}
+	return hold, nil
 }
 
 func (s *Service) settleStopped(ctx context.Context, id uuid.UUID) error {

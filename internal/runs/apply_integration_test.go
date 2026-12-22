@@ -1994,6 +1994,79 @@ func TestClosingThePullRequestKeepsAnUnsentDispatchWhoseWorkflowRunCouldNotBeAtt
 	}
 }
 
+func TestReconcileKeepsADispatchOfAStoppedApplyWhileItsResendIsUnderWay(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext(route, http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	require.Len(t, e.gh.Dispatches(), 1, "the production send failed and waits for Reconcile")
+
+	e.gh.BeforeNext(route, func() {
+		e.closePull(7)
+		assert.NoError(t, e.svc.Reconcile(e.ctx), "another pass lists no workflow run while the resend is under way")
+	})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 2, "GitHub accepted the resend that read the pull request as open")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "the resent stack stays locked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		assert.Nil(t, d.CompletedAt, "%s dispatch kept", d.Environment)
+		assert.NotNil(t, d.SentAt, "%s dispatch sent", d.Environment)
+	}
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	for _, d := range accepted {
+		e.reportAll(d, nil)
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackApplied, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
+func TestACloseDuringAWaveSendAbandonsOnlyTheSiblingsNotSentYet(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext(route, func() {
+		e.closePull(7)
+		e.clock.Advance(2 * time.Minute)
+		assert.NoError(t, e.svc.Reconcile(e.ctx), "a pass lists no workflow run while the first send is under way")
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1, "the staging send had not started when the close was handled")
+	require.Equal(t, vpc, entries(t, accepted[0])[0].Key)
+	assert.Equal(t, map[string]int{vpc: 7}, e.locks(), "only the stack never sent is unlocked")
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		switch d.Environment {
+		case "staging":
+			assert.Equal(t, "cancelled", d.Conclusion)
+		default:
+			assert.Nil(t, d.CompletedAt, "the dispatch whose send was under way is kept")
+			assert.NotNil(t, d.SentAt)
+		}
+	}
+
+	e.reportAll(accepted[0], nil)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackPlanned, eks: v1.StackPlanned, apps: v1.StackPlanned}, stackStatuses(r))
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+
+	e.clock.Advance(time.Hour)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
 func TestStoppedApplyCommentTellsAReachedStackUnlockedByHandFromAReleasedOne(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
