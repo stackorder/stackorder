@@ -170,10 +170,11 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	}
 	var pending []pendingSend
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		live, err := unsettled(ctx, tx, run, targets)
+		if err != nil {
+			return err
+		}
 		if run.Mode == v1.ModeApply {
-			if err := tx.LockKey(ctx, dispatchKey(run.ID)); err != nil {
-				return err
-			}
 			current, err := tx.GetRun(ctx, run.ID)
 			if err != nil {
 				return storeErr(err, "run %s", run.ID)
@@ -183,7 +184,7 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 			}
 		}
 		size := func(rs store.RunStack) int { return entrySize(run, rs, nodes, cfg) }
-		for _, g := range dispatchGroups(run.Mode, targets, cfg.Apply.MaxParallel, size) {
+		for _, g := range dispatchGroups(run.Mode, live, cfg.Apply.MaxParallel, size) {
 			d, created, err := tx.CreateDispatchChunk(ctx, run.ID, wave, g.env, run.Mode, g.chunk)
 			if err != nil {
 				return storeErr(err, "record dispatch of run %s", run.ID)
@@ -234,6 +235,21 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	}
 	s.renderQuiet(ctx, run.ID, renderOpts{stacks: sent, allStacks: wave == 0})
 	return sendErr
+}
+
+func unsettled(ctx context.Context, tx *store.Store, run store.Run, targets []store.RunStack) ([]store.RunStack, error) {
+	if err := tx.LockKey(ctx, dispatchKey(run.ID)); err != nil {
+		return nil, err
+	}
+	rows, err := tx.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return nil, storeErr(err, "stacks of run %s", run.ID)
+	}
+	settled := map[uuid.UUID]bool{}
+	for _, rs := range rows {
+		settled[rs.StackID] = finishedFor(run.Mode, rs.Status)
+	}
+	return slices.DeleteFunc(slices.Clone(targets), func(rs store.RunStack) bool { return settled[rs.StackID] }), nil
 }
 
 type dispatchGroup struct {

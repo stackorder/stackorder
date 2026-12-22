@@ -257,3 +257,72 @@ func TestReconcileClosesAPlanWhoseDispatchesAllCompleted(t *testing.T) {
 	e.comment(7, applier, "stackorder plan "+vpc)
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
+
+func (e *env) waitForLockWaiters(n int) {
+	e.t.Helper()
+	require.Eventually(e.t, func() bool {
+		var waiting int
+		err := e.st.Pool().QueryRow(e.ctx, `SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+			WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()`).Scan(&waiting)
+		return err == nil && waiting == n
+	}, 10*time.Second, 10*time.Millisecond)
+}
+
+func (e *env) raceSweepWithDispatch(stuck string, sweepFirst bool) {
+	e.t.Helper()
+	held := make(chan struct{})
+	release := make(chan struct{})
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	unlock := sync.OnceFunc(func() { close(release) })
+	defer unlock()
+	wg.Go(func() {
+		assert.NoError(e.t, e.st.InTx(e.ctx, func(tx *store.Store) error {
+			if err := tx.LockKey(e.ctx, "dispatch:"+stuck); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		}))
+	})
+	<-held
+	e.clock.Set(e.run(stuck).CreatedAt.Add(3 * time.Minute))
+	sweep := func() { assert.NoError(e.t, e.svc.Reconcile(e.ctx)) }
+	dispatch := func() { assert.NoError(e.t, e.svc.DispatchWave(e.ctx, stuck, 0)) }
+	first, second := dispatch, sweep
+	if sweepFirst {
+		first, second = sweep, dispatch
+	}
+	wg.Go(first)
+	e.waitForLockWaiters(1)
+	wg.Go(second)
+	e.waitForLockWaiters(2)
+	unlock()
+}
+
+func TestReconcileLeavesAPlanItsDispatcherDispatchesMeanwhile(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	stuck := e.undispatchedPlan(7, e.planned(7, headSHA), v1.RunPending)
+
+	e.raceSweepWithDispatch(stuck, false)
+
+	r := e.run(stuck)
+	assert.Equal(t, v1.RunPlanning, r.Status)
+	assert.Equal(t, v1.StackPending, stackStatuses(r)[vpc])
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 1)
+	assert.Equal(t, stuck, ds[0].Inputs["run_id"])
+}
+
+func TestDispatcherSendsNothingOfAPlanReconcileClosedMeanwhile(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	stuck := e.undispatchedPlan(7, e.planned(7, headSHA), v1.RunPending)
+
+	e.raceSweepWithDispatch(stuck, true)
+
+	r := e.run(stuck)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
+	assert.Empty(t, e.gh.Dispatches())
+}
