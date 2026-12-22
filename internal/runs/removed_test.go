@@ -81,6 +81,28 @@ func TestRemovalDependencies(t *testing.T) {
 	}
 }
 
+func TestRemovalDependenciesMovedReader(t *testing.T) {
+	backend := func(key string) *v1.Backend { return &v1.Backend{Type: "s3", Bucket: "acme-state", Key: key} }
+	vpc := v1.Stack{Key: "stacks/prod/vpc", Path: "stacks/prod/vpc", Backend: backend("prod/vpc.tfstate")}
+	apps := v1.Stack{Key: "stacks/prod/apps", Path: "stacks/prod/apps", Backend: backend("prod/apps.tfstate")}
+	def := &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{apps, vpc},
+		Edges: []v1.Edge{readsState(apps.Key, vpc.Key, "acme-state", "prod/vpc.tfstate")}}
+	moved := v1.Stack{Key: "stacks/prod/applications", Path: "stacks/prod/applications", Backend: backend("prod/apps.tfstate")}
+	net := v1.Stack{Key: "stacks/prod/net", Path: "stacks/prod/net", Backend: backend("prod/vpc.tfstate")}
+	removed := []v1.RemovedStack{{Key: apps.Key, Path: apps.Path}, {Key: vpc.Key, Path: vpc.Path}}
+
+	assert.Equal(t, []string{"stack stacks/prod/applications, moved from stacks/prod/apps, reads the state of stack stacks/prod/vpc"},
+		removalDependencies(&v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{moved}}, def, removed),
+		"a reader moved to another directory with its state object")
+	assert.Empty(t, removalDependencies(&v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{moved, net},
+		Edges: []v1.Edge{readsState(moved.Key, net.Key, "acme-state", "prod/vpc.tfstate")}}, def, removed),
+		"a moved reader that reads the same state object under the producer's new key")
+
+	fresh := v1.Stack{Key: "stacks/prod/web", Path: "stacks/prod/web", Backend: backend("prod/web.tfstate")}
+	assert.Empty(t, removalDependencies(&v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{fresh}}, def, removed),
+		"a reader removed with its producer")
+}
+
 func TestRemovalDependenciesInstanceAlias(t *testing.T) {
 	network := v1.Stack{Key: "infra/network:production", Path: "infra/network", Instance: "production"}
 	staging := v1.Stack{Key: "infra/network:staging", Path: "infra/network", Instance: "staging"}

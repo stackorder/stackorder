@@ -151,6 +151,7 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack) []strin
 		}
 		reads[e.From.Key][stateObjectOf(e)] = true
 	}
+	moved := movedStacks(head, def, gone)
 	var refused []string
 	for _, e := range head.Edges {
 		if e.Type != v1.EdgeDependsOn || e.From.Kind != v1.NodeStack || e.To.Kind != v1.NodeStack || !local[e.From.Key] {
@@ -166,16 +167,49 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack) []strin
 	}
 	if def != nil {
 		for _, e := range def.Edges {
-			if e.Type != v1.EdgeReadsState || e.From.Kind != v1.NodeStack || !local[e.From.Key] || !gone[e.To.Key] {
+			if e.Type != v1.EdgeReadsState || e.From.Kind != v1.NodeStack || !gone[e.To.Key] {
 				continue
 			}
-			if e.Meta["bucket"] != "" && reads[e.From.Key][stateObjectOf(e)] {
+			if local[e.From.Key] {
+				if e.Meta["bucket"] == "" || !reads[e.From.Key][stateObjectOf(e)] {
+					refused = append(refused, fmt.Sprintf("stack %s reads the state of stack %s", e.From.Key, e.To.Key))
+				}
 				continue
 			}
-			refused = append(refused, fmt.Sprintf("stack %s reads the state of stack %s", e.From.Key, e.To.Key))
+			for _, to := range moved[e.From.Key] {
+				if e.Meta["bucket"] == "" || !reads[to][stateObjectOf(e)] {
+					refused = append(refused, fmt.Sprintf("stack %s, moved from %s, reads the state of stack %s", to, e.From.Key, e.To.Key))
+				}
+			}
 		}
 	}
 	return slices.Compact(slices.Sorted(slices.Values(refused)))
+}
+
+func movedStacks(head, def *v1.Graph, gone map[string]bool) map[string][]string {
+	if def == nil {
+		return nil
+	}
+	known := make(map[string]bool, len(def.Stacks))
+	from := map[stateObjectRef][]string{}
+	for _, st := range def.Stacks {
+		known[st.Key] = true
+		if obj := backendObject(st); obj != nil && gone[st.Key] && localTo(def, st) {
+			ref := stateObjectRef{bucket: obj.Bucket, key: obj.Key, endpoint: obj.Endpoint}
+			from[ref] = append(from[ref], st.Key)
+		}
+	}
+	moved := map[string][]string{}
+	for _, st := range head.Stacks {
+		obj := backendObject(st)
+		if obj == nil || known[st.Key] || !localTo(head, st) {
+			continue
+		}
+		for _, old := range from[stateObjectRef{bucket: obj.Bucket, key: obj.Key, endpoint: obj.Endpoint}] {
+			moved[old] = append(moved[old], st.Key)
+		}
+	}
+	return moved
 }
 
 type stateObjectRef struct{ bucket, key, endpoint string }
