@@ -56,7 +56,8 @@ import (
 // after it was created with no dispatch left open, which a failure between
 // its creation and its dispatch, or between completing a dispatch and
 // settling its stacks, leaves behind, has its unfinished stacks marked
-// unknown and is finished; a pass reads 500 open plan runs of each status,
+// unknown and is finished, under the lock that dispatching the run takes;
+// a pass reads 500 open plan runs of each status,
 // newest first, from where the last pass stopped.
 func (s *Service) Reconcile(ctx context.Context) error {
 	open, err := s.st.OpenDispatches(ctx)

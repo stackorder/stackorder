@@ -249,27 +249,36 @@ func (s *Service) sweepServerPlan(ctx context.Context, repos map[int64]store.Rep
 	if run.Trigger == v1.TriggerPullRequest || run.PRNumber <= 0 || now.Sub(run.CreatedAt) < stalledPlanAge {
 		return nil
 	}
-	dispatches, err := s.st.ListDispatches(ctx, run.ID)
-	if err != nil {
-		return storeErr(err, "dispatches of run %s", run.ID)
-	}
-	if slices.ContainsFunc(dispatches, func(d store.Dispatch) bool { return d.CompletedAt == nil }) {
-		return nil
-	}
 	repo, err := s.sweepRepo(ctx, repos, run)
 	if err != nil || repo.Suspended {
 		return err
 	}
-	rows, err := s.st.GetRunStacks(ctx, run.ID)
-	if err != nil {
-		return storeErr(err, "stacks of run %s", run.ID)
+	var dispatches []store.Dispatch
+	var marked []store.RunStack
+	open := false
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.LockKey(ctx, dispatchKey(run.ID)); err != nil {
+			return err
+		}
+		var err error
+		if dispatches, err = tx.ListDispatches(ctx, run.ID); err != nil {
+			return storeErr(err, "dispatches of run %s", run.ID)
+		}
+		if open = slices.ContainsFunc(dispatches, func(d store.Dispatch) bool { return d.CompletedAt == nil }); open {
+			return nil
+		}
+		rows, err := tx.GetRunStacks(ctx, run.ID)
+		if err != nil {
+			return storeErr(err, "stacks of run %s", run.ID)
+		}
+		marked, err = markRowsUnknown(ctx, tx, run, rows)
+		return err
+	})
+	if err != nil || open {
+		return err
 	}
-	marked, err := markRowsUnknown(ctx, s.st, run, rows)
 	for range marked {
 		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
-	}
-	if err != nil {
-		return err
 	}
 	warning := ""
 	if len(dispatches) == 0 && len(marked) > 0 {
