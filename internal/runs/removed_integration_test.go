@@ -89,6 +89,37 @@ func TestRootConfigurationChangeRemovesAStackWhoseDirectoryStays(t *testing.T) {
 	assert.Contains(t, e.sticky(7), "**Removed stacks**")
 }
 
+func TestRootConfigurationChangeThatExcludesAnEditedStackRemovesIt(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	prConfig := baseConfig()
+	prConfig.Stacks.Exclude = []string{vpc}
+	upload := func(pr int, sha string, head v1.Graph) (string, *v1.ResolveResponse, error) {
+		e.openPull(pr, sha)
+		e.gh.SetContents(repoName, sha, vpc+"/main.tf", []byte("terraform {}\n"))
+		created, err := e.svc.CreateRun(e.ctx, e.planJob(pr).p, v1.CreateRunRequest{Repo: repoName, SHA: sha, BaseSHA: baseSHA, PRNumber: pr, Mode: v1.ModePlan})
+		require.NoError(t, err)
+		resp, err := e.svc.UploadGraph(e.ctx, e.planJob(pr).p, created.RunID, v1.GraphUploadRequest{
+			Graph: head, ChangedPaths: []string{"stackorder.yaml", vpc + "/main.tf"}, Config: prConfig,
+		})
+		return created.RunID, resp, err
+	}
+	removed := []v1.RemovedStack{{Key: vpc, Path: vpc, State: &v1.StateObject{Bucket: "state", Key: vpc + ".tfstate"}}}
+
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
+	runID, _, err := upload(7, headSHA, head)
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid, "planning the edited stack under the default branch's configuration does not hide its removal")
+	assert.Contains(t, invalid.Reason, "stack stacks/prod/eks depends_on stack stacks/prod/vpc")
+	assert.Equal(t, removed, e.storedRun(runID).Removed)
+
+	_, resp, err := upload(8, newHeadSHA, withoutStack(testGraph(newHeadSHA), vpc))
+	require.NoError(t, err)
+	assert.Equal(t, removed, resp.Removed)
+	assert.Contains(t, e.sticky(8), "**Removed stacks**")
+}
+
 func TestRootConfigurationChangeBehindTheDefaultBranchRemovesNothing(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.defaultGraphWithLegacy()
