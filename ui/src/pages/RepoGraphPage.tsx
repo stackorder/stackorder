@@ -84,6 +84,14 @@ function RemovedStacks({ owner, repo }: { owner: string; repo: string }) {
           {flash}
         </p>
       )}
+      {removed.error && (
+        <p class="text-warning" role="alert">
+          The list could not be refreshed: {removed.error.message}{' '}
+          <button type="button" class="button" onClick={removed.reload}>
+            Try again
+          </button>
+        </p>
+      )}
       {items.length > 0 && (
         <Table
           caption={`Removed stacks of ${fullName} with resources left`}
