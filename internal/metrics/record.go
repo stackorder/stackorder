@@ -94,6 +94,15 @@ func (r *Registry) SetPendingRenders(n int) {
 	r.pendingRenders.Set(float64(n))
 }
 
+// SetRemovedWithResources sets the number of stacks flagged removed with
+// resources left.
+func (r *Registry) SetRemovedWithResources(n int) {
+	if r == nil {
+		return
+	}
+	r.removedStacks.Set(float64(n))
+}
+
 // CommandReceived counts a PR comment command and whether it was accepted.
 // A verb that is not one of the known commands is counted as Other.
 func (r *Registry) CommandReceived(verb string, accepted bool) {

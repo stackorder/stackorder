@@ -28,6 +28,7 @@ type runsMetrics interface {
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
 	SetPendingRenders(n int)
+	SetRemovedWithResources(n int)
 	CommandReceived(verb string, accepted bool)
 	ArtifactWrite(ok bool)
 }
@@ -47,6 +48,7 @@ func touchAll(r *metrics.Registry) {
 	r.SetLocksHeld(2)
 	r.SetPendingObjectDeletions(5)
 	r.SetPendingRenders(1)
+	r.SetRemovedWithResources(2)
 	r.CommandReceived("apply", true)
 	r.WebhookReceived("push")
 	r.WebhookDuplicate()
@@ -104,6 +106,7 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 		"stackorder_scheduler_leader",
 		"stackorder_stack_duration_seconds",
 		"stackorder_stack_finished_total",
+		"stackorder_stacks_removed_with_resources",
 		"stackorder_webhook_duplicates_total",
 		"stackorder_webhook_lag_seconds",
 		"stackorder_webhook_received_total",
@@ -268,6 +271,12 @@ func TestRecording(t *testing.T) {
 			record: func(r *metrics.Registry) { r.SetPendingRenders(4); r.SetPendingRenders(2) },
 			series: "stackorder_pending_renders",
 			want:   2,
+		},
+		{
+			name:   "removed stacks with resources",
+			record: func(r *metrics.Registry) { r.SetRemovedWithResources(5); r.SetRemovedWithResources(1) },
+			series: "stackorder_stacks_removed_with_resources",
+			want:   1,
 		},
 		{
 			name:   "command refused",
