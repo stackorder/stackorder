@@ -148,11 +148,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: rerr})
 		return nil, &principal.InvalidError{Field: "graph", Reason: rerr.Error()}
 	}
-	refused, unconfirmed := removalDependencies(stored, def, gone, resp.Affected)
-	if len(unconfirmed) > 0 {
-		resp.Warnings = slices.Sorted(slices.Values(append(slices.Clone(resp.Warnings), unconfirmed...)))
-	}
-	if len(refused) > 0 {
+	if refused := removalDependencies(stored, def, gone); len(refused) > 0 {
 		reason := removalRefusal(refused)
 		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(slices.Clone(resp.Warnings), resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
 			return nil, err

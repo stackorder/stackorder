@@ -31,11 +31,9 @@ func TestRemovalDependencies(t *testing.T) {
 	}
 	removedVPC := []v1.RemovedStack{{Key: vpc.Key, Path: vpc.Path}}
 	tests := map[string]struct {
-		head     *v1.Graph
-		removed  []v1.RemovedStack
-		affected []v1.AffectedStack
-		refused  []string
-		warned   []string
+		head    *v1.Graph
+		removed []v1.RemovedStack
+		refused []string
 	}{
 		"a depends_on edge to the removed stack and a reader left unchanged refuse": {
 			head: &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{eks, apps},
@@ -43,18 +41,10 @@ func TestRemovalDependencies(t *testing.T) {
 			removed: removedVPC,
 			refused: []string{"stack stacks/prod/apps reads the state of stack stacks/prod/vpc", "stack stacks/prod/eks depends_on stack stacks/prod/vpc"},
 		},
-		"dependents edited off the removed stack pass, an edited reader is warned about": {
-			head:     &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{eks, apps}},
-			removed:  removedVPC,
-			affected: []v1.AffectedStack{{Key: eks.Key, Reasons: []v1.Reason{v1.ReasonChanged}}, {Key: apps.Key, Reasons: []v1.Reason{v1.ReasonChanged}}},
-			warned: []string{"stack stacks/prod/apps read the state of stack stacks/prod/vpc on the default branch, and this pull request removes stacks/prod/vpc and changes stacks/prod/apps; " +
-				"check that stacks/prod/apps no longer reads that state"},
-		},
-		"a reader that reaches the state only through a module change is still refused": {
-			head:     &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{eks, apps}},
-			removed:  removedVPC,
-			affected: []v1.AffectedStack{{Key: apps.Key, Reasons: []v1.Reason{v1.ReasonModule}}},
-			refused:  []string{"stack stacks/prod/apps reads the state of stack stacks/prod/vpc"},
+		"a depends_on dropped at the head passes, a reader of the default branch is refused although the head may have dropped its read": {
+			head:    &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{eks, apps}},
+			removed: removedVPC,
+			refused: []string{"stack stacks/prod/apps reads the state of stack stacks/prod/vpc"},
 		},
 		"a renamed stack keeps its readers on the same state object": {
 			head: &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{eks, apps, net},
@@ -86,9 +76,7 @@ func TestRemovalDependencies(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			refused, warned := removalDependencies(tc.head, def, tc.removed, tc.affected)
-			assert.Equal(t, tc.refused, refused)
-			assert.Equal(t, tc.warned, warned)
+			assert.Equal(t, tc.refused, removalDependencies(tc.head, def, tc.removed))
 		})
 	}
 }
@@ -102,17 +90,16 @@ func TestRemovalDependenciesInstanceAlias(t *testing.T) {
 	removed := []v1.RemovedStack{{Key: network.Key, Path: network.Path}}
 	refusal := []string{"stack infra/app:production depends_on stack infra/network:production"}
 
-	refused, _ := removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, app}}, removed, nil)
-	assert.Equal(t, refusal, refused, "the directory's only instance on the default branch")
-
-	refused, _ = removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, app}}, removed, nil)
-	assert.Equal(t, refusal, refused, "the instance of the dependent's own name")
+	assert.Equal(t, refusal, removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, app}}, removed),
+		"the directory's only instance on the default branch")
+	assert.Equal(t, refusal, removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, app}}, removed),
+		"the instance of the dependent's own name")
 
 	other := v1.Stack{Key: "infra/app:qa", Path: "infra/app", Instance: "qa"}
 	head = &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{other},
 		Edges: []v1.Edge{{From: v1.StackRef(other.Key), To: v1.StackRef("infra/network"), Type: v1.EdgeDependsOn}}}
-	refused, _ = removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, other}}, removed, nil)
-	assert.Empty(t, refused, "an entry the default branch could not resolve either is not a removal")
+	assert.Empty(t, removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, other}}, removed),
+		"an entry the default branch could not resolve either is not a removal")
 }
 
 func TestChangesUnder(t *testing.T) {

@@ -94,9 +94,9 @@ func backendObject(st v1.Stack) *v1.StateObject {
 	}
 }
 
-func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affected []v1.AffectedStack) (refused, warned []string) {
+func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack) []string {
 	if len(removed) == 0 {
-		return nil, nil
+		return nil
 	}
 	gone := make(map[string]bool, len(removed))
 	for _, r := range removed {
@@ -122,12 +122,7 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 		}
 		reads[e.From.Key][stateObjectOf(e)] = true
 	}
-	edited := map[string]bool{}
-	for _, a := range affected {
-		if slices.Contains(a.Reasons, v1.ReasonChanged) {
-			edited[a.Key] = true
-		}
-	}
+	var refused []string
 	for _, e := range head.Edges {
 		if e.Type != v1.EdgeDependsOn || e.From.Kind != v1.NodeStack || e.To.Kind != v1.NodeStack || !local[e.From.Key] {
 			continue
@@ -148,15 +143,10 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 			if e.Meta["bucket"] != "" && reads[e.From.Key][stateObjectOf(e)] {
 				continue
 			}
-			if edited[e.From.Key] {
-				warned = append(warned, fmt.Sprintf("stack %s read the state of stack %s on the default branch, and this pull request removes %s and changes %s; check that %s no longer reads that state",
-					e.From.Key, e.To.Key, e.To.Key, e.From.Key, e.From.Key))
-				continue
-			}
 			refused = append(refused, fmt.Sprintf("stack %s reads the state of stack %s", e.From.Key, e.To.Key))
 		}
 	}
-	return slices.Compact(slices.Sorted(slices.Values(refused))), slices.Compact(slices.Sorted(slices.Values(warned)))
+	return slices.Compact(slices.Sorted(slices.Values(refused)))
 }
 
 type stateObjectRef struct{ bucket, key, endpoint string }
