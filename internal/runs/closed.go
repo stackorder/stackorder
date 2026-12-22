@@ -49,21 +49,23 @@ func sendKey(id uuid.UUID) string { return "send:" + id.String() }
 
 func unfinishedApplies(ctx context.Context, db *store.Store, repoID int64, pr int) ([]store.Run, error) {
 	var out []store.Run
-	for _, status := range []v1.RunStatus{v1.RunApplying, v1.RunPlanned, v1.RunPending} {
-		f := store.RunFilter{RepoID: repoID, PRNumber: pr, Status: status, Mode: v1.ModeApply, Limit: 500}
-		for {
-			runs, next, err := db.ListRuns(ctx, f)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, runs...)
-			if next == "" {
-				break
-			}
-			f.Cursor = next
+	f := store.RunFilter{RepoID: repoID, PRNumber: pr, Mode: v1.ModeApply, Limit: 500}
+	for {
+		runs, next, err := db.ListRuns(ctx, f)
+		if err != nil {
+			return nil, err
 		}
+		for _, r := range runs {
+			switch r.Status {
+			case v1.RunPending, v1.RunPlanned, v1.RunApplying:
+				out = append(out, r)
+			}
+		}
+		if next == "" {
+			return out, nil
+		}
+		f.Cursor = next
 	}
-	return out, nil
 }
 
 func stoppable(run store.Run) bool {
