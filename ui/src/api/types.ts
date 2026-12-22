@@ -372,6 +372,23 @@ export interface Run {
   summary?: PlanSummary;
   warnings?: string[];
   html_url?: string;
+  removed?: RemovedStack[];
+}
+
+/** Where a stack keeps its state. */
+export interface StateObject {
+  bucket: string;
+  key: string;
+  region?: string;
+  endpoint?: string;
+}
+
+/** A stack of the default-branch graph that a pull request's head commit removes. */
+export interface RemovedStack {
+  key: string;
+  path: string;
+  resources?: number;
+  state?: StateObject;
 }
 
 /** The body returned by POST /v1/runs and, for a re-run, POST /v1/runs/{id}/rerun. */
@@ -428,9 +445,7 @@ export interface StackDetail {
   depends_on?: string[];
   dependents?: string[];
   modules?: ModuleConsume[];
-  /** When the default-branch graph stopped listing the stack. */
   removed_at?: string;
-  /** A removed stack whose last recorded resource list was not empty, until someone acknowledges the removal. */
   removed_with_resources?: boolean;
 }
 
