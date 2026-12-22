@@ -1925,6 +1925,35 @@ func TestReconcileEndsAStoppedApplyWhoseSettlingFailedAfterTheAbandon(t *testing
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestReconcileEndsAStoppedApplyBehindAFullPageOfApplyingRuns(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1)
+	e.reportAll(accepted[0], nil)
+	e.closePull(7)
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" {
+			_, err := e.st.AbandonDispatch(e.ctx, d.ID, "cancelled")
+			require.NoError(t, err, "the abandon committed, and settling the run afterwards failed")
+		}
+	}
+	for range 500 {
+		_, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: mainSHA, Trigger: v1.TriggerManual, Mode: v1.ModeApply, Status: v1.RunApplying})
+		require.NoError(t, err)
+	}
+	require.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status, "500 newer applying runs fill the first page of the listing")
+}
+
 func TestReconcileStopsTheApplyOfAClosedPullRequestBeforeItResendsAWave(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

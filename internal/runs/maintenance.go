@@ -123,33 +123,42 @@ func (s *Service) requeueRender(ctx context.Context, id uuid.UUID) {
 func (s *Service) recoverStalledApplies(ctx context.Context, now time.Time) error {
 	var errs []error
 	for _, status := range []v1.RunStatus{v1.RunPending, v1.RunApplying} {
-		runs, _, err := s.st.ListRuns(ctx, store.RunFilter{Status: status, Mode: v1.ModeApply, Limit: 500})
-		if err != nil {
-			errs = append(errs, storeErr(err, "%s apply runs", status))
-			continue
-		}
-		for _, run := range runs {
-			if stoppedByClose(run) {
-				errs = append(errs, s.advance(ctx, run.ID))
-				continue
-			}
-			if run.Trigger == v1.TriggerManual || now.Sub(run.CreatedAt) < stalledApplyAge {
-				continue
-			}
-			stalled, err := s.neverDispatched(ctx, run)
+		f := store.RunFilter{Status: status, Mode: v1.ModeApply, Limit: 500}
+		for {
+			runs, next, err := s.st.ListRuns(ctx, f)
 			if err != nil {
-				errs = append(errs, err)
-				continue
+				errs = append(errs, storeErr(err, "%s apply runs", status))
+				break
 			}
-			switch {
-			case stalled:
-				errs = append(errs, s.recoverApply(ctx, run))
-			case run.Status == v1.RunApplying:
-				errs = append(errs, s.dispatchReadyWave(ctx, run))
+			for _, run := range runs {
+				errs = append(errs, s.recoverStalledApply(ctx, run, now))
 			}
+			if next == "" {
+				break
+			}
+			f.Cursor = next
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) recoverStalledApply(ctx context.Context, run store.Run, now time.Time) error {
+	if stoppedByClose(run) {
+		return s.advance(ctx, run.ID)
+	}
+	if run.Trigger == v1.TriggerManual || now.Sub(run.CreatedAt) < stalledApplyAge {
+		return nil
+	}
+	stalled, err := s.neverDispatched(ctx, run)
+	switch {
+	case err != nil:
+		return err
+	case stalled:
+		return s.recoverApply(ctx, run)
+	case run.Status == v1.RunApplying:
+		return s.dispatchReadyWave(ctx, run)
+	}
+	return nil
 }
 
 func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
