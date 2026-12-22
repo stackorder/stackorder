@@ -3,8 +3,6 @@
 package runs_test
 
 import (
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -131,12 +129,9 @@ func TestPullRequestCannotRemoveAStackWhoseStateAnotherReads(t *testing.T) {
 	assert.NotContains(t, invalid.Reason, "depends_on", "the removed stack's own depends_on does not count")
 
 	e.openPull(8, newHeadSHA)
-	_, resp, err := e.uploadPlan(8, withoutStack(testGraph(newHeadSHA), eks), eks+"/main.tf", apps+"/remote.tf")
-	require.NoError(t, err, "a reader the pull request edits is warned about, not refused")
-	assert.True(t, slices.ContainsFunc(resp.Warnings, func(w string) bool {
-		return strings.HasPrefix(w, "stack stacks/prod/apps read the state of stack stacks/prod/eks on the default branch")
-	}), resp.Warnings)
-	assert.Equal(t, []string{eks}, removedKeys(resp.Removed))
+	_, _, err = e.uploadPlan(8, withoutStack(testGraph(newHeadSHA), eks), eks+"/main.tf", apps+"/README.md")
+	require.ErrorAs(t, err, &invalid, "an unrelated edit in the reader's directory does not lift the refusal")
+	assert.Contains(t, invalid.Reason, "stack stacks/prod/apps reads the state of stack stacks/prod/eks")
 }
 
 func TestDependsOnAKeyThatNeverExistedStillOnlyWarns(t *testing.T) {
@@ -150,14 +145,6 @@ func TestDependsOnAKeyThatNeverExistedStillOnlyWarns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, resp.Warnings, "stack stacks/prod/apps depends_on unknown stack stacks/prod/typo")
 	assert.Empty(t, resp.Removed)
-}
-
-func removedKeys(removed []v1.RemovedStack) []string {
-	out := make([]string, len(removed))
-	for i, r := range removed {
-		out[i] = r.Key
-	}
-	return out
 }
 
 func TestRemovedStackWithResourcesStaysFlaggedUntilAcknowledged(t *testing.T) {
