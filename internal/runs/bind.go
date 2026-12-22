@@ -132,6 +132,12 @@ func (s *Service) bindJob(ctx context.Context, run store.Run, repo store.Repo, c
 }
 
 func (s *Service) bindDispatch(ctx context.Context, run store.Run, repo store.Repo, row *store.RunStack, env string, wr int64, confirm bool) error {
+	if row != nil {
+		var err error
+		if run, err = s.runAfterRows(ctx, run); err != nil {
+			return err
+		}
+	}
 	for range 2 {
 		dispatches, err := s.st.ListDispatches(ctx, run.ID)
 		if err != nil {

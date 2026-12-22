@@ -51,6 +51,18 @@ func stoppable(run store.Run) bool {
 	return run.Mode == v1.ModeApply && run.Trigger == v1.TriggerComment && run.PRNumber > 0
 }
 
+// runAfterRows rereads a run after its stacks: abandonStopped detaches a stack only once the stop marker is committed.
+func (s *Service) runAfterRows(ctx context.Context, run store.Run) (store.Run, error) {
+	if !stoppable(run) || stoppedByClose(run) {
+		return run, nil
+	}
+	current, err := s.st.GetRun(ctx, run.ID)
+	if err != nil {
+		return run, storeErr(err, "run %s", run.ID)
+	}
+	return current, nil
+}
+
 // stopApply stops a comment-triggered apply run whose pull request was
 // closed without merging: no stack without a dispatch is dispatched any
 // more, the locks of those stacks no apply of the pull request reached are

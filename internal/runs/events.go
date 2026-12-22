@@ -561,6 +561,9 @@ func (s *Service) dispatchByJobs(ctx context.Context, repo store.Repo, run store
 	if err != nil {
 		return store.Dispatch{}, false, storeErr(err, "stacks of run %s", run.ID)
 	}
+	if run, err = s.runAfterRows(ctx, run); err != nil {
+		return store.Dispatch{}, false, err
+	}
 	d, ok := pickDispatch(run, jobs, rows, candidates)
 	return d, ok, nil
 }
@@ -857,6 +860,9 @@ func (s *Service) jobStacks(ctx context.Context, repo store.Repo, workflowRunID 
 	}
 	if dispatch == nil {
 		return run, rows, true, nil
+	}
+	if run, err = s.runAfterRows(ctx, run); err != nil {
+		return store.Run{}, nil, false, err
 	}
 	var carried []store.RunStack
 	for _, rs := range rows {
@@ -1297,6 +1303,9 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
 		return storeErr(err, "stacks of run %s", run.ID)
+	}
+	if run, err = s.runAfterRows(ctx, run); err != nil {
+		return err
 	}
 	var stacks []store.RunStack
 	for _, rs := range rows {
