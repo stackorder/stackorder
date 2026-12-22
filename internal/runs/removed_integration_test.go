@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -226,6 +227,21 @@ func TestRerunOfAnEarlierPlanKeepsTheRemovalRefusal(t *testing.T) {
 	require.ErrorIs(t, err, principal.ErrConflict)
 	assert.Contains(t, err.Error(), "stack stacks/prod/eks depends_on stack stacks/prod/vpc")
 	assert.Empty(t, e.gh.Dispatches(), "a rerun of the earlier plan cannot get around the refusal")
+
+	for attempt := 3; attempt < 3+51; attempt++ {
+		c := claims
+		c.RunAttempt = fmt.Sprint(attempt)
+		p := principal.Principal{Kind: principal.OIDC, Login: c.Actor, Claims: &c}
+		created, err := e.svc.CreateRun(e.ctx, p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+		require.NoError(t, err)
+		_, err = e.svc.ReportResolveFailure(e.ctx, p, created.RunID, v1.ResolveFailureRequest{Error: "git fetch failed"})
+		require.NoError(t, err)
+	}
+	_, err = e.svc.Rerun(e.ctx, applier, earlier)
+	require.ErrorIs(t, err, principal.ErrConflict, "more than a page of runs without a graph does not hide the refusal")
+	e.comment(7, applier, "stackorder plan "+eks)
+	assert.Contains(t, e.lastComment(7), "This pull request removes a stack that a stack left in the graph still depends on")
+	assert.Empty(t, e.gh.Dispatches())
 }
 
 func TestPullRequestCannotRemoveAStackWhoseStateAnotherReads(t *testing.T) {
