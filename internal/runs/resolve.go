@@ -126,7 +126,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 			slices.Sort(resp.Warnings)
 		}
 	}
-	gone, def, err := s.removedStacks(ctx, repo, run.SHA, stored, req.ChangedPaths)
+	gone, def, err := s.removedStacks(ctx, repo, run.SHA, &g, req.ChangedPaths)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +148,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: rerr})
 		return nil, &principal.InvalidError{Field: "graph", Reason: rerr.Error()}
 	}
-	if refused := removalDependencies(stored, def, gone); len(refused) > 0 {
+	if refused := removalDependencies(&g, def, gone); len(refused) > 0 {
 		reason := removalRefusal(refused)
 		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(slices.Clone(resp.Warnings), resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
 			return nil, err
