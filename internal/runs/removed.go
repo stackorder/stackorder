@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -138,7 +139,7 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack) []strin
 		present[st.Key] = true
 		if localTo(head, st) {
 			local[st.Key] = true
-			instance[st.Key] = st.Instance
+			instance[st.Key] = cmp.Or(st.Instance, store.KeyInstance(st.Key, st.Path))
 		}
 	}
 	reads := map[string]map[stateObjectRef]bool{}
