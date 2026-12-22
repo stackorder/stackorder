@@ -2265,6 +2265,12 @@ func TestASiblingDispatchDoesNotCarryTheStackOfARefusedOne(t *testing.T) {
 	ds := e.gh.Dispatches()
 	require.Len(t, ds, 1)
 	require.Equal(t, []string{dns}, entryKeys(entries(t, ds[0])), "the production chunk of vpc was refused")
+	sibling := e.dispatchJob(ds[0].RunID, "production")
+	_, err := e.svc.GetRunForPrincipal(e.ctx, sibling, apply.ID)
+	require.NoError(t, err)
+	_, err = e.svc.RecordResult(e.ctx, sibling, apply.ID, vpc, applyResult(true))
+	require.Error(t, err, "the dns workflow run cannot report the refused vpc stack")
+	require.Equal(t, v1.StackPlanned, stackStatuses(e.run(apply.ID))[vpc])
 
 	e.reportAll(ds[0], nil)
 	e.gh.CompleteWorkflowRun(repoName, ds[0].RunID, "success")
