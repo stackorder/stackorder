@@ -281,8 +281,9 @@ func capitalizeFirst(s string) string {
 }
 
 // AcknowledgeRemoval clears the removed-with-resources flag of a stack for
-// a human with push permission, or for an API key, and audits it. A stack
-// without the flag is left alone and nothing is audited.
+// a human with push permission, or for an API key, and audits it in the
+// same transaction. A stack without the flag is left alone and nothing is
+// audited.
 func (s *Service) AcknowledgeRemoval(ctx context.Context, actor string, stackID string, req v1.AcknowledgeRemovalRequest) error {
 	id, err := uuid.Parse(strings.TrimSpace(stackID))
 	if err != nil {
@@ -299,18 +300,26 @@ func (s *Service) AcknowledgeRemoval(ctx context.Context, actor string, stackID 
 	if err := s.authorizeActor(ctx, actor, repo); err != nil {
 		return err
 	}
-	cleared, err := s.st.AcknowledgeRemoval(ctx, stack.ID)
+	details := map[string]any{"repo": repo.FullName, "stack": stack.Key, "stack_id": stack.ID.String(), "reason": req.Reason}
+	if stack.RemovedAt != nil {
+		details["removed_at"] = stack.RemovedAt.UTC()
+	}
+	var cleared bool
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if cleared, err = tx.AcknowledgeRemoval(ctx, stack.ID); err != nil || !cleared {
+			return err
+		}
+		_, err = tx.RecordAudit(ctx, store.AuditEntry{Actor: cmp.Or(actor, schedulerActor), Action: "acknowledge_removal",
+			Target: v1.QualifiedStackKey(repo.FullName, stack.Key), Details: details})
+		return err
+	})
 	if err != nil {
 		return storeErr(err, "acknowledge removal of %s", stack.Key)
 	}
 	if !cleared {
 		return nil
 	}
-	details := map[string]any{"repo": repo.FullName, "stack": stack.Key, "stack_id": stack.ID.String(), "reason": req.Reason}
-	if stack.RemovedAt != nil {
-		details["removed_at"] = stack.RemovedAt.UTC()
-	}
-	s.audit(ctx, actor, "acknowledge_removal", v1.QualifiedStackKey(repo.FullName, stack.Key), details)
 	if err := s.refreshRemovedGauge(ctx); err != nil {
 		s.log.WarnContext(ctx, "count removed stacks with resources", "error", err)
 	}
