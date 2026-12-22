@@ -1871,6 +1871,33 @@ func TestACloseDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestAStoppedApplyEndsWhenItsWorkflowRunsCannotBeListedUntilTheTimeout(t *testing.T) {
+	const listing = "GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 1)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	accepted := e.gh.Dispatches()
+	require.Len(t, accepted, 1, "the production group's send failed and waits for Reconcile")
+	e.reportAll(accepted[0], nil)
+	e.closePull(7)
+
+	e.clock.Advance(2 * time.Minute)
+	e.gh.FailNext(listing, http.StatusServiceUnavailable, 1000)
+	require.Error(t, e.svc.Reconcile(e.ctx))
+	require.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "a failed listing abandons nothing before the timeout")
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout)
+	require.Error(t, e.svc.Reconcile(e.ctx), "the listing still fails")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status, "the unsent dispatch timed out, so the stopped apply ends")
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a stack whose dispatch may have reached GitHub keeps its lock")
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestALateCloseDoesNotStopAnApplyStartedAfterIt(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

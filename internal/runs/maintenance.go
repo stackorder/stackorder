@@ -433,7 +433,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		Workflow: s.cfg.WorkflowFile, Event: "workflow_dispatch", CreatedAfter: oldest.Add(-unboundGrace),
 	})
 	if err != nil && !errors.Is(err, gh.ErrNotFound) {
-		return fmt.Errorf("runs: workflow runs of %s: %w", repo.FullName, err)
+		return errors.Join(fmt.Errorf("runs: workflow runs of %s: %w", repo.FullName, err), s.timeOutStoppedUnsent(ctx, unbound, now))
 	}
 	listed := err == nil
 	slices.SortStableFunc(runs, func(a, b gh.WorkflowRun) int {
@@ -500,6 +500,22 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		}
 		if repo.Archived && d.SentAt == nil {
 			errs = append(errs, s.dropArchivedDispatch(ctx, repo, d))
+			continue
+		}
+		errs = append(errs, s.timeOut(ctx, d))
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) timeOutStoppedUnsent(ctx context.Context, unbound []store.Dispatch, now time.Time) error {
+	var errs []error
+	for _, d := range unbound {
+		if d.SentAt != nil || now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
+			continue
+		}
+		stopped, err := s.dispatchStopped(ctx, d)
+		if err != nil || !stopped {
+			errs = append(errs, err)
 			continue
 		}
 		errs = append(errs, s.timeOut(ctx, d))
