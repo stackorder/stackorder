@@ -126,6 +126,13 @@ func stillFree(ctx context.Context, tx *store.Store, req serverPlan, affected []
 	if err := tx.LockKey(ctx, planRunKey(req.repo.ID, req.sha, req.pr, v1.ModePlan)); err != nil {
 		return err
 	}
+	refusal, err := removalRefusedAt(ctx, tx, req)
+	if err != nil {
+		return err
+	}
+	if refusal != "" {
+		return removalRefused(refusal)
+	}
 	busy, err := plansInFlight(ctx, tx, req)
 	if err != nil {
 		return err

@@ -391,6 +391,10 @@ func (s *Service) startServerPlanOnce(ctx context.Context, req serverPlan) (stor
 	if errors.Is(err, errPlanClaimed) {
 		return store.Run{}, "", nil
 	}
+	var refused removalRefused
+	if errors.As(err, &refused) {
+		return store.Run{}, string(refused), nil
+	}
 	if err != nil {
 		return store.Run{}, "", storeErr(err, "plan run on %s", req.repo.FullName)
 	}
