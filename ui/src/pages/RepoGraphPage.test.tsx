@@ -236,6 +236,44 @@ describe('RepoGraphPage', () => {
     expect(within(second).getByRole('button', { name: 'Acknowledge' })).toBeEnabled();
   });
 
+  it('says when the list could not be refreshed after an acknowledgement and retries', async () => {
+    const legacy: StackDetail = {
+      id: 'b6f1c2d3-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+      repo: 'acme/infra',
+      key: 'stacks/prod/legacy',
+      path: 'stacks/prod/legacy',
+      removed_at: '2026-12-20T10:00:00Z',
+      removed_with_resources: true,
+    };
+    let lists = 0;
+    const handler: Handler = (c) => {
+      if (c.method === 'POST' && c.path === `/v1/stacks/${legacy.id}/acknowledge-removal`) {
+        return json({ ...legacy, removed_with_resources: undefined });
+      }
+      if (c.path === '/v1/repos/acme/infra/stacks' && new URLSearchParams(c.search).get('removed_with_resources') === 'true') {
+        lists += 1;
+        if (lists === 2) return json({ code: 'internal', message: 'database unavailable' }, 500);
+        return json({ items: lists === 1 ? [legacy] : [] });
+      }
+      return undefined;
+    };
+    renderWithApp(page, { url: '/repos/acme/infra', handler });
+    const section = await screen.findByRole('region', { name: 'Removed, resources left' });
+    fireEvent.click(await within(section).findByRole('button', { name: 'Acknowledge the removal of stacks/prod/legacy…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Acknowledge the removal of stacks/prod/legacy' });
+    fireEvent.input(within(dialog).getByLabelText('Reason'), { target: { value: 'destroyed' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Acknowledge' }));
+
+    const alert = await within(section).findByRole('alert');
+    expect(alert).toHaveTextContent('The list could not be refreshed: database unavailable');
+    expect(within(section).getByRole('link', { name: 'stacks/prod/legacy' })).toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(within(section).queryByRole('table')).not.toBeInTheDocument();
+    });
+    expect(within(section).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('shows no removed section when no stack left resources behind', async () => {
     const { calls } = renderWithApp(page, { url: '/repos/acme/infra' });
     await screen.findByRole('group', { name: 'Dependency graph of acme/infra' });
