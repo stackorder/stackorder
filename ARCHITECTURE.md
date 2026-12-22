@@ -1409,7 +1409,9 @@ each of its unfinished comment-triggered applies (`runs.stopApply`), a
 after the event's `closed_at`, as after a late delivery that follows a
 reopen and a new apply; when both fall in the same second, which
 `closed_at` cannot split, the server reads the pull request and stops the
-apply only while it is still closed. Under the advisory lock
+apply only while it is still closed. A failure to stop one apply does not
+keep the close from stopping the others, and fails the delivery so it is
+retried. Under the advisory lock
 `dispatch:<run id>`, which `dispatchStacks` also takes before it records a
 dispatch, it adds the run warning that marks the run stopped and releases,
 through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
