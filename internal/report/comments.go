@@ -247,11 +247,11 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 	}
 	var notes []string
 	if len(released) > 0 {
-		notes = append(notes, "No apply of this pull request reached "+codeList(released, maxListItems)+", which "+agree(len(released), "is", "are")+" no longer locked.")
+		notes = append(notes, "No apply of this pull request reached "+codeList(released, maxListItems)+", which "+agree(len(released), "is", "are")+" no longer locked by this pull request.")
 	}
 	if len(unlocked) > 0 {
 		notes = append(notes, "An apply of this pull request reached "+codeList(unlocked, maxListItems)+", which "+agree(len(unlocked), "is", "are")+
-			" no longer locked: bring the default branch in line with what was applied to "+agree(len(unlocked), "it", "them")+".")
+			" no longer locked by this pull request: bring the default branch in line with what was applied to "+agree(len(unlocked), "it", "them")+".")
 	}
 	if len(a.Locks) == 0 {
 		notes = append(notes, "This pull request holds no orchestration locks any more, so nothing needs releasing.")

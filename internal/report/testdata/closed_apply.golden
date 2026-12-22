@@ -7,7 +7,7 @@
 
 Per-stack results are in the [apply comment](https://github.com/acme/infra/pull/42#issuecomment-9001).
 
-No apply of this pull request reached `stacks/prod/cdn`, `stacks/prod/eks`, `stacks/prod/records`, `stacks/prod/apps`, which are no longer locked.
+No apply of this pull request reached `stacks/prod/cdn`, `stacks/prod/eks`, `stacks/prod/records`, `stacks/prod/apps`, which are no longer locked by this pull request.
 
 **Orchestration locks kept** on 1 stack, because the default branch no longer matches what is deployed:
 

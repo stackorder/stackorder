@@ -1650,7 +1650,7 @@ func TestClosingThePullRequestStopsItsApply(t *testing.T) {
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
 	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`, `stacks/staging/vpc`\n")
 	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
-	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked by this pull request.")
 	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
 	assert.NotContains(t, body, "**Apply failed**")
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckApply).Conclusion)
@@ -1749,7 +1749,7 @@ func TestClosingThePullRequestAfterAFailureReleasesTheBlockedStacks(t *testing.T
 	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
 	body := e.lastComment(7)
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
-	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked by this pull request.")
 	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
 }
 
@@ -2113,8 +2113,35 @@ func TestStoppedApplyCommentTellsAReachedStackUnlockedByHandFromAReleasedOne(t *
 	}
 	require.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
 	body := e.lastComment(7)
-	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/apps`, which is no longer locked.")
-	assert.Contains(t, body, "An apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it.")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/apps`, which is no longer locked by this pull request.")
+	assert.Contains(t, body, "An apply of this pull request reached `stacks/prod/eks`, which is no longer locked by this pull request: bring the default branch in line with what was applied to it.")
+}
+
+func TestStoppedApplyCommentDoesNotCallAStackAnotherPullRequestLockedUnlocked(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	var eksID uuid.UUID
+	for _, rs := range apply.Stacks {
+		if rs.Key == eks {
+			eksID = uuid.MustParse(rs.StackID)
+		}
+	}
+	e.closePull(7)
+	require.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks())
+	other, err := e.st.CreateRun(e.ctx, store.CreateRunParams{RepoID: repoID, SHA: "0a1b2c3", PRNumber: 8, Trigger: v1.TriggerComment, Mode: v1.ModeApply, Status: v1.RunApplying})
+	require.NoError(t, err)
+	conflicts, err := e.st.TryLockStacks(e.ctx, []uuid.UUID{eksID}, other.ID, 8, "apply of #8")
+	require.NoError(t, err)
+	require.Empty(t, conflicts)
+	require.Equal(t, map[string]int{vpc: 7, staging: 7, eks: 8}, e.locks(), "another pull request locks a stack the close released")
+
+	for _, d := range e.gh.Dispatches() {
+		e.reportAll(d, nil)
+	}
+	require.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
+	assert.Contains(t, e.lastComment(7), "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked by this pull request.")
 }
 
 func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.T) {
@@ -2145,7 +2172,7 @@ func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.
 	body := e.lastComment(7)
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
 	assert.Contains(t, body, "- No changes: `stacks/prod/eks`, `stacks/prod/apps`\n")
-	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked by this pull request.")
 }
 
 func TestAStoppedApplyWaitsForItsDispatchedStacksWhenGitHubRefusesASiblingSend(t *testing.T) {
