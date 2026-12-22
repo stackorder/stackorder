@@ -535,10 +535,10 @@ func warningsSection(warnings []string) string {
 // neutral.
 func ResolveCheck(resp *v1.ResolveResponse, err error, o Options) CheckOutput {
 	if err != nil || resp == nil {
-		return resolveError(err)
+		return resolveError(err, o)
 	}
 	if len(resp.Cycles) > 0 {
-		return resolveCycles(resp)
+		return resolveCycles(resp, o)
 	}
 	var out CheckOutput
 	switch {
@@ -575,22 +575,27 @@ func ResolveCheck(resp *v1.ResolveResponse, err error, o Options) CheckOutput {
 		}
 		b.WriteString("**External dependents** in other repositories, planned after an apply when `propagate.cross_repo` is `plan`:\n\n" + bulletList(items, maxListItems) + "\n")
 	}
+	b.WriteString(removedSection(o.Removed))
 	out.Summary = b.String()
 	out.Text = affectedTable(resp.Affected, o)
 	return out.capped()
 }
 
-func resolveError(err error) CheckOutput {
+func resolveError(err error, o Options) CheckOutput {
 	out := completed("Resolve failed", ConclusionFailure)
 	msg := "no resolution was returned"
 	if err != nil {
 		msg = err.Error()
 	}
-	out.Summary = "The dependency graph could not be resolved, so no stack was planned.\n\n" + fencedBlock("", clip(msg, MaxCheckText/2), "text", "").fit(MaxCheckText)
+	removed := removedSection(o.Removed)
+	if removed != "" {
+		removed = "\n" + removed
+	}
+	out.Summary = "The dependency graph could not be resolved, so no stack was planned.\n\n" + fencedBlock("", clip(msg, MaxCheckText/2), "text", "").fit(MaxCheckText-len(removed)) + removed
 	return out.capped()
 }
 
-func resolveCycles(resp *v1.ResolveResponse) CheckOutput {
+func resolveCycles(resp *v1.ResolveResponse, o Options) CheckOutput {
 	spelled := make([]string, 0, len(resp.Cycles))
 	for _, c := range resp.Cycles {
 		spelled = append(spelled, SpellCycle(c))
@@ -608,6 +613,7 @@ func resolveCycles(resp *v1.ResolveResponse) CheckOutput {
 	}
 	b.WriteString(bulletList(items, maxListItems) + "\n")
 	b.WriteString(warningsSection(resp.Warnings))
+	b.WriteString(removedSection(o.Removed))
 	out.Summary = b.String()
 	return out.capped()
 }
