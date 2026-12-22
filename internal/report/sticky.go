@@ -18,6 +18,9 @@ const minDetailBody = 1024
 func StickyComment(run v1.Run, o Options) string {
 	stacks := sortedStacks(run.Stacks)
 	head := stickyHead(run, stacks, o) + overtakenSection(run, o)
+	if run.Status != v1.RunSuperseded {
+		head += removedSection(o.Removed)
+	}
 	if run.Status != v1.RunSuperseded && phaseOf(run) == phasePlan {
 		head += baseMovedSection(run, o) + appliedNotPlannedSection(o)
 	}

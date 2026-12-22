@@ -119,6 +119,10 @@ type Options struct {
 	// on_merge), so the sticky comment leaves the refused apply command out
 	// of its list of commands.
 	ApplyOnMerge bool
+	// Removed lists the stacks of the default-branch graph that the plan's
+	// head commit removes; the resolve check and the sticky comment list
+	// them.
+	Removed []v1.RemovedStack
 }
 
 // Overtaken is the apply that made the saved plan of a stack stale: a
