@@ -175,7 +175,7 @@ func (t *transport) do(ctx context.Context, r request) (*response, error) {
 		}
 		token := ""
 		if r.auth != nil {
-			tok, err := r.auth.token(ctx)
+			tok, err := r.auth.token(context.WithValue(ctx, retryCheckKey{}, nil))
 			if err != nil {
 				return nil, fmt.Errorf("gh: %s %s: %w", r.method, r.route, err)
 			}

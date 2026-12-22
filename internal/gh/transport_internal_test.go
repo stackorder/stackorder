@@ -533,6 +533,35 @@ func (c *countingSource) invalidate() bool {
 
 func (*countingSource) rateLimitScope() string { return "42" }
 
+type checkSeeingSource struct {
+	countingSource
+	sawCheck bool
+}
+
+func (c *checkSeeingSource) token(ctx context.Context) (string, error) {
+	if check, _ := ctx.Value(retryCheckKey{}).(func(context.Context) error); check != nil {
+		c.sawCheck = true
+	}
+	return c.countingSource.token(ctx)
+}
+
+func TestRetryCheckStaysOutOfTheTokenExchange(t *testing.T) {
+	h, calls := sequence(t, status(401), okJSON(`{}`))
+	tr, _, _ := testTransport(t, h)
+	src := &checkSeeingSource{countingSource: countingSource{tokens: []string{"stale", "fresh"}}}
+	r := post("/thing")
+	r.auth = src
+	checks := 0
+	ctx := WithRetryCheck(context.Background(), func(context.Context) error {
+		checks++
+		return nil
+	})
+	require.NoError(t, tr.call(ctx, r, nil))
+	assert.Equal(t, int32(2), calls.Load())
+	assert.Equal(t, 1, checks, "the retry after the token refresh is checked")
+	assert.False(t, src.sawCheck, "a token exchange other callers share runs without the check")
+}
+
 func TestUnauthorizedRefreshesTokenOnce(t *testing.T) {
 	var auths []string
 	var mu sync.Mutex
