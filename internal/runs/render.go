@@ -127,7 +127,9 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 		return nil, err
 	}
 	if o.resolve != nil || o.resolveErr != nil {
-		w.write(ctx, &run, report.CheckResolve, report.ResolveCheck(o.resolve, o.resolveErr, opts))
+		resolveOpts := opts
+		resolveOpts.Removed = run.Removed
+		w.write(ctx, &run, report.CheckResolve, report.ResolveCheck(o.resolve, o.resolveErr, resolveOpts))
 	}
 	if run.Mode != v1.ModeDrift {
 		rollup := rollupName(run.Mode)
@@ -247,6 +249,7 @@ func (s *Service) renderSticky(ctx context.Context, w *checkWriter, repo store.R
 		return err
 	}
 	opts.Overtaken = overtaken
+	opts.Removed = pv.removed()
 	if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, pv); err != nil {
 		return err
 	}

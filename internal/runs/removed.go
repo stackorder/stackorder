@@ -1,0 +1,222 @@
+package runs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/config"
+	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+const removalRefusalPrefix = "this pull request removes a stack that a stack left in the graph still depends on: "
+
+func (s *Service) removedStacks(ctx context.Context, repo store.Repo, head *v1.Graph, changed []string) ([]v1.RemovedStack, *v1.Graph, error) {
+	def, _, err := s.st.GetDefaultGraph(ctx, repo.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, nil, nil
+	case err != nil:
+		return nil, nil, storeErr(err, "default graph of %s", repo.FullName)
+	}
+	present := make(map[string]bool, len(head.Stacks))
+	for _, st := range head.Stacks {
+		present[st.Key] = true
+	}
+	var out []v1.RemovedStack
+	for _, st := range def.Stacks {
+		if present[st.Key] || !localTo(def, st) || !changesUnder(changed, stackDir(st)) {
+			continue
+		}
+		r, err := s.removedStack(ctx, repo, st)
+		if err != nil {
+			return nil, nil, err
+		}
+		out = append(out, r)
+	}
+	slices.SortFunc(out, func(a, b v1.RemovedStack) int { return strings.Compare(a.Key, b.Key) })
+	return out, def, nil
+}
+
+func changesUnder(changed []string, dir string) bool {
+	for _, p := range changed {
+		if dir == "" || strings.HasPrefix(strings.TrimPrefix(p, "./"), dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) removedStack(ctx context.Context, repo store.Repo, st v1.Stack) (v1.RemovedStack, error) {
+	out := v1.RemovedStack{Key: st.Key, Path: stackDir(st)}
+	row, err := s.st.GetStackByKey(ctx, repo.ID, st.Key)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return out, storeErr(err, "stack %s", st.Key)
+	default:
+		if row.StateObject != nil {
+			obj := *row.StateObject
+			out.State = &obj
+		}
+		res, err := s.st.GetStackResources(ctx, row.ID)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			return out, storeErr(err, "resources of %s", st.Key)
+		default:
+			n := res.Total
+			out.Resources = &n
+		}
+	}
+	if out.State == nil {
+		out.State = backendObject(st)
+	}
+	return out, nil
+}
+
+func backendObject(st v1.Stack) *v1.StateObject {
+	be := st.Backend
+	if be == nil || be.Type != "s3" || be.Bucket == "" || be.Key == "" {
+		return nil
+	}
+	return &v1.StateObject{
+		Bucket:   be.Bucket,
+		Key:      config.StateObjectKey(be.WorkspaceKeyPrefix, st.Workspace, be.Key),
+		Region:   be.Region,
+		Endpoint: be.Endpoint,
+	}
+}
+
+func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affected []v1.AffectedStack) (refused, warned []string) {
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	gone := make(map[string]bool, len(removed))
+	for _, r := range removed {
+		gone[r.Key] = true
+	}
+	local := map[string]bool{}
+	for _, st := range head.Stacks {
+		if localTo(head, st) {
+			local[st.Key] = true
+		}
+	}
+	reads := map[string]map[[2]string]bool{}
+	for _, e := range head.Edges {
+		if e.Type != v1.EdgeReadsState || e.Meta["bucket"] == "" {
+			continue
+		}
+		if reads[e.From.Key] == nil {
+			reads[e.From.Key] = map[[2]string]bool{}
+		}
+		reads[e.From.Key][[2]string{e.Meta["bucket"], e.Meta["key"]}] = true
+	}
+	edited := map[string]bool{}
+	for _, a := range affected {
+		if slices.Contains(a.Reasons, v1.ReasonChanged) {
+			edited[a.Key] = true
+		}
+	}
+	for _, e := range head.Edges {
+		if e.Type == v1.EdgeDependsOn && e.From.Kind == v1.NodeStack && e.To.Kind == v1.NodeStack && local[e.From.Key] && gone[e.To.Key] {
+			refused = append(refused, fmt.Sprintf("stack %s depends_on stack %s", e.From.Key, e.To.Key))
+		}
+	}
+	if def != nil {
+		for _, e := range def.Edges {
+			if e.Type != v1.EdgeReadsState || e.From.Kind != v1.NodeStack || !local[e.From.Key] || !gone[e.To.Key] {
+				continue
+			}
+			if e.Meta["bucket"] != "" && reads[e.From.Key][[2]string{e.Meta["bucket"], e.Meta["key"]}] {
+				continue
+			}
+			if edited[e.From.Key] {
+				warned = append(warned, fmt.Sprintf("stack %s read the state of stack %s on the default branch, and this pull request removes %s and changes %s; check that %s no longer reads that state",
+					e.From.Key, e.To.Key, e.To.Key, e.From.Key, e.From.Key))
+				continue
+			}
+			refused = append(refused, fmt.Sprintf("stack %s reads the state of stack %s", e.From.Key, e.To.Key))
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(refused))), slices.Compact(slices.Sorted(slices.Values(warned)))
+}
+
+func removalRefusal(refused []string) string {
+	return removalRefusalPrefix + strings.Join(refused, "; ") +
+		". Deleting a stack's directory destroys nothing, and the dependent would keep running against what the removed stack left behind. " +
+		"Remove each dependency in a pull request merged before this one, or keep the stack"
+}
+
+func (v planView) removalRefusal() string {
+	for _, r := range v.runs {
+		if r.Status != v1.RunFailed {
+			continue
+		}
+		for _, w := range r.Warnings {
+			if reason, ok := strings.CutPrefix(w, resolveFailurePrefix); ok && strings.HasPrefix(reason, removalRefusalPrefix) {
+				return capitalizeFirst(reason) + "."
+			}
+		}
+	}
+	return ""
+}
+
+func (v planView) removed() []v1.RemovedStack {
+	for _, r := range v.runs {
+		if len(r.Removed) > 0 {
+			return r.Removed
+		}
+	}
+	return nil
+}
+
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// AcknowledgeRemoval clears the removed-with-resources flag of a stack for
+// a human with push permission, or for an API key, and audits it. A stack
+// without the flag is left alone and nothing is audited.
+func (s *Service) AcknowledgeRemoval(ctx context.Context, actor string, stackID string, req v1.AcknowledgeRemovalRequest) error {
+	id, err := uuid.Parse(strings.TrimSpace(stackID))
+	if err != nil {
+		return &principal.InvalidError{Field: "stack_id", Reason: fmt.Sprintf("%q is not a stack id", stackID)}
+	}
+	stack, err := s.st.GetStack(ctx, id)
+	if err != nil {
+		return storeErr(err, "stack %s", stackID)
+	}
+	repo, err := s.st.GetRepo(ctx, stack.RepoID)
+	if err != nil {
+		return storeErr(err, "repository of stack %s", stackID)
+	}
+	if err := s.authorizeActor(ctx, actor, repo); err != nil {
+		return err
+	}
+	cleared, err := s.st.AcknowledgeRemoval(ctx, stack.ID)
+	if err != nil {
+		return storeErr(err, "acknowledge removal of %s", stack.Key)
+	}
+	if !cleared {
+		return nil
+	}
+	details := map[string]any{"repo": repo.FullName, "stack": stack.Key, "stack_id": stack.ID.String(), "reason": req.Reason}
+	if stack.RemovedAt != nil {
+		details["removed_at"] = stack.RemovedAt.UTC()
+	}
+	s.audit(ctx, actor, "acknowledge_removal", v1.QualifiedStackKey(repo.FullName, stack.Key), details)
+	if err := s.refreshRemovedGauge(ctx); err != nil {
+		s.log.WarnContext(ctx, "count removed stacks with resources", "error", err)
+	}
+	return nil
+}

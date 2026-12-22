@@ -101,6 +101,7 @@ type Metrics interface {
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
 	SetPendingRenders(n int)
+	SetRemovedWithResources(n int)
 	CommandReceived(verb string, accepted bool)
 	ArtifactWrite(ok bool)
 }
@@ -134,6 +135,9 @@ func (NopMetrics) SetPendingObjectDeletions(int) {}
 
 // SetPendingRenders implements Metrics.
 func (NopMetrics) SetPendingRenders(int) {}
+
+// SetRemovedWithResources implements Metrics.
+func (NopMetrics) SetRemovedWithResources(int) {}
 
 // CommandReceived implements Metrics.
 func (NopMetrics) CommandReceived(string, bool) {}
@@ -352,6 +356,15 @@ func (s *Service) refreshDriftGauge(ctx context.Context) {
 		return
 	}
 	s.m.SetDriftedStacks(o.Drifted)
+}
+
+func (s *Service) refreshRemovedGauge(ctx context.Context) error {
+	n, err := s.st.CountRemovedWithResources(ctx)
+	if err != nil {
+		return storeErr(err, "count removed stacks with resources")
+	}
+	s.m.SetRemovedWithResources(n)
+	return nil
 }
 
 func (s *Service) audit(ctx context.Context, actor, action, target string, details map[string]any) {
