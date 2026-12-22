@@ -120,6 +120,9 @@ type Run struct {
 	// while set, the run's check runs and comments on GitHub may lag its
 	// status.
 	RenderDueAt *time.Time `db:"render_due_at"`
+	// Removed lists the stacks of the default-branch graph that a plan
+	// run's head commit removes, as its resolution found them.
+	Removed []v1.RemovedStack `db:"removed_stacks"`
 }
 
 // ToV1 converts the row without its stacks; see RunDetail for the full
@@ -143,6 +146,9 @@ func (r Run) ToV1() v1.Run {
 	}
 	if len(r.Warnings) > 0 {
 		out.Warnings = r.Warnings
+	}
+	if len(r.Removed) > 0 {
+		out.Removed = r.Removed
 	}
 	return out
 }
@@ -177,7 +183,7 @@ type RunFilter struct {
 const runCols = `r.id, r.repo_id, p.full_name AS repo, r.sha, r.base_sha, r.pr_number, r.trigger,
 	r.mode, r.status, r.requested_by, r.graph_id, r.waves, r.current_wave, r.warnings,
 	r.workflow_run_id, r.workflow_run_attempt, r.check_runs, r.created_at, r.started_at, r.finished_at,
-	r.comment_id, r.render_due_at`
+	r.comment_id, r.render_due_at, r.removed_stacks`
 
 const runSelect = `SELECT ` + runCols + ` FROM runs r JOIN repos p ON p.id = r.repo_id`
 
@@ -445,6 +451,14 @@ func (s *Store) SetRunGraph(ctx context.Context, id, graphID uuid.UUID, waves in
 	return s.execOne(ctx, "set run graph", `
 		UPDATE runs SET graph_id = $2, waves = $3, warnings = $4 WHERE id = $1`,
 		id, graphID, waves, nonNil(warnings))
+}
+
+// SetRunRemoved records the stacks of the default-branch graph that the
+// run's head commit removes.
+func (s *Store) SetRunRemoved(ctx context.Context, id uuid.UUID, removed []v1.RemovedStack) error {
+	return s.execOne(ctx, "set run removed stacks", `
+		UPDATE runs SET removed_stacks = $2 WHERE id = $1`,
+		id, nonNil(removed))
 }
 
 // SetRunWave records the wave currently being applied.

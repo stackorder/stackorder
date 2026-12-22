@@ -38,6 +38,10 @@ type Stack struct {
 	StateObjectRunID *uuid.UUID `db:"state_object_run_id"`
 	// StateObjectAt is when StateObject was recorded or cleared.
 	StateObjectAt *time.Time `db:"state_object_at"`
+	// RemovedWithResources is true while the stack is removed, its last
+	// recorded resource list was not empty when it was removed, and no one
+	// has acknowledged the removal; nil otherwise.
+	RemovedWithResources *bool `db:"removed_with_resources"`
 }
 
 // KeyInstance returns the instance a stack key names: the suffix after the
@@ -76,22 +80,24 @@ func (s Stack) ToV1() v1.Stack {
 // fills in runs, drift, lock and graph neighbours.
 func (s Stack) Detail() v1.StackDetail {
 	return v1.StackDetail{
-		ID:          s.ID.String(),
-		Repo:        s.Repo,
-		Key:         s.Key,
-		Path:        s.Path,
-		Instance:    s.Instance(),
-		Workspace:   s.Workspace,
-		Environment: s.Environment,
-		Backend:     s.Backend,
-		Tool:        s.Tool,
+		ID:                   s.ID.String(),
+		Repo:                 s.Repo,
+		Key:                  s.Key,
+		Path:                 s.Path,
+		Instance:             s.Instance(),
+		Workspace:            s.Workspace,
+		Environment:          s.Environment,
+		Backend:              s.Backend,
+		Tool:                 s.Tool,
+		RemovedAt:            utc(s.RemovedAt),
+		RemovedWithResources: s.RemovedWithResources != nil && *s.RemovedWithResources,
 	}
 }
 
 const stackSelect = `
 	SELECT s.id, s.repo_id, r.full_name AS repo, s.key, s.path, s.workspace, s.backend,
 	       s.environment, s.tool, s.config, s.first_seen_at, s.last_seen_at, s.removed_at,
-	       s.state_object, s.state_object_run_id, s.state_object_at
+	       s.state_object, s.state_object_run_id, s.state_object_at, s.removed_with_resources
 	FROM stacks s JOIN repos r ON r.id = s.repo_id`
 
 // GetStack returns one stack by id.
@@ -124,6 +130,40 @@ func (s *Store) ListLiveStacksOfRepos(ctx context.Context, repoIDs []int64) ([]S
 	return out, wrap("list live stacks of repos", err)
 }
 
+// ListRemovedWithResources returns the stacks of the given repositories
+// that are flagged removed with resources left, ordered by repository id
+// and key.
+func (s *Store) ListRemovedWithResources(ctx context.Context, repoIDs []int64) ([]Stack, error) {
+	out, err := queryAll[Stack](ctx, s.db, stackSelect+`
+		WHERE s.repo_id = ANY($1::bigint[]) AND s.removed_with_resources
+		ORDER BY s.repo_id, s.key`, nonNil(repoIDs))
+	return out, wrap("list removed stacks with resources", err)
+}
+
+// CountRemovedWithResources counts the stacks flagged removed with
+// resources left.
+func (s *Store) CountRemovedWithResources(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRow(ctx, `SELECT count(*) FROM stacks WHERE removed_with_resources`).Scan(&n)
+	return n, wrap("count removed stacks with resources", err)
+}
+
+// AcknowledgeRemoval clears the removed-with-resources flag of a stack and
+// reports whether it was set. An unknown stack is ErrNotFound.
+func (s *Store) AcknowledgeRemoval(ctx context.Context, id uuid.UUID) (bool, error) {
+	const op = "acknowledge stack removal"
+	var was *bool
+	err := s.db.QueryRow(ctx, `
+		WITH old AS (SELECT id, removed_with_resources FROM stacks WHERE id = $1 FOR UPDATE)
+		UPDATE stacks s SET removed_with_resources = NULL
+		FROM old WHERE s.id = old.id
+		RETURNING old.removed_with_resources`, id).Scan(&was)
+	if err != nil {
+		return false, wrap(op, err)
+	}
+	return was != nil && *was, nil
+}
+
 // MarkStacksRemoved stamps removed_at on every stack of the repository whose
 // key is not in keepKeys and returns how many were marked. Stacks already
 // marked keep their original removal time.
@@ -154,7 +194,9 @@ type DefaultGraphChange struct {
 // the old graph listed and the new one does not is stamped removed, and a
 // stack the new graph lists has removed_at cleared, so a stack deleted from
 // the default branch leaves the stack lists and /v1/overview and a stack
-// that returns is listed again. A stack that was never in the default
+// that returns is listed again. A stack stamped removed whose last
+// resource list is not empty is flagged removed with resources left, and
+// a restored stack loses the flag. A stack that was never in the default
 // graph, such as one an open pull request proposes, is left alone. It
 // returns the stacks it stamped removed, with their removal time, and
 // those it restored; a stack already marked keeps its original removal time and is not returned.
@@ -172,7 +214,9 @@ func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGra
 	if oldGraphID != nil {
 		rows, err := s.db.Query(ctx, `
 			WITH removed AS (
-				UPDATE stacks SET removed_at = now()
+				UPDATE stacks SET removed_at = now(),
+					removed_with_resources = CASE WHEN EXISTS (
+						SELECT 1 FROM stack_resources sr WHERE sr.stack_id = stacks.id AND sr.total > 0) THEN true END
 				WHERE repo_id = $1 AND removed_at IS NULL
 				  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)
 				  AND id NOT IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $3)
@@ -197,7 +241,7 @@ func (s *Store) reconcileRemovedStacks(ctx context.Context, repoID int64, oldGra
 	}
 	restored, err := ids(`
 		WITH restored AS (
-			UPDATE stacks SET removed_at = NULL
+			UPDATE stacks SET removed_at = NULL, removed_with_resources = NULL
 			WHERE repo_id = $1 AND removed_at IS NOT NULL
 			  AND id IN (SELECT stack_id FROM graph_stacks WHERE graph_id = $2)
 			RETURNING id
