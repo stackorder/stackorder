@@ -1140,8 +1140,9 @@ path under it, and the directory gone at the head per the Contents API) is
 left out of the graph and the run warns that it is recorded as removed.
 After resolving, `runs.removedStacks` diffs the stored graph against the
 default-branch graph (never the latest graph): a local stack of the default
-graph that the stored graph lacks and under whose directory a changed path
-lies is removed, with its `stack_resources.total` and `stacks.state_object`,
+graph that the stored graph lacks is removed when a changed path lies under
+its directory, or when `stackorder.yaml` is a changed path and the directory
+exists at the head (Contents API, `Service.pathAt`), with its `stack_resources.total` and `stacks.state_object`,
 else the state object its default-branch backend names. The list is
 returned as `removed`, kept in `runs.removed_stacks` by
 `recordResolution`, and rendered from there into `stackorder/resolve`

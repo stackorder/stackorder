@@ -145,13 +145,9 @@ func (s *Service) withoutDeletedStacks(ctx context.Context, repo store.Repo, sha
 		}
 		exists, checked := present[dir]
 		if !checked {
-			c, err := s.client(ctx, repo)
-			if err != nil {
+			var err error
+			if exists, err = s.pathAt(ctx, repo, sha, dir); err != nil {
 				return nil, nil, err
-			}
-			exists, err = c.PathExists(ctx, repo.FullName, dir, sha)
-			if err != nil {
-				return nil, nil, fmt.Errorf("runs: %s of %s at %s: %w", dir, repo.FullName, shortSHA(sha), err)
 			}
 			present[dir] = exists
 		}
