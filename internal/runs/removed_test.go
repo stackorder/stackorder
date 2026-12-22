@@ -83,6 +83,28 @@ func TestRemovalDependencies(t *testing.T) {
 	}
 }
 
+func TestRemovalDependenciesInstanceAlias(t *testing.T) {
+	network := v1.Stack{Key: "infra/network:production", Path: "infra/network", Instance: "production"}
+	staging := v1.Stack{Key: "infra/network:staging", Path: "infra/network", Instance: "staging"}
+	app := v1.Stack{Key: "infra/app:production", Path: "infra/app", Instance: "production"}
+	alias := v1.Edge{From: v1.StackRef(app.Key), To: v1.StackRef("infra/network"), Type: v1.EdgeDependsOn}
+	head := &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{app}, Edges: []v1.Edge{alias}}
+	removed := []v1.RemovedStack{{Key: network.Key, Path: network.Path}}
+	refusal := []string{"stack infra/app:production depends_on stack infra/network:production"}
+
+	refused, _ := removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, app}}, removed, nil)
+	assert.Equal(t, refusal, refused, "the directory's only instance on the default branch")
+
+	refused, _ = removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, app}}, removed, nil)
+	assert.Equal(t, refusal, refused, "the instance of the dependent's own name")
+
+	other := v1.Stack{Key: "infra/app:qa", Path: "infra/app", Instance: "qa"}
+	head = &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{other},
+		Edges: []v1.Edge{{From: v1.StackRef(other.Key), To: v1.StackRef("infra/network"), Type: v1.EdgeDependsOn}}}
+	refused, _ = removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, other}}, removed, nil)
+	assert.Empty(t, refused, "an entry the default branch could not resolve either is not a removal")
+}
+
 func TestChangesUnder(t *testing.T) {
 	changed := []string{"stacks/prod/vpc/main.tf", "./stacks/prod/eks/versions.tf"}
 	assert.True(t, changesUnder(changed, "stacks/prod/vpc"))

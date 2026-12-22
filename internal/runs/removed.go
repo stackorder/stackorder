@@ -103,9 +103,13 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 		gone[r.Key] = true
 	}
 	local := map[string]bool{}
+	present := make(map[string]bool, len(head.Stacks))
+	instance := map[string]string{}
 	for _, st := range head.Stacks {
+		present[st.Key] = true
 		if localTo(head, st) {
 			local[st.Key] = true
+			instance[st.Key] = st.Instance
 		}
 	}
 	reads := map[string]map[[2]string]bool{}
@@ -125,8 +129,15 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 		}
 	}
 	for _, e := range head.Edges {
-		if e.Type == v1.EdgeDependsOn && e.From.Kind == v1.NodeStack && e.To.Kind == v1.NodeStack && local[e.From.Key] && gone[e.To.Key] {
-			refused = append(refused, fmt.Sprintf("stack %s depends_on stack %s", e.From.Key, e.To.Key))
+		if e.Type != v1.EdgeDependsOn || e.From.Kind != v1.NodeStack || e.To.Kind != v1.NodeStack || !local[e.From.Key] {
+			continue
+		}
+		target := e.To.Key
+		if !present[target] {
+			target = defaultBranchTarget(def, instance[e.From.Key], target)
+		}
+		if gone[target] {
+			refused = append(refused, fmt.Sprintf("stack %s depends_on stack %s", e.From.Key, target))
 		}
 	}
 	if def != nil {
@@ -146,6 +157,32 @@ func removalDependencies(head, def *v1.Graph, removed []v1.RemovedStack, affecte
 		}
 	}
 	return slices.Compact(slices.Sorted(slices.Values(refused))), slices.Compact(slices.Sorted(slices.Values(warned)))
+}
+
+func defaultBranchTarget(def *v1.Graph, instance, target string) string {
+	p, suffix := v1.SplitStackKey(target)
+	if def == nil || suffix != "" {
+		return target
+	}
+	var keys []string
+	for _, st := range def.Stacks {
+		if !localTo(def, st) || stackDir(st) != p {
+			continue
+		}
+		if st.Key == target {
+			return target
+		}
+		keys = append(keys, st.Key)
+	}
+	if instance != "" {
+		if k := v1.StackKey(p, instance); slices.Contains(keys, k) {
+			return k
+		}
+	}
+	if len(keys) == 1 {
+		return keys[0]
+	}
+	return target
 }
 
 func removalRefusal(refused []string) string {
