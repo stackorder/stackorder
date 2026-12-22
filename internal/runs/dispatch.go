@@ -219,6 +219,9 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 			}
 		}
 		if err := s.send(ctx, repo, run, p.d, p.rows, nodes, cfg); err != nil {
+			if errors.Is(err, errNotSent) {
+				continue
+			}
 			if permanentGitHubError(err) {
 				return s.failDispatch(ctx, repo, run, &p.d, err)
 			}
@@ -368,6 +371,13 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 	if err != nil {
 		return err
 	}
+	if stoppable(run) {
+		hold, err := s.holdSend(ctx, run.ID, d.ID)
+		if err != nil {
+			return err
+		}
+		defer hold.Release()
+	}
 	inputs := map[string]string{
 		"run_id": run.ID.String(),
 		"mode":   string(run.Mode),
@@ -424,6 +434,9 @@ func (s *Service) resend(ctx context.Context, d store.Dispatch) error {
 		return err
 	}
 	if err := s.send(ctx, repo, run, d, carried, nodes, repoConfig(repo)); err != nil {
+		if errors.Is(err, errNotSent) {
+			return nil
+		}
 		if permanentGitHubError(err) {
 			return s.failDispatch(ctx, repo, run, nil, err)
 		}
