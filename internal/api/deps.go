@@ -111,6 +111,9 @@ type RunService interface {
 	// UnlockByKey releases the orchestration lock of a stack addressed by
 	// repository and key.
 	UnlockByKey(ctx context.Context, actor string, req v1.UnlockRequest) (*v1.UnlockResponse, error)
+	// AcknowledgeRemoval clears the removed-with-resources flag of a
+	// stack by id.
+	AcknowledgeRemoval(ctx context.Context, actor string, stackID string, req v1.AcknowledgeRemovalRequest) error
 	// Rerun starts a run again.
 	Rerun(ctx context.Context, actor string, runID string) (*v1.Run, error)
 	// CanActOnRepo reports whether a GitHub user has push permission on a
@@ -213,6 +216,7 @@ type dataStore interface {
 	GetStack(ctx context.Context, id uuid.UUID) (store.Stack, error)
 	ListStacks(ctx context.Context, repoID int64, includeRemoved bool) ([]store.Stack, error)
 	ListLiveStacksOfRepos(ctx context.Context, repoIDs []int64) ([]store.Stack, error)
+	ListRemovedWithResources(ctx context.Context, repoIDs []int64) ([]store.Stack, error)
 	LatestRunStackForStack(ctx context.Context, stackID uuid.UUID, mode v1.RunMode, statuses ...v1.StackStatus) (store.StackRun, error)
 	StackHistory(ctx context.Context, stackID uuid.UUID, limit int, cursor string) ([]store.StackRun, string, error)
 	LatestDrift(ctx context.Context, stackID uuid.UUID) (store.Drift, error)

@@ -529,6 +529,10 @@ func (f *fakeRuns) UnlockByKey(_ context.Context, actor string, req v1.UnlockReq
 	return &v1.UnlockResponse{Released: []v1.LockInfo{{StackKey: req.StackKey, RunID: "r1"}}}, nil
 }
 
+func (f *fakeRuns) AcknowledgeRemoval(_ context.Context, actor string, stackID string, req v1.AcknowledgeRemovalRequest) error {
+	return f.record(runsCall{method: "AcknowledgeRemoval", actor: actor, stackID: stackID, body: req})
+}
+
 func (f *fakeRuns) Rerun(_ context.Context, actor string, runID string) (*v1.Run, error) {
 	if err := f.record(runsCall{method: "Rerun", actor: actor, runID: runID}); err != nil {
 		return nil, err

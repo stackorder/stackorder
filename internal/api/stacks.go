@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/store"
 )
 
@@ -291,7 +292,16 @@ func (s *server) repoStacks(w http.ResponseWriter, r *http.Request, id identity)
 	if err != nil {
 		return err
 	}
-	stacks, err := s.db.ListStacks(r.Context(), repo.ID, false)
+	removed, err := removedFilter(r)
+	if err != nil {
+		return err
+	}
+	var stacks []store.Stack
+	if removed {
+		stacks, err = s.db.ListRemovedWithResources(r.Context(), []int64{repo.ID})
+	} else {
+		stacks, err = s.db.ListStacks(r.Context(), repo.ID, false)
+	}
 	if err != nil {
 		return fmt.Errorf("list stacks: %w", err)
 	}
@@ -313,6 +323,17 @@ func (s *server) repoStacks(w http.ResponseWriter, r *http.Request, id identity)
 	return nil
 }
 
+func removedFilter(r *http.Request) (bool, error) {
+	switch v := r.URL.Query().Get("removed_with_resources"); v {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, &principal.InvalidError{Field: "removed_with_resources", Reason: "must be true or false"}
+	}
+}
+
 func (s *server) stacks(w http.ResponseWriter, r *http.Request, id identity) error {
 	ctx := r.Context()
 	limit, cursor, err := pageParams(r)
@@ -320,6 +341,10 @@ func (s *server) stacks(w http.ResponseWriter, r *http.Request, id identity) err
 		return err
 	}
 	if _, err := decodeKeyCursor(cursor); err != nil {
+		return err
+	}
+	removed, err := removedFilter(r)
+	if err != nil {
 		return err
 	}
 	repos, err := s.db.ListRepos(ctx, id.accounts()...)
@@ -332,7 +357,12 @@ func (s *server) stacks(w http.ResponseWriter, r *http.Request, id identity) err
 		byID[repo.ID] = repo
 		ids[i] = repo.ID
 	}
-	all, err := s.db.ListLiveStacksOfRepos(ctx, ids)
+	var all []store.Stack
+	if removed {
+		all, err = s.db.ListRemovedWithResources(ctx, ids)
+	} else {
+		all, err = s.db.ListLiveStacksOfRepos(ctx, ids)
+	}
 	if err != nil {
 		return fmt.Errorf("list stacks: %w", err)
 	}
