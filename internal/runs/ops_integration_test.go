@@ -684,6 +684,24 @@ func TestClosingThePullRequestStopsAnApplyNotDispatchedYet(t *testing.T) {
 	assert.Len(t, e.comments(7), n, "the stopped apply is not abandoned again")
 }
 
+func TestClosingThePullRequestStopsAPendingApplyPastItsGrace(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planRun := e.planned(7, headSHA)
+	applyID := e.stalledApply(7, planRun)
+	e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+	e.gh.FailNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", http.StatusBadGateway, 100)
+	require.Error(t, e.svc.Reconcile(e.ctx), "the first wave's pull request read fails, so the apply stays pending")
+	require.Equal(t, v1.RunPending, e.run(applyID).Status)
+
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
+		Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
+	})))
+	assert.Len(t, e.audit("apply_stopped"), 1, "the close stops an apply pending past the grace without reading the pull request")
+	assert.Equal(t, v1.RunFailed, e.run(applyID).Status)
+	assert.Empty(t, e.locks(), "no apply of the pull request reached a stack")
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestReconcileStopsAnApplyNotDispatchedYetWhoseCloseWasMissed(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	planRun := e.planned(7, headSHA)
