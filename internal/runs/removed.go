@@ -266,7 +266,7 @@ func (v planView) removalRefusal() string {
 
 func (v planView) removed() []v1.RemovedStack {
 	for _, r := range v.runs {
-		if len(r.Removed) > 0 {
+		if r.Removed != nil {
 			return r.Removed
 		}
 	}

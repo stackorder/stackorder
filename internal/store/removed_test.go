@@ -106,7 +106,7 @@ func TestRunRemovedStacks(t *testing.T) {
 	f := newFixture(t)
 	run, err := f.s.CreateRun(f.ctx, store.CreateRunParams{RepoID: f.repo.ID, SHA: "head", PRNumber: 7, Trigger: v1.TriggerPullRequest, Mode: v1.ModePlan})
 	require.NoError(t, err)
-	assert.Empty(t, run.Removed)
+	assert.Nil(t, run.Removed, "a run no graph upload resolved records nothing")
 	assert.Nil(t, run.ToV1().Removed)
 
 	removed := []v1.RemovedStack{
@@ -122,6 +122,8 @@ func TestRunRemovedStacks(t *testing.T) {
 	require.NoError(t, f.s.SetRunRemoved(f.ctx, run.ID, nil))
 	got, err = f.s.GetRun(f.ctx, run.ID)
 	require.NoError(t, err)
+	assert.NotNil(t, got.Removed, "a resolution that removes nothing is recorded")
 	assert.Empty(t, got.Removed)
+	assert.Nil(t, got.ToV1().Removed)
 	require.ErrorIs(t, f.s.SetRunRemoved(f.ctx, uuid.New(), nil), store.ErrNotFound)
 }
