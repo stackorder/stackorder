@@ -7,7 +7,7 @@
 
 Per-stack results are in the [run details](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70).
 
-The locks of `stacks/prod/cdn`, `stacks/prod/records`, `stacks/prod/apps` were released, because no apply of this pull request reached them.
+No apply of this pull request reached `stacks/prod/cdn`, `stacks/prod/records`, `stacks/prod/apps`, which are no longer locked.
 
 **Orchestration locks kept** on 1 stack, because the default branch no longer matches what is deployed:
 

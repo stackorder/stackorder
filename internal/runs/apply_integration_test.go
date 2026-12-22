@@ -1650,7 +1650,7 @@ func TestClosingThePullRequestStopsItsApply(t *testing.T) {
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
 	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`, `stacks/staging/vpc`\n")
 	assert.Contains(t, body, "- Not applied: `stacks/prod/eks`, `stacks/prod/apps`\n")
-	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
 	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
 	assert.NotContains(t, body, "**Apply failed**")
 	assert.Equal(t, gh.ConclusionFailure, e.check(report.CheckApply).Conclusion)
@@ -1749,7 +1749,7 @@ func TestClosingThePullRequestAfterAFailureReleasesTheBlockedStacks(t *testing.T
 	assert.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
 	body := e.lastComment(7)
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
-	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
 	assert.Contains(t, body, "**Orchestration locks kept** on 2 stacks")
 }
 
@@ -2113,7 +2113,7 @@ func TestStoppedApplyCommentTellsAReachedStackUnlockedByHandFromAReleasedOne(t *
 	}
 	require.Equal(t, v1.RunFailed, e.run(apply.ID).Status)
 	body := e.lastComment(7)
-	assert.Contains(t, body, "The lock of `stacks/prod/apps` was released, because no apply of this pull request reached it.")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/apps`, which is no longer locked.")
 	assert.Contains(t, body, "An apply of this pull request reached `stacks/prod/eks`, which is no longer locked: bring the default branch in line with what was applied to it.")
 }
 
@@ -2145,7 +2145,7 @@ func TestClosingThePullRequestUnlocksTheNoOpsItsApplyNeverDispatched(t *testing.
 	body := e.lastComment(7)
 	assert.True(t, strings.HasPrefix(body, "**Apply stopped.**"), body)
 	assert.Contains(t, body, "- No changes: `stacks/prod/eks`, `stacks/prod/apps`\n")
-	assert.Contains(t, body, "The locks of `stacks/prod/eks`, `stacks/prod/apps` were released")
+	assert.Contains(t, body, "No apply of this pull request reached `stacks/prod/eks`, `stacks/prod/apps`, which are no longer locked.")
 }
 
 func TestAStoppedApplyWaitsForItsDispatchedStacksWhenGitHubRefusesASiblingSend(t *testing.T) {
