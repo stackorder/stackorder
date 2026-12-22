@@ -337,7 +337,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 }
 
 func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int, closedAt *time.Time, actor string) error {
-	run, found, err := activeApply(ctx, s.st, repo.ID, pr, s.now())
+	run, found, err := unfinishedApply(ctx, s.st, repo.ID, pr)
 	if err != nil {
 		return storeErr(err, "apply runs of #%d", pr)
 	}
