@@ -1414,9 +1414,14 @@ dispatch, it adds the run warning that marks the run stopped and releases,
 through `store.ReleaseUnreachedLocks`, the locks of the run's stacks without
 a dispatch that no apply run of the pull request dispatched or ran; a
 `noop` row without a dispatch, a stack `markReplans` found unchanged before
-any wave, counts as never reached. Dispatch rows `dispatchStacks` committed
-before the close may still be sent, and their stacks count as dispatched
-unless Reconcile abandons a row GitHub never accepted, as below.
+any wave, counts as never reached. `send` holds the session-level
+advisory lock `send:<dispatch id>` (`store.TryHoldKey`) from before it
+reads the marker until it records the dispatch sent, and sends nothing
+once the run is stopped or another send holds the lock, so after the close
+neither the rest of a wave `dispatchStacks` is sending nor a resend that
+read the pull request as open reaches GitHub, while a request already on
+its way may, and its stacks count as dispatched unless Reconcile abandons
+a row GitHub never accepted, as below.
 `advanceApply` then ends the run once no dispatched stack is still running:
 `failed` when a stack is `failed`, `blocked`, `unknown` or `unconfirmed`, or
 a `planned` stack was never dispatched, `applied` otherwise, so an
@@ -1454,8 +1459,9 @@ for its workflow run by display title, as for any unbound dispatch, and
 binds it when GitHub accepted it after all, since the send may have
 succeeded before the server recorded it, and keeps it while a workflow run
 with its title could not be attributed. When no workflow run may be its
-own, Reconcile, under the same lock, completes it `cancelled` through
-`store.AbandonDispatch`, which
+own, Reconcile, under the same lock and only when `store.TryLockKey`
+gets `send:<dispatch id>`, so no send of it is under way, completes it
+`cancelled` through `store.AbandonDispatch`, which
 detaches its `planned` stacks so they count as never dispatched, and
 releases their locks the same way. `store.SetDispatchWorkflowRun` binds no
 first workflow run to a completed dispatch, so a send that races the
