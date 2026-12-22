@@ -117,6 +117,12 @@ func TestRemovalDependenciesInstanceAlias(t *testing.T) {
 	assert.Equal(t, refusal, removalDependencies(head, &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, app}}, removed),
 		"the instance of the dependent's own name")
 
+	unnamed := app
+	unnamed.Instance = ""
+	assert.Equal(t, refusal, removalDependencies(&v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{unnamed}, Edges: []v1.Edge{alias}},
+		&v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{network, staging, app}}, removed),
+		"a dependent uploaded without its instance takes it from its key")
+
 	other := v1.Stack{Key: "infra/app:qa", Path: "infra/app", Instance: "qa"}
 	head = &v1.Graph{Repo: "acme/infra", Stacks: []v1.Stack{other},
 		Edges: []v1.Edge{{From: v1.StackRef(other.Key), To: v1.StackRef("infra/network"), Type: v1.EdgeDependsOn}}}
