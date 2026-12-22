@@ -141,6 +141,13 @@ func (t *transport) target(r request) string {
 	return u
 }
 
+type retryCheckKey struct{}
+
+// WithRetryCheck makes each retry of a request made with ctx run check first, and end the call with its error when it fails.
+func WithRetryCheck(ctx context.Context, check func(context.Context) error) context.Context {
+	return context.WithValue(ctx, retryCheckKey{}, check)
+}
+
 func (t *transport) do(ctx context.Context, r request) (*response, error) {
 	var payload []byte
 	contentType := ""
@@ -159,7 +166,13 @@ func (t *transport) do(ctx context.Context, r request) (*response, error) {
 		attempts = 1
 	}
 	refreshed := false
+	check, _ := ctx.Value(retryCheckKey{}).(func(context.Context) error)
 	for attempt := 1; ; attempt++ {
+		if attempt > 1 && check != nil {
+			if err := check(ctx); err != nil {
+				return nil, fmt.Errorf("gh: %s %s: %w", r.method, r.route, err)
+			}
+		}
 		token := ""
 		if r.auth != nil {
 			tok, err := r.auth.token(ctx)
