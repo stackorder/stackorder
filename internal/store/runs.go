@@ -121,7 +121,9 @@ type Run struct {
 	// status.
 	RenderDueAt *time.Time `db:"render_due_at"`
 	// Removed lists the stacks of the default-branch graph that a plan
-	// run's head commit removes, as its resolution found them.
+	// run's head commit removes, as its resolution found them. It is nil
+	// until a graph upload resolves the run, and empty but not nil when
+	// that resolution found none.
 	Removed []v1.RemovedStack `db:"removed_stacks"`
 }
 
@@ -454,7 +456,7 @@ func (s *Store) SetRunGraph(ctx context.Context, id, graphID uuid.UUID, waves in
 }
 
 // SetRunRemoved records the stacks of the default-branch graph that the
-// run's head commit removes.
+// run's head commit removes; nil records that it removes none.
 func (s *Store) SetRunRemoved(ctx context.Context, id uuid.UUID, removed []v1.RemovedStack) error {
 	return s.execOne(ctx, "set run removed stacks", `
 		UPDATE runs SET removed_stacks = $2 WHERE id = $1`,

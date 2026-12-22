@@ -1145,9 +1145,10 @@ its directory, or when `stackorder.yaml` is a changed path and the directory
 exists at the head (Contents API, `Service.pathAt`), with its `stack_resources.total` and `stacks.state_object`,
 else the state object its default-branch backend names. The list is
 returned as `removed`, kept in `runs.removed_stacks` by
-`recordResolution`, and rendered from there into `stackorder/resolve`
-(`report.Options.Removed` from the rendered run) and the sticky comment
-(from the plan view's runs). `runs.removalDependencies` then refuses a
+`recordResolution` (`[]` for none, `NULL` on a run no upload resolved), and
+rendered from there into `stackorder/resolve` (`report.Options.Removed`
+from the rendered run) and the sticky comment (from the newest run of the
+plan view whose column is not `NULL`). `runs.removalDependencies` then refuses a
 `depends_on` edge of the stored graph to a removed stack, and a
 `reads_state` edge of the default graph from a local stack the stored graph
 still lists, unless the stored graph has that reader read the same

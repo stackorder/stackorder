@@ -165,6 +165,7 @@ func TestPlanViewRemovalRefusal(t *testing.T) {
 	assert.Empty(t, planView{}.removalRefusal())
 
 	removed := []v1.RemovedStack{{Key: "stacks/prod/vpc"}}
-	assert.Equal(t, removed, planView{runs: []store.Run{{}, {Removed: removed}}}.removed())
+	assert.Equal(t, removed, planView{runs: []store.Run{{}, {Removed: removed}}}.removed(), "a newer run no graph upload resolved keeps the older list")
+	assert.Empty(t, planView{runs: []store.Run{{Removed: []v1.RemovedStack{}}, {Removed: removed}}}.removed(), "a newer resolution that removes nothing replaces it")
 	assert.Nil(t, planView{}.removed())
 }
