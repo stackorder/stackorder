@@ -2313,6 +2313,74 @@ func TestASiblingDispatchDoesNotCarryTheStackOfARefusedOne(t *testing.T) {
 	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
 }
 
+func TestASiblingDispatchCannotReportAStackAbandonedBetweenItsRunAndStackReads(t *testing.T) {
+	const (
+		dns   = "stacks/prod/dns"
+		route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	)
+	cfg := baseConfig()
+	cfg.Apply.MaxParallel = 1
+	e := newEnv(t, cfg)
+	g := testGraph(headSHA)
+	g.Stacks = append(g.Stacks, v1.Stack{Key: dns, Path: dns})
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlanGraph(7, g, "modules/vpc/main.tf", dns+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	e.gh.BeforeNext(route, func() {
+		e.gh.BeforeNext(route, func() { e.gh.FailNext(route, http.StatusServiceUnavailable, 1) })
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 2, "the send of the production chunk of vpc failed and waits for Reconcile")
+	require.Equal(t, []string{dns}, entryKeys(entries(t, ds[0])))
+	var vpcDispatch uuid.UUID
+	dispatches, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	for _, d := range dispatches {
+		if d.Environment == "production" && d.SentAt == nil {
+			vpcDispatch = d.ID
+		}
+	}
+	require.NotEqual(t, uuid.Nil, vpcDispatch)
+	sibling := e.dispatchJob(ds[0].RunID, "production")
+	_, err = e.svc.GetRunForPrincipal(e.ctx, sibling, apply.ID)
+	require.NoError(t, err)
+
+	tx, err := e.st.Pool().Begin(e.ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(e.ctx) }()
+	_, err = tx.Exec(e.ctx, `LOCK TABLE run_stacks IN ACCESS EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	reported := make(chan error, 1)
+	go func() {
+		_, err := e.svc.RecordResult(e.ctx, sibling, apply.ID, vpc, applyResult(true))
+		reported <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := e.st.Pool().QueryRow(e.ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'run_stacks'::regclass)`).Scan(&waiting)
+		return err == nil && waiting
+	}, 10*time.Second, 10*time.Millisecond, "the result read the run and waits to read the stack")
+	_, err = tx.Exec(e.ctx, `UPDATE runs SET warnings = warnings || to_jsonb($2::text) WHERE id = $1`,
+		apply.ID, "Pull request #7 was closed without merging during this apply: stacks already dispatched finish, and no further stack is dispatched.")
+	require.NoError(t, err, "a close stops the run")
+	tag, err := tx.Exec(e.ctx, `
+		WITH d AS (UPDATE dispatches SET completed_at = now(), conclusion = 'cancelled' WHERE id = $1 RETURNING id)
+		UPDATE run_stacks SET dispatch_id = NULL WHERE dispatch_id IN (SELECT id FROM d)`, vpcDispatch)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected(), "Reconcile abandons the unsent vpc dispatch")
+	require.NoError(t, tx.Commit(e.ctx))
+
+	require.Error(t, <-reported, "the dns workflow run cannot report the abandoned vpc stack")
+	assert.Equal(t, v1.StackPlanned, stackStatuses(e.run(apply.ID))[vpc])
+	_, err = e.svc.RecordResult(e.ctx, sibling, apply.ID, dns, applyResult(true))
+	require.NoError(t, err, "the dns workflow run still reports its own stack")
+}
+
 func TestAStoppedApplyKeepsADispatchWhoseResendGitHubRefused(t *testing.T) {
 	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
 	e := newEnv(t, baseConfig())
