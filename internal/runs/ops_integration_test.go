@@ -718,6 +718,29 @@ func TestClosingThePullRequestStopsAStalePendingApplyBesideANewerOne(t *testing.
 	assert.Equal(t, v1.RunApplying, e.run(newer.ID).Status, "the newer apply waits for its dispatched stacks")
 }
 
+func TestClosingThePullRequestStopsAnOlderApplyWhenANewerOnesPullRequestReadFails(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planRun := e.planned(7, headSHA)
+	staleID := e.stalledApply(7, planRun)
+	e.clock.Set(e.run(staleID).CreatedAt.Add(3 * time.Minute))
+	e.comment(7, applier, "stackorder apply")
+	newer := e.applyRun(7)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE runs SET created_at = date_trunc('second', created_at) + interval '500 milliseconds' WHERE id = $1`, newer.ID)
+	require.NoError(t, err)
+	_, err = e.st.Pool().Exec(e.ctx, `UPDATE runs SET created_at = created_at - interval '5 minutes' WHERE id = $1`, staleID)
+	require.NoError(t, err)
+	run, err := e.st.GetRun(e.ctx, uuid.MustParse(newer.ID))
+	require.NoError(t, err)
+	closedAt := run.CreatedAt.Truncate(time.Second)
+
+	e.gh.FailNext("GET /repos/{owner}/{repo}/pulls/{pull_number}", http.StatusBadGateway, 100)
+	closed := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{Number: 7, State: gh.IssueClosed, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author}, ClosedAt: &closedAt})
+	require.Error(t, e.svc.HandlePullRequest(e.ctx, closed), "the close in the newer apply's second needs a pull request read")
+	assert.Len(t, e.audit("apply_stopped"), 1, "the older apply, created before the close, is stopped all the same")
+	assert.True(t, e.run(staleID).Status.Terminal())
+	assert.Equal(t, v1.RunApplying, e.run(newer.ID).Status)
+}
+
 func TestReconcileStopsAnApplyNotDispatchedYetWhoseCloseWasMissed(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	planRun := e.planned(7, headSHA)

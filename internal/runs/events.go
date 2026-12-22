@@ -342,6 +342,7 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int,
 		return storeErr(err, "apply runs of #%d", pr)
 	}
 	var stoppedAny bool
+	var errs []error
 	for _, run := range runs {
 		if !stoppable(run) {
 			continue
@@ -354,13 +355,11 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int,
 			// closed_at has whole seconds, so only the pull request tells a close in the apply's second apart.
 			stopped, err = s.stopIfClosed(ctx, repo, run, actor)
 		}
-		if err != nil {
-			return err
-		}
+		errs = append(errs, err)
 		stoppedAny = stoppedAny || stopped
 	}
-	if stoppedAny {
-		return nil
+	if err := errors.Join(errs...); err != nil || stoppedAny {
+		return err
 	}
 	locks, err := s.st.ListLocks(ctx, repo.ID)
 	if err != nil {
