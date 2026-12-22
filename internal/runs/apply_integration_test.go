@@ -1849,6 +1849,28 @@ func TestClosingThePullRequestKeepsAnUnsentDispatchWhileItsWorkflowRunsCannotBeL
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestACloseDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {
+	const route = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.BeforeNext(route, func() {
+		e.closePull(7)
+		e.gh.SecondaryRateLimitNext(time.Second)
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	assert.Empty(t, e.gh.Dispatches(), "GitHub refused the first attempt, and the close came before its retry")
+	assert.Len(t, e.audit("apply_stopped"), 1)
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Empty(t, e.gh.Dispatches())
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunFailed, r.Status)
+	assert.Empty(t, e.locks(), "no stack was reached")
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**Apply stopped.**"), e.lastComment(7))
+}
+
 func TestALateCloseDoesNotStopAnApplyStartedAfterIt(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

@@ -215,16 +215,22 @@ func (s *Service) holdSend(ctx context.Context, runID, dispatchID uuid.UUID) (*s
 	if !held {
 		return nil, errNotSent
 	}
-	run, err := s.st.GetRun(ctx, runID)
-	if err != nil {
+	if err := s.stillSendable(ctx, runID); err != nil {
 		hold.Release()
-		return nil, storeErr(err, "run %s", runID)
-	}
-	if stoppedByClose(run) {
-		hold.Release()
-		return nil, errNotSent
+		return nil, err
 	}
 	return hold, nil
+}
+
+func (s *Service) stillSendable(ctx context.Context, runID uuid.UUID) error {
+	run, err := s.st.GetRun(ctx, runID)
+	if err != nil {
+		return storeErr(err, "run %s", runID)
+	}
+	if stoppedByClose(run) {
+		return errNotSent
+	}
+	return nil
 }
 
 func (s *Service) settleStopped(ctx context.Context, id uuid.UUID) error {

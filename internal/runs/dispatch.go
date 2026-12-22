@@ -377,6 +377,7 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 			return err
 		}
 		defer hold.Release()
+		ctx = gh.WithRetryCheck(ctx, func(ctx context.Context) error { return s.stillSendable(ctx, run.ID) })
 	}
 	inputs := map[string]string{
 		"run_id": run.ID.String(),
@@ -386,6 +387,9 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 		"stacks": string(entries),
 	}
 	err = c.DispatchWorkflow(ctx, repo.FullName, s.cfg.WorkflowFile, repo.DefaultBranch, inputs)
+	if errors.Is(err, errNotSent) {
+		return errNotSent
+	}
 	s.m.Dispatched(run.Mode, err == nil)
 	if err != nil {
 		return &dispatchError{mode: run.Mode, wave: d.Wave, runID: run.ID, stacks: len(rows), size: inputsSize(inputs), err: err}
