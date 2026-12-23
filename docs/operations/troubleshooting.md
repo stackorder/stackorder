@@ -11,6 +11,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | A neutral `unconfirmed` check | [Unconfirmed checks](#unconfirmed) |
 | A comment refusing `stackorder apply` | [Apply refused](#apply-refused) |
 | `stackorder/apply` red, stacks `blocked` | [Apply failed in a wave](#apply-failed) |
+| An apply or plan that must stop, or a run `cancelled` | [Stop a run in progress](#cancel-run) |
 | Applies refused with `locked` after a PR was closed | [Locks after a closed PR](#locks-after-close) |
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
 | `stackorder/plan` in progress after the plan workflow run finished, or a plan check titled `Result unknown: the job ended without reporting` | [Plan job ended without reporting](#plan-unreported) |
@@ -104,6 +105,19 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 
 **Fix.** Read the failed job's log, fix the code and push. The push invalidates the old plans and re-plans. Comment `stackorder apply` again; stacks that already applied plan as no-ops or small diffs, and the waves run from the start.
 
+## Stop a run in progress {#cancel-run}
+
+**Symptom.** Something looks wrong after a wave, and the next waves must not start; or a plan or drift run is no longer wanted. Or a run is `cancelled`, with an "Apply cancelled" or "Plan cancelled" reply.
+
+**Why.** Without a cancel, a run dispatches each wave as soon as the one before it finishes cleanly. A cancel stops that. It moves the run to `cancelled` at once, so no further wave is dispatched and no stack whose job has not started applies: every stack still `pending` or `planned`, and every stack whose job GitHub still lists as queued or waiting for approval, becomes `cancelled`, and a job that starts later refuses to apply and reports its stack `cancelled` too (with a CLI older than the server the job only refuses, and the stack becomes `unknown` when its workflow run ends). By default a cancel never interrupts Terraform: jobs that already confirmed their run with the server run to the end and report as usual, and the run posts its reply once they have. A plan or drift run, which writes nothing, also has its workflow runs cancelled. Cancelling the `stackorder-run.yml` workflow run in GitHub has the same effect on the stacks of that workflow run: those whose job never started are `cancelled`, only those whose job had started are `unknown`, and the run ends `cancelled` with a warning that names the workflow run.
+
+**Fix.**
+
+1. Cancel the run. With push permission, comment `stackorder cancel` on the pull request, which cancels its newest plan or apply that has not finished, or press **Cancel run** on the run page. With an [API key](/reference/server-configuration#api-keys) that is not read-only, call [`POST /v1/runs/{id}/cancel`](/reference/api#cancel). Every cancel is audited as `run_cancelled`.
+2. To stop stacks that are applying too, call the endpoint with `{"interrupt": true}`. It also cancels the apply's workflow runs, so GitHub interrupts the running jobs; the CLI forwards one interrupt to Terraform or OpenTofu. An interrupted stack is `failed` when its result arrives, and `unknown` otherwise.
+3. Read the reply. It lists the stacks applied, cancelled and still unknown. A `cancelled` stack was not touched and needs nothing. Treat an `unknown` stack as in [Runner died mid-apply](#force-state): check its state and state lock, then release its lock with `stackorder unlock --force-state <stack>`.
+4. Locks follow the rule of a failed apply. After a `stackorder apply` comment the pull request keeps its locks once any apply of it reached a stack; when none did, because every stack was cancelled before its job started, the run releases them. An `on_merge` or manual apply releases its locks when it ends. Comment `stackorder apply` to apply the rest, or `stackorder unlock` to give the stacks up.
+
 ## Locks after a closed PR {#locks-after-close}
 
 **Symptom.** A PR that applied was closed without merging. It got a warning comment, or an "Apply stopped" comment when it was closed while `stackorder apply` ran, and other PRs touching the same stacks are refused with `locked`.
@@ -183,7 +197,7 @@ A timeout of `0` makes jobs fail at once on a held lock, as before Stackorder wa
 2. Release the stale lock as in step 2 of [Runner died mid-apply](#force-state), with `tofu force-unlock <LOCK_ID>` or `terraform force-unlock <LOCK_ID>` from the stack directory. The lock id is in the `Error acquiring the state lock` message.
 3. Push again or comment `stackorder plan` to re-plan.
 
-If the cancelled job was an apply, check its state in either case: resources it was creating may exist without being in state. A stack whose apply the interrupt stopped is `failed` once its result reaches the server. After a `stackorder apply` comment the pull request keeps its Stackorder locks as in [Apply failed in a wave](#apply-failed); an `on_merge` or manual apply releases them when its run ends, so nothing stops another apply of the stack while you check it. Neither releases the backend's state lock, which the steps above cover. A stack of a comment-requested or `on_merge` apply whose result did not arrive is `unknown`; follow [Runner died mid-apply](#force-state) before applying again. A manual apply, `stackorder apply --local`, has no workflow run whose end could mark it `unknown`: without its result the run stays `applying` and keeps the stack's Stackorder lock. Check the state and the state lock as in steps 1 and 2 of [Runner died mid-apply](#force-state), then release the Stackorder lock with `stackorder unlock --force-state <stack>`.
+If the cancelled job was an apply, check its state in either case: resources it was creating may exist without being in state. A stack whose apply the interrupt stopped is `failed` once its result reaches the server. After a `stackorder apply` comment the pull request keeps its Stackorder locks as in [Apply failed in a wave](#apply-failed); an `on_merge` or manual apply releases them when its run ends, so nothing stops another apply of the stack while you check it. Neither releases the backend's state lock, which the steps above cover. A stack whose job had not started when the workflow run was cancelled is `cancelled` and was not touched (see [Stop a run in progress](#cancel-run)). A stack of a comment-requested or `on_merge` apply whose job had started and whose result did not arrive is `unknown`; follow [Runner died mid-apply](#force-state) before applying again. A manual apply, `stackorder apply --local`, has no workflow run whose end could mark it `unknown`: without its result the run stays `applying` and keeps the stack's Stackorder lock. Check the state and the state lock as in steps 1 and 2 of [Runner died mid-apply](#force-state), then release the Stackorder lock with `stackorder unlock --force-state <stack>`.
 
 ## Lost webhooks {#lost-webhooks}
 
