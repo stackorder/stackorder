@@ -181,6 +181,7 @@ type repoState struct {
 	artifacts     map[int64][]gh.Artifact
 	pending       map[int64][]gh.PendingDeployment
 	deletedRuns   map[int64]bool
+	cancelled     []int64
 	issues        []*gh.Issue
 	moved         map[int]string
 	runNumber     int
@@ -1203,6 +1204,16 @@ func (s *Server) WorkflowRuns(repo string) []gh.WorkflowRun {
 		out[i] = *r
 	}
 	return out
+}
+
+func (s *Server) CancelledWorkflowRuns(repo string) []int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repos[strings.ToLower(repo)]
+	if !ok {
+		return nil
+	}
+	return slices.Clone(rs.cancelled)
 }
 
 // ProtectionRuleDecisions returns every deployment protection rule review,

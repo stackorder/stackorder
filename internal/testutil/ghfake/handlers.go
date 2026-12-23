@@ -89,6 +89,7 @@ func (s *Server) routes() {
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", authToken, s.listJobs)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs", authToken, s.listAttemptJobs)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts", authToken, s.listArtifacts)
+	s.handle("POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel", authToken, s.cancelRun)
 	s.handle("POST /repos/{owner}/{repo}/actions/runs/{run_id}/deployment_protection_rule", authToken, s.reviewProtectionRule)
 	s.handle("GET /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments", authToken, s.pendingDeployments)
 
@@ -1273,6 +1274,27 @@ func (s *Server) pendingDeployments(w http.ResponseWriter, r *http.Request, c *c
 	if rs, id, ok := s.runData(w, r, c); ok {
 		writeJSON(w, http.StatusOK, append([]gh.PendingDeployment{}, rs.pending[id]...))
 	}
+}
+
+func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs, ok := s.repoFor(w, r, c)
+	if !ok {
+		return
+	}
+	id := pathInt(r, "run_id")
+	run := s.findRun(rs.repo.FullName, id)
+	switch {
+	case run == nil:
+		writeError(w, http.StatusNotFound, "Not Found")
+		return
+	case run.Status == gh.RunStatusCompleted:
+		writeError(w, http.StatusConflict, "Cannot cancel a workflow run that is completed.")
+		return
+	}
+	rs.cancelled = append(rs.cancelled, id)
+	writeJSON(w, http.StatusAccepted, map[string]any{})
 }
 
 func (s *Server) reviewProtectionRule(w http.ResponseWriter, r *http.Request, c *caller) {
