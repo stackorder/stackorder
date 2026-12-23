@@ -126,6 +126,7 @@ function RemovedStacks({ owner, repo }: { owner: string; repo: string }) {
         open={target !== undefined}
         stackId={target?.stack.id ?? ''}
         stackKey={target?.stack.key ?? ''}
+        removedAt={target?.stack.removed_at}
         onClose={() => {
           setTarget(undefined);
         }}
