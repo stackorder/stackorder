@@ -175,6 +175,35 @@ func TestRemovalCheckCutShortByTheRequestStillRefusesPlans(t *testing.T) {
 	assert.Contains(t, e.lastComment(7), "was refused.** The server could not check whether this pull request removes a stack")
 }
 
+func TestUncheckedRemovalLeavesARunAnotherAttemptTookOver(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+	e.gh.SetContents(repoName, headSHA, legacy+"/main.tf", []byte("terraform {}\n"))
+	job := e.planJob(7)
+	req := v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan, WorkflowRunID: 101, Attempt: 1}
+	created, err := e.svc.CreateRun(e.ctx, job.p, req)
+	require.NoError(t, err)
+	claims := *job.p.Claims
+	claims.RunAttempt = "2"
+	again := principal.Principal{Kind: principal.OIDC, Login: claims.Actor, Claims: &claims}
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/contents/{path...}", func() {
+		retry := req
+		retry.Attempt = 2
+		took, err := e.svc.CreateRun(e.ctx, again, retry)
+		assert.NoError(t, err)
+		assert.Equal(t, created.RunID, took.RunID, "the new attempt takes over the pending run")
+	})
+	e.gh.FailNext("GET /repos/{owner}/{repo}/contents/{path...}", http.StatusServiceUnavailable, 100)
+
+	_, err = e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml"}})
+	require.Error(t, err)
+	run := e.storedRun(created.RunID)
+	assert.Equal(t, v1.RunPending, run.Status, "the earlier attempt does not fail the run the new one owns")
+	assert.Nil(t, run.GraphID)
+	assert.Equal(t, 2, run.WorkflowRunAttempt)
+}
+
 func removedKeys(removed []v1.RemovedStack) []string {
 	keys := make([]string, 0, len(removed))
 	for _, r := range removed {

@@ -345,7 +345,8 @@ func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []st
 		if before, err = tx.GetRun(ctx, run.ID); err != nil {
 			return err
 		}
-		if before.Status != v1.RunPending && before.Status != v1.RunPlanning {
+		if before.Status != v1.RunPending && before.Status != v1.RunPlanning ||
+			before.WorkflowRunID != run.WorkflowRunID || before.WorkflowRunAttempt != run.WorkflowRunAttempt {
 			return nil
 		}
 		if err := tx.UpsertRunStacks(ctx, run.ID, rows); err != nil {
