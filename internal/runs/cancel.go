@@ -315,15 +315,19 @@ func (s *Service) cancelLateWorkflowRun(ctx context.Context, repo store.Repo, d 
 	return nil
 }
 
-func (s *Service) abandonCancelled(ctx context.Context, d store.Dispatch) (bool, error) {
+func (s *Service) dispatchCancelled(ctx context.Context, d store.Dispatch) (bool, error) {
 	run, err := s.st.GetRun(ctx, d.RunID)
 	if err != nil {
 		return false, storeErr(err, "run %s", d.RunID)
 	}
-	if run.Status != v1.RunCancelled {
-		return false, nil
+	return run.Status == v1.RunCancelled, nil
+}
+
+func (s *Service) abandonCancelled(ctx context.Context, d store.Dispatch) (bool, error) {
+	if cancelled, err := s.dispatchCancelled(ctx, d); err != nil || !cancelled {
+		return false, err
 	}
-	_, err = s.st.AbandonUnsentDispatch(ctx, d.ID, gh.ConclusionCancelled)
+	_, err := s.st.AbandonUnsentDispatch(ctx, d.ID, gh.ConclusionCancelled)
 	if err != nil && !errors.Is(err, store.ErrConflict) {
 		return false, storeErr(err, "abandon dispatch %s", d.ID)
 	}

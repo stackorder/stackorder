@@ -383,8 +383,13 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 			if age < unboundGrace {
 				continue
 			}
-			if abandoned, err := s.abandonCancelled(ctx, d); err != nil || abandoned {
+			cancelled, err := s.dispatchCancelled(ctx, d)
+			if err != nil {
 				errs = append(errs, err)
+				continue
+			}
+			if cancelled {
+				unbound = append(unbound, d)
 				continue
 			}
 			stopped, err := s.dispatchStopped(ctx, d)
@@ -502,6 +507,10 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		}
 		if listed && d.SentAt == nil && unattributed[title] == 0 {
 			if abandoned, err := s.abandonStopped(ctx, repo, d); err != nil || abandoned {
+				errs = append(errs, err)
+				continue
+			}
+			if abandoned, err := s.abandonCancelled(ctx, d); err != nil || abandoned {
 				errs = append(errs, err)
 				continue
 			}

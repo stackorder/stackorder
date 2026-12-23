@@ -547,3 +547,31 @@ func TestCancelOfAManualApplyKeepsItsStackAndLocksUntilItsResult(t *testing.T) {
 	assert.Equal(t, v1.RunCancelled, e.run(manual.RunID).Status)
 	assert.Empty(t, e.locks(), "the result settles the cancelled manual run")
 }
+
+func TestReconcileCancelsAWorkflowRunGitHubAcceptedForADispatchOfACancelledRunNotMarkedSent(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 10)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	e.gh.ClearFailures()
+	plans, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	runID := plans[0].ID
+	ds, err := e.st.ListDispatches(e.ctx, runID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	require.Nil(t, ds[0].SentAt)
+	accepted := e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{Path: ".github/workflows/stackorder-run.yml", Event: "workflow_dispatch",
+		DisplayTitle: "stackorder plan " + runID.String() + " wave " + strconv.Itoa(ds[0].Wave), Status: gh.RunStatusInProgress})
+
+	_, err = e.svc.CancelRun(e.ctx, applier, runID.String(), v1.CancelRunRequest{})
+	require.NoError(t, err)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	assert.Equal(t, []int64{accepted.ID}, e.gh.CancelledWorkflowRuns(repoName), "reconcile finds the workflow run GitHub accepted and cancels it")
+	assert.Empty(t, e.gh.Dispatches(), "a dispatch of a cancelled run is not resent")
+	bound, err := e.st.FindDispatchByWorkflowRun(e.ctx, accepted.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ds[0].ID, bound.ID)
+}
