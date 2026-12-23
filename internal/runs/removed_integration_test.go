@@ -205,6 +205,26 @@ func TestUncheckedRemovalLeavesARunAnotherAttemptTookOver(t *testing.T) {
 	assert.Equal(t, 2, run.WorkflowRunAttempt)
 }
 
+func TestUncheckedRemovalOfAnEarlierAttemptLeavesTheRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+	e.gh.SetContents(repoName, headSHA, legacy+"/main.tf", []byte("terraform {}\n"))
+	first := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, first.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	second := withAttempt(first, 2)
+	_, err = e.svc.CreateRun(e.ctx, second.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/contents/{path...}", http.StatusServiceUnavailable, 100)
+
+	_, err = e.svc.UploadGraph(e.ctx, first.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml"}})
+	require.Error(t, err)
+	run := e.storedRun(created.RunID)
+	assert.Equal(t, v1.RunPending, run.Status, "a delayed upload of an earlier attempt does not settle the run the new attempt owns")
+	assert.Nil(t, run.GraphID)
+}
+
 func removedKeys(removed []v1.RemovedStack) []string {
 	keys := make([]string, 0, len(removed))
 	for _, r := range removed {
