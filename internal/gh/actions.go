@@ -230,6 +230,16 @@ func (c *Client) ListArtifacts(ctx context.Context, repo string, runID int64) ([
 	return list[Artifact](ctx, c, "/repos/{owner}/{repo}/actions/runs/{run_id}/artifacts", rp+"/actions/runs/"+i64(runID)+"/artifacts", nil, "artifacts", 0)
 }
 
+// CancelWorkflowRun fails with a 409 for a workflow run that completed.
+func (c *Client) CancelWorkflowRun(ctx context.Context, repo string, runID int64) error {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return err
+	}
+	return c.callIdempotent(ctx, http.MethodPost, "/repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+		rp+"/actions/runs/"+i64(runID)+"/cancel", nil, nil)
+}
+
 // ReviewDeploymentProtectionRule answers a deployment_protection_rule
 // event for the App's own custom protection rule. state is approved or
 // rejected.

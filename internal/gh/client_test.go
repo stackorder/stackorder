@@ -72,6 +72,7 @@ func TestInvalidRepositoryNameEveryMethod(t *testing.T) {
 		"AttemptJobs":    func() error { _, err := c.ListWorkflowRunAttemptJobs(ctx, bad, 1, 1); return err },
 		"ListArtifacts":  func() error { _, err := c.ListArtifacts(ctx, bad, 1); return err },
 		"ReviewRule":     func() error { return c.ReviewDeploymentProtectionRule(ctx, bad, 1, "e", "approved", "") },
+		"CancelRun":      func() error { return c.CancelWorkflowRun(ctx, bad, 1) },
 		"Pending":        func() error { _, err := c.ListPendingDeployments(ctx, bad, 1); return err },
 		"GetContents":    func() error { _, err := c.GetContents(ctx, bad, "p", ""); return err },
 		"ListDir":        func() error { _, err := c.ListDir(ctx, bad, "p", ""); return err },
@@ -988,6 +989,21 @@ func TestJobsArtifactsAndPendingDeployments(t *testing.T) {
 	} {
 		require.ErrorIs(t, f(), gh.ErrNotFound)
 	}
+}
+
+func TestCancelWorkflowRun(t *testing.T) {
+	fake, c := setup(t)
+	ctx := context.Background()
+	running := fake.AddWorkflowRun(repo, gh.WorkflowRun{Status: gh.RunStatusInProgress})
+	done := fake.AddWorkflowRun(repo, gh.WorkflowRun{Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionSuccess})
+
+	require.NoError(t, c.CancelWorkflowRun(ctx, repo, running.ID))
+	assert.Equal(t, []int64{running.ID}, fake.CancelledWorkflowRuns(repo))
+	var apiErr *gh.APIError
+	require.ErrorAs(t, c.CancelWorkflowRun(ctx, repo, done.ID), &apiErr, "GitHub refuses to cancel a completed run")
+	assert.Equal(t, http.StatusConflict, apiErr.Status)
+	require.ErrorIs(t, c.CancelWorkflowRun(ctx, repo, 1), gh.ErrNotFound)
+	assert.Len(t, fake.CancelledWorkflowRuns(repo), 1)
 }
 
 func TestReviewDeploymentProtectionRule(t *testing.T) {
