@@ -256,7 +256,7 @@ func removalRefusal(refused []string) string {
 }
 
 func (v planView) removalRefusal() string {
-	i := slices.IndexFunc(v.runs, func(r store.Run) bool { return r.GraphID != nil })
+	i := slices.IndexFunc(v.runs, func(r store.Run) bool { return r.Removed != nil })
 	if i < 0 || v.runs[i].Status != v1.RunFailed {
 		return ""
 	}
@@ -281,7 +281,7 @@ func removalRefusedAt(ctx context.Context, db *store.Store, repoID int64, pr int
 			return "", storeErr(err, "plan runs of pull request %d", pr)
 		}
 		for _, r := range runs {
-			if r.Status != v1.RunSuperseded && r.GraphID != nil {
+			if r.Status != v1.RunSuperseded && r.Removed != nil {
 				return planView{runs: []store.Run{r}}.removalRefusal(), nil
 			}
 		}

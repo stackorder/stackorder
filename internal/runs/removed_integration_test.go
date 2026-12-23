@@ -252,6 +252,35 @@ func TestApplyOfAnEarlierPlanKeepsTheRemovalRefusal(t *testing.T) {
 	assert.Empty(t, e.gh.Dispatches(), "the earlier plan cannot be applied while the commit's removal is refused")
 }
 
+func TestServerPlanDoesNotHideALaterRemovalRefusal(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
+	changed := []string{vpc + "/main.tf", eks + "/main.tf"}
+	runID, _, err := e.uploadPlan(7, head, changed...)
+	require.NoError(t, err)
+	e.comment(7, applier, "stackorder plan stacks/dev/other")
+	require.Len(t, e.gh.Dispatches(), 1, "a server plan of a stack the run does not plan")
+
+	e.saveDefaultGraph()
+	job := e.planJob(7)
+	run := e.storedRun(runID)
+	claims := *job.p.Claims
+	claims.RunID, claims.RunAttempt = fmt.Sprint(run.WorkflowRunID), fmt.Sprint(run.WorkflowRunAttempt)
+	same := principal.Principal{Kind: principal.OIDC, Login: claims.Actor, Claims: &claims}
+	_, err = e.svc.UploadGraph(e.ctx, same, runID, v1.GraphUploadRequest{Graph: head, ChangedPaths: changed})
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid, "the repeated upload of the run records the refusal")
+	require.Equal(t, v1.RunFailed, e.storedRun(runID).Status)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "This pull request removes a stack that a stack left in the graph still depends on")
+	e.comment(7, applier, "stackorder plan "+eks)
+	assert.Contains(t, e.lastComment(7), "was refused.** This pull request removes a stack that a stack left in the graph still depends on")
+	assert.Len(t, e.gh.Dispatches(), 1, "the newer server plan does not hide the refusal")
+}
+
 func TestRemovalRefusalOfAnEarlierAttemptLeavesTheRun(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
