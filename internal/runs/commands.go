@@ -622,8 +622,11 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		return tx.SetRunGraph(ctx, run.ID, graphID, last+1, nil)
 	})
 	if errors.Is(err, errApplyRunning) {
-		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks,
-			Reason: fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)}}, nil
+		reason := fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)
+		if running.Status == v1.RunCancelled {
+			reason = fmt.Sprintf("apply run %s of this pull request was cancelled, but stacks it started are still applying; wait for them to finish before applying again", running.ID)
+		}
+		return store.Run{}, []report.GateFailure{{Layer: report.LayerLocks, Reason: reason}}, nil
 	}
 	if errors.Is(err, errDependencyOrder) {
 		return store.Run{}, order, nil
@@ -673,6 +676,14 @@ func activeApply(ctx context.Context, db *store.Store, repoID int64, pr int, now
 		switch {
 		case r.Status == v1.RunApplying, r.Status == v1.RunPlanned:
 			return r, true, nil
+		case r.Status == v1.RunCancelled && r.CancelSettledAt == nil:
+			rows, err := db.GetRunStacks(ctx, r.ID)
+			if err != nil {
+				return store.Run{}, false, err
+			}
+			if len(runningKeys(r, rows)) > 0 {
+				return r, true, nil
+			}
 		case r.Status == v1.RunPending && now.Sub(r.CreatedAt) < unboundGrace:
 			return r, true, nil
 		}

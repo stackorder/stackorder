@@ -236,6 +236,28 @@ func TestCancelKeepsTheStacksOfADispatchNotBoundYet(t *testing.T) {
 	assert.Empty(t, e.locks())
 }
 
+func TestApplyIsRefusedWhileACancelledApplyStillApplies(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	e.setJob(stage, staging, gh.RunStatusInProgress)
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "apply run "+apply.ID+" of this pull request was cancelled, but stacks it started are still applying")
+	assert.Len(t, e.gh.Dispatches(), 2, "no overlapping apply is dispatched")
+	assert.Equal(t, apply.ID, e.applyRun(7).ID)
+
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(prod.RunID, "production"), apply.ID, vpc, applyResult(true))
+	require.NoError(t, err)
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(stage.RunID, "staging"), apply.ID, staging, applyResult(true))
+	require.NoError(t, err)
+	e.comment(7, applier, "stackorder apply")
+	assert.NotEqual(t, apply.ID, e.applyRun(7).ID, "an apply starts once the cancelled one settled")
+}
+
 func TestCancelWithInterruptCancelsTheApplyWorkflowRuns(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply := e.startedApply()
