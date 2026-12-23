@@ -357,7 +357,7 @@ func (s *Service) abandonCancelled(ctx context.Context, d store.Dispatch) (bool,
 			return errNotAbandoned
 		}
 		if idle, err := tx.TryLockKey(ctx, sendKey(d.ID)); err != nil || !idle {
-			return cmp.Or(err, errNotAbandoned)
+			return cmp.Or(err, errSendBusy)
 		}
 		_, err = tx.AbandonUnsentDispatch(ctx, d.ID, gh.ConclusionCancelled)
 		if errors.Is(err, store.ErrConflict) {
@@ -365,10 +365,12 @@ func (s *Service) abandonCancelled(ctx context.Context, d store.Dispatch) (bool,
 		}
 		return err
 	})
-	if errors.Is(err, errNotAbandoned) {
+	switch {
+	case errors.Is(err, errNotAbandoned):
 		return false, nil
-	}
-	if err != nil {
+	case errors.Is(err, errSendBusy):
+		return true, nil
+	case err != nil:
 		return false, storeErr(err, "abandon dispatch %s", d.ID)
 	}
 	return true, nil
@@ -485,4 +487,5 @@ func (s *Service) releaseCancelled(ctx context.Context, repo store.Repo, run sto
 var (
 	errNotReleased     = errors.New("runs: the locks stay held")
 	errCancelCommitted = errors.New("runs: the run was cancelled")
+	errSendBusy        = errors.New("runs: a send of the dispatch is under way")
 )
