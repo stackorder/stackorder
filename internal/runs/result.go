@@ -95,6 +95,9 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 		return s.runStackView(ctx, run.ID, stack.ID)
 	}
 	allowed := updatableStatuses(run.Mode)
+	if res.Status == v1.ResultCancelled {
+		allowed = slices.DeleteFunc(slices.Clone(allowed), func(st v1.StackStatus) bool { return st == v1.StackUnknown })
+	}
 	if !slices.Contains(allowed, row.Status) {
 		return nil, principal.Wrap(principal.ErrConflict, "stack %s is already %s in run %s", stackKey, row.Status, run.ID)
 	}
