@@ -359,3 +359,93 @@ func mention(login string) string {
 func notLoginRune(r rune) bool {
 	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-'
 }
+
+type CancelledRun struct {
+	Run        v1.Run
+	Released   bool
+	CommentURL string
+}
+
+func cancelledBy(run v1.Run) string {
+	if run.CancelledBy == "" {
+		return "in GitHub"
+	}
+	if key, ok := strings.CutPrefix(run.CancelledBy, "apikey:"); ok {
+		return "by API key " + code(key)
+	}
+	return "by " + mention(run.CancelledBy)
+}
+
+func CancellingComment(run v1.Run, running []string, interrupt bool) string {
+	p := modePhase(run.Mode)
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Cancelling the %s** of %s %s. No further stack starts. ", p.noun(), code(shortSHA(run.SHA)), cancelledBy(run))
+	verb := map[bool]string{false: "finish", true: "are interrupted"}[interrupt]
+	if len(running) == 1 {
+		verb = map[bool]string{false: "finishes", true: "is interrupted"}[interrupt]
+	}
+	fmt.Fprintf(&b, "%s already %s %s first: %s. Stackorder comments again once they have.\n",
+		capitalize(plural(len(running), "stack")), p.progressive(), verb, codeList(running, maxListItems))
+	return b.String()
+}
+
+func CancelledComment(c CancelledRun, o Options) string {
+	run := c.Run
+	p := modePhase(run.Mode)
+	byStatus := map[v1.StackStatus][]string{}
+	for _, rs := range sortedStacks(run.Stacks) {
+		byStatus[rs.Status] = append(byStatus[rs.Status], rs.Key)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "**%s cancelled** %s", capitalize(p.noun()), cancelledBy(run))
+	if p == phaseApply {
+		fmt.Fprintf(&b, " in wave %d", run.CurrentWave)
+	}
+	b.WriteString(" of " + code(shortSHA(run.SHA)) + ".\n\n")
+	for _, l := range []struct {
+		status v1.StackStatus
+		label  string
+	}{
+		{v1.StackApplied, "Applied"},
+		{v1.StackNoop, "No changes"},
+		{v1.StackPlanned, capitalize(p.pastTense())},
+		{v1.StackCancelled, "Cancelled before their job started"},
+		{v1.StackFailed, "Failed"},
+		{v1.StackBlocked, "Blocked"},
+		{v1.StackUnconfirmed, "Unconfirmed"},
+		{v1.StackUnknown, "Result unknown"},
+	} {
+		if p == phaseApply && l.status == v1.StackPlanned {
+			continue
+		}
+		if keys := byStatus[l.status]; len(keys) > 0 {
+			b.WriteString("- " + l.label + ": " + codeList(keys, maxListItems) + "\n")
+		}
+	}
+	if unknown := byStatus[v1.StackUnknown]; len(unknown) > 0 && p == phaseApply {
+		b.WriteString("\nThe stacks whose result is unknown may be partially applied and their S3 state lock may still be held: check their state, then release the locks with " +
+			code("stackorder unlock --force-state "+unknown[0]) + ".\n")
+	}
+	if details := o.runURL(run); c.CommentURL != "" || details != "" {
+		where := link("run details", details)
+		if c.CommentURL != "" {
+			where = link("apply comment", c.CommentURL)
+		}
+		b.WriteString("\nPer-stack results are in the " + where + ".\n")
+	}
+	if p != phaseApply {
+		return b.String()
+	}
+	b.WriteString("\n")
+	switch {
+	case c.Released && run.Trigger == v1.TriggerComment:
+		b.WriteString("No apply of this pull request reached its stacks, so the run's orchestration locks were released.\n")
+	case c.Released:
+		b.WriteString("The run's orchestration locks were released.\n")
+	case run.Trigger == v1.TriggerComment:
+		b.WriteString("The orchestration locks stay held, because the default branch no longer matches what is deployed. " +
+			"Comment " + code(command.Command{Verb: command.Apply}.String()) + " to apply the rest, or release them with " +
+			code(command.Command{Verb: command.Unlock}.String()) + ".\n")
+	}
+	return b.String()
+}

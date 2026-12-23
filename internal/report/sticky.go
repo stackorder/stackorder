@@ -85,6 +85,8 @@ func runHead(title string, run v1.Run, stacks []v1.RunStack, o Options) string {
 	case v1.RunUnconfirmed:
 		b.WriteString(UnconfirmedNote("") + "\n\n")
 		b.WriteString(aggregateLine(run, stacks, p) + "\n\n")
+	case v1.RunCancelled:
+		b.WriteString(aggregateLine(run, stacks, p) + "\n\n" + cancelledNote(run, p) + "\n\n")
 	default:
 		b.WriteString(aggregateLine(run, stacks, p) + "\n\n")
 	}

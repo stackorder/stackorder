@@ -85,6 +85,16 @@ func (p phase) pastTense() string {
 	return "planned"
 }
 
+func (p phase) progressive() string {
+	switch p {
+	case phaseApply:
+		return "applying"
+	case phaseDrift:
+		return "checking drift"
+	}
+	return "planning"
+}
+
 func (p phase) gerund() string {
 	if p == phaseDrift {
 		return "Checking drift"
