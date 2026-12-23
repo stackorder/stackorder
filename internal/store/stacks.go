@@ -149,19 +149,23 @@ func (s *Store) CountRemovedWithResources(ctx context.Context) (int, error) {
 }
 
 // AcknowledgeRemoval clears the removed-with-resources flag of a stack and
-// reports whether it was set. An unknown stack is ErrNotFound.
-func (s *Store) AcknowledgeRemoval(ctx context.Context, id uuid.UUID) (bool, error) {
+// reports whether it was set, with the removal time it cleared it for. An
+// unknown stack is ErrNotFound.
+func (s *Store) AcknowledgeRemoval(ctx context.Context, id uuid.UUID) (bool, *time.Time, error) {
 	const op = "acknowledge stack removal"
-	var was *bool
+	var (
+		was *bool
+		at  *time.Time
+	)
 	err := s.db.QueryRow(ctx, `
-		WITH old AS (SELECT id, removed_with_resources FROM stacks WHERE id = $1 FOR UPDATE)
+		WITH old AS (SELECT id, removed_with_resources, removed_at FROM stacks WHERE id = $1 FOR UPDATE)
 		UPDATE stacks s SET removed_with_resources = NULL
 		FROM old WHERE s.id = old.id
-		RETURNING old.removed_with_resources`, id).Scan(&was)
+		RETURNING old.removed_with_resources, old.removed_at`, id).Scan(&was, &at)
 	if err != nil {
-		return false, wrap(op, err)
+		return false, nil, wrap(op, err)
 	}
-	return was != nil && *was, nil
+	return was != nil && *was && at != nil, utc(at), nil
 }
 
 // MarkStacksRemoved stamps removed_at on every stack of the repository whose
