@@ -97,6 +97,7 @@ type Run struct {
 	RequestedBy        string       `db:"requested_by"`
 	CancelledBy        string       `db:"cancelled_by"`
 	CancelSettledAt    *time.Time   `db:"cancel_settled_at"`
+	CancelInterrupt    bool         `db:"cancel_interrupt"`
 	GraphID            *uuid.UUID   `db:"graph_id"`
 	Waves              int          `db:"waves"`
 	CurrentWave        int          `db:"current_wave"`
@@ -188,7 +189,7 @@ type RunFilter struct {
 const runCols = `r.id, r.repo_id, p.full_name AS repo, r.sha, r.base_sha, r.pr_number, r.trigger,
 	r.mode, r.status, r.requested_by, r.graph_id, r.waves, r.current_wave, r.warnings,
 	r.workflow_run_id, r.workflow_run_attempt, r.check_runs, r.created_at, r.started_at, r.finished_at,
-	r.comment_id, r.render_due_at, r.removed_stacks, r.cancelled_by, r.cancel_settled_at`
+	r.comment_id, r.render_due_at, r.removed_stacks, r.cancelled_by, r.cancel_settled_at, r.cancel_interrupt`
 
 const runSelect = `SELECT ` + runCols + ` FROM runs r JOIN repos p ON p.id = r.repo_id`
 
@@ -396,19 +397,20 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id uuid.UUID, status v1.Run
 	return out, wrap(op, err)
 }
 
-func (s *Store) CancelRun(ctx context.Context, id uuid.UUID, actor string) (Run, error) {
+func (s *Store) CancelRun(ctx context.Context, id uuid.UUID, actor string, interrupt bool) (Run, error) {
 	const op = "cancel run"
 	out, err := queryOne[Run](ctx, s.db, `
 		WITH r AS (
 			UPDATE runs SET
 				status = $2::text,
 				cancelled_by = $3,
+				cancel_interrupt = $5,
 				finished_at = COALESCE(finished_at, now()),
 				render_due_at = now()
 			WHERE id = $1 AND NOT (status = ANY($4::text[]))
 			RETURNING *
 		)`+runFromCTE,
-		id, v1.RunCancelled, actor, terminalRunStatuses)
+		id, v1.RunCancelled, actor, terminalRunStatuses, interrupt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM runs WHERE id = $1`, id)
 	}

@@ -225,7 +225,9 @@ func TestCancelKeepsTheStacksOfADispatchNotBoundYet(t *testing.T) {
 
 	for key, env := range map[string]string{vpc: "production", staging: "staging"} {
 		d := e.dispatchOf(key)
+		e.gh.SetWorkflowRunStatus(repoName, d.RunID, gh.RunStatusInProgress)
 		e.bind(d)
+		assert.NotContains(t, e.gh.CancelledWorkflowRuns(repoName), d.RunID, "an apply cancelled without interrupt lets its jobs run")
 		_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, env), apply.ID, key, cancelledResult())
 		require.NoError(t, err, "a job that refused because the run was cancelled reports its stack cancelled")
 	}
@@ -282,6 +284,27 @@ func TestCancelWithInterruptCancelsTheApplyWorkflowRuns(t *testing.T) {
 	assert.Contains(t, body, "- Result unknown: `"+vpc+"`")
 	assert.Contains(t, body, "stackorder unlock --force-state "+vpc)
 	assert.Len(t, e.locks(), 4)
+}
+
+func TestCancelWithInterruptCancelsAnApplyWorkflowRunBoundAfterIt(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{Interrupt: true})
+	require.NoError(t, err)
+	assert.Empty(t, e.gh.CancelledWorkflowRuns(repoName), "an unbound dispatch has no workflow run to cancel yet")
+
+	e.gh.SetWorkflowRunStatus(repoName, prod.RunID, gh.RunStatusInProgress)
+	e.bind(prod)
+	assert.Equal(t, []int64{prod.RunID}, e.gh.CancelledWorkflowRuns(repoName), "a job that confirmed its run before the cancel is interrupted")
+
+	e.gh.SetWorkflowRunStatus(repoName, stage.RunID, gh.RunStatusInProgress)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.ElementsMatch(t, []int64{prod.RunID, stage.RunID}, e.gh.CancelledWorkflowRuns(repoName), "reconcile binds and cancels the other one")
 }
 
 func TestWorkflowRunCancelledInGitHubCancelsTheStacksThatNeverStarted(t *testing.T) {

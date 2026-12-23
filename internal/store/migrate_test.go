@@ -83,7 +83,7 @@ func populateForDowngrade(f *fixture) {
 
 	cancelled := f.run(store.CreateRunParams{Mode: v1.ModeApply, SHA: "sha-cancel", PRNumber: 8})
 	require.NoError(t, s.UpsertRunStacks(ctx, cancelled.ID, []store.RunStack{{StackID: stackA, Status: v1.StackPlanned}}))
-	_, err = s.CancelRun(ctx, cancelled.ID, "alice")
+	_, err = s.CancelRun(ctx, cancelled.ID, "alice", true)
 	require.NoError(t, err)
 	_, err = s.CancelRunStacks(ctx, cancelled.ID, []v1.StackStatus{v1.StackPlanned})
 	require.NoError(t, err, "a cancelled run and stack exercise the 0024 down migration, which must rewrite both statuses")
