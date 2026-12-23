@@ -694,7 +694,7 @@ Cancels a run that has not finished: an apply run that is `pending`, `planned` o
 {"interrupt": true}
 ```
 
-The body is optional. `interrupt` also cancels the workflow runs of an apply, so GitHub interrupts the jobs still applying; their stacks end `failed`, or `unknown` when no result arrives. A run that has finished, including a plan run that is `planned`, is `409 conflict`. Audited as `run_cancelled`, with the cancelled stacks, those still running and `interrupt`; each workflow run the server cancels is audited as `workflow_run_cancelled`. The response is the run, `200`, with `status: "cancelled"` and `cancelled_by`.
+The body is optional. `interrupt` also cancels the workflow runs of an apply, including one the server only sees after the cancel, so GitHub interrupts the jobs still applying; their stacks end `failed`, or `unknown` when no result arrives. A run that has finished, including a plan run that is `planned`, is `409 conflict`. Audited as `run_cancelled`, with the cancelled stacks, those still running and `interrupt`; each workflow run the server cancels is audited as `workflow_run_cancelled`. The response is the run, `200`, with `status: "cancelled"` and `cancelled_by`.
 
 ### `POST /v1/unlock` {#unlock-by-key}
 

@@ -1100,7 +1100,7 @@ request's newest run that `cancellable` accepts, and `POST
 /v1/runs/{id}/cancel` (`Service.CancelRun`) both run `cancel`. Under the
 run's dispatch lock it moves the run to `cancelled` with
 `store.CancelRun`, a conditional update that loses to a run already
-terminal (409), records `runs.cancelled_by`, and moves the rows still
+terminal (409), records `runs.cancelled_by` and `runs.cancel_interrupt`, and moves the rows still
 `pending` or `planned` (`pending` or `planning` for a plan or drift run) to
 `cancelled` in the same transaction (`cancelUnsent`), except, in an apply,
 those of an open dispatch GitHub accepted, whose jobs may be running before
@@ -1120,8 +1120,9 @@ apply run. Plan and drift runs, and an apply cancelled with `interrupt`,
 also have their bound workflow runs cancelled (`gh.CancelWorkflowRun`,
 audited as `workflow_run_cancelled`), and a pull request plan run its
 `runs.workflow_run_id`, whose plan view then reads `cancelled` while
-stacks it cancelled are unplanned; a plan dispatch bound later is
-cancelled from its `workflow_run` event (`cancelLateWorkflowRun`), and
+stacks it cancelled are unplanned; a plan dispatch bound later, or an
+apply one when `runs.cancel_interrupt` is set, is cancelled once its
+`workflow_run` event or reconcile binds it (`cancelLateWorkflowRun`), and
 reconcile completes a dispatch of a cancelled run that was never sent
 (`abandonCancelled`). `settleCancelled` runs once no row is still running,
 from `cancel` or from `advance`: `runs.cancel_settled_at`
