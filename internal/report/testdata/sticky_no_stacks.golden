@@ -6,4 +6,4 @@
 No stacks are affected by this change.
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>

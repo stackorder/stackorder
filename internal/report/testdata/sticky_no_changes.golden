@@ -11,4 +11,4 @@
 | 1 | `stacks/prod/dns` | production | 0 | 0 | 0 | 0 | planned | [log](https://github.com/acme/infra/actions/runs/1234567/job/202) |
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>

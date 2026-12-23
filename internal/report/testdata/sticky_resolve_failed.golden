@@ -6,4 +6,4 @@
 The run failed before any stack was planned; see the `stackorder/resolve` check.
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>

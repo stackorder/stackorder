@@ -23,6 +23,8 @@ const (
 	Plan Verb = "plan"
 	// Apply applies the planned stacks wave by wave, or the named subset.
 	Apply Verb = "apply"
+	// Cancel cancels the pull request's newest run still in progress.
+	Cancel Verb = "cancel"
 	// Unlock releases orchestration locks held by the pull request.
 	Unlock Verb = "unlock"
 	// Help prints the list of commands.
@@ -30,7 +32,7 @@ const (
 )
 
 // Verbs returns every verb in the order the help text lists them.
-func Verbs() []Verb { return []Verb{Plan, Apply, Unlock, Help} }
+func Verbs() []Verb { return []Verb{Plan, Apply, Cancel, Unlock, Help} }
 
 // OnMergeNote tells the readers of a repository that applies on merge how
 // its apply starts and that Apply is refused there.
@@ -48,7 +50,7 @@ func Offered(onMerge bool) []Verb {
 // Valid reports whether v is one of the known verbs.
 func (v Verb) Valid() bool {
 	switch v {
-	case Plan, Apply, Unlock, Help:
+	case Plan, Apply, Cancel, Unlock, Help:
 		return true
 	}
 	return false
@@ -72,6 +74,8 @@ func (v Verb) Description() string {
 		return "Re-plan every affected stack, or only the named ones"
 	case Apply:
 		return "Apply the planned stacks wave by wave; a named subset still honours dependency order"
+	case Cancel:
+		return "Cancel this pull request's newest plan or apply still in progress; stacks already applying finish (write permission required)"
 	case Unlock:
 		return "Release the orchestration locks this pull request holds (write permission required)"
 	case Help:

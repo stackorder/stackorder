@@ -14,4 +14,4 @@ The head commit's graph no longer lists these stacks of the default branch, so S
 - `stacks/sandbox/scratch`: no resource list recorded.
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>
