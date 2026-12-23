@@ -1102,13 +1102,17 @@ run's dispatch lock it moves the run to `cancelled` with
 `store.CancelRun`, a conditional update that loses to a run already
 terminal (409), records `runs.cancelled_by`, and moves the rows still
 `pending` or `planned` (`pending` or `planning` for a plan or drift run) to
-`cancelled` in the same transaction. The guards already in place then stop
+`cancelled` in the same transaction (`cancelUnsent`), except, in an apply,
+those of an open dispatch GitHub accepted, whose jobs may be running before
+their `workflow_job` delivery arrives. The guards already in place then stop
 new work: `dispatchWave` and `resend` return for a terminal run,
 `stillSendable` refuses a send in flight, `HandleDeploymentProtectionRule`
 rejects the jobs, and the CLI refuses to apply. After the commit,
 `cancelWaitingJobs` lists the jobs of each bound, open apply dispatch and
-moves an `applying` row whose job GitHub still lists as queued, waiting or
-pending to `cancelled`; job statuses only move forward, so such a job
+moves a `pending`, `planned` or `applying` row whose job GitHub still lists
+as queued, waiting or pending, or a `pending` or `planned` one whose job it
+does not list, to `cancelled`; a row of a dispatch not bound yet waits for
+its job's result; job statuses only move forward, so such a job
 reaches the CLI's run check after the cancel. A job that confirms its run
 once it is `cancelled` posts the result status `cancelled` for a row still
 `planned` or `applying`, which `RecordResult` accepts only for a cancelled
@@ -1125,7 +1129,9 @@ from `cancel` or from `advance`: `runs.cancel_settled_at`
 the locks once. A non-comment apply releases them as on any finish; a
 comment-triggered one releases them only when no apply of the pull request
 reached any of its stacks (`ReachedStacks`, which skips `cancelled` rows),
-else keeps them. A `stackorder-run.yml` workflow run that completes
+else keeps them. Until it settles, `activeApply` counts a cancelled apply
+with a row still running as running, so a new apply of the pull request
+cannot take over its locks and overlap it. A `stackorder-run.yml` workflow run that completes
 `cancelled` without Stackorder asking (`markRowsGone`) moves its rows still
 `pending` or `planned` (`planning` for a plan) to `cancelled` and those
 already `applying` to `unknown`, with a warning naming the workflow run;

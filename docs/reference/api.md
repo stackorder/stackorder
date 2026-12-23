@@ -688,7 +688,7 @@ Plans every stack of a plan run again, in a new run on the same commit with trig
 
 ### `POST /v1/runs/{id}/cancel` {#cancel}
 
-Cancels a run that has not finished: an apply run that is `pending`, `planned` or `applying`, or a plan or drift run that is `pending` or `planning`. A person needs push permission on the repository; an API key must not be read-only. The run becomes `cancelled` at once and no further wave is dispatched. Its stacks still `pending` or `planned`, and those whose job GitHub still lists as queued or waiting, become `cancelled`. Stacks already applying run to the end and report as usual, and the pull request gets its reply once they have. A plan or drift run, which writes nothing, also has its workflow runs cancelled. See [Stop a run in progress](/operations/troubleshooting#cancel-run).
+Cancels a run that has not finished: an apply run that is `pending`, `planned` or `applying`, or a plan or drift run that is `pending` or `planning`. A person needs push permission on the repository; an API key must not be read-only. The run becomes `cancelled` at once and no further wave is dispatched. Its stacks not dispatched yet, and dispatched ones whose job GitHub still lists as queued or waiting or does not list yet, become `cancelled`; a stack of a dispatch whose workflow run the server has not seen yet stays until its job refuses to apply. Stacks already applying run to the end and report as usual, and the pull request gets its reply once they have. Until then, a new `stackorder apply` on the pull request is refused. A plan or drift run, which writes nothing, also has its workflow runs cancelled. See [Stop a run in progress](/operations/troubleshooting#cancel-run).
 
 ```json
 {"interrupt": true}
