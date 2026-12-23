@@ -151,10 +151,12 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	if len(refused) > 0 {
 		reason := removalRefusal(refused)
-		if err := s.recordResolution(ctx, run, nil, graphID, 0, append(slices.Clone(resp.Warnings), resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
-			return nil, err
+		if ownsRun(run, c) {
+			if err := s.recordResolution(ctx, run, nil, graphID, 0, append(slices.Clone(resp.Warnings), resolveFailurePrefix+reason), gone, v1.RunFailed); err != nil {
+				return nil, err
+			}
+			s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
 		}
-		s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
 		return nil, &principal.InvalidError{Field: "graph", Reason: reason}
 	}
 	if err := s.enforcePlanOutput(ctx, repo, resp.Affected); err != nil {
@@ -198,9 +200,14 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	return resp, nil
 }
 
-func (s *Service) failUnchecked(ctx context.Context, run store.Run, c *oidc.Claims, graphID uuid.UUID, resp *v1.ResolveResponse, cause error) error {
+func ownsRun(run store.Run, c *oidc.Claims) bool {
 	wr, _ := c.RunIDInt()
-	if attempt, _ := strconv.Atoi(c.RunAttempt); run.WorkflowRunID != wr || run.WorkflowRunAttempt != attempt {
+	attempt, _ := strconv.Atoi(c.RunAttempt)
+	return run.WorkflowRunID == wr && run.WorkflowRunAttempt == attempt
+}
+
+func (s *Service) failUnchecked(ctx context.Context, run store.Run, c *oidc.Claims, graphID uuid.UUID, resp *v1.ResolveResponse, cause error) error {
+	if !ownsRun(run, c) {
 		return cause
 	}
 	var warnings []string
