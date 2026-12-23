@@ -1103,7 +1103,7 @@ run's dispatch lock it moves the run to `cancelled` with
 terminal (409), records `runs.cancelled_by` and `runs.cancel_interrupt`, and moves the rows still
 `pending` or `planned` (`pending` or `planning` for a plan or drift run) to
 `cancelled` in the same transaction (`cancelUnsent`), except, in an apply,
-those of an open dispatch GitHub accepted, whose jobs may be running before
+those of a dispatch GitHub accepted, whose jobs may be running before
 their `workflow_job` delivery arrives, and the row of a manual apply, whose
 CLI applies as soon as its run exists. The guards already in place then stop
 new work: `dispatchWave` and `resend` return for a terminal run,
