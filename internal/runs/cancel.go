@@ -417,7 +417,22 @@ func (s *Service) cancelledByHand(ctx context.Context, repo store.Repo, run stor
 
 func (s *Service) settleCancelled(ctx context.Context, repo store.Repo, run store.Run, rows []store.RunStack) error {
 	if len(runningKeys(run, rows)) > 0 {
-		return nil
+		ids, err := cancelUnsent(ctx, s.st, run)
+		if err != nil {
+			return storeErr(err, "cancel stacks of run %s", run.ID)
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		for range ids {
+			s.m.StackFinished(run.Mode, v1.StackCancelled, 0)
+		}
+		if rows, err = s.st.GetRunStacks(ctx, run.ID); err != nil {
+			return storeErr(err, "stacks of run %s", run.ID)
+		}
+		if len(runningKeys(run, rows)) > 0 {
+			return nil
+		}
 	}
 	claimed, err := s.st.ClaimCancelSettle(ctx, run.ID)
 	if err != nil {

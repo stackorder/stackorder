@@ -680,3 +680,21 @@ func TestWorkflowRunCancelledInGitHubClassifiesStacksByTheCancelledAttempt(t *te
 	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc], "a queued job of a re-run attempt says nothing about the attempt that was cancelled")
 	assert.Len(t, e.locks(), 4)
 }
+
+func TestCancelledRunCancelsStacksLeftUnsentWhenItsLastDispatchEnds(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.cancelJobs(prod)
+	e.cancelJobs(stage)
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = $1`, apply.ID)
+	require.NoError(t, err, "the run moved to cancelled, and the server stopped before it cancelled the stacks never dispatched")
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+
+	r := e.run(apply.ID)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackCancelled, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled}, stackStatuses(r))
+	assert.NotNil(t, e.storedRun(apply.ID).CancelSettledAt, "the run settles")
+	assert.Contains(t, e.lastComment(7), "**Apply cancelled**")
+}
