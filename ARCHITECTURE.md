@@ -1120,15 +1120,17 @@ once it is `cancelled` posts the result status `cancelled` for a row still
 apply run. Plan and drift runs, and an apply cancelled with `interrupt`,
 also have their bound workflow runs cancelled (`gh.CancelWorkflowRun`,
 audited as `workflow_run_cancelled`), and a pull request plan run its
-`runs.workflow_run_id`, whose plan view then reads `cancelled` while
+`runs.workflow_run_id`, once and only while it still runs the attempt the
+plan recorded (`cancelPlanWorkflowRun`), whose plan view then reads `cancelled` while
 stacks it cancelled are unplanned; a plan dispatch bound later, or an
 apply one when `runs.cancel_interrupt` is set, is cancelled once its
 `workflow_run` event or reconcile binds it (`cancelLateWorkflowRun`), and
 again on each reconcile pass while it is in progress, since a refused cancel
 is only logged. Reconcile looks up a dispatch of a cancelled run that was
 never sent by its display title, since GitHub may have accepted it before
-`MarkDispatchSent` failed, and completes it (`abandonCancelled`) only when
-GitHub lists no workflow run that may be its own; it never resends it.
+`MarkDispatchSent` failed, and completes it (`abandonCancelled`) only once it is older than the
+unbound-dispatch timeout, no send of it is under way and GitHub lists no
+workflow run that may be its own; it never resends it.
 `settleCancelled` runs once no row is still running,
 from `cancel` or from `advance`: `runs.cancel_settled_at`
 (`ClaimCancelSettle`) is claimed first, so it posts the "cancelled" reply
