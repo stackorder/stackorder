@@ -273,12 +273,12 @@ type removalRefused string
 
 func (r removalRefused) Error() string { return string(r) }
 
-func removalRefusedAt(ctx context.Context, db *store.Store, req serverPlan) (string, error) {
-	f := store.RunFilter{RepoID: req.repo.ID, PRNumber: req.pr, SHA: req.sha, Mode: v1.ModePlan, Limit: 500}
+func removalRefusedAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (string, error) {
+	f := store.RunFilter{RepoID: repoID, PRNumber: pr, SHA: sha, Mode: v1.ModePlan, Limit: 500}
 	for {
 		runs, next, err := db.ListRuns(ctx, f)
 		if err != nil {
-			return "", storeErr(err, "plan runs of pull request %d", req.pr)
+			return "", storeErr(err, "plan runs of pull request %d", pr)
 		}
 		for _, r := range runs {
 			if r.Status != v1.RunSuperseded && r.GraphID != nil {
