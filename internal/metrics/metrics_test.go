@@ -127,7 +127,7 @@ func TestFreshRegistryExportsClosedLabelSetsAtZero(t *testing.T) {
 		for _, result := range []string{"ok", "error"} {
 			want[`stackorder_dispatches_total{mode="`+mode+`",result="`+result+`"}`] = true
 		}
-		for _, status := range []string{"applied", "planned", "failed", "blocked", "noop", "unconfirmed", "unknown", "skipped"} {
+		for _, status := range []string{"applied", "planned", "failed", "blocked", "noop", "unconfirmed", "unknown", "skipped", "cancelled"} {
 			want[`stackorder_stack_finished_total{mode="`+mode+`",status="`+status+`"}`] = true
 		}
 		for _, trigger := range triggers {
@@ -135,7 +135,7 @@ func TestFreshRegistryExportsClosedLabelSetsAtZero(t *testing.T) {
 			want[`stackorder_runs_total{mode="`+mode+`",status="failed",trigger="`+trigger+`"}`] = true
 		}
 	}
-	for _, verb := range []string{"plan", "apply", "unlock", "help", "other"} {
+	for _, verb := range []string{"plan", "apply", "cancel", "unlock", "help", "other"} {
 		for _, accepted := range []string{"true", "false"} {
 			want[`stackorder_commands_total{accepted="`+accepted+`",verb="`+verb+`"}`] = true
 		}

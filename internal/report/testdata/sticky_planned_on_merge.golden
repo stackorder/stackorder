@@ -132,4 +132,4 @@ Plan: 0 to add, 0 to change, 2 to destroy.
 </details>
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder unlock [stack…]` · `stackorder help`. This repository applies on merge (`apply.mode: on_merge`): merging the pull request starts the apply, and `stackorder apply` is refused.</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`. This repository applies on merge (`apply.mode: on_merge`): merging the pull request starts the apply, and `stackorder apply` is refused.</sub>

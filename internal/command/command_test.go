@@ -23,6 +23,10 @@ func TestParse(t *testing.T) {
 			want: &Command{Verb: Apply, Raw: "stackorder apply"}},
 		{name: "bare unlock", body: "stackorder unlock", wantOK: true,
 			want: &Command{Verb: Unlock, Raw: "stackorder unlock"}},
+		{name: "cancel", body: "stackorder Cancel", wantOK: true,
+			want: &Command{Verb: Cancel, Raw: "stackorder Cancel"}},
+		{name: "cancel ignores trailing tokens", body: "stackorder cancel stacks/prod/vpc", wantOK: true,
+			want: &Command{Verb: Cancel, Raw: "stackorder cancel stacks/prod/vpc"}},
 		{name: "help", body: "stackorder help", wantOK: true,
 			want: &Command{Verb: Help, Raw: "stackorder help"}},
 		{name: "help ignores trailing tokens", body: "stackorder help me please", wantOK: true,
@@ -112,6 +116,7 @@ func TestVerbs(t *testing.T) {
 	}{
 		{Plan, true, true, "stackorder plan [stack…]"},
 		{Apply, true, true, "stackorder apply [stack…]"},
+		{Cancel, true, false, "stackorder cancel"},
 		{Unlock, true, true, "stackorder unlock [stack…]"},
 		{Help, true, false, "stackorder help"},
 		{Verb("destroy"), false, false, "stackorder destroy"},
@@ -129,7 +134,7 @@ func TestVerbs(t *testing.T) {
 			}
 		})
 	}
-	assert.Equal(t, []Verb{Plan, Apply, Unlock, Help}, Verbs())
+	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Verbs())
 }
 
 func TestCommandString(t *testing.T) {
@@ -140,6 +145,7 @@ func TestCommandString(t *testing.T) {
 		{Command{Verb: Plan}, "stackorder plan"},
 		{Command{Verb: Apply, Stacks: []string{"stacks/a", "stacks/b:blue"}}, "stackorder apply stacks/a stacks/b:blue"},
 		{Command{Verb: Help}, "stackorder help"},
+		{Command{Verb: Cancel}, "stackorder cancel"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
@@ -162,8 +168,8 @@ func TestCommandRoundTrips(t *testing.T) {
 
 func TestOffered(t *testing.T) {
 	assert.Equal(t, Verbs(), Offered(false))
-	assert.Equal(t, []Verb{Plan, Unlock, Help}, Offered(true))
-	assert.Equal(t, []Verb{Plan, Apply, Unlock, Help}, Verbs(), "Offered must not change the verbs")
+	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(true))
+	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Verbs(), "Offered must not change the verbs")
 }
 
 func TestHelpText(t *testing.T) {

@@ -132,4 +132,4 @@ Plan: 0 to add, 0 to change, 2 to destroy.
 </details>
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>

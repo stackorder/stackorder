@@ -14,4 +14,4 @@ Superseded: `3f9a2c1` is no longer the head of this pull request, so these resul
 | 2 | `stacks/prod/apps:blue` | production | 0 | 0 | 2 | 0 | planning | [log](https://github.com/acme/infra/actions/runs/1234567/job/105) |
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>

@@ -141,4 +141,4 @@ Plan: 0 to add, 0 to change, 2 to destroy.
 - module source git::https://github.com/acme/modules//vpc?ref=main pins a branch, not a tag; cc @​acme/platform
 
 ---
-<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder unlock [stack…]` · `stackorder help`</sub>
+<sub>Commands: `stackorder plan [stack…]` · `stackorder apply [stack…]` · `stackorder cancel` · `stackorder unlock [stack…]` · `stackorder help`</sub>

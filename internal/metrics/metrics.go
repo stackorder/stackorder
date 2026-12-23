@@ -58,7 +58,7 @@ var (
 
 	runModes        = []v1.RunMode{v1.ModePlan, v1.ModeApply, v1.ModeDrift}
 	runTriggers     = []v1.Trigger{v1.TriggerPullRequest, v1.TriggerComment, v1.TriggerPush, v1.TriggerSchedule, v1.TriggerRerequest, v1.TriggerManual}
-	stackFinalState = []v1.StackStatus{v1.StackApplied, v1.StackPlanned, v1.StackFailed, v1.StackBlocked, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown, v1.StackSkipped}
+	stackFinalState = []v1.StackStatus{v1.StackApplied, v1.StackPlanned, v1.StackFailed, v1.StackBlocked, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown, v1.StackSkipped, v1.StackCancelled}
 	okOrError       = []string{"ok", "error"}
 	handledResults  = []Result{ResultOK, ResultError, ResultDead}
 )
