@@ -9,8 +9,9 @@
 // run reconciliation, contents, tags, drift issues and deployment protection
 // rules. Idempotent requests (reads, PUT, DELETE and the idempotent-in-effect
 // check-run, comment, issue, reaction, workflow-run cancel,
-// deployment-protection-rule and installation-token writes) retry network errors, 5xx responses and rate
-// limits with backoff, honouring Retry-After and X-RateLimit-Reset. A
+// deployment-protection-rule and installation-token writes) retry network
+// errors, 5xx responses and rate limits with backoff, honouring Retry-After
+// and X-RateLimit-Reset. A
 // non-idempotent create — a new check run, comment, issue or workflow
 // dispatch — retries only while the request provably has not reached GitHub
 // (a connection error before it was written) or when GitHub reports it did
