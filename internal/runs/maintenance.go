@@ -423,7 +423,7 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 func (s *Service) reconcileBound(ctx context.Context, c *gh.Client, repo store.Repo, d store.Dispatch) error {
 	wr, err := c.GetWorkflowRun(ctx, repo.FullName, *d.WorkflowRunID)
 	if errors.Is(err, gh.ErrNotFound) {
-		return s.completeDispatch(ctx, d, "not_found")
+		return s.completeDispatch(ctx, d, "not_found", 0)
 	}
 	if err != nil {
 		return fmt.Errorf("runs: workflow run %d: %w", *d.WorkflowRunID, err)
@@ -431,7 +431,7 @@ func (s *Service) reconcileBound(ctx context.Context, c *gh.Client, repo store.R
 	if wr.Status != gh.RunStatusCompleted {
 		return s.cancelLateWorkflowRun(ctx, repo, d, *wr)
 	}
-	return s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"))
+	return s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"), wr.RunAttempt)
 }
 
 func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo, unbound []store.Dispatch, now time.Time) error {
@@ -495,7 +495,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		}
 		bound[d.ID] = true
 		if wr.Status == gh.RunStatusCompleted {
-			errs = append(errs, s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown")))
+			errs = append(errs, s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"), wr.RunAttempt))
 		} else {
 			errs = append(errs, s.cancelLateWorkflowRun(ctx, repo, d, wr))
 		}
