@@ -596,3 +596,23 @@ func TestReconcileRetriesAnInterruptGitHubRefused(t *testing.T) {
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 	assert.ElementsMatch(t, []int64{prod.RunID, stage.RunID}, e.gh.CancelledWorkflowRuns(repoName), "reconcile cancels the workflow runs again")
 }
+
+func TestCancelCommandThatFailsAfterTheCancelSaysTheRunWasCancelled(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	for _, stmt := range []string{
+		`CREATE FUNCTION refuse_settle() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'settle refused'; END $$`,
+		`CREATE TRIGGER refuse_settle BEFORE UPDATE OF cancel_settled_at ON runs FOR EACH ROW EXECUTE FUNCTION refuse_settle()`,
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	e.comment(7, applier, "stackorder cancel")
+
+	assert.Equal(t, v1.RunCancelled, e.run(apply.ID).Status)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**The apply run "+apply.ID+" was cancelled**")
+	assert.Contains(t, body, "Do not comment `stackorder cancel` again")
+	assert.NotContains(t, body, "Comment the command again")
+}
