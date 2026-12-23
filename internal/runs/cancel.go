@@ -45,13 +45,20 @@ func (s *Service) commandCancel(ctx context.Context, repo store.Repo, pr int, cm
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	if found {
-		err = s.cancel(ctx, repo, run, login, false)
-	}
-	switch {
-	case !found || errors.Is(err, principal.ErrConflict):
+	if !found {
 		s.comment(ctx, repo, pr, "**Nothing to cancel.** No plan or apply of this pull request is in progress.\n")
 		return commandOutcome{reason: "no run in progress"}, nil
+	}
+	err = s.cancel(ctx, repo, run, login, false)
+	switch {
+	case errors.Is(err, errCancelCommitted):
+		s.log.ErrorContext(ctx, "finish cancel", "repo", repo.FullName, "pr", pr, "run_id", run.ID, "error", err)
+		s.comment(ctx, repo, pr, fmt.Sprintf("**The %s run %s was cancelled**, but Stackorder hit an error finishing the cancel, so its reply or the release of its locks may be missing; the server log has the details. "+
+			"Do not comment `stackorder cancel` again: it would cancel an older run of this pull request.\n", run.Mode, run.ID))
+		return commandOutcome{accepted: true, runID: run.ID, reason: "error after cancel: " + err.Error()}, nil
+	case errors.Is(err, principal.ErrConflict):
+		s.comment(ctx, repo, pr, fmt.Sprintf("**Nothing was cancelled.** The newest %s run of this pull request, %s, finished before the cancel reached it.\n", run.Mode, run.ID))
+		return commandOutcome{reason: "run finished", runID: run.ID}, nil
 	case err != nil:
 		return commandOutcome{}, err
 	}
@@ -132,7 +139,7 @@ func (s *Service) cancel(ctx context.Context, repo store.Repo, run store.Run, ac
 	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
-		return storeErr(err, "stacks of run %s", run.ID)
+		return fmt.Errorf("%w: %w", errCancelCommitted, storeErr(err, "stacks of run %s", run.ID))
 	}
 	keys := make([]string, 0, len(cancelled))
 	for _, rs := range rows {
@@ -149,7 +156,7 @@ func (s *Service) cancel(ctx context.Context, repo store.Repo, run store.Run, ac
 		s.comment(ctx, repo, run.PRNumber, report.CancellingComment(current.ToV1(), running, interrupt))
 	}
 	if err := s.settleCancelled(ctx, repo, current, rows); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCancelCommitted, err)
 	}
 	s.renderQuiet(ctx, run.ID, renderOpts{allStacks: true})
 	return nil
@@ -443,4 +450,7 @@ func (s *Service) releaseCancelled(ctx context.Context, repo store.Repo, run sto
 	return true
 }
 
-var errNotReleased = errors.New("runs: the locks stay held")
+var (
+	errNotReleased     = errors.New("runs: the locks stay held")
+	errCancelCommitted = errors.New("runs: the run was cancelled")
+)
