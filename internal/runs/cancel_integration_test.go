@@ -18,6 +18,7 @@ import (
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/runs"
 	"github.com/stackorder/stackorder/internal/store"
 	"github.com/stackorder/stackorder/internal/testutil/ghfake"
 )
@@ -483,9 +484,16 @@ func TestReconcileClosesAnUnsentDispatchOfACancelledRun(t *testing.T) {
 	require.NoError(t, err)
 	e.clock.Advance(2 * time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
-
 	assert.Empty(t, e.gh.Dispatches(), "a dispatch of a cancelled run is not resent")
 	ds, err := e.st.ListDispatches(e.ctx, runID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.Nil(t, ds[0].CompletedAt, "a workflow run GitHub accepted may not be listed yet, so the dispatch stays open to bind it")
+
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Empty(t, e.gh.Dispatches(), "a dispatch of a cancelled run is not resent")
+	ds, err = e.st.ListDispatches(e.ctx, runID)
 	require.NoError(t, err)
 	require.Len(t, ds, 1)
 	assert.NotNil(t, ds[0].CompletedAt)
