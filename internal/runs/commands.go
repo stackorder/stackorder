@@ -560,9 +560,20 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		order     []report.GateFailure
 	)
 	preds := waitingPredecessors(g, req.view.keys(), req.keys)
+	head := req.view.runs[0].SHA
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, fmt.Sprintf("apply:%d:%d", req.repo.ID, req.pr)); err != nil {
 			return err
+		}
+		if err := tx.LockKey(ctx, planRunKey(req.repo.ID, head, req.pr, v1.ModePlan)); err != nil {
+			return err
+		}
+		refusal, err := removalRefusedAt(ctx, tx, req.repo.ID, req.pr, head)
+		if err != nil {
+			return err
+		}
+		if refusal != "" {
+			return removalRefused(refusal)
 		}
 		active, found, err := activeApply(ctx, tx, req.repo.ID, req.pr, s.now())
 		if err != nil {
@@ -614,6 +625,10 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	}
 	if errors.Is(err, errDependencyOrder) {
 		return store.Run{}, order, nil
+	}
+	var refused removalRefused
+	if errors.As(err, &refused) {
+		return store.Run{}, []report.GateFailure{{Layer: report.LayerPlans, Stacks: req.keys, Reason: string(refused)}}, nil
 	}
 	if errors.Is(err, errLockConflict) {
 		failures := make([]report.GateFailure, 0, len(conflicts))

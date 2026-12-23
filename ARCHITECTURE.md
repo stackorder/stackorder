@@ -1167,8 +1167,9 @@ comment cannot skip the check. `stillFree` checks the same under the plan-run lo
 `recordResolution` takes, paging through every plan run of the commit to
 the newest one with a graph rather than the plan view's 50, so a server plan of the pull request (a comment
 or `Rerun`) cannot start between the refusal and its check; the apply
-gate's plans layer refuses the same way, so an earlier plan of the commit
-cannot be applied either. `workflow_job` events of the pull-request plan workflow, matched
+gate's plans layer refuses the same way, and `startApply` checks again
+under that lock before it creates the apply run, so an earlier plan of the
+commit cannot be applied either. `workflow_job` events of the pull-request plan workflow, matched
 through `runs.workflow_run_id`, move stacks to `planning`. A plan job of
 that workflow or of a plan dispatch that completes with any conclusion
 but `success` or `skipped` (a skipped job ran no step, so it is another
