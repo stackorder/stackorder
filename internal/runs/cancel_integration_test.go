@@ -103,7 +103,7 @@ func TestCancelCommandStopsAnApplyBeforeAnyJobStarted(t *testing.T) {
 
 	body := e.lastComment(7)
 	assert.Contains(t, body, "**Apply cancelled** by @octocat in wave 0 of `"+headSHA[:7]+"`.")
-	assert.Contains(t, body, "- Cancelled before their job started: `"+vpc+"`, `"+staging+"`, `"+eks+"`, `"+apps+"`")
+	assert.Contains(t, body, "- Cancelled: `"+vpc+"`, `"+staging+"`, `"+eks+"`, `"+apps+"`")
 	assert.Contains(t, body, "No apply of this pull request reached its stacks, so the run's orchestration locks were released.")
 	assert.NotContains(t, body, "unknown")
 	check := e.check(report.CheckApply)
@@ -165,7 +165,7 @@ func TestCancelLetsApplyingStacksFinishAndKeepsTheLocks(t *testing.T) {
 	body := e.lastComment(7)
 	assert.Contains(t, body, "**Apply cancelled** by @octocat in wave 0")
 	assert.Contains(t, body, "- Applied: `"+vpc+"`")
-	assert.Contains(t, body, "- Cancelled before their job started: `"+staging+"`, `"+eks+"`, `"+apps+"`")
+	assert.Contains(t, body, "- Cancelled: `"+staging+"`, `"+eks+"`, `"+apps+"`")
 	assert.Contains(t, body, "The orchestration locks stay held")
 	assert.Len(t, e.locks(), 4, "locks stay held once a stack of the pull request was applied")
 	check := e.check(report.CheckApply)

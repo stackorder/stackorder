@@ -27,7 +27,7 @@ func TestCancelledComment(t *testing.T) {
 
 	body := CancelledComment(CancelledRun{Run: run, CommentURL: "https://github.com/acme/infra/pull/7#issuecomment-1"}, Options{})
 	assert.Contains(t, body, "**Apply cancelled** by @octocat in wave 1 of `3f9a2c1`.")
-	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`\n- Cancelled before their job started: `stacks/prod/apps`\n- Result unknown: `stacks/prod/eks`\n")
+	assert.Contains(t, body, "- Applied: `stacks/prod/vpc`\n- Cancelled: `stacks/prod/apps`\n- Result unknown: `stacks/prod/eks`\n")
 	assert.Contains(t, body, "`stackorder unlock --force-state stacks/prod/eks`")
 	assert.Contains(t, body, "[apply comment](https://github.com/acme/infra/pull/7#issuecomment-1)")
 	assert.Contains(t, body, "The orchestration locks stay held")
@@ -45,7 +45,7 @@ func TestCancelledComment(t *testing.T) {
 
 	plan := CancelledComment(CancelledRun{Run: v1.Run{SHA: "3f9a2c1d", Mode: v1.ModePlan, Status: v1.RunCancelled,
 		Stacks: []v1.RunStack{{Key: "stacks/prod/vpc", Status: v1.StackPlanned}, {Key: "stacks/prod/eks", Status: v1.StackCancelled}}}}, Options{})
-	assert.Equal(t, "**Plan cancelled** in GitHub of `3f9a2c1`.\n\n- Planned: `stacks/prod/vpc`\n- Cancelled before their job started: `stacks/prod/eks`\n", plan)
+	assert.Equal(t, "**Plan cancelled** in GitHub of `3f9a2c1`.\n\n- Planned: `stacks/prod/vpc`\n- Cancelled: `stacks/prod/eks`\n", plan)
 }
 
 func TestCancellingComment(t *testing.T) {
@@ -69,10 +69,11 @@ func TestCancelledChecks(t *testing.T) {
 	done := RollupCheck(run, Options{})
 	assert.Equal(t, ConclusionCancelled, done.Conclusion)
 	assert.Equal(t, "Cancelled by @octocat: 1 applied, 1 cancelled, 1 unknown", done.Title)
-	assert.Contains(t, done.Summary, "**Cancelled** by @octocat. Stacks whose job had not started were not applied. Stacks already applying finished and reported as usual.")
+	assert.Contains(t, done.Summary, "**Cancelled** by @octocat. Cancelled stacks were not applied. A stack whose job had started before the cancel shows its own result.")
+	assert.NotContains(t, done.Summary, "finished and reported")
 
 	stack := StackCheck(run, run.Stacks[2], Options{})
 	assert.Equal(t, ConclusionCancelled, stack.Conclusion)
-	assert.Equal(t, "Cancelled before its job started", stack.Title)
-	assert.Contains(t, stack.Summary, "The run was cancelled by @octocat before this stack's job started, so nothing was applied for it.")
+	assert.Equal(t, "Cancelled before it was applied", stack.Title)
+	assert.Contains(t, stack.Summary, "The run was cancelled by @octocat before this stack was applied.")
 }

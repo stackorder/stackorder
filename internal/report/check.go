@@ -88,7 +88,7 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 	case v1.StackSkipped:
 		return completed("Skipped: not in the requested subset", ConclusionNeutral)
 	case v1.StackCancelled:
-		return completed("Cancelled before its job started", ConclusionCancelled)
+		return completed("Cancelled before it was "+p.pastTense(), ConclusionCancelled)
 	}
 	if p == phaseApply && rs.Wave > run.CurrentWave {
 		return CheckOutput{Title: fmt.Sprintf("Waiting for wave %d", rs.Wave), Status: StatusQueued}
@@ -159,7 +159,7 @@ func stackCheckSummary(run v1.Run, rs v1.RunStack, o Options, p phase) string {
 	}
 	switch rs.Status {
 	case v1.StackCancelled:
-		b.WriteString("The run was cancelled " + cancelledBy(run) + " before this stack's job started, so nothing was " + p.pastTense() + " for it.\n\n")
+		b.WriteString("The run was cancelled " + cancelledBy(run) + " before this stack was " + p.pastTense() + ".\n\n")
 	case v1.StackBlocked:
 		b.WriteString(blockedNote(run, rs) + "\n\n")
 	case v1.StackUnconfirmed:
@@ -359,9 +359,9 @@ func cancelledTitle(run v1.Run, t tally) string {
 }
 
 func cancelledNote(run v1.Run, p phase) string {
-	note := "**Cancelled** " + cancelledBy(run) + ". Stacks whose job had not started were not " + p.pastTense() + "."
+	note := "**Cancelled** " + cancelledBy(run) + ". Cancelled stacks were not " + p.pastTense() + "."
 	if p == phaseApply {
-		note += " Stacks already applying finished and reported as usual."
+		note += " A stack whose job had started before the cancel shows its own result."
 	}
 	return note
 }

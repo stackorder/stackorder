@@ -409,7 +409,7 @@ func CancelledComment(c CancelledRun, o Options) string {
 		{v1.StackApplied, "Applied"},
 		{v1.StackNoop, "No changes"},
 		{v1.StackPlanned, capitalize(p.pastTense())},
-		{v1.StackCancelled, "Cancelled before their job started"},
+		{v1.StackCancelled, "Cancelled"},
 		{v1.StackFailed, "Failed"},
 		{v1.StackBlocked, "Blocked"},
 		{v1.StackUnconfirmed, "Unconfirmed"},
