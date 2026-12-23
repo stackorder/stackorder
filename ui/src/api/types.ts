@@ -99,6 +99,13 @@ export function stackTerminal(status: StackStatus): boolean {
   return !(status === 'pending' || status === 'planning' || status === 'planned' || status === 'applying');
 }
 
+/** Whether a run has finished, counting a cancelled run as running until every stack it left running has finished. */
+export function runSettled(run: Pick<Run, 'mode' | 'status' | 'stacks'>): boolean {
+  if (run.status !== 'cancelled') return runTerminal(run.status);
+  const done = (s: StackStatus) => stackTerminal(s) || (run.mode !== 'apply' && s === 'planned');
+  return (run.stacks ?? []).every((s) => done(s.status));
+}
+
 /** Mirrors v1.QualifiedStackKey. */
 export function qualifiedStackKey(repo: string, key: string): string {
   return `${repo}//${key}`;

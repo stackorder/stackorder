@@ -324,6 +324,39 @@ describe('RunPage', () => {
     expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   });
 
+  it('keeps refreshing a cancelled apply until the stacks it left applying have finished', async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    const cancelling = clone(run);
+    cancelling.status = 'cancelled';
+    const eks = cancelling.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (eks) eks.status = 'applying';
+    let settled = false;
+    renderWithApp(page, {
+      url,
+      handler: (c) => {
+        if (c.path !== `/v1/runs/${ids.run}`) return undefined;
+        const body = clone(cancelling);
+        if (settled) for (const s of body.stacks ?? []) if (s.status === 'applying') s.status = 'applied';
+        return json(body);
+      },
+    });
+    expect(await screen.findByText('Refreshing every 10 s')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(setIntervalSpy.mock.calls.some(([, ms]) => ms === REFRESH_MS)).toBe(true);
+    });
+    const index = setIntervalSpy.mock.calls.findIndex(([, ms]) => ms === REFRESH_MS);
+    const tick = setIntervalSpy.mock.calls[index]?.[0] as () => void;
+    const timer: unknown = setIntervalSpy.mock.results[index]?.value;
+
+    settled = true;
+    tick();
+    await waitFor(() => {
+      expect(clearIntervalSpy).toHaveBeenCalledWith(timer);
+    });
+    expect(screen.queryByText('Refreshing every 10 s')).not.toBeInTheDocument();
+  });
+
   it('offers no cancel for a finished run or a plan that has planned', async () => {
     const planned = clone(run);
     planned.mode = 'plan';

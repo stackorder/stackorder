@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../api/client';
 import { useApi } from '../api/context';
-import { runTerminal, type PlanSummary, type Run, type RunStack } from '../api/types';
+import { runSettled, runTerminal, type PlanSummary, type Run, type RunStack } from '../api/types';
 import { useResource } from '../api/useResource';
 import { Dialog } from '../components/Dialog';
 import { ErrorState, LOGIN_PATH } from '../components/ErrorState';
@@ -290,7 +290,7 @@ function RunView({ id }: { id: string }) {
   const refreshError = res.error instanceof ApiError ? res.error : undefined;
   const signedOut = refreshError?.unauthorized === true;
   const refused = signedOut || refreshError?.notFound === true || refreshError?.status === 403;
-  const polling = run !== undefined && !runTerminal(run.status) && !refused;
+  const polling = run !== undefined && !runSettled(run) && !refused;
   const { reload } = res;
   useEffect(() => {
     if (!polling) return;
