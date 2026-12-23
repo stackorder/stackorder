@@ -106,7 +106,7 @@ func (s *Service) cancel(ctx context.Context, repo store.Repo, run store.Run, ac
 		if !cancellable(current) {
 			return errRunFinished
 		}
-		moved, err := tx.CancelRun(ctx, run.ID, actor)
+		moved, err := tx.CancelRun(ctx, run.ID, actor, interrupt)
 		if err != nil {
 			return err
 		}
@@ -299,14 +299,14 @@ func (s *Service) cancelWorkflowRun(ctx context.Context, repo store.Repo, run st
 }
 
 func (s *Service) cancelLateWorkflowRun(ctx context.Context, repo store.Repo, d store.Dispatch, wr gh.WorkflowRun) error {
-	if d.Mode == v1.ModeApply || wr.Status == gh.RunStatusCompleted {
+	if wr.Status == gh.RunStatusCompleted {
 		return nil
 	}
 	run, err := s.st.GetRun(ctx, d.RunID)
 	if err != nil {
 		return storeErr(err, "run %s", d.RunID)
 	}
-	if run.Status == v1.RunCancelled {
+	if run.Status == v1.RunCancelled && (d.Mode != v1.ModeApply || run.CancelInterrupt) {
 		s.cancelWorkflowRun(ctx, repo, run, wr.ID)
 	}
 	return nil

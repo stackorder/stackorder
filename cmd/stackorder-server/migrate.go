@@ -328,7 +328,7 @@ func migrationLoss(version uint) string {
 	case 23:
 		return "drops runs.removed_stacks and stacks.removed_with_resources; the older release lists no removed stack in the sticky comment or on the repository page, lets a pull request remove a stack another still depends on, and forgets which removed stacks left resources behind"
 	case 24:
-		return "drops runs.cancelled_by and runs.cancel_settled_at and turns every cancelled run into a failed one and every cancelled stack into a skipped one, since the older release knows neither status"
+		return "drops runs.cancelled_by, runs.cancel_settled_at and runs.cancel_interrupt and turns every cancelled run into a failed one and every cancelled stack into a skipped one, since the older release knows neither status"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}

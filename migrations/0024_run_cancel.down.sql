@@ -1,3 +1,4 @@
+ALTER TABLE runs DROP COLUMN cancel_interrupt;
 ALTER TABLE runs DROP COLUMN cancel_settled_at;
 ALTER TABLE runs DROP COLUMN cancelled_by;
 UPDATE run_stacks SET status = 'skipped' WHERE status = 'cancelled';

@@ -491,6 +491,8 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 		bound[d.ID] = true
 		if wr.Status == gh.RunStatusCompleted {
 			errs = append(errs, s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown")))
+		} else {
+			errs = append(errs, s.cancelLateWorkflowRun(ctx, repo, d, wr))
 		}
 	}
 	for _, d := range unbound {

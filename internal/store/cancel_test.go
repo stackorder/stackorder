@@ -24,15 +24,16 @@ func TestCancelRun(t *testing.T) {
 		{StackID: ids["c"], Wave: 1, Status: v1.StackPlanned},
 	}))
 
-	got, err := f.s.CancelRun(f.ctx, run.ID, "alice")
+	got, err := f.s.CancelRun(f.ctx, run.ID, "alice", true)
 	require.NoError(t, err)
 	assert.Equal(t, v1.RunCancelled, got.Status)
 	assert.Equal(t, "alice", got.CancelledBy)
+	assert.True(t, got.CancelInterrupt, "the interrupt is kept for workflow runs bound after the cancel")
 	assert.NotNil(t, got.FinishedAt)
 	assert.NotNil(t, got.RenderDueAt, "a cancelled run renders its final status")
-	_, err = f.s.CancelRun(f.ctx, run.ID, "bob")
+	_, err = f.s.CancelRun(f.ctx, run.ID, "bob", false)
 	require.ErrorIs(t, err, store.ErrConflict, "a terminal run is not cancelled again")
-	_, err = f.s.CancelRun(f.ctx, uuid.New(), "bob")
+	_, err = f.s.CancelRun(f.ctx, uuid.New(), "bob", false)
 	require.ErrorIs(t, err, store.ErrNotFound)
 
 	moved, err := f.s.CancelRunStacks(f.ctx, run.ID, []v1.StackStatus{v1.StackPlanned}, ids["b"])
