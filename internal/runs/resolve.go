@@ -204,6 +204,8 @@ func (s *Service) failUnchecked(ctx context.Context, run store.Run, graphID uuid
 		warnings = slices.Clone(resp.Warnings)
 	}
 	reason := removalUncheckedPrefix + cause.Error() + ". Re-run the resolve job"
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renderSettleTimeout)
+	defer cancel()
 	if err := s.recordResolution(ctx, run, nil, graphID, 0, append(warnings, resolveFailurePrefix+reason), nil, v1.RunFailed); err != nil {
 		return err
 	}
