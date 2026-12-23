@@ -720,3 +720,21 @@ func TestCancelledRunSettlementLeavesTheStacksOfADispatchGitHubAccepted(t *testi
 	assert.Equal(t, v1.StackCancelled, statuses[eks], "a stack never dispatched is cancelled")
 	assert.Nil(t, e.storedRun(apply.ID).CancelSettledAt)
 }
+
+func TestCancelLeavesTheStacksOfAWorkflowRunAlreadyReRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	jobs := matrixJobs(prod)
+	rerun := slices.Clone(jobs)
+	for i := range rerun {
+		rerun[i].RunAttempt, rerun[i].Status = 2, gh.RunStatusQueued
+	}
+	e.gh.SetJobs(repoName, prod.RunID, append(jobs, rerun...))
+	e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{ID: prod.RunID, RunAttempt: 2, Status: gh.RunStatusQueued})
+
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc], "an earlier attempt may have applied it, whatever the re-run's jobs show")
+}

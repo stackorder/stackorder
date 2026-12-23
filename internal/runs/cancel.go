@@ -277,7 +277,15 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 				return out
 			}
 		}
-		jobs, err := c.ListWorkflowJobs(ctx, repo.FullName, *d.WorkflowRunID)
+		wr, err := c.GetWorkflowRun(ctx, repo.FullName, *d.WorkflowRunID)
+		if err != nil {
+			s.log.WarnContext(ctx, "read workflow run of cancelled run", "run_id", run.ID, "workflow_run_id", *d.WorkflowRunID, "error", err)
+			continue
+		}
+		if wr.RunAttempt > 1 {
+			continue
+		}
+		jobs, err := c.ListWorkflowRunAttemptJobs(ctx, repo.FullName, *d.WorkflowRunID, 1)
 		if err != nil {
 			s.log.WarnContext(ctx, "list jobs of cancelled run", "run_id", run.ID, "workflow_run_id", *d.WorkflowRunID, "error", err)
 			continue
