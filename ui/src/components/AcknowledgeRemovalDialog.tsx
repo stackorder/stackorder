@@ -9,12 +9,13 @@ export interface AcknowledgeRemovalDialogProps {
   open: boolean;
   stackId: string;
   stackKey: string;
+  removedAt?: string;
   onClose: () => void;
   onAcknowledged: (stack: StackDetail) => void;
 }
 
 /** Asks for a reason and clears a removed stack's resources-left flag through the API. */
-export function AcknowledgeRemovalDialog({ open, stackId, stackKey, onClose, onAcknowledged }: AcknowledgeRemovalDialogProps) {
+export function AcknowledgeRemovalDialog({ open, stackId, stackKey, removedAt, onClose, onAcknowledged }: AcknowledgeRemovalDialogProps) {
   const api = useApi();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,7 +38,7 @@ export function AcknowledgeRemovalDialog({ open, stackId, stackKey, onClose, onA
     setBusy(true);
     setError(undefined);
     try {
-      const res = await api.acknowledgeRemoval(stackId, { reason: trimmed });
+      const res = await api.acknowledgeRemoval(stackId, { reason: trimmed, removed_at: removedAt });
       setReason('');
       setBusy(false);
       onAcknowledged(res);

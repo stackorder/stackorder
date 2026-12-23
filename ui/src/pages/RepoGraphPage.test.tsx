@@ -181,7 +181,10 @@ describe('RepoGraphPage', () => {
     expect(within(dialog).getByLabelText('Reason')).not.toHaveAttribute('aria-invalid');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Acknowledge' }));
     expect(await within(section).findByText('Acknowledged the removal of stacks/prod/legacy.')).toBeInTheDocument();
-    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ reason: 'destroyed with terraform destroy' });
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      reason: 'destroyed with terraform destroy',
+      removed_at: '2026-12-20T10:00:00Z',
+    });
     await waitFor(() => {
       expect(within(section).queryByRole('table')).not.toBeInTheDocument();
     });
