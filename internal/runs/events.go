@@ -495,7 +495,7 @@ func (s *Service) HandleWorkflowRun(ctx context.Context, ev *gh.WorkflowRunEvent
 	if wr.Status != gh.RunStatusCompleted && ev.Action != "completed" {
 		return s.cancelLateWorkflowRun(ctx, repo, d, wr)
 	}
-	return s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"))
+	return s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"), wr.RunAttempt)
 }
 
 func (s *Service) dispatchForWorkflowRun(ctx context.Context, repo store.Repo, wr gh.WorkflowRun, environment string) (store.Dispatch, bool, error) {
@@ -602,11 +602,11 @@ func pickDispatch(run store.Run, jobs []gh.WorkflowJob, rows []store.RunStack, c
 	return candidates[picked], true
 }
 
-func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclusion string) error {
+func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclusion string, attempt int) error {
 	var jobs []gh.WorkflowJob
 	if conclusion == gh.ConclusionCancelled && d.Mode == v1.ModeApply && d.WorkflowRunID != nil {
 		var err error
-		if jobs, err = s.dispatchJobs(ctx, d); err != nil {
+		if jobs, err = s.dispatchJobs(ctx, d, attempt); err != nil {
 			return err
 		}
 	}
@@ -624,7 +624,7 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 	return s.markVanished(ctx, d, jobs, warning)
 }
 
-func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch) ([]gh.WorkflowJob, error) {
+func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt int) ([]gh.WorkflowJob, error) {
 	repo, err := s.st.GetRepo(ctx, d.RepoID)
 	if err != nil {
 		return nil, storeErr(err, "repository of dispatch %s", d.ID)
@@ -633,7 +633,12 @@ func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch) ([]gh.Work
 	if err != nil {
 		return nil, err
 	}
-	jobs, err := c.ListWorkflowJobs(ctx, repo.FullName, *d.WorkflowRunID)
+	var jobs []gh.WorkflowJob
+	if attempt > 0 {
+		jobs, err = c.ListWorkflowRunAttemptJobs(ctx, repo.FullName, *d.WorkflowRunID, attempt)
+	} else {
+		jobs, err = c.ListWorkflowJobs(ctx, repo.FullName, *d.WorkflowRunID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("runs: jobs of workflow run %d: %w", *d.WorkflowRunID, err)
 	}

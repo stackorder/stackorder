@@ -657,3 +657,26 @@ func TestCancelledRunLeavesAReRunOfACompletedDispatchsWorkflowRun(t *testing.T) 
 	e.bind(d)
 	assert.Equal(t, []int64{d.RunID}, e.gh.CancelledWorkflowRuns(repoName), "a re-run after the dispatch completed is not cancelled again")
 }
+
+func TestWorkflowRunCancelledInGitHubClassifiesStacksByTheCancelledAttempt(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	jobs := matrixJobs(prod)
+	for i := range jobs {
+		jobs[i].Status, jobs[i].Conclusion, jobs[i].RunnerName = gh.RunStatusCompleted, gh.ConclusionCancelled, "runner-1"
+	}
+	rerun := slices.Clone(jobs)
+	for i := range rerun {
+		rerun[i].RunAttempt, rerun[i].Status, rerun[i].Conclusion, rerun[i].RunnerName = 2, gh.RunStatusQueued, "", ""
+	}
+	e.gh.SetJobs(repoName, prod.RunID, append(jobs, rerun...))
+	e.cancelJobs(stage)
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc], "a queued job of a re-run attempt says nothing about the attempt that was cancelled")
+	assert.Len(t, e.locks(), 4)
+}
