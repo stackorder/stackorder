@@ -412,8 +412,7 @@ func (s *Service) releaseCancelled(ctx context.Context, repo store.Repo, run sto
 		return false
 	}
 	if releasesOnCompletion(run) {
-		s.onFinished(ctx, repo, run, v1.RunCancelled)
-		return true
+		return s.onFinished(ctx, repo, run, v1.RunCancelled)
 	}
 	if run.PRNumber <= 0 {
 		return false
