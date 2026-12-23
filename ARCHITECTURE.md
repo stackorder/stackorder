@@ -1104,7 +1104,8 @@ terminal (409), records `runs.cancelled_by` and `runs.cancel_interrupt`, and mov
 `pending` or `planned` (`pending` or `planning` for a plan or drift run) to
 `cancelled` in the same transaction (`cancelUnsent`), except, in an apply,
 those of an open dispatch GitHub accepted, whose jobs may be running before
-their `workflow_job` delivery arrives. The guards already in place then stop
+their `workflow_job` delivery arrives, and the row of a manual apply, whose
+CLI applies as soon as its run exists. The guards already in place then stop
 new work: `dispatchWave` and `resend` return for a terminal run,
 `stillSendable` refuses a send in flight, `HandleDeploymentProtectionRule`
 rejects the jobs, and the CLI refuses to apply. After the commit,
@@ -1123,19 +1124,29 @@ audited as `workflow_run_cancelled`), and a pull request plan run its
 stacks it cancelled are unplanned; a plan dispatch bound later, or an
 apply one when `runs.cancel_interrupt` is set, is cancelled once its
 `workflow_run` event or reconcile binds it (`cancelLateWorkflowRun`), and
-reconcile completes a dispatch of a cancelled run that was never sent
-(`abandonCancelled`). `settleCancelled` runs once no row is still running,
+again on each reconcile pass while it is in progress, since a refused cancel
+is only logged. Reconcile looks up a dispatch of a cancelled run that was
+never sent by its display title, since GitHub may have accepted it before
+`MarkDispatchSent` failed, and completes it (`abandonCancelled`) only when
+GitHub lists no workflow run that may be its own; it never resends it.
+`settleCancelled` runs once no row is still running,
 from `cancel` or from `advance`: `runs.cancel_settled_at`
-(`ClaimCancelSettle`) makes it post the "cancelled" reply once and settle
-the locks once. A non-comment apply releases them as on any finish; a
+(`ClaimCancelSettle`) is claimed first, so it posts the "cancelled" reply
+and settles the locks at most once, and an error after the claim is not
+retried; the reply says the locks were released only when the release
+succeeded. A non-comment apply releases them as on any finish; a
 comment-triggered one releases them only when no apply of the pull request
 reached any of its stacks (`ReachedStacks`, which skips `cancelled` rows),
 else keeps them. Until it settles, `activeApply` counts a cancelled apply
 with a row still running as running, so a new apply of the pull request
 cannot take over its locks and overlap it. A `stackorder-run.yml` workflow run that completes
-`cancelled` without Stackorder asking (`markRowsGone`) moves its rows still
-`pending` or `planned` (`planning` for a plan) to `cancelled` and those
-already `applying` to `unknown`, with a warning naming the workflow run;
+`cancelled` without Stackorder asking (`markRowsGone`) lists its jobs and
+classifies each unfinished row by its job (`neverStarted`): `cancelled` when
+the job never reached a runner, `unknown` when it started, even if the row
+was still `planned` because its `workflow_job` delivery had not arrived,
+and, for a row whose job GitHub does not list, `cancelled` while it is still
+`pending` or `planned` (`planning` for a plan) and `unknown` otherwise, with
+a warning naming the workflow run;
 `advance` then moves the run to `cancelled` (`cancelledByHand`) with an
 empty `cancelled_by`, and later waves are not dispatched.
 
@@ -1758,7 +1769,8 @@ per run kind:
   head SHA from the event payload). `pull_request` tokens reach only plan
   runs registered by a pull-request resolve job; every server-dispatched
   run, plan runs included, needs the `workflow_dispatch` binding. Results
-  for a terminal run are refused, and for a `pull_request` token a plan run
+  for a terminal run are refused, except from the stacks a cancelled apply
+  left to finish, which also still read shared outputs, and for a `pull_request` token a plan run
   that is `planned` is final too: its results, check verdicts and
   `GET /v1/runs/{id}` answer 409 `conflict` (`superseded` for a superseded
   run), except a repeat of the recorded result or verdict, which gets the
