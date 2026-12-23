@@ -124,7 +124,7 @@ A consumer's job proves who it is with its GitHub Actions OIDC token, which the 
 - Within one repository, at pull request plan time, the boundary is the repository. A pull request chooses the stacks of its plan run: it can change any stack's directory or add a stack under any key, and a reader only has to be a stack of the run, not of the default branch as a producer must. So any pull request whose jobs get an OIDC token, which a fork's do not, can read whatever is shared with any stack key of its repository, including a key it only adds in that pull request. That matches per-stack AWS roles, where any job of a pull request can assume any role whose trust policy admits `pull_request`.
 - Only for a dispatched job does the boundary narrow, to the stacks of its dispatch or, in an apply, of its chunk.
 - A dispatched job reads only as a stack of the dispatch that carries it, of its own wave and environment; a stack an apply skips has none. A read binds a workflow run to a dispatch on first contact only when the workflow run's jobs name a stack of that dispatch.
-- A superseded run answers `409 superseded`, and a finished run, or a pull request's plan run once it is `planned`, `409 conflict`.
+- A superseded run answers `409 superseded`, and a finished run, or a pull request's plan run once it is `planned`, `409 conflict`. A cancelled apply still answers the stacks it left to finish, those `planned` or `applying`.
 - An API key needs neither a run nor a reader, and its reads are audited like any other. Keep API keys out of CI.
 
 ## Where the state is read from {#state-location}

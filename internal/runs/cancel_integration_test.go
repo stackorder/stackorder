@@ -515,3 +515,15 @@ func TestCancelOfAPullRequestPlanCancelsItsWorkflowRun(t *testing.T) {
 	e.comment(7, applier, "stackorder plan")
 	assert.NotEmpty(t, e.gh.Dispatches(), "the cancelled stacks are planned again")
 }
+
+func TestCancelledApplyLetsItsApplyingStacksReadSharedOutputs(t *testing.T) {
+	c := newChunkedApply(t)
+	c.e.setRowStatus(c.apply.ID, eks, v1.StackApplying)
+	_, err := c.e.svc.CancelRun(c.e.ctx, applier, c.apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	require.Equal(t, v1.RunCancelled, c.e.run(c.apply.ID).Status)
+
+	require.NoError(t, c.read(c.eksJob, eks), "a stack left to finish its apply still reads the outputs it needs")
+	c.e.setRowStatus(c.apply.ID, prodCache, v1.StackCancelled)
+	require.ErrorIs(t, c.read(c.cacheJob, prodCache), principal.ErrForbidden, "a cancelled stack reads nothing")
+}

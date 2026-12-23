@@ -183,7 +183,7 @@ func (s *Service) bindReader(ctx context.Context, r *outputsRead) error {
 		return principal.Wrap(principal.ErrSuperseded, "run %s was superseded by a newer commit", run.ID)
 	case c.EventName == eventPullRequest && planFinished(run.Status):
 		return finishedPlanError(run)
-	case run.Status.Terminal():
+	case run.Status.Terminal() && (run.Status != v1.RunCancelled || run.Mode != v1.ModeApply):
 		return principal.Wrap(principal.ErrConflict, "run %s is %s; a finished run reads no stack outputs", run.ID, run.Status)
 	}
 	row, err := s.readerRow(ctx, run, r.reader)
@@ -221,7 +221,10 @@ func readerRunning(run store.Run, row store.RunStack, c *oidc.Claims) error {
 		return principal.Wrap(principal.ErrForbidden, "%s has not been dispatched in run %s, so no job runs as it", row.Key, run.ID)
 	}
 	running := []v1.StackStatus{v1.StackPending, v1.StackPlanning, v1.StackUnknown}
-	if run.Mode == v1.ModeApply {
+	switch {
+	case run.Status == v1.RunCancelled:
+		running = []v1.StackStatus{v1.StackPlanned, v1.StackApplying}
+	case run.Mode == v1.ModeApply:
 		running = updatableStatuses(v1.ModeApply)
 	}
 	if !slices.Contains(running, row.Status) {
