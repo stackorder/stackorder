@@ -281,6 +281,35 @@ func TestServerPlanDoesNotHideALaterRemovalRefusal(t *testing.T) {
 	assert.Len(t, e.gh.Dispatches(), 1, "the newer server plan does not hide the refusal")
 }
 
+func TestApplyStartingAsTheRemovalIsRefusedKeepsTheRefusal(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
+	changed := []string{vpc + "/main.tf", eks + "/main.tf"}
+	earlier, resp, err := e.uploadPlan(7, head, changed...)
+	require.NoError(t, err)
+	job := e.planJob(7)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, earlier, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+	e.saveDefaultGraph()
+	e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+		again := withAttempt(job, 2)
+		created, err := e.svc.CreateRun(e.ctx, again.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+		if assert.NoError(t, err) {
+			_, err = e.svc.UploadGraph(e.ctx, again.p, created.RunID, v1.GraphUploadRequest{Graph: head, ChangedPaths: changed})
+			var invalid *principal.InvalidError
+			assert.ErrorAs(t, err, &invalid, "the refusal lands after the gate read the plan view")
+		}
+	})
+
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "This pull request removes a stack that a stack left in the graph still depends on")
+	assert.Empty(t, e.gh.Dispatches(), "the check under the plan-run lock refuses the apply the gate let through")
+}
+
 func TestRemovalRefusalOfAnEarlierAttemptLeavesTheRun(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
