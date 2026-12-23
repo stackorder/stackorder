@@ -87,6 +87,8 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 		return completed("Result unknown: the job ended without reporting", ConclusionFailure)
 	case v1.StackSkipped:
 		return completed("Skipped: not in the requested subset", ConclusionNeutral)
+	case v1.StackCancelled:
+		return completed("Cancelled before its job started", ConclusionCancelled)
 	}
 	if p == phaseApply && rs.Wave > run.CurrentWave {
 		return CheckOutput{Title: fmt.Sprintf("Waiting for wave %d", rs.Wave), Status: StatusQueued}
@@ -156,6 +158,8 @@ func stackCheckSummary(run v1.Run, rs v1.RunStack, o Options, p phase) string {
 		b.WriteString("The run ended before this stack's wave was dispatched, so nothing was " + p.pastTense() + " for it.\n\n")
 	}
 	switch rs.Status {
+	case v1.StackCancelled:
+		b.WriteString("The run was cancelled " + cancelledBy(run) + " before this stack's job started, so nothing was " + p.pastTense() + " for it.\n\n")
 	case v1.StackBlocked:
 		b.WriteString(blockedNote(run, rs) + "\n\n")
 	case v1.StackUnconfirmed:
@@ -309,6 +313,10 @@ func rollupState(run v1.Run, t tally, p phase) CheckOutput {
 	switch {
 	case run.Status == v1.RunSuperseded:
 		return completed("Superseded by a newer commit", ConclusionCancelled)
+	case run.Status == v1.RunCancelled && t.running() > 0:
+		return CheckOutput{Title: "Cancelled " + cancelledBy(run) + ": " + plural(t.running(), "stack") + " still " + p.progressive(), Status: StatusInProgress}
+	case run.Status == v1.RunCancelled:
+		return completed(cancelledTitle(run, t), ConclusionCancelled)
 	case t.broken() > 0:
 		return completed(brokenTitle(run, t), ConclusionFailure)
 	case run.Status == v1.RunFailed:
@@ -327,6 +335,35 @@ func rollupState(run v1.Run, t tally, p phase) CheckOutput {
 		return completed(notAppliedTitle(run.Stacks), ConclusionActionRequired)
 	}
 	return completed(successTitle(run, p), ConclusionSuccess)
+}
+
+func cancelledTitle(run v1.Run, t tally) string {
+	var parts []string
+	for _, s := range []struct {
+		status v1.StackStatus
+		word   string
+	}{{v1.StackApplied, "applied"}, {v1.StackNoop, "unchanged"}, {v1.StackPlanned, "planned"}, {v1.StackCancelled, "cancelled"},
+		{v1.StackFailed, "failed"}, {v1.StackBlocked, "blocked"}, {v1.StackUnknown, "unknown"}} {
+		if s.status == v1.StackPlanned && t.phase == phaseApply {
+			continue
+		}
+		if n := t.n(s.status); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, s.word))
+		}
+	}
+	title := "Cancelled " + cancelledBy(run)
+	if len(parts) > 0 {
+		title += ": " + strings.Join(parts, ", ")
+	}
+	return title
+}
+
+func cancelledNote(run v1.Run, p phase) string {
+	note := "**Cancelled** " + cancelledBy(run) + ". Stacks whose job had not started were not " + p.pastTense() + "."
+	if p == phaseApply {
+		note += " Stacks already applying finished and reported as usual."
+	}
+	return note
 }
 
 func notApplied(stacks []v1.RunStack) []string {
@@ -424,8 +461,11 @@ func successTitle(run v1.Run, p phase) string {
 func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 	var b strings.Builder
 	b.WriteString(runMetaLine(run, o) + "\n\n")
-	if run.Status == v1.RunSuperseded {
+	switch run.Status {
+	case v1.RunSuperseded:
 		b.WriteString(supersededNote(run) + "\n\n")
+	case v1.RunCancelled:
+		b.WriteString(cancelledNote(run, p) + "\n\n")
 	}
 	b.WriteString(overtakenSection(run, o))
 	if p == phasePlan {
@@ -438,7 +478,7 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 			b.WriteString(countsTable(sum) + "\n")
 		}
 	}
-	if t.broken() > 0 {
+	if t.broken() > 0 && run.Status != v1.RunCancelled {
 		b.WriteString(failedNote(p) + "\n\n")
 	}
 	if p == phaseApply && run.Status != v1.RunSuperseded {
