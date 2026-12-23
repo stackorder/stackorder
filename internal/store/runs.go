@@ -60,11 +60,11 @@ const MaxPlanTextBytes = 256 << 10
 var (
 	runStatuses = []v1.RunStatus{
 		v1.RunPending, v1.RunPlanning, v1.RunPlanned, v1.RunApplying,
-		v1.RunApplied, v1.RunFailed, v1.RunUnconfirmed, v1.RunSuperseded,
+		v1.RunApplied, v1.RunFailed, v1.RunUnconfirmed, v1.RunSuperseded, v1.RunCancelled,
 	}
 	stackStatuses = []v1.StackStatus{
 		v1.StackPending, v1.StackPlanning, v1.StackPlanned, v1.StackApplying, v1.StackApplied,
-		v1.StackFailed, v1.StackBlocked, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown, v1.StackSkipped,
+		v1.StackFailed, v1.StackBlocked, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown, v1.StackSkipped, v1.StackCancelled,
 	}
 	startedStatuses     = []string{string(v1.RunPlanning), string(v1.RunApplying)}
 	terminalRunStatuses = statusesWhere(runStatuses, v1.RunStatus.Terminal)
@@ -95,6 +95,8 @@ type Run struct {
 	Mode               v1.RunMode   `db:"mode"`
 	Status             v1.RunStatus `db:"status"`
 	RequestedBy        string       `db:"requested_by"`
+	CancelledBy        string       `db:"cancelled_by"`
+	CancelSettledAt    *time.Time   `db:"cancel_settled_at"`
 	GraphID            *uuid.UUID   `db:"graph_id"`
 	Waves              int          `db:"waves"`
 	CurrentWave        int          `db:"current_wave"`
@@ -140,6 +142,7 @@ func (r Run) ToV1() v1.Run {
 		Mode:        r.Mode,
 		Status:      r.Status,
 		RequestedBy: r.RequestedBy,
+		CancelledBy: r.CancelledBy,
 		CreatedAt:   r.CreatedAt.UTC(),
 		StartedAt:   utc(r.StartedAt),
 		FinishedAt:  utc(r.FinishedAt),
@@ -185,7 +188,7 @@ type RunFilter struct {
 const runCols = `r.id, r.repo_id, p.full_name AS repo, r.sha, r.base_sha, r.pr_number, r.trigger,
 	r.mode, r.status, r.requested_by, r.graph_id, r.waves, r.current_wave, r.warnings,
 	r.workflow_run_id, r.workflow_run_attempt, r.check_runs, r.created_at, r.started_at, r.finished_at,
-	r.comment_id, r.render_due_at, r.removed_stacks`
+	r.comment_id, r.render_due_at, r.removed_stacks, r.cancelled_by, r.cancel_settled_at`
 
 const runSelect = `SELECT ` + runCols + ` FROM runs r JOIN repos p ON p.id = r.repo_id`
 
@@ -391,6 +394,48 @@ func (s *Store) UpdateRunStatus(ctx context.Context, id uuid.UUID, status v1.Run
 		return out, s.guardError(ctx, op, `SELECT 1 FROM runs WHERE id = $1`, id)
 	}
 	return out, wrap(op, err)
+}
+
+func (s *Store) CancelRun(ctx context.Context, id uuid.UUID, actor string) (Run, error) {
+	const op = "cancel run"
+	out, err := queryOne[Run](ctx, s.db, `
+		WITH r AS (
+			UPDATE runs SET
+				status = $2::text,
+				cancelled_by = $3,
+				finished_at = COALESCE(finished_at, now()),
+				render_due_at = now()
+			WHERE id = $1 AND NOT (status = ANY($4::text[]))
+			RETURNING *
+		)`+runFromCTE,
+		id, v1.RunCancelled, actor, terminalRunStatuses)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, s.guardError(ctx, op, `SELECT 1 FROM runs WHERE id = $1`, id)
+	}
+	return out, wrap(op, err)
+}
+
+func (s *Store) CancelRunStacks(ctx context.Context, runID uuid.UUID, from []v1.StackStatus, stackIDs ...uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.db.Query(ctx, `
+		UPDATE run_stacks SET status = $2, finished_at = now(), updated_at = now()
+		WHERE run_id = $1 AND status = ANY($3::text[])
+		  AND (COALESCE(cardinality($4::uuid[]), 0) = 0 OR stack_id = ANY($4::uuid[]))
+		RETURNING stack_id`, runID, v1.StackCancelled, strs(from), stackIDs)
+	if err != nil {
+		return nil, wrap("cancel run stacks", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	return out, wrap("cancel run stacks", err)
+}
+
+func (s *Store) ClaimCancelSettle(ctx context.Context, id uuid.UUID) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE runs SET cancel_settled_at = now()
+		WHERE id = $1 AND status = $2 AND cancel_settled_at IS NULL`, id, v1.RunCancelled)
+	if err != nil {
+		return false, wrap("claim cancel settle", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func (s *Store) guardError(ctx context.Context, op, existsQuery string, args ...any) error {

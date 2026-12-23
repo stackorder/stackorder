@@ -373,9 +373,9 @@ func TestWrap(t *testing.T) {
 }
 
 func TestStatusSets(t *testing.T) {
-	assert.ElementsMatch(t, []string{"applied", "failed", "unconfirmed", "superseded"}, terminalRunStatuses)
-	assert.ElementsMatch(t, []string{"planned", "applied", "failed", "unconfirmed", "superseded"}, finishedRunStatuses)
-	assert.ElementsMatch(t, []string{"planned", "applied", "failed", "blocked", "noop", "unconfirmed", "unknown", "skipped"}, finishedStackStates)
+	assert.ElementsMatch(t, []string{"applied", "failed", "unconfirmed", "superseded", "cancelled"}, terminalRunStatuses)
+	assert.ElementsMatch(t, []string{"planned", "applied", "failed", "unconfirmed", "superseded", "cancelled"}, finishedRunStatuses)
+	assert.ElementsMatch(t, []string{"planned", "applied", "failed", "blocked", "noop", "unconfirmed", "unknown", "skipped", "cancelled"}, finishedStackStates)
 	assert.Equal(t, []string{"planning", "applying"}, startedStatuses)
 }
 

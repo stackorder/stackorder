@@ -83,12 +83,13 @@ const (
 	RunFailed      RunStatus = "failed"
 	RunUnconfirmed RunStatus = "unconfirmed"
 	RunSuperseded  RunStatus = "superseded"
+	RunCancelled   RunStatus = "cancelled"
 )
 
 // Terminal reports whether no further transitions are expected.
 func (s RunStatus) Terminal() bool {
 	switch s {
-	case RunApplied, RunFailed, RunUnconfirmed, RunSuperseded:
+	case RunApplied, RunFailed, RunUnconfirmed, RunSuperseded, RunCancelled:
 		return true
 	}
 	return false
@@ -109,12 +110,13 @@ const (
 	StackUnconfirmed StackStatus = "unconfirmed"
 	StackUnknown     StackStatus = "unknown"
 	StackSkipped     StackStatus = "skipped"
+	StackCancelled   StackStatus = "cancelled"
 )
 
 // Terminal reports whether the stack has finished for this run.
 func (s StackStatus) Terminal() bool {
 	switch s {
-	case StackApplied, StackFailed, StackBlocked, StackNoop, StackUnconfirmed, StackUnknown, StackSkipped:
+	case StackApplied, StackFailed, StackBlocked, StackNoop, StackUnconfirmed, StackUnknown, StackSkipped, StackCancelled:
 		return true
 	}
 	return false
@@ -124,9 +126,10 @@ func (s StackStatus) Terminal() bool {
 type ResultStatus string
 
 const (
-	ResultSuccess ResultStatus = "success"
-	ResultFailure ResultStatus = "failure"
-	ResultError   ResultStatus = "error"
+	ResultSuccess   ResultStatus = "success"
+	ResultFailure   ResultStatus = "failure"
+	ResultError     ResultStatus = "error"
+	ResultCancelled ResultStatus = "cancelled"
 )
 
 // CheckStatus is the verdict of a named policy or cost check.
@@ -703,6 +706,7 @@ type Run struct {
 	Mode        RunMode    `json:"mode"`
 	Status      RunStatus  `json:"status"`
 	RequestedBy string     `json:"requested_by,omitempty"`
+	CancelledBy string     `json:"cancelled_by,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	StartedAt   *time.Time `json:"started_at,omitempty"`
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`
@@ -896,6 +900,11 @@ type UnlockRequest struct {
 	StackKey   string `json:"stack_key,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	ForceState bool   `json:"force_state,omitempty"`
+}
+
+// CancelRunRequest is the body of POST /v1/runs/{id}/cancel.
+type CancelRunRequest struct {
+	Interrupt bool `json:"interrupt,omitempty"`
 }
 
 // UnlockResponse is returned by the unlock endpoints.

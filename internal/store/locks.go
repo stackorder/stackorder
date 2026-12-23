@@ -145,12 +145,13 @@ func prReached(stack, pr string, states int) string {
 	JOIN stacks rs_s ON rs_s.id = rs.stack_id
 	WHERE rs.stack_id = %s AND r.repo_id = rs_s.repo_id
 	  AND r.pr_number = %s AND r.mode = 'apply'
-	  AND (rs.dispatch_id IS NOT NULL OR rs.status = ANY($%d::text[])))`, stack, pr, states)
+	  AND rs.status <> 'cancelled' AND (rs.dispatch_id IS NOT NULL OR rs.status = ANY($%d::text[])))`, stack, pr, states)
 }
 
 // ReleaseUnreachedLocks releases the locks a pull request run holds on the
 // given stacks when no apply run of that pull request ever dispatched or
-// ran the stack, and returns them. A lock without a pull request is kept.
+// ran the stack, a stack a run cancelled before its job started aside, and
+// returns them. A lock without a pull request is kept.
 func (s *Store) ReleaseUnreachedLocks(ctx context.Context, runID uuid.UUID, stackIDs []uuid.UUID) ([]Lock, error) {
 	if len(stackIDs) == 0 {
 		return nil, nil
@@ -165,7 +166,8 @@ func (s *Store) ReleaseUnreachedLocks(ctx context.Context, runID uuid.UUID, stac
 }
 
 // ReachedStacks returns the stack ids among stackIDs whose stack an apply
-// run of the pull request dispatched or ran, whether or not it is locked.
+// run of the pull request dispatched or ran, and did not cancel before its
+// job started, whether or not it is locked.
 func (s *Store) ReachedStacks(ctx context.Context, prNumber int, stackIDs []uuid.UUID) ([]uuid.UUID, error) {
 	if prNumber <= 0 || len(stackIDs) == 0 {
 		return nil, nil
