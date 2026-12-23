@@ -208,6 +208,35 @@ func cancelUnsent(ctx context.Context, db *store.Store, run store.Run) ([]uuid.U
 	return db.CancelRunStacks(ctx, run.ID, unstarted, ids...)
 }
 
+func cancelUndispatched(ctx context.Context, db *store.Store, run store.Run, rows []store.RunStack) ([]uuid.UUID, error) {
+	if run.Mode == v1.ModeApply && run.Trigger == v1.TriggerManual {
+		return nil, nil
+	}
+	dispatches, err := db.ListDispatches(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	unstarted := unstartedStatuses(run.Mode)
+	var ids []uuid.UUID
+	for _, rs := range rows {
+		if !slices.Contains(unstarted, rs.Status) {
+			continue
+		}
+		if rs.DispatchID == nil {
+			ids = append(ids, rs.StackID)
+			continue
+		}
+		i := slices.IndexFunc(dispatches, func(d store.Dispatch) bool { return d.ID == *rs.DispatchID })
+		if i >= 0 && dispatches[i].SentAt == nil && dispatches[i].WorkflowRunID == nil {
+			ids = append(ids, rs.StackID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return db.CancelRunStacks(ctx, run.ID, unstarted, ids...)
+}
+
 func sentToGitHub(rs store.RunStack, dispatches []store.Dispatch) bool {
 	if rs.DispatchID == nil {
 		return false
@@ -417,7 +446,7 @@ func (s *Service) cancelledByHand(ctx context.Context, repo store.Repo, run stor
 
 func (s *Service) settleCancelled(ctx context.Context, repo store.Repo, run store.Run, rows []store.RunStack) error {
 	if len(runningKeys(run, rows)) > 0 {
-		ids, err := cancelUnsent(ctx, s.st, run)
+		ids, err := cancelUndispatched(ctx, s.st, run, rows)
 		if err != nil {
 			return storeErr(err, "cancel stacks of run %s", run.ID)
 		}
