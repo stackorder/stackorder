@@ -148,12 +148,12 @@ func releasesOnCompletion(run store.Run) bool {
 	return run.Mode == v1.ModeApply && run.Trigger != v1.TriggerComment
 }
 
-func (s *Service) onFinished(ctx context.Context, repo store.Repo, run store.Run, status v1.RunStatus) {
+func (s *Service) onFinished(ctx context.Context, repo store.Repo, run store.Run, status v1.RunStatus) bool {
 	if releasesOnCompletion(run) {
 		released, err := s.st.ReleaseLocksForRun(ctx, run.ID)
 		if err != nil {
 			s.log.WarnContext(ctx, "release locks of finished run", "run_id", run.ID, "error", err)
-			return
+			return false
 		}
 		for _, l := range released {
 			s.audit(ctx, run.RequestedBy, "unlock", v1.QualifiedStackKey(repo.FullName, l.StackKey), map[string]any{
@@ -165,6 +165,7 @@ func (s *Service) onFinished(ctx context.Context, repo store.Repo, run store.Run
 			s.refreshLocksGauge(ctx)
 		}
 	}
+	return true
 }
 
 func applyFailedComment(run store.Run, rows []store.RunStack, released bool, applyComment string) string {

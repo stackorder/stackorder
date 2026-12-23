@@ -36,6 +36,13 @@ func TestCancelledComment(t *testing.T) {
 	assert.Contains(t, released, "No apply of this pull request reached its stacks, so the run's orchestration locks were released.")
 	assert.NotContains(t, released, "force-state")
 
+	onMerge := cancelledApply("octocat", v1.RunStack{Key: "stacks/prod/vpc", Status: v1.StackApplied})
+	onMerge.Trigger = v1.TriggerPush
+	assert.Contains(t, CancelledComment(CancelledRun{Run: onMerge, Released: true}, Options{}), "The run's orchestration locks were released.")
+	held := CancelledComment(CancelledRun{Run: onMerge}, Options{})
+	assert.Contains(t, held, "Stackorder could not release the run's orchestration locks")
+	assert.NotContains(t, held, "were released")
+
 	plan := CancelledComment(CancelledRun{Run: v1.Run{SHA: "3f9a2c1d", Mode: v1.ModePlan, Status: v1.RunCancelled,
 		Stacks: []v1.RunStack{{Key: "stacks/prod/vpc", Status: v1.StackPlanned}, {Key: "stacks/prod/eks", Status: v1.StackCancelled}}}}, Options{})
 	assert.Equal(t, "**Plan cancelled** in GitHub of `3f9a2c1`.\n\n- Planned: `stacks/prod/vpc`\n- Cancelled before their job started: `stacks/prod/eks`\n", plan)

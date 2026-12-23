@@ -446,6 +446,9 @@ func CancelledComment(c CancelledRun, o Options) string {
 		b.WriteString("The orchestration locks stay held, because the default branch no longer matches what is deployed. " +
 			"Comment " + code(command.Command{Verb: command.Apply}.String()) + " to apply the rest, or release them with " +
 			code(command.Command{Verb: command.Unlock}.String()) + ".\n")
+	default:
+		b.WriteString("Stackorder could not release the run's orchestration locks; the server log has the details. Release them with " +
+			code("stackorder unlock <stack>") + " from the CLI.\n")
 	}
 	return b.String()
 }
