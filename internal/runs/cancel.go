@@ -281,7 +281,7 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 
 func (s *Service) cancelWorkflowRuns(ctx context.Context, repo store.Repo, run store.Run) {
 	if run.Mode == v1.ModePlan && run.WorkflowRunID > 0 {
-		s.cancelWorkflowRun(ctx, repo, run, run.WorkflowRunID)
+		s.cancelPlanWorkflowRun(ctx, repo, run)
 	}
 	dispatches, err := s.st.ListDispatches(ctx, run.ID)
 	if err != nil {
@@ -306,6 +306,23 @@ func (s *Service) cancelWorkflowRun(ctx context.Context, repo store.Repo, run st
 	}
 	s.audit(ctx, run.CancelledBy, "workflow_run_cancelled", fmt.Sprintf("workflow_run:%s:%d", repo.FullName, workflowRunID),
 		map[string]any{"repo": repo.FullName, "run_id": run.ID.String()})
+}
+
+func (s *Service) cancelPlanWorkflowRun(ctx context.Context, repo store.Repo, run store.Run) {
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		s.log.WarnContext(ctx, "github client for cancelled plan", "run_id", run.ID, "error", err)
+		return
+	}
+	wr, err := c.GetWorkflowRun(ctx, repo.FullName, run.WorkflowRunID)
+	if err != nil {
+		s.log.WarnContext(ctx, "read workflow run of cancelled plan", "run_id", run.ID, "workflow_run_id", run.WorkflowRunID, "error", err)
+		return
+	}
+	if wr.Status == gh.RunStatusCompleted || (run.WorkflowRunAttempt > 0 && wr.RunAttempt != run.WorkflowRunAttempt) {
+		return
+	}
+	s.cancelWorkflowRun(ctx, repo, run, run.WorkflowRunID)
 }
 
 func (s *Service) cancelLateWorkflowRun(ctx context.Context, repo store.Repo, d store.Dispatch, wr gh.WorkflowRun) error {

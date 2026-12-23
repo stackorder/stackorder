@@ -526,6 +526,21 @@ func TestCancelOfAPullRequestPlanCancelsItsWorkflowRun(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "the cancelled stacks are planned again")
 }
 
+func TestCancelOfAPullRequestPlanLeavesAReRunAttemptOfItsWorkflowRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	_, runID, _ := e.startPlan(7, headSHA)
+	stored := e.storedRun(runID)
+	require.NotZero(t, stored.WorkflowRunID)
+	e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{ID: stored.WorkflowRunID, RunAttempt: stored.WorkflowRunAttempt + 1, Status: gh.RunStatusInProgress})
+
+	_, err := e.svc.CancelRun(e.ctx, applier, runID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+
+	assert.Equal(t, v1.RunCancelled, e.run(runID).Status)
+	assert.Empty(t, e.gh.CancelledWorkflowRuns(repoName), "a re-run attempt is not the plan that was cancelled")
+}
+
 func TestCancelledApplyLetsItsApplyingStacksReadSharedOutputs(t *testing.T) {
 	c := newChunkedApply(t)
 	c.e.setRowStatus(c.apply.ID, eks, v1.StackApplying)
