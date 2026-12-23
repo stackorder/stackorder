@@ -150,6 +150,9 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, gatePlans(res.view, pull.HeadSHA, pull.Merged, res.keys, cfg, overtaken)...)
+		if refusal := res.view.removalRefusal(); refusal != "" {
+			res.failures = append(res.failures, report.GateFailure{Layer: report.LayerPlans, Stacks: res.keys, Reason: refusal})
+		}
 		if in.stacks == nil && len(in.keys) == 0 {
 			if unplanned := res.view.unplanned(); len(unplanned) > 0 {
 				res.failures = append(res.failures, report.GateFailure{Layer: report.LayerPlans, Stacks: unplanned,
