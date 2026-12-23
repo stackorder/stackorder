@@ -229,7 +229,7 @@ Each stack in a run has its own status:
 | `unconfirmed` | The CLI reported without a confirmed round trip to the server. |
 | `unknown` | The job vanished, for example because the runner died mid-apply. |
 | `skipped` | The requester named a subset that excludes the stack. |
-| `cancelled` | The run was cancelled before the stack's apply job started, or before its plan finished, so nothing was applied or planned for it. |
+| `cancelled` | The run was cancelled before the stack's apply job applied anything, or before its plan finished, so nothing was applied or planned for it. |
 
 A run is `planned` when every stack is `planned`, `noop` or `skipped`, and `applied` when every stack is `applied`, `noop` or `skipped`. It is `failed` when any stack is `failed` or `blocked` and no stack is still running. It is `cancelled` when someone cancelled it, or when one of its workflow runs was cancelled in GitHub, even after every stack it carried had started; a cancelled apply still waits for the stacks that were applying to report before it posts its reply and settles its locks. `cancelled` is a new value of `/v1`: API clients that switch on run or stack statuses must accept it.
 
