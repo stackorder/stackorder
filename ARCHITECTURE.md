@@ -1109,7 +1109,8 @@ CLI applies as soon as its run exists. The guards already in place then stop
 new work: `dispatchWave` and `resend` return for a terminal run,
 `stillSendable` refuses a send in flight, `HandleDeploymentProtectionRule`
 rejects the jobs, and the CLI refuses to apply. After the commit,
-`cancelWaitingJobs` lists the jobs of each bound, open apply dispatch and
+`cancelWaitingJobs` lists the jobs of each bound, open apply dispatch whose
+workflow run is still on its first attempt, from that attempt, and
 moves a `pending`, `planned` or `applying` row whose job GitHub still lists
 as queued, waiting or pending, or a `pending` or `planned` one whose job it
 does not list, to `cancelled`; a row of a dispatch not bound yet waits for
@@ -1117,7 +1118,8 @@ its job's result; job statuses only move forward, so such a job
 reaches the CLI's run check after the cancel. A job that confirms its run
 once it is `cancelled` posts the result status `cancelled` for a row still
 `planned` or `applying`, which `RecordResult` accepts only for a cancelled
-apply run. Plan and drift runs, and an apply cancelled with `interrupt`,
+apply run, and not from a re-run attempt or for an `unknown` row, since an
+earlier attempt may have applied it. Plan and drift runs, and an apply cancelled with `interrupt`,
 also have their bound workflow runs cancelled (`gh.CancelWorkflowRun`,
 audited as `workflow_run_cancelled`), and a pull request plan run its
 `runs.workflow_run_id`, once and only while it still runs the attempt the
@@ -1131,8 +1133,11 @@ never sent by its display title, since GitHub may have accepted it before
 `MarkDispatchSent` failed, and completes it (`abandonCancelled`) only once it is older than the
 unbound-dispatch timeout, no send of it is under way and GitHub lists no
 workflow run that may be its own; it never resends it.
-`settleCancelled` runs once no row is still running,
-from `cancel` or from `advance`: `runs.cancel_settled_at`
+`settleCancelled` runs from `cancel` or from `advance`. It first cancels
+the rows still `pending` or `planned` that GitHub never accepted
+(`cancelUndispatched`), which a stop between the run's move to `cancelled`
+and its stacks' can leave, and settles once no row is still running:
+`runs.cancel_settled_at`
 (`ClaimCancelSettle`) is claimed first, so it posts the "cancelled" reply
 and settles the locks at most once, and an error after the claim is not
 retried; the reply says the locks were released only when the release
