@@ -266,3 +266,46 @@ func TestRerun(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, rec.Code)
 	assert.Equal(t, codeRefused, errorOf(t, rec).Code)
 }
+
+func TestCancelRun(t *testing.T) {
+	e := newActionEnv(t)
+	target := "/v1/runs/" + e.acmeRun.String() + "/cancel"
+	cookie := e.session("octocat", "acme")
+
+	rec := e.do(withCookie(sameOriginPost(t, target, nil), cookie))
+	require.Equal(t, http.StatusForbidden, rec.Code, "push permission is required")
+	assert.Empty(t, e.calls("CancelRun"))
+
+	e.runs.canAct = true
+	rec = e.do(withCookie(sameOriginPost(t, target, v1.CancelRunRequest{Interrupt: true}), cookie))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	run := decodeBody[v1.Run](t, rec)
+	assert.Equal(t, v1.RunCancelled, run.Status)
+	assert.Equal(t, "octocat", run.CancelledBy)
+	assert.Equal(t, testBaseURL+"/runs/"+e.acmeRun.String(), run.HTMLURL)
+	calls := e.calls("CancelRun")
+	require.Len(t, calls, 1)
+	assert.Equal(t, "octocat", calls[0].actor)
+	assert.Equal(t, e.acmeRun.String(), calls[0].runID)
+	assert.Equal(t, v1.CancelRunRequest{Interrupt: true}, calls[0].body)
+
+	rec = e.do(withCookie(sameOriginPost(t, target, "nope"), cookie))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "the body must be a cancel request")
+	rec = e.do(withCookie(sameOriginPost(t, "/v1/runs/"+e.globexRun.String()+"/cancel", nil), cookie))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+	rec = e.do(withCookie(sameOriginPost(t, "/v1/runs/nope/cancel", nil), cookie))
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+
+	r := withCookie(newRequest(t, http.MethodPost, target, nil), cookie)
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	assert.Equal(t, http.StatusForbidden, e.do(r).Code)
+
+	e.runs.canAct = false
+	rec = e.do(bearer(newRequest(t, http.MethodPost, "/v1/runs/"+e.globexRun.String()+"/cancel", nil), e.apiKey("ci")))
+	require.Equal(t, http.StatusOK, rec.Code, "API keys cancel anything")
+	assert.Equal(t, "apikey:ci", e.calls("CancelRun")[len(e.calls("CancelRun"))-1].actor)
+
+	e.runs.err = principal.Wrap(principal.ErrConflict, "run is applied and has finished")
+	rec = e.do(bearer(newRequest(t, http.MethodPost, target, nil), e.apiKey("ci")))
+	assert.Equal(t, http.StatusConflict, rec.Code)
+}

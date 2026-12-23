@@ -38,6 +38,7 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 	}
 	decided := map[string]bool{}
 	covered := map[string]store.RunStack{}
+	cancelled := map[string]store.RunStack{}
 	for i, r := range v.runs {
 		if i > 0 && len(decided) == len(keys) {
 			break
@@ -55,6 +56,10 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 			if !ok {
 				continue
 			}
+			if _, seen := cancelled[rs.Key]; !seen && rs.Status == v1.StackCancelled {
+				rs.Wave = src.Wave
+				cancelled[rs.Key] = rs
+			}
 			if decided[rs.Key] || !covers(r, rs) {
 				continue
 			}
@@ -67,6 +72,9 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 	}
 	for _, key := range keys {
 		rs, ok := covered[key]
+		if !ok {
+			rs, ok = cancelled[key]
+		}
 		if !ok {
 			rs = notYetApplied(meta[key])
 		}
@@ -92,7 +100,7 @@ func (v *applyView) loadHistory(ctx context.Context, db *store.Store) error {
 }
 
 func covers(r store.Run, rs store.RunStack) bool {
-	return rs.Status != v1.StackSkipped && (rs.Status.Terminal() || !r.Status.Terminal())
+	return rs.Status != v1.StackSkipped && rs.Status != v1.StackCancelled && (rs.Status.Terminal() || !r.Status.Terminal() || r.Status == v1.RunCancelled)
 }
 
 func plannedNoop(rs store.RunStack) bool {

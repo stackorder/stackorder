@@ -30,7 +30,17 @@ func (s *Service) advance(ctx context.Context, id uuid.UUID) error {
 
 func (s *Service) advancePlan(ctx context.Context, run store.Run, rows []store.RunStack) error {
 	target := planTarget(rows)
-	if run.Status == target || run.Status == v1.RunSuperseded {
+	if run.Status == v1.RunCancelled || target == v1.RunCancelled && !run.Status.Terminal() {
+		repo, err := s.st.GetRepo(ctx, run.RepoID)
+		if err != nil {
+			return storeErr(err, "repository of run %s", run.ID)
+		}
+		if run.Status == v1.RunCancelled {
+			return s.settleCancelled(ctx, repo, run, rows)
+		}
+		return s.cancelledByHand(ctx, repo, run)
+	}
+	if run.Status == target || run.Status == v1.RunSuperseded || target == v1.RunCancelled {
 		return nil
 	}
 	from := make([]v1.RunStatus, 0, 3)
@@ -62,6 +72,13 @@ func (s *Service) advancePlan(ctx context.Context, run store.Run, rows []store.R
 }
 
 func (s *Service) advanceApply(ctx context.Context, run store.Run, rows []store.RunStack) error {
+	if run.Status == v1.RunCancelled {
+		repo, err := s.st.GetRepo(ctx, run.RepoID)
+		if err != nil {
+			return storeErr(err, "repository of run %s", run.ID)
+		}
+		return s.settleCancelled(ctx, repo, run, rows)
+	}
 	if run.Status.Terminal() {
 		return nil
 	}
@@ -73,6 +90,9 @@ func (s *Service) advanceApply(ctx context.Context, run store.Run, rows []store.
 	repo, err := s.st.GetRepo(ctx, run.RepoID)
 	if err != nil {
 		return storeErr(err, "repository of run %s", run.ID)
+	}
+	if slices.ContainsFunc(rows, stackCancelled) {
+		return s.cancelledByHand(ctx, repo, run)
 	}
 	if applyBroken(rows) || stopped && slices.ContainsFunc(rows, undispatched) {
 		return s.finishApply(ctx, repo, run, rows, v1.RunFailed)

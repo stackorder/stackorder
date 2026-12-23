@@ -493,7 +493,7 @@ func (s *Service) HandleWorkflowRun(ctx context.Context, ev *gh.WorkflowRunEvent
 		return err
 	}
 	if wr.Status != gh.RunStatusCompleted && ev.Action != "completed" {
-		return nil
+		return s.cancelLateWorkflowRun(ctx, repo, d, wr)
 	}
 	return s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"))
 }
@@ -606,16 +606,27 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 	if _, err := s.st.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
 		return storeErr(err, "complete dispatch %s", d.ID)
 	}
-	return s.markVanished(ctx, d, "")
+	warning := ""
+	if conclusion == gh.ConclusionCancelled {
+		d.Conclusion = conclusion
+		warning = fmt.Sprintf("the workflow run of the wave %d dispatch was cancelled in GitHub", d.Wave)
+		if d.WorkflowRunID != nil {
+			warning = fmt.Sprintf("workflow run %d of the wave %d dispatch was cancelled in GitHub", *d.WorkflowRunID, d.Wave)
+		}
+	}
+	return s.markVanished(ctx, d, warning)
 }
 
 func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning string) error {
 	run, changed, err := markCarriedUnknown(ctx, s.st, d)
-	for range changed {
-		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+	for _, rs := range changed {
+		s.m.StackFinished(run.Mode, rs.Status, 0)
 	}
 	if err != nil {
 		return err
+	}
+	if run.Status == v1.RunCancelled && run.CancelledBy != "" {
+		warning = ""
 	}
 	return s.settleUnknown(ctx, run, changed, warning)
 }
@@ -636,26 +647,35 @@ func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) 
 			carried = append(carried, rs)
 		}
 	}
-	changed, err := markRowsUnknown(ctx, st, run, carried)
+	changed, err := markRowsGone(ctx, st, run, carried, d.Conclusion == gh.ConclusionCancelled)
 	return run, changed, err
 }
 
 func markRowsUnknown(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
+	return markRowsGone(ctx, st, run, rows, false)
+}
+
+// markRowsGone returns the rows it changed with their new status.
+func markRowsGone(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack, cancelled bool) ([]store.RunStack, error) {
 	var changed []store.RunStack
-	unknown := v1.StackUnknown
 	for _, rs := range rows {
 		if finishedFor(run.Mode, rs.Status) {
 			continue
 		}
+		to := v1.StackUnknown
+		if cancelled && slices.Contains(unstartedStatuses(run.Mode), rs.Status) {
+			to = v1.StackCancelled
+		}
 		_, err := st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
-			Status: &unknown, IfStatus: []v1.StackStatus{rs.Status},
+			Status: &to, IfStatus: []v1.StackStatus{rs.Status},
 		})
 		switch {
 		case errors.Is(err, store.ErrConflict):
 			continue
 		case err != nil:
-			return changed, storeErr(err, "mark %s unknown", rs.Key)
+			return changed, storeErr(err, "mark %s %s", rs.Key, to)
 		}
+		rs.Status = to
 		changed = append(changed, rs)
 	}
 	return changed, nil
@@ -679,6 +699,9 @@ func (s *Service) settleUnknown(ctx context.Context, run store.Run, marked []sto
 	}
 	if run.Mode == v1.ModeApply {
 		for _, rs := range marked {
+			if rs.Status == v1.StackCancelled {
+				continue
+			}
 			row, err := s.st.GetRunStack(ctx, run.ID, rs.StackID)
 			if err != nil {
 				return storeErr(err, "stack row %s", rs.StackID)

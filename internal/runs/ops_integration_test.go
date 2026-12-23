@@ -485,7 +485,7 @@ func TestReconcile(t *testing.T) {
 	}
 
 	prodRun := *dispatches[0].WorkflowRunID
-	e.gh.CompleteWorkflowRun(repoName, prodRun, gh.ConclusionCancelled)
+	e.gh.CompleteWorkflowRun(repoName, prodRun, gh.ConclusionFailure)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 	r := e.run(apply.ID)
 	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc], "a completed run whose stacks never reported is caught up")

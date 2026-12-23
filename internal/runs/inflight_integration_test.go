@@ -121,7 +121,7 @@ func TestPlanCommandPlansAgainAfterALostPlan(t *testing.T) {
 	e.comment(7, applier, "stackorder plan "+vpc)
 	d := e.gh.Dispatches()[0]
 	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
-	e.gh.CompleteWorkflowRun(repoName, d.RunID, gh.ConclusionCancelled)
+	e.gh.CompleteWorkflowRun(repoName, d.RunID, gh.ConclusionFailure)
 	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: d.RunID})))
 	require.Equal(t, v1.StackUnknown, stackStatuses(e.run(d.Inputs["run_id"]))[vpc])
 

@@ -1,0 +1,327 @@
+//go:build integration
+
+package runs_test
+
+import (
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
+	"github.com/stackorder/stackorder/internal/testutil/ghfake"
+)
+
+func (e *env) dispatchOf(key string) ghfake.Dispatch {
+	e.t.Helper()
+	for _, d := range e.gh.Dispatches() {
+		if slices.Contains(entryKeys(entries(e.t, d)), key) {
+			return d
+		}
+	}
+	e.t.Fatalf("no dispatch carries %s", key)
+	return ghfake.Dispatch{}
+}
+
+func (e *env) setJob(d ghfake.Dispatch, key, status string) {
+	e.t.Helper()
+	jobs := matrixJobs(d)
+	for i, j := range jobs {
+		if strings.Contains(j.Name, "("+key+", ") {
+			jobs[i].Status = status
+			e.gh.SetJobs(d.Repo, d.RunID, jobs)
+			require.NoError(e.t, e.svc.HandleWorkflowJob(e.ctx, e.gh.WorkflowJobEvent(status, repoName, jobs[i])))
+			return
+		}
+	}
+	e.t.Fatalf("no job of %s in workflow run %d", key, d.RunID)
+}
+
+func (e *env) bind(d ghfake.Dispatch) {
+	e.t.Helper()
+	require.NoError(e.t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: d.RunID})))
+}
+
+func (e *env) endWorkflowRun(d ghfake.Dispatch, conclusion string) {
+	e.t.Helper()
+	e.gh.CompleteWorkflowRun(repoName, d.RunID, conclusion)
+	require.NoError(e.t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: d.RunID})))
+}
+
+func (e *env) startedApply() v1.Run {
+	e.t.Helper()
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	require.Len(e.t, e.gh.Dispatches(), 2, "wave 0 is dispatched")
+	for _, d := range e.gh.Dispatches() {
+		e.bind(d)
+	}
+	return e.applyRun(7)
+}
+
+func cancelledResult() v1.StackResult {
+	return v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultCancelled, ExitCode: 3}
+}
+
+func TestCancelCommandStopsAnApplyBeforeAnyJobStarted(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	require.Len(t, e.locks(), 4)
+
+	e.comment(7, applier, "stackorder cancel")
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, applier, r.CancelledBy)
+	assert.NotNil(t, r.FinishedAt)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackCancelled, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(r), "stacks whose job had not started are cancelled, not unknown")
+	assert.Empty(t, e.gh.CancelledWorkflowRuns(repoName), "an apply's workflow runs are left to refuse on their own")
+	assert.Empty(t, e.locks(), "a comment-triggered apply that reached no stack releases its locks")
+
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Apply cancelled** by @octocat in wave 0 of `"+headSHA[:7]+"`.")
+	assert.Contains(t, body, "- Cancelled before their job started: `"+vpc+"`, `"+staging+"`, `"+eks+"`, `"+apps+"`")
+	assert.Contains(t, body, "No apply of this pull request reached its stacks, so the run's orchestration locks were released.")
+	assert.NotContains(t, body, "unknown")
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionCancelled, check.Conclusion)
+	assert.Contains(t, check.Output.Title, "Cancelled by @octocat: 4 cancelled")
+	assert.Equal(t, gh.ConclusionCancelled, e.check(report.StackCheckName(report.CheckApply, vpc)).Conclusion)
+	assert.Contains(t, e.runComment(7, apply.ID).Body, "### Stackorder apply: cancelled")
+
+	audit := e.audit("run_cancelled")
+	require.Len(t, audit, 1)
+	assert.Equal(t, applier, audit[0].Actor)
+	assert.Len(t, e.audit("command"), 2, "the cancel command goes through the usual audit path, as the apply did")
+
+	comments := len(e.comments(7))
+	d := e.dispatchOf(vpc)
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, "production"), apply.ID, vpc, cancelledResult())
+	require.NoError(t, err, "a job that refused because the run was cancelled reports a duplicate")
+	e.endWorkflowRun(d, gh.ConclusionFailure)
+	e.endWorkflowRun(e.dispatchOf(staging), gh.ConclusionFailure)
+	r = e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, v1.StackCancelled, stackStatuses(r)[vpc], "the refused jobs' failures change nothing")
+	assert.Len(t, e.comments(7), comments, "the cancel is reported once")
+	assert.Len(t, e.gh.Dispatches(), 2, "no later wave is dispatched")
+
+	e.comment(7, applier, "stackorder cancel")
+	assert.Contains(t, e.lastComment(7), "**Nothing to cancel.** No plan or apply of this pull request is in progress.")
+	_, err = e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.ErrorIs(t, err, principal.ErrConflict, "a finished run cannot be cancelled again")
+}
+
+func TestCancelLetsApplyingStacksFinishAndKeepsTheLocks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	e.setJob(stage, staging, gh.RunStatusInProgress)
+	require.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc])
+
+	out, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, v1.RunCancelled, out.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplying, staging: v1.StackApplying, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(*out))
+	assert.Contains(t, e.lastComment(7), "**Cancelling the apply** of `"+headSHA[:7]+"` by @octocat. No further stack starts. 2 stacks already applying finish first")
+	running := e.check(report.CheckApply)
+	assert.Equal(t, gh.CheckRunInProgress, running.Status, "the apply check waits for the stacks still applying")
+	assert.Equal(t, "Cancelled by @octocat: 2 stacks still applying", running.Output.Title)
+	assert.Empty(t, e.gh.CancelledWorkflowRuns(repoName))
+
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(prod.RunID, "production"), apply.ID, vpc, applyResult(true))
+	require.NoError(t, err, "a stack applying when its run was cancelled still reports")
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(stage.RunID, "staging"), apply.ID, staging, cancelledResult())
+	require.NoError(t, err, "a job that refused to apply reports its stack cancelled")
+
+	r := e.run(apply.ID)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackApplied, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(r))
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Apply cancelled** by @octocat in wave 0")
+	assert.Contains(t, body, "- Applied: `"+vpc+"`")
+	assert.Contains(t, body, "- Cancelled before their job started: `"+staging+"`, `"+eks+"`, `"+apps+"`")
+	assert.Contains(t, body, "The orchestration locks stay held")
+	assert.Len(t, e.locks(), 4, "locks stay held once a stack of the pull request was applied")
+	check := e.check(report.CheckApply)
+	assert.Equal(t, gh.ConclusionCancelled, check.Conclusion)
+	assert.Contains(t, check.Output.Title, "Cancelled by @octocat: 1 applied, 3 cancelled")
+	assert.Len(t, e.gh.Dispatches(), 2, "no later wave is dispatched")
+}
+
+func TestCancelledResultIsRefusedForARunThatWasNotCancelled(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(prod.RunID, "production"), apply.ID, vpc, cancelledResult())
+	require.ErrorIs(t, err, principal.ErrConflict)
+	assert.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc])
+}
+
+func TestCancelMovesStacksWhoseJobIsStillQueuedToCancelled(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	e.setJob(e.dispatchOf(staging), staging, gh.RunStatusInProgress)
+	e.gh.SetJobs(repoName, prod.RunID, matrixJobs(prod))
+
+	out, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackCancelled, stackStatuses(*out)[vpc], "a job GitHub still lists as queued has not started applying")
+	assert.Equal(t, v1.StackApplying, stackStatuses(*out)[staging])
+}
+
+func TestCancelWithInterruptCancelsTheApplyWorkflowRuns(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{Interrupt: true})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []int64{prod.RunID, stage.RunID}, e.gh.CancelledWorkflowRuns(repoName))
+	assert.Contains(t, e.lastComment(7), "1 stack already applying is interrupted first")
+	cancelled := e.audit("workflow_run_cancelled")
+	assert.Len(t, cancelled, 2)
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackUnknown, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(r), "an interrupted stack without a result is unknown")
+	assert.Empty(t, r.Warnings, "a cancel Stackorder made is not reported as one made in GitHub")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "- Result unknown: `"+vpc+"`")
+	assert.Contains(t, body, "stackorder unlock --force-state "+vpc)
+	assert.Len(t, e.locks(), 4)
+}
+
+func TestWorkflowRunCancelledInGitHubCancelsTheStacksThatNeverStarted(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunApplying, r.Status, "the run waits for the rest of its wave")
+	assert.Equal(t, v1.StackCancelled, stackStatuses(r)[staging], "a stack whose job never started is cancelled, not unknown")
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	r = e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Empty(t, r.CancelledBy)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackUnknown, staging: v1.StackCancelled, eks: v1.StackBlocked, apps: v1.StackBlocked},
+		stackStatuses(r), "only the stack whose job started is unknown, and its dependents are blocked")
+	assert.Contains(t, r.Warnings, "workflow run "+strconv.FormatInt(stage.RunID, 10)+" of the wave 0 dispatch was cancelled in GitHub")
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Apply cancelled** in GitHub in wave 0")
+	assert.Contains(t, body, "- Result unknown: `"+vpc+"`")
+	assert.NotContains(t, body, "**Apply failed**")
+	assert.Len(t, e.gh.Dispatches(), 2, "no later wave is dispatched")
+	assert.Len(t, e.locks(), 4, "the locks of a stack that may be half-applied stay held")
+	audit := e.audit("run_cancelled")
+	require.Len(t, audit, 1)
+	assert.Equal(t, "workflow_run", audit[0].Details["via"])
+}
+
+func TestCancelCommandStopsAPlanAndItsWorkflowRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	require.Len(t, e.gh.Dispatches(), 1)
+	d := e.gh.Dispatches()[0]
+	e.bind(d)
+	runID := d.Inputs["run_id"]
+
+	e.comment(7, applier, "stackorder cancel")
+
+	r := e.run(runID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, v1.StackCancelled, stackStatuses(r)[vpc])
+	assert.Equal(t, []int64{d.RunID}, e.gh.CancelledWorkflowRuns(repoName), "a read-only run's workflow run is cancelled")
+	assert.Contains(t, e.lastComment(7), "**Plan cancelled** by @octocat of `"+headSHA[:7]+"`.")
+
+	e.endWorkflowRun(d, gh.ConclusionCancelled)
+	assert.Equal(t, v1.RunCancelled, e.run(runID).Status)
+	assert.Len(t, e.audit("run_cancelled"), 1)
+}
+
+func TestCancelOfAPlanCancelsItsWorkflowRunOnceItIsBound(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	d := e.gh.Dispatches()[0]
+
+	_, err := e.svc.CancelRun(e.ctx, applier, d.Inputs["run_id"], v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Empty(t, e.gh.CancelledWorkflowRuns(repoName), "an unbound dispatch has no workflow run to cancel yet")
+
+	e.gh.SetWorkflowRunStatus(repoName, d.RunID, gh.RunStatusInProgress)
+	e.bind(d)
+	assert.Equal(t, []int64{d.RunID}, e.gh.CancelledWorkflowRuns(repoName))
+}
+
+func TestCancelCommandRefusals(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+
+	e.comment(7, applier, "stackorder cancel")
+	assert.Contains(t, e.lastComment(7), "**Nothing to cancel.**", "a finished plan is not in progress")
+
+	apply := e.startedApply()
+	e.comment(7, applier, "stackorder cancel "+vpc)
+	assert.Contains(t, e.lastComment(7), "`stackorder cancel` takes no stack keys")
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.gh.SetCollaboratorPermission(repoName, "reader", "read")
+	e.comment(7, "reader", "stackorder cancel")
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "cancelling needs write permission")
+
+	_, err := e.svc.CancelRun(e.ctx, "reader", apply.ID, v1.CancelRunRequest{})
+	require.ErrorIs(t, err, principal.ErrForbidden)
+	_, err = e.svc.CancelRun(e.ctx, applier, uuid.NewString(), v1.CancelRunRequest{})
+	require.ErrorIs(t, err, principal.ErrNotFound)
+}
+
+func TestReconcileClosesAnUnsentDispatchOfACancelledRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 10)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	e.gh.ClearFailures()
+	require.Empty(t, e.gh.Dispatches())
+	plans, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	runID := plans[0].ID
+
+	_, err = e.svc.CancelRun(e.ctx, applier, runID.String(), v1.CancelRunRequest{})
+	require.NoError(t, err)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	assert.Empty(t, e.gh.Dispatches(), "a dispatch of a cancelled run is not resent")
+	ds, err := e.st.ListDispatches(e.ctx, runID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.NotNil(t, ds[0].CompletedAt)
+	assert.Equal(t, gh.ConclusionCancelled, ds[0].Conclusion)
+	assert.Equal(t, v1.RunCancelled, e.run(runID.String()).Status)
+}

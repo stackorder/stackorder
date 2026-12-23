@@ -234,7 +234,7 @@ func (s *Service) stillSendable(ctx context.Context, runID uuid.UUID) error {
 	if err != nil {
 		return storeErr(err, "run %s", runID)
 	}
-	if stoppedByClose(run) {
+	if stoppedByClose(run) || run.Status == v1.RunCancelled {
 		return errNotSent
 	}
 	return nil

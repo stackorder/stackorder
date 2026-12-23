@@ -544,6 +544,17 @@ func (f *fakeRuns) Rerun(_ context.Context, actor string, runID string) (*v1.Run
 	return &v1.Run{ID: "5b8e1f2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b", Repo: "acme/infra", Status: v1.RunPending}, nil
 }
 
+func (f *fakeRuns) CancelRun(_ context.Context, actor, runID string, req v1.CancelRunRequest) (*v1.Run, error) {
+	if err := f.record(runsCall{method: "CancelRun", actor: actor, runID: runID, body: req}); err != nil {
+		return nil, err
+	}
+	if f.run != nil {
+		out := *f.run
+		return &out, nil
+	}
+	return &v1.Run{ID: runID, Repo: "acme/infra", Status: v1.RunCancelled, CancelledBy: actor}, nil
+}
+
 func (f *fakeRuns) CanActOnRepo(_ context.Context, login string, repoID int64) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

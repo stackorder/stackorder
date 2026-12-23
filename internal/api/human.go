@@ -18,7 +18,7 @@ import (
 
 var knownRunStatuses = []v1.RunStatus{
 	v1.RunPending, v1.RunPlanning, v1.RunPlanned, v1.RunApplying,
-	v1.RunApplied, v1.RunFailed, v1.RunUnconfirmed, v1.RunSuperseded,
+	v1.RunApplied, v1.RunFailed, v1.RunUnconfirmed, v1.RunSuperseded, v1.RunCancelled,
 }
 
 var knownModes = []v1.RunMode{v1.ModePlan, v1.ModeApply, v1.ModeDrift}
