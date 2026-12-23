@@ -429,7 +429,7 @@ func (s *Service) reconcileBound(ctx context.Context, c *gh.Client, repo store.R
 		return fmt.Errorf("runs: workflow run %d: %w", *d.WorkflowRunID, err)
 	}
 	if wr.Status != gh.RunStatusCompleted {
-		return nil
+		return s.cancelLateWorkflowRun(ctx, repo, d, *wr)
 	}
 	return s.completeDispatch(ctx, d, firstNonEmpty(wr.Conclusion, "unknown"))
 }

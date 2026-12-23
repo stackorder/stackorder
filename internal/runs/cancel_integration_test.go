@@ -316,7 +316,9 @@ func TestCancelWithInterruptCancelsAnApplyWorkflowRunBoundAfterIt(t *testing.T) 
 	e.gh.SetWorkflowRunStatus(repoName, stage.RunID, gh.RunStatusInProgress)
 	e.clock.Advance(2 * time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
-	assert.ElementsMatch(t, []int64{prod.RunID, stage.RunID}, e.gh.CancelledWorkflowRuns(repoName), "reconcile binds and cancels the other one")
+	cancelled := e.gh.CancelledWorkflowRuns(repoName)
+	slices.Sort(cancelled)
+	assert.ElementsMatch(t, []int64{prod.RunID, stage.RunID}, slices.Compact(cancelled), "reconcile binds and cancels the other one, and cancels the first again while it runs")
 }
 
 func TestWorkflowRunCancelledInGitHubCancelsTheStacksThatNeverStarted(t *testing.T) {
@@ -574,4 +576,23 @@ func TestReconcileCancelsAWorkflowRunGitHubAcceptedForADispatchOfACancelledRunNo
 	bound, err := e.st.FindDispatchByWorkflowRun(e.ctx, accepted.ID)
 	require.NoError(t, err)
 	assert.Equal(t, ds[0].ID, bound.ID)
+}
+
+func TestReconcileRetriesAnInterruptGitHubRefused(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	e.gh.SetWorkflowRunStatus(repoName, prod.RunID, gh.RunStatusInProgress)
+	e.gh.SetWorkflowRunStatus(repoName, stage.RunID, gh.RunStatusInProgress)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/runs/{run_id}/cancel", http.StatusUnprocessableEntity, 2)
+
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{Interrupt: true})
+	require.NoError(t, err)
+	require.Empty(t, e.gh.CancelledWorkflowRuns(repoName))
+
+	e.gh.ClearFailures()
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.ElementsMatch(t, []int64{prod.RunID, stage.RunID}, e.gh.CancelledWorkflowRuns(repoName), "reconcile cancels the workflow runs again")
 }
