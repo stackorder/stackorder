@@ -86,13 +86,14 @@ func (c *Client) GetContents(ctx context.Context, repo, path, ref string) ([]byt
 	return data, nil
 }
 
-// PathExists reports whether a file or directory exists at path on ref.
-func (c *Client) PathExists(ctx context.Context, repo, path, ref string) (bool, error) {
-	_, err := c.contents(ctx, repo, path, ref)
+// DirExists reports whether a directory exists at path on ref; a file
+// there is not one.
+func (c *Client) DirExists(ctx context.Context, repo, path, ref string) (bool, error) {
+	body, err := c.contents(ctx, repo, path, ref)
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
-	return err == nil, err
+	return err == nil && isListing(body), err
 }
 
 // DirEntry is an entry of a directory listing.
