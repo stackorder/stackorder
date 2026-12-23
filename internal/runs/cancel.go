@@ -285,6 +285,19 @@ func (s *Service) abandonCancelled(ctx context.Context, d store.Dispatch) (bool,
 	return err == nil, nil
 }
 
+func (s *Service) cancelledInGitHub(ctx context.Context, run store.Run, rows []store.RunStack) (bool, error) {
+	if slices.ContainsFunc(rows, stackCancelled) {
+		return true, nil
+	}
+	dispatches, err := s.st.ListDispatches(ctx, run.ID)
+	if err != nil {
+		return false, storeErr(err, "dispatches of run %s", run.ID)
+	}
+	return slices.ContainsFunc(dispatches, func(d store.Dispatch) bool {
+		return d.WorkflowRunID != nil && d.Conclusion == gh.ConclusionCancelled
+	}), nil
+}
+
 func (s *Service) cancelledByHand(ctx context.Context, repo store.Repo, run store.Run) error {
 	finished, moved, err := s.transitionRun(ctx, run, v1.RunCancelled, v1.RunPending, v1.RunPlanning, v1.RunPlanned, v1.RunApplying)
 	if err != nil || !moved {

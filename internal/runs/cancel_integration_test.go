@@ -242,6 +242,28 @@ func TestWorkflowRunCancelledInGitHubCancelsTheStacksThatNeverStarted(t *testing
 	assert.Equal(t, "workflow_run", audit[0].Details["via"])
 }
 
+func TestWorkflowRunCancelledInGitHubWhileEveryStackAppliesCancelsTheRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	e.setJob(stage, staging, gh.RunStatusInProgress)
+
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status, "no stack was cancelled, but the workflow runs were")
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc])
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[staging])
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Apply cancelled** in GitHub in wave 0")
+	assert.NotContains(t, body, "**Apply failed**")
+	assert.Len(t, e.gh.Dispatches(), 2, "no later wave is dispatched")
+	audit := e.audit("run_cancelled")
+	require.Len(t, audit, 1)
+	assert.Equal(t, "workflow_run", audit[0].Details["via"])
+}
+
 func TestCancelCommandStopsAPlanAndItsWorkflowRun(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

@@ -91,7 +91,11 @@ func (s *Service) advanceApply(ctx context.Context, run store.Run, rows []store.
 	if err != nil {
 		return storeErr(err, "repository of run %s", run.ID)
 	}
-	if slices.ContainsFunc(rows, stackCancelled) {
+	handCancelled, err := s.cancelledInGitHub(ctx, run, rows)
+	if err != nil {
+		return err
+	}
+	if handCancelled {
 		return s.cancelledByHand(ctx, repo, run)
 	}
 	if applyBroken(rows) || stopped && slices.ContainsFunc(rows, undispatched) {
