@@ -18,6 +18,7 @@ describe('statusTone', () => {
     ['noop', 'muted'],
     ['skipped', 'muted'],
     ['superseded', 'muted'],
+    ['cancelled', 'muted'],
     ['pass', 'success'],
     ['warn', 'warning'],
     ['fail', 'danger'],

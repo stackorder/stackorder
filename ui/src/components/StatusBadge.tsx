@@ -31,6 +31,7 @@ export function statusTone(status: AnyStatus): Tone {
     case 'noop':
     case 'skipped':
     case 'superseded':
+    case 'cancelled':
       return 'muted';
     case 'pending':
       return 'neutral';

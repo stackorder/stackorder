@@ -1,6 +1,7 @@
 import type {
   AcknowledgeRemovalRequest,
   ApiErrorBody,
+  CancelRunRequest,
   CreateRunResponse,
   GraphView,
   ModuleDetail,
@@ -208,6 +209,11 @@ export class ApiClient {
   /** POST /v1/runs/{id}/rerun: start the run again; undefined when the server sends no body. */
   rerun(id: string, opts?: RequestOptions): Promise<CreateRunResponse | undefined> {
     return this.send('POST', `/v1/runs/${segment(id)}/rerun`, {}, opts, true);
+  }
+
+  /** POST /v1/runs/{id}/cancel: cancel a run that has not finished. */
+  cancelRun(id: string, body: CancelRunRequest, opts?: RequestOptions): Promise<Run> {
+    return this.send('POST', `/v1/runs/${segment(id)}/cancel`, body, opts);
   }
 
   /** POST /auth/logout: end the session. */

@@ -302,6 +302,51 @@ describe('RunPage', () => {
     expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: `/v1/runs/${ids.run}/rerun`, body: {} });
   });
 
+  it('cancels a run in flight and shows who cancelled it', async () => {
+    const live = clone(run);
+    live.status = 'applying';
+    let cancelled = false;
+    const { calls } = renderWithApp(page, {
+      url,
+      handler: (c) => {
+        if (c.method === 'POST') {
+          cancelled = true;
+          return json({ ...live, status: 'cancelled', cancelled_by: 'octocat' });
+        }
+        if (c.path === `/v1/runs/${ids.run}`) return json(cancelled ? { ...live, status: 'cancelled', cancelled_by: 'octocat' } : live);
+        return undefined;
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel run' }));
+    expect(await screen.findByText('cancelled', { selector: 'h1 .badge' })).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: `/v1/runs/${ids.run}/cancel`, body: {} });
+    expect(screen.getByText('Cancelled by').nextElementSibling).toHaveTextContent('octocat');
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+  });
+
+  it('offers no cancel for a finished run or a plan that has planned', async () => {
+    const planned = clone(run);
+    planned.mode = 'plan';
+    planned.status = 'planned';
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(planned) : undefined) });
+    await screen.findByRole('button', { name: 'Re-run' });
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+  });
+
+  it('reports a refused cancel', async () => {
+    const live = clone(run);
+    live.status = 'applying';
+    renderWithApp(page, {
+      url,
+      handler: (c) => {
+        if (c.method === 'POST') return json({ code: 'conflict', message: 'run is applied and has finished' }, 409);
+        return c.path === `/v1/runs/${ids.run}` ? json(live) : undefined;
+      },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel run' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cancel failed: run is applied and has finished');
+  });
+
   it('reports a refused re-run', async () => {
     renderWithApp(page, {
       url,
