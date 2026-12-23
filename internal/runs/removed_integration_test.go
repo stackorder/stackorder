@@ -225,6 +225,26 @@ func TestUncheckedRemovalOfAnEarlierAttemptLeavesTheRun(t *testing.T) {
 	assert.Nil(t, run.GraphID)
 }
 
+func TestRemovalRefusalOfAnEarlierAttemptLeavesTheRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.saveDefaultGraph()
+	e.openPull(7, headSHA)
+	first := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, first.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	_, err = e.svc.CreateRun(e.ctx, withAttempt(first, 2).p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	head := withoutStack(testGraph(headSHA), vpc)
+	head.Edges = append(head.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(vpc), Type: v1.EdgeDependsOn})
+
+	_, err = e.svc.UploadGraph(e.ctx, first.p, created.RunID, v1.GraphUploadRequest{Graph: head, ChangedPaths: []string{vpc + "/main.tf"}})
+	var invalid *principal.InvalidError
+	require.ErrorAs(t, err, &invalid, "the earlier attempt is still told why")
+	run := e.storedRun(created.RunID)
+	assert.Equal(t, v1.RunPending, run.Status, "a delayed upload of an earlier attempt does not fail the run the new attempt owns")
+	assert.Nil(t, run.GraphID)
+}
+
 func removedKeys(removed []v1.RemovedStack) []string {
 	keys := make([]string, 0, len(removed))
 	for _, r := range removed {
@@ -252,9 +272,10 @@ func TestRootConfigurationChangeThatExcludesAnEditedStackRemovesIt(t *testing.T)
 	upload := func(pr int, sha string, head v1.Graph) (string, *v1.ResolveResponse, error) {
 		e.openPull(pr, sha)
 		e.gh.SetContents(repoName, sha, vpc+"/main.tf", []byte("terraform {}\n"))
-		created, err := e.svc.CreateRun(e.ctx, e.planJob(pr).p, v1.CreateRunRequest{Repo: repoName, SHA: sha, BaseSHA: baseSHA, PRNumber: pr, Mode: v1.ModePlan})
+		job := e.planJob(pr)
+		created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: sha, BaseSHA: baseSHA, PRNumber: pr, Mode: v1.ModePlan})
 		require.NoError(t, err)
-		resp, err := e.svc.UploadGraph(e.ctx, e.planJob(pr).p, created.RunID, v1.GraphUploadRequest{
+		resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
 			Graph: head, ChangedPaths: []string{"stackorder.yaml", vpc + "/main.tf"}, Config: prConfig,
 		})
 		return created.RunID, resp, err
