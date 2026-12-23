@@ -187,6 +187,55 @@ func TestCancelMovesStacksWhoseJobIsStillQueuedToCancelled(t *testing.T) {
 	assert.Equal(t, v1.StackApplying, stackStatuses(*out)[staging])
 }
 
+func TestCancelKeepsADispatchedStackWhoseJobStartedBeforeItsWebhook(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	jobs := matrixJobs(prod)
+	jobs[0].Status = gh.RunStatusInProgress
+	e.gh.SetJobs(repoName, prod.RunID, jobs)
+	require.Equal(t, v1.StackPlanned, stackStatuses(e.run(apply.ID))[vpc], "the workflow_job delivery has not arrived")
+
+	out, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(*out), "a stack whose job GitHub lists as started stays until it reports")
+	assert.Len(t, e.locks(), 4, "the locks stay held while a stack may still apply")
+	assert.Contains(t, e.lastComment(7), "1 stack already applying finishes first: `"+vpc+"`")
+
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(prod.RunID, "production"), apply.ID, vpc, applyResult(true))
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackApplied, stackStatuses(e.run(apply.ID))[vpc])
+	assert.Contains(t, e.lastComment(7), "**Apply cancelled** by @octocat in wave 0")
+	assert.Len(t, e.locks(), 4, "locks stay held once a stack of the pull request was applied")
+}
+
+func TestCancelKeepsTheStacksOfADispatchNotBoundYet(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	require.Len(t, e.gh.Dispatches(), 2)
+
+	out, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, staging: v1.StackPlanned, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(*out), "GitHub accepted the dispatch, so its jobs may already run")
+	assert.Len(t, e.locks(), 4)
+
+	for key, env := range map[string]string{vpc: "production", staging: "staging"} {
+		d := e.dispatchOf(key)
+		e.bind(d)
+		_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, env), apply.ID, key, cancelledResult())
+		require.NoError(t, err, "a job that refused because the run was cancelled reports its stack cancelled")
+	}
+	r := e.run(apply.ID)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackCancelled, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(r))
+	assert.Contains(t, e.lastComment(7), "No apply of this pull request reached its stacks, so the run's orchestration locks were released.")
+	assert.Empty(t, e.locks())
+}
+
 func TestCancelWithInterruptCancelsTheApplyWorkflowRuns(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply := e.startedApply()

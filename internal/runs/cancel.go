@@ -111,7 +111,7 @@ func (s *Service) cancel(ctx context.Context, repo store.Repo, run store.Run, ac
 			return err
 		}
 		current = moved
-		cancelled, err = tx.CancelRunStacks(ctx, run.ID, unstartedStatuses(run.Mode))
+		cancelled, err = cancelUnsent(ctx, tx, current)
 		return err
 	})
 	if errors.Is(err, errRunFinished) || errors.Is(err, store.ErrConflict) {
@@ -173,6 +173,39 @@ func jobNotStarted(status string) bool {
 	return false
 }
 
+func cancelUnsent(ctx context.Context, db *store.Store, run store.Run) ([]uuid.UUID, error) {
+	unstarted := unstartedStatuses(run.Mode)
+	if run.Mode != v1.ModeApply {
+		return db.CancelRunStacks(ctx, run.ID, unstarted)
+	}
+	rows, err := db.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	dispatches, err := db.ListDispatches(ctx, run.ID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []uuid.UUID
+	for _, rs := range rows {
+		if slices.Contains(unstarted, rs.Status) && !sentToGitHub(rs, dispatches) {
+			ids = append(ids, rs.StackID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return db.CancelRunStacks(ctx, run.ID, unstarted, ids...)
+}
+
+func sentToGitHub(rs store.RunStack, dispatches []store.Dispatch) bool {
+	if rs.DispatchID == nil {
+		return false
+	}
+	i := slices.IndexFunc(dispatches, func(d store.Dispatch) bool { return d.ID == *rs.DispatchID })
+	return i >= 0 && dispatches[i].CompletedAt == nil && (dispatches[i].SentAt != nil || dispatches[i].WorkflowRunID != nil)
+}
+
 // Job statuses only move forward, so a job not started yet reaches its apply after the cancel, which the CLI refuses.
 func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run store.Run) []uuid.UUID {
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
@@ -187,14 +220,16 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 	}
 	var c *gh.Client
 	var out []uuid.UUID
+	open := []v1.StackStatus{v1.StackPending, v1.StackPlanned, v1.StackApplying}
 	for _, d := range dispatches {
-		var applying []store.RunStack
+		var carried []store.RunStack
 		for _, rs := range rows {
-			if rs.Status == v1.StackApplying && rs.DispatchID != nil && *rs.DispatchID == d.ID {
-				applying = append(applying, rs)
+			if rs.DispatchID != nil && *rs.DispatchID == d.ID {
+				carried = append(carried, rs)
 			}
 		}
-		if len(applying) == 0 || d.WorkflowRunID == nil || d.CompletedAt != nil {
+		if !slices.ContainsFunc(carried, func(rs store.RunStack) bool { return slices.Contains(open, rs.Status) }) ||
+			d.WorkflowRunID == nil || d.CompletedAt != nil {
 			continue
 		}
 		if c == nil {
@@ -208,16 +243,23 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 			s.log.WarnContext(ctx, "list jobs of cancelled run", "run_id", run.ID, "workflow_run_id", *d.WorkflowRunID, "error", err)
 			continue
 		}
-		var ids []uuid.UUID
+		status := map[uuid.UUID]string{}
 		for _, j := range jobs {
-			if rs, ok := matchJobStack(j.Name, applying); ok && jobNotStarted(j.Status) {
+			if rs, ok := matchJobStack(j.Name, carried); ok {
+				status[rs.StackID] = j.Status
+			}
+		}
+		var ids []uuid.UUID
+		for _, rs := range carried {
+			st, listed := status[rs.StackID]
+			if slices.Contains(open, rs.Status) && (listed && jobNotStarted(st) || !listed && rs.Status != v1.StackApplying) {
 				ids = append(ids, rs.StackID)
 			}
 		}
 		if len(ids) == 0 {
 			continue
 		}
-		moved, err := s.st.CancelRunStacks(ctx, run.ID, []v1.StackStatus{v1.StackApplying}, ids...)
+		moved, err := s.st.CancelRunStacks(ctx, run.ID, open, ids...)
 		if err != nil {
 			s.log.WarnContext(ctx, "cancel waiting stacks", "run_id", run.ID, "error", err)
 			continue
@@ -303,9 +345,12 @@ func (s *Service) cancelledByHand(ctx context.Context, repo store.Repo, run stor
 	if err != nil || !moved {
 		return err
 	}
-	ids, err := s.st.CancelRunStacks(ctx, run.ID, unstartedStatuses(run.Mode))
+	ids, err := cancelUnsent(ctx, s.st, finished)
 	if err != nil {
 		return storeErr(err, "cancel stacks of run %s", run.ID)
+	}
+	if run.Mode == v1.ModeApply {
+		ids = append(ids, s.cancelWaitingJobs(ctx, repo, finished)...)
 	}
 	for range ids {
 		s.m.StackFinished(run.Mode, v1.StackCancelled, 0)
