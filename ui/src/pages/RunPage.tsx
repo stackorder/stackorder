@@ -283,6 +283,7 @@ function RunView({ id }: { id: string }) {
   const res = useResource((signal) => api.run(id, { signal }), [id]);
   const [selected, setSelected] = useState<string>();
   const [rerun, setRerun] = useState<{ busy: boolean; error?: string; message?: string }>({ busy: false });
+  const [cancel, setCancel] = useState<{ busy: boolean; error?: string }>({ busy: false });
   const run = res.data;
   usePageTitle(run ? `Run ${shortId(run.id)}` : 'Run');
 
@@ -319,6 +320,18 @@ function RunView({ id }: { id: string }) {
       }
     } catch (err) {
       setRerun({ busy: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const cancellable = !runTerminal(run.status) && (run.mode === 'apply' || run.status !== 'planned');
+  const cancelRun = async () => {
+    setCancel({ busy: true });
+    try {
+      await api.cancelRun(run.id, {});
+      setCancel({ busy: false });
+      res.reload();
+    } catch (err) {
+      setCancel({ busy: false, error: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -365,6 +378,12 @@ function RunView({ id }: { id: string }) {
               <dd>{run.requested_by}</dd>
             </div>
           )}
+          {run.cancelled_by && (
+            <div>
+              <dt>Cancelled by</dt>
+              <dd>{run.cancelled_by}</dd>
+            </div>
+          )}
           <div>
             <dt>Started</dt>
             <dd>
@@ -387,11 +406,21 @@ function RunView({ id }: { id: string }) {
           <button type="button" class="button button--primary" onClick={() => void startRerun()} disabled={rerun.busy}>
             {rerun.busy ? 'Re-running…' : 'Re-run'}
           </button>
+          {cancellable && (
+            <button type="button" class="button" onClick={() => void cancelRun()} disabled={cancel.busy}>
+              {cancel.busy ? 'Cancelling…' : 'Cancel run'}
+            </button>
+          )}
           {polling && <span class="muted">Refreshing every {REFRESH_MS / 1000} s</span>}
         </div>
         {rerun.error && (
           <p class="form-error" role="alert">
             Re-run failed: {rerun.error}
+          </p>
+        )}
+        {cancel.error && (
+          <p class="form-error" role="alert">
+            Cancel failed: {cancel.error}
           </p>
         )}
         {rerun.message && (

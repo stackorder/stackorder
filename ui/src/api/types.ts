@@ -27,7 +27,8 @@ export type RunStatus =
   | 'applied'
   | 'failed'
   | 'unconfirmed'
-  | 'superseded';
+  | 'superseded'
+  | 'cancelled';
 
 /** The state of one stack inside a run. */
 export type StackStatus =
@@ -41,10 +42,11 @@ export type StackStatus =
   | 'noop'
   | 'unconfirmed'
   | 'unknown'
-  | 'skipped';
+  | 'skipped'
+  | 'cancelled';
 
 /** What the CLI reports for one plan, apply or drift execution. */
-export type ResultStatus = 'success' | 'failure' | 'error';
+export type ResultStatus = 'success' | 'failure' | 'error' | 'cancelled';
 
 /** The verdict of a named policy or cost check. */
 export type CheckStatus = 'pass' | 'fail' | 'warn';
@@ -62,6 +64,7 @@ export const RUN_STATUSES: readonly RunStatus[] = [
   'failed',
   'unconfirmed',
   'superseded',
+  'cancelled',
 ];
 
 /** Every stack status in state machine order. */
@@ -77,11 +80,18 @@ export const STACK_STATUSES: readonly StackStatus[] = [
   'unconfirmed',
   'unknown',
   'skipped',
+  'cancelled',
 ];
 
 /** Mirrors RunStatus.Terminal: no further transitions are expected. */
 export function runTerminal(status: RunStatus): boolean {
-  return status === 'applied' || status === 'failed' || status === 'unconfirmed' || status === 'superseded';
+  return (
+    status === 'applied' ||
+    status === 'failed' ||
+    status === 'unconfirmed' ||
+    status === 'superseded' ||
+    status === 'cancelled'
+  );
 }
 
 /** Mirrors StackStatus.Terminal: the stack has finished for this run. */
@@ -361,6 +371,7 @@ export interface Run {
   mode: RunMode;
   status: RunStatus;
   requested_by?: string;
+  cancelled_by?: string;
   created_at: string;
   started_at?: string;
   finished_at?: string;
@@ -548,6 +559,11 @@ export interface RepoSummary {
   drifted: number;
   locks_held: number;
   last_run_at?: string;
+}
+
+/** The body of POST /v1/runs/{id}/cancel. */
+export interface CancelRunRequest {
+  interrupt?: boolean;
 }
 
 /** The body of POST /v1/stacks/{id}/unlock. */
