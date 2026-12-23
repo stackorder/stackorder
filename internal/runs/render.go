@@ -720,6 +720,8 @@ func (v planView) status() v1.RunStatus {
 	switch {
 	case len(v.runs) == 0:
 		return v1.RunPending
+	case len(v.unplanned()) > 0 && v.runs[0].Status == v1.RunCancelled:
+		return v1.RunCancelled
 	case len(v.unplanned()) > 0:
 		return v1.RunFailed
 	case len(v.rows) == 0 || v.newestEmpty && v.runs[0].Status == v1.RunFailed:

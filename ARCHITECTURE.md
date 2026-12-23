@@ -1114,7 +1114,9 @@ once it is `cancelled` posts the result status `cancelled` for a row still
 `planned` or `applying`, which `RecordResult` accepts only for a cancelled
 apply run. Plan and drift runs, and an apply cancelled with `interrupt`,
 also have their bound workflow runs cancelled (`gh.CancelWorkflowRun`,
-audited as `workflow_run_cancelled`); a plan dispatch bound later is
+audited as `workflow_run_cancelled`), and a pull request plan run its
+`runs.workflow_run_id`, whose plan view then reads `cancelled` while
+stacks it cancelled are unplanned; a plan dispatch bound later is
 cancelled from its `workflow_run` event (`cancelLateWorkflowRun`), and
 reconcile completes a dispatch of a cancelled run that was never sent
 (`abandonCancelled`). `settleCancelled` runs once no row is still running,
