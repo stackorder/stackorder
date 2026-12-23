@@ -228,6 +228,9 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 }
 
 func (s *Service) cancelWorkflowRuns(ctx context.Context, repo store.Repo, run store.Run) {
+	if run.Mode == v1.ModePlan && run.WorkflowRunID > 0 {
+		s.cancelWorkflowRun(ctx, repo, run, run.WorkflowRunID)
+	}
 	dispatches, err := s.st.ListDispatches(ctx, run.ID)
 	if err != nil {
 		s.log.WarnContext(ctx, "read dispatches of cancelled run", "run_id", run.ID, "error", err)

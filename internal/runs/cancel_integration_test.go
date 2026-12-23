@@ -325,3 +325,28 @@ func TestReconcileClosesAnUnsentDispatchOfACancelledRun(t *testing.T) {
 	assert.Equal(t, gh.ConclusionCancelled, ds[0].Conclusion)
 	assert.Equal(t, v1.RunCancelled, e.run(runID.String()).Status)
 }
+
+func TestCancelOfAPullRequestPlanCancelsItsWorkflowRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	_, runID, resp := e.startPlan(7, headSHA)
+	require.NotEmpty(t, resp.Affected)
+	wr := e.storedRun(runID).WorkflowRunID
+	require.NotZero(t, wr)
+	e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{ID: wr, Status: gh.RunStatusInProgress})
+
+	e.comment(7, applier, "stackorder cancel")
+
+	r := e.run(runID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	for key, status := range stackStatuses(r) {
+		assert.Equal(t, v1.StackCancelled, status, key)
+	}
+	assert.Equal(t, []int64{wr}, e.gh.CancelledWorkflowRuns(repoName), "the pull request's plan workflow run is cancelled")
+	plan := e.check(report.CheckPlan)
+	assert.Equal(t, gh.ConclusionCancelled, plan.Conclusion, "the pull request's plan check shows the cancel, and still blocks the merge")
+	assert.Contains(t, plan.Output.Title, "Cancelled by @octocat")
+
+	e.comment(7, applier, "stackorder plan")
+	assert.NotEmpty(t, e.gh.Dispatches(), "the cancelled stacks are planned again")
+}
