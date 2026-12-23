@@ -175,6 +175,34 @@ func TestApplyRefusals(t *testing.T) {
 	}
 }
 
+func TestApplyOfACancelledRunReportsTheStackCancelled(t *testing.T) {
+	for _, status := range []v1.StackStatus{v1.StackApplying, v1.StackPlanned, v1.StackCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			h, fs := newApplyHarness(t)
+			h.savedPlan(h.sha)
+			row := plannedRow()
+			row.Status = status
+			fs.setRun(applyRun(h.sha, v1.RunCancelled, row))
+
+			r := h.run("apply", "--stack", "stacks/app", "--run-id", "run-1")
+
+			assert.Equal(t, ExitRefused, r.code, r.stderr)
+			assert.Contains(t, r.stderr, "run run-1 was cancelled; refusing to apply stacks/app")
+			assert.Empty(t, h.tfCalls())
+			if status == v1.StackCancelled {
+				assert.Empty(t, fs.postedResults(), "a stack the server already cancelled reports nothing")
+				return
+			}
+			posted := fs.lastResult()
+			assert.Equal(t, "stacks/app", posted.Key)
+			assert.Equal(t, v1.ModeApply, posted.Result.Mode)
+			assert.Equal(t, v1.ResultCancelled, posted.Result.Status)
+			assert.Equal(t, ExitRefused, posted.Result.ExitCode)
+			assert.Equal(t, "https://github.example/acme/infra/actions/runs/4242", posted.Result.JobURL)
+		})
+	}
+}
+
 func TestApplyUsage(t *testing.T) {
 	tests := []struct {
 		name  string
