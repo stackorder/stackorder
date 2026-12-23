@@ -90,7 +90,7 @@ func (s Stack) Detail() v1.StackDetail {
 		Backend:              s.Backend,
 		Tool:                 s.Tool,
 		RemovedAt:            utc(s.RemovedAt),
-		RemovedWithResources: s.RemovedWithResources != nil && *s.RemovedWithResources,
+		RemovedWithResources: s.RemovedAt != nil && s.RemovedWithResources != nil && *s.RemovedWithResources,
 	}
 }
 
@@ -135,7 +135,7 @@ func (s *Store) ListLiveStacksOfRepos(ctx context.Context, repoIDs []int64) ([]S
 // and key.
 func (s *Store) ListRemovedWithResources(ctx context.Context, repoIDs []int64) ([]Stack, error) {
 	out, err := queryAll[Stack](ctx, s.db, stackSelect+`
-		WHERE s.repo_id = ANY($1::bigint[]) AND s.removed_with_resources
+		WHERE s.repo_id = ANY($1::bigint[]) AND s.removed_with_resources AND s.removed_at IS NOT NULL
 		ORDER BY s.repo_id, s.key`, nonNil(repoIDs))
 	return out, wrap("list removed stacks with resources", err)
 }
@@ -144,7 +144,7 @@ func (s *Store) ListRemovedWithResources(ctx context.Context, repoIDs []int64) (
 // resources left.
 func (s *Store) CountRemovedWithResources(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRow(ctx, `SELECT count(*) FROM stacks WHERE removed_with_resources`).Scan(&n)
+	err := s.db.QueryRow(ctx, `SELECT count(*) FROM stacks WHERE removed_with_resources AND removed_at IS NOT NULL`).Scan(&n)
 	return n, wrap("count removed stacks with resources", err)
 }
 

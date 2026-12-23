@@ -100,6 +100,21 @@ func TestRemovedWithResources(t *testing.T) {
 	n, err = f.s.CountRemovedWithResources(f.ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 0, n)
+
+	_, err = f.s.SetDefaultGraph(f.ctx, f.repo.ID, trimmed)
+	require.NoError(t, err)
+	require.NotNil(t, flag("full"))
+	_, err = f.s.Pool().Exec(f.ctx, `UPDATE stacks SET removed_at = NULL WHERE id = $1`, ids["full"])
+	require.NoError(t, err, "a restore by an older release clears removed_at and leaves the flag")
+	listed, err = f.s.ListRemovedWithResources(f.ctx, []int64{f.repo.ID})
+	require.NoError(t, err)
+	assert.Empty(t, listed, "a stack that is not removed is not listed")
+	n, err = f.s.CountRemovedWithResources(f.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+	st, err = f.s.GetStack(f.ctx, ids["full"])
+	require.NoError(t, err)
+	assert.False(t, st.Detail().RemovedWithResources)
 }
 
 func TestRunRemovedStacks(t *testing.T) {
