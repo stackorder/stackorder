@@ -70,8 +70,11 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	switch res.Status {
 	case v1.ResultSuccess, v1.ResultFailure, v1.ResultError:
 	case v1.ResultCancelled:
-		if run.Mode != v1.ModeApply || run.Status != v1.RunCancelled {
+		switch {
+		case run.Mode != v1.ModeApply || run.Status != v1.RunCancelled:
 			return nil, principal.Wrap(principal.ErrConflict, "run %s is a %s run that is %s; only a stack of a cancelled apply run reports that it was cancelled", run.ID, run.Mode, run.Status)
+		case claimRunAttempt(p) > 1 || row.Status == v1.StackUnknown:
+			return nil, principal.Wrap(principal.ErrConflict, "stack %s of run %s may have been applied by an earlier attempt of its workflow run, so a refusal cannot report it cancelled", stackKey, run.ID)
 		}
 	default:
 		return nil, &principal.InvalidError{Field: "status", Reason: fmt.Sprintf("%q is not success, failure, error or cancelled", res.Status)}

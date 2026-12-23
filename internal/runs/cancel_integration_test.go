@@ -738,3 +738,25 @@ func TestCancelLeavesTheStacksOfAWorkflowRunAlreadyReRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc], "an earlier attempt may have applied it, whatever the re-run's jobs show")
 }
+
+func TestCancelledResultOfAReRunAttemptIsRefused(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	e.setJob(prod, vpc, gh.RunStatusInProgress)
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	require.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc])
+
+	rerun := e.dispatchJob(prod.RunID, "production")
+	claims := *rerun.Claims
+	claims.RunAttempt = "2"
+	rerun.Claims = &claims
+	_, err = e.svc.RecordResult(e.ctx, rerun, apply.ID, vpc, cancelledResult())
+	require.ErrorIs(t, err, principal.ErrConflict, "a re-run's refusal says nothing about what an earlier attempt applied")
+	assert.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc])
+
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(prod.RunID, "production"), apply.ID, vpc, cancelledResult())
+	require.NoError(t, err, "the first attempt's job still reports its refusal")
+	assert.Equal(t, v1.StackCancelled, stackStatuses(e.run(apply.ID))[vpc])
+}
