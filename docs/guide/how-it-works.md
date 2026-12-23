@@ -194,7 +194,7 @@ In `on_merge` mode the gate runs when the PR merges, and the waves apply the mer
 
 ## Run states {#run-states}
 
-A run moves through these states. `superseded` is reachable from any non-terminal state when a new head SHA arrives for the same PR.
+A run moves through these states. `superseded` is reachable from any non-terminal state when a new head SHA arrives for the same PR. `cancelled` is reachable from `pending`, `planning`, `planned` and `applying` when someone [cancels the run](/operations/troubleshooting#cancel-run), with `stackorder cancel`, [`POST /v1/runs/{id}/cancel`](/reference/api#cancel) or the run page, or cancels its workflow run in GitHub. A plan or drift run that reached `planned` has finished and cannot be cancelled.
 
 ```mermaid
 stateDiagram-v2
@@ -212,6 +212,10 @@ stateDiagram-v2
   planning --> superseded
   planned --> superseded
   applying --> superseded
+  pending --> cancelled
+  planning --> cancelled
+  planned --> cancelled
+  applying --> cancelled
 ```
 
 Each stack in a run has its own status:
@@ -225,8 +229,9 @@ Each stack in a run has its own status:
 | `unconfirmed` | The CLI reported without a confirmed round trip to the server. |
 | `unknown` | The job vanished, for example because the runner died mid-apply. |
 | `skipped` | The requester named a subset that excludes the stack. |
+| `cancelled` | The run was cancelled before the stack's job started its apply or plan, so nothing was applied or planned for it. |
 
-A run is `planned` when every stack is `planned`, `noop` or `skipped`, and `applied` when every stack is `applied`, `noop` or `skipped`. It is `failed` when any stack is `failed` or `blocked` and no stack is still running.
+A run is `planned` when every stack is `planned`, `noop` or `skipped`, and `applied` when every stack is `applied`, `noop` or `skipped`. It is `failed` when any stack is `failed` or `blocked` and no stack is still running. It is `cancelled` when someone cancelled it, or when its workflow run was cancelled in GitHub and left a stack `cancelled`; a cancelled apply still waits for the stacks that were applying to report before it posts its reply and settles its locks. `cancelled` is a new value of `/v1`: API clients that switch on run or stack statuses must accept it.
 
 In `before_merge` mode the `stackorder/apply` check of a pull request rolls up every apply of the head commit, not one run. Each stack planned at that commit takes its status from the newest apply at the commit that did not skip it, so the stacks of several subset applies add up. The check passes only when every one of them is `applied` or `noop` in an apply; a propagated stack with an empty plan still needs an apply to record it as `noop`. While a stack is still not applied, and nothing failed, the check completes as `action_required`, which branch protection does not accept, with a title such as `Applied 1 of 3 stacks; 2 not applied: stacks/prod/eks, stacks/prod/apps` and the command that applies the rest. A bare `stackorder apply` after a subset apply applies only the stacks not applied yet. The apply comment and the run page still show each run's own result, with the stacks outside its subset as `skipped`.
 

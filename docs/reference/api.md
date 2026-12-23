@@ -116,6 +116,7 @@ The CLI maps these to [exit codes](/reference/exit-codes#server-answers).
 | [`GET /v1/repos/{owner}/{repo}/stacks/{key}/outputs`](#stack-outputs) | Runner, API key | `?run=&reader=` | `StackOutputs` |
 | [`GET /v1/runs/{id}/stacks/{key}/plan`](#plan-text) | Person, API key | | `text/plain`, the full plan text |
 | [`POST /v1/runs/{id}/rerun`](#rerun) | Person with push permission, API key | | `201` or `200`, `CreateRunResponse` |
+| [`POST /v1/runs/{id}/cancel`](#cancel) | Person with push permission, API key | `CancelRunRequest` (optional) | `200`, `Run` |
 | [`POST /v1/unlock`](#unlock-by-key) | Person with push permission, API key | `UnlockRequest` | `UnlockResponse` |
 | [`POST /v1/stacks/{id}/unlock`](#unlock-by-id) | Person with push permission, API key | `UnlockRequest`, optional | `UnlockResponse` |
 | [`POST /v1/stacks/{id}/acknowledge-removal`](#acknowledge-removal) | Person with push permission, API key | `AcknowledgeRemovalRequest`, optional | `StackDetail` |
@@ -460,7 +461,7 @@ An apply or drift result also carries `resources`, the [resource list](#stack-re
 }
 ```
 
-`status` is `success`, `failure` (the tool or a hook failed, or the CLI refused) or `error`. `exit_code` is the tool's exit code, `2` for a plan with changes. Other fields: `truncated` when the plan text was cut at 256 KB, `error_text`, `unconfirmed`, which records the stack as `unconfirmed`, and `replan_refused`, which an apply job sets when it refuses the new plan of a stack it [planned again](/guide/how-it-works#waves) after its `replan_after` stacks applied, so that the sticky comment shows the new plan. The summary can also count `imports`, `moves`, `forgets` and `output_changes`, and list `destroyed`, `replaced` and `forgotten` addresses. `forgets` counts the resources the plan removes from state without destroying them, as a `removed` block with `lifecycle { destroy = false }` does; a replacement that forgets the prior object instead of destroying it counts in both `adds` and `forgets`, and its address is in both `added` and `forgotten`. A plan that only forgets resources is not empty. Plan text of a stack whose default-branch `plan_output` is `summary` is never stored. From v0.8.0, the server stores each NUL character in `plan_text` and `error_text` as U+FFFD (`�`), in the stack row and in the artifact bucket, before it applies the length limits, and the CLI sends it that way; an earlier server refuses such a result with `400 invalid`. When the replacement pushes the plan text past 256 KB, the server cuts it and marks it truncated, as if `truncated` had been sent.
+`status` is `success`, `failure` (the tool or a hook failed, or the CLI refused), `error` or `cancelled`. An apply job sends `cancelled` when it refuses to apply because its run was [cancelled](#cancel), and the stack becomes `cancelled`; the server accepts it only for a cancelled apply run, and answers `409 conflict` otherwise. `exit_code` is the tool's exit code, `2` for a plan with changes. Other fields: `truncated` when the plan text was cut at 256 KB, `error_text`, `unconfirmed`, which records the stack as `unconfirmed`, and `replan_refused`, which an apply job sets when it refuses the new plan of a stack it [planned again](/guide/how-it-works#waves) after its `replan_after` stacks applied, so that the sticky comment shows the new plan. The summary can also count `imports`, `moves`, `forgets` and `output_changes`, and list `destroyed`, `replaced` and `forgotten` addresses. `forgets` counts the resources the plan removes from state without destroying them, as a `removed` block with `lifecycle { destroy = false }` does; a replacement that forgets the prior object instead of destroying it counts in both `adds` and `forgets`, and its address is in both `added` and `forgotten`. A plan that only forgets resources is not empty. Plan text of a stack whose default-branch `plan_output` is `summary` is never stored. From v0.8.0, the server stores each NUL character in `plan_text` and `error_text` as U+FFFD (`�`), in the stack row and in the artifact bucket, before it applies the length limits, and the CLI sends it that way; an earlier server refuses such a result with `400 invalid`. When the replacement pushes the plan text past 256 KB, the server cuts it and marks it truncated, as if `truncated` had been sent.
 
 `backend` is the backend `init` recorded. `state` is the S3 object that held the stack's state after `init` and workspace selection: `bucket`, `key` with the workspace prefix (`env:/production/stacks/prod/vpc/terraform.tfstate` in the workspace `production`), `region` unless the backend takes it from the environment, and `endpoint` when the backend sets `endpoints.s3` or the deprecated `endpoint` for an S3-compatible service such as Cloudflare R2, in canonical form: lowercase scheme and host, without a default port or trailing slash. The CLI leaves it out for a backend other than `s3`, or without a bucket or a key. The server records it as the stack's state location from an accepted apply or drift result, manual runs included and whatever the outcome; never from a plan result, a repeated or refused result, or a result of a run older than the one that recorded the current location, and, with shared outputs on, never an object that no entry of `STACKORDER_STATE_BUCKETS` grants the stack's repository, or one at an S3 endpoint other than the one the server reads from: such a result clears the recorded location instead, under the same order, and the server logs the object. [Shared outputs](/configuration/outputs#state-location) read the state from there.
 
@@ -573,7 +574,7 @@ The run with its per-stack rows. A `pull_request` token may read only its own pu
 }
 ```
 
-`html_url` links to the run's page in the web UI; `warnings` lists anything the server wants people to see, such as a dispatch GitHub refused; `removed` lists, on a pull request plan run, the stacks its head commit [removes](/guide/concepts#removing-a-stack), as the graph upload returned them. Run `status` is `pending`, `planning`, `planned`, `applying`, `applied`, `failed`, `unconfirmed` or `superseded`. Stack `status` adds `blocked`, `noop`, `unknown` and `skipped`. See [Run states](/guide/how-it-works#run-states).
+`html_url` links to the run's page in the web UI; `warnings` lists anything the server wants people to see, such as a dispatch GitHub refused; `removed` lists, on a pull request plan run, the stacks its head commit [removes](/guide/concepts#removing-a-stack), as the graph upload returned them. Run `status` is `pending`, `planning`, `planned`, `applying`, `applied`, `failed`, `unconfirmed`, `superseded` or `cancelled`. Stack `status` adds `blocked`, `noop`, `unknown` and `skipped`, and also has `cancelled`. `cancelled_by` names who [cancelled](#cancel) the run, `apikey:<name>` for an API key, and is left out for a run that was not cancelled or whose workflow run was cancelled in GitHub. See [Run states](/guide/how-it-works#run-states).
 
 ### `GET /v1/repos/{owner}/{repo}/stacks/{key}/outputs` {#stack-outputs}
 
@@ -684,6 +685,16 @@ Plans every stack of a plan run again, in a new run on the same commit with trig
   }
 }
 ```
+
+### `POST /v1/runs/{id}/cancel` {#cancel}
+
+Cancels a run that has not finished: an apply run that is `pending`, `planned` or `applying`, or a plan or drift run that is `pending` or `planning`. A person needs push permission on the repository; an API key must not be read-only. The run becomes `cancelled` at once and no further wave is dispatched. Its stacks still `pending` or `planned`, and those whose job GitHub still lists as queued or waiting, become `cancelled`. Stacks already applying run to the end and report as usual, and the pull request gets its reply once they have. A plan or drift run, which writes nothing, also has its workflow runs cancelled. See [Stop a run in progress](/operations/troubleshooting#cancel-run).
+
+```json
+{"interrupt": true}
+```
+
+The body is optional. `interrupt` also cancels the workflow runs of an apply, so GitHub interrupts the jobs still applying; their stacks end `failed`, or `unknown` when no result arrives. A run that has finished, including a plan run that is `planned`, is `409 conflict`. Audited as `run_cancelled`, with the cancelled stacks, those still running and `interrupt`; each workflow run the server cancels is audited as `workflow_run_cancelled`. The response is the run, `200`, with `status: "cancelled"` and `cancelled_by`.
 
 ### `POST /v1/unlock` {#unlock-by-key}
 
@@ -1093,7 +1104,7 @@ One module with its released versions and its consumers across repositories. `la
 
 ### `GET /v1/audit` {#audit}
 
-A page of audited actions, newest first: unlocks (`unlock`), acknowledged removals (`acknowledge_removal`), re-runs (`rerun`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), cross-repository plans and invalid configuration notices.
+A page of audited actions, newest first: unlocks (`unlock`), acknowledged removals (`acknowledge_removal`), re-runs (`rerun`), cancelled runs (`run_cancelled`, by a person, an API key, or `stackorder` with `details.via` `workflow_run` when a workflow run was cancelled in GitHub) and the workflow runs a cancel stopped (`workflow_run_cancelled`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), cross-repository plans and invalid configuration notices.
 
 ```json
 {

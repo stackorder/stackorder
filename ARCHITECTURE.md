@@ -993,6 +993,7 @@ with `next_cursor`.
 | `POST /v1/stacks/{id}/unlock` | `v1.UnlockResponse` |
 | `POST /v1/stacks/{id}/acknowledge-removal` | `v1.StackDetail`; optional `v1.AcknowledgeRemovalRequest` |
 | `POST /v1/runs/{id}/rerun` | `v1.CreateRunResponse` |
+| `POST /v1/runs/{id}/cancel` | `v1.Run`; optional `v1.CancelRunRequest` (`interrupt`); 409 once the run finished |
 | `GET /v1/audit` | `v1.Page[v1.AuditEntry]` |
 | `GET /v1/keys` | `v1.APIKeyList`; unscoped administrator API key only |
 | `POST /v1/keys` | `v1.CreatedAPIKey` (201), the secret shown once; `v1.CreateAPIKeyRequest` (optional `read_only`, `installation_id`, `expires_at`); unscoped administrator API key only |
@@ -1079,8 +1080,10 @@ needs no token: it echoes only the installation id GitHub passes.
 
 Run status: `pending -> planning -> planned -> applying -> applied`, with
 `failed` reachable from `planning` and `applying`, `unconfirmed` reachable
-from `pending` and `planning`, and `superseded` reachable from any non
-terminal state when a new head SHA arrives for the same PR.
+from `pending` and `planning`, `superseded` reachable from any non
+terminal state when a new head SHA arrives for the same PR, and `cancelled`
+reachable from `pending`, `planning`, `planned` (apply runs only) and
+`applying`.
 
 Stack status within a run: `pending -> planning -> planned -> applying -> applied`;
 `failed` from `planning` and `applying`; `blocked` when a transitive
@@ -1089,21 +1092,58 @@ names them); `noop` when a propagated or `applied`-only stack's plan is empty an
 `replan_after` changes outputs, or, for any stack, its re-plan after them is empty;
 `unconfirmed` when the CLI reported without a confirmed server round trip;
 `unknown` when the job vanished; `skipped` when the requester named a subset
-that excludes the stack.
+that excludes the stack; `cancelled` when its run was cancelled before its
+job started.
+
+Cancel (`runs/cancel.go`): `stackorder cancel`, which takes the pull
+request's newest run that `cancellable` accepts, and `POST
+/v1/runs/{id}/cancel` (`Service.CancelRun`) both run `cancel`. Under the
+run's dispatch lock it moves the run to `cancelled` with
+`store.CancelRun`, a conditional update that loses to a run already
+terminal (409), records `runs.cancelled_by`, and moves the rows still
+`pending` or `planned` (`pending` or `planning` for a plan or drift run) to
+`cancelled` in the same transaction. The guards already in place then stop
+new work: `dispatchWave` and `resend` return for a terminal run,
+`stillSendable` refuses a send in flight, `HandleDeploymentProtectionRule`
+rejects the jobs, and the CLI refuses to apply. After the commit,
+`cancelWaitingJobs` lists the jobs of each bound, open apply dispatch and
+moves an `applying` row whose job GitHub still lists as queued, waiting or
+pending to `cancelled`; job statuses only move forward, so such a job
+reaches the CLI's run check after the cancel. A job that confirms its run
+once it is `cancelled` posts the result status `cancelled` for a row still
+`planned` or `applying`, which `RecordResult` accepts only for a cancelled
+apply run. Plan and drift runs, and an apply cancelled with `interrupt`,
+also have their bound workflow runs cancelled (`gh.CancelWorkflowRun`,
+audited as `workflow_run_cancelled`); a plan dispatch bound later is
+cancelled from its `workflow_run` event (`cancelLateWorkflowRun`), and
+reconcile completes a dispatch of a cancelled run that was never sent
+(`abandonCancelled`). `settleCancelled` runs once no row is still running,
+from `cancel` or from `advance`: `runs.cancel_settled_at`
+(`ClaimCancelSettle`) makes it post the "cancelled" reply once and settle
+the locks once. A non-comment apply releases them as on any finish; a
+comment-triggered one releases them only when no apply of the pull request
+reached any of its stacks (`ReachedStacks`, which skips `cancelled` rows),
+else keeps them. A `stackorder-run.yml` workflow run that completes
+`cancelled` without Stackorder asking (`markRowsGone`) moves its rows still
+`pending` or `planned` (`planning` for a plan) to `cancelled` and those
+already `applying` to `unknown`, with a warning naming the workflow run;
+`advance` then moves the run to `cancelled` (`cancelledByHand`) with an
+empty `cancelled_by`, and later waves are not dispatched.
 
 Roll-up: a run is `planned` when every stack is `planned`, `noop` or
 `skipped`; `applied` when every stack is `applied`, `noop` or `skipped`;
 `failed` when any stack is `failed`, `blocked` or `unknown` and no stack is
-still running.
+still running; `cancelled` as above, whatever its stacks.
 
 The `stackorder/apply` check of a comment-triggered (`before_merge`) apply
 is not the roll-up of one run: `applyViewAt` takes every stack of the head
 commit's plan view from the newest apply run at that SHA whose row for it is
-not `skipped` (and, in a finished run, is terminal; a `noop` row counts only
+not `skipped` or `cancelled` (and, in a finished run other than a cancelled one, is terminal; a `noop` row counts only
 while the stack's newest plan is still a no-op, and an older apply does
 not stand in for one that no longer is), and renders that view on
 the newest apply run's check. A stack no apply covered is `skipped` in the
-view, even when its plan is empty, so it passes the apply gate before it counts.
+view, even when its plan is empty, so it passes the apply gate before it counts,
+or `cancelled` when the newest apply that cancelled it is the only one to name it.
 The view numbers every row by its plan wave. When no stack failed, is
 running or is unconfirmed, a `skipped` stack makes the check
 `action_required`, so a subset apply cannot satisfy branch protection while
