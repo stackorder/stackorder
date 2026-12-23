@@ -527,3 +527,23 @@ func TestCancelledApplyLetsItsApplyingStacksReadSharedOutputs(t *testing.T) {
 	c.e.setRowStatus(c.apply.ID, prodCache, v1.StackCancelled)
 	require.ErrorIs(t, c.read(c.cacheJob, prodCache), principal.ErrForbidden, "a cancelled stack reads nothing")
 }
+
+func TestCancelOfAManualApplyKeepsItsStackAndLocksUntilItsResult(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	manual, err := e.svc.CreateRun(e.ctx, apiKey(), v1.CreateRunRequest{Repo: repoName, SHA: mainSHA, Mode: v1.ModeApply, Trigger: v1.TriggerManual, Stacks: []string{vpc}})
+	require.NoError(t, err)
+
+	_, err = e.svc.CancelRun(e.ctx, applier, manual.RunID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	r := e.run(manual.RunID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, v1.StackPlanned, stackStatuses(r)[vpc], "a manual apply runs from outside GitHub as soon as its run exists")
+	assert.Equal(t, map[string]int{vpc: 0}, e.locks(), "the lock stays held while the manual apply may still run")
+
+	row, err := e.svc.RecordResult(e.ctx, apiKey(), manual.RunID, vpc, applyResult(true))
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackApplied, row.Status)
+	assert.Equal(t, v1.RunCancelled, e.run(manual.RunID).Status)
+	assert.Empty(t, e.locks(), "the result settles the cancelled manual run")
+}

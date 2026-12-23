@@ -175,8 +175,11 @@ func jobNotStarted(status string) bool {
 
 func cancelUnsent(ctx context.Context, db *store.Store, run store.Run) ([]uuid.UUID, error) {
 	unstarted := unstartedStatuses(run.Mode)
-	if run.Mode != v1.ModeApply {
+	switch {
+	case run.Mode != v1.ModeApply:
 		return db.CancelRunStacks(ctx, run.ID, unstarted)
+	case run.Trigger == v1.TriggerManual:
+		return nil, nil
 	}
 	rows, err := db.GetRunStacks(ctx, run.ID)
 	if err != nil {
