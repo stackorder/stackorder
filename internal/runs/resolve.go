@@ -104,7 +104,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 		extended := withDefaultBranchStacks(stored, baseline, in, cfg, base)
 		extended, removed, err = s.withoutDeletedStacks(ctx, repo, run.SHA, stored, baseline, extended, req.ChangedPaths)
 		if err != nil {
-			return nil, s.failUnchecked(ctx, run, graphID, resp, err)
+			return nil, s.failUnchecked(ctx, run, c, graphID, resp, err)
 		}
 		if extended != nil {
 			extended.SHA = run.SHA
@@ -128,7 +128,7 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	}
 	gone, def, err := s.removedStacks(ctx, repo, run.SHA, &g, req.ChangedPaths)
 	if err != nil {
-		return nil, s.failUnchecked(ctx, run, graphID, resp, err)
+		return nil, s.failUnchecked(ctx, run, c, graphID, resp, err)
 	}
 	if resp != nil {
 		resp.Removed = gone
@@ -198,7 +198,11 @@ func (s *Service) UploadGraph(ctx context.Context, p principal.Principal, runID 
 	return resp, nil
 }
 
-func (s *Service) failUnchecked(ctx context.Context, run store.Run, graphID uuid.UUID, resp *v1.ResolveResponse, cause error) error {
+func (s *Service) failUnchecked(ctx context.Context, run store.Run, c *oidc.Claims, graphID uuid.UUID, resp *v1.ResolveResponse, cause error) error {
+	wr, _ := c.RunIDInt()
+	if attempt, _ := strconv.Atoi(c.RunAttempt); run.WorkflowRunID != wr || run.WorkflowRunAttempt != attempt {
+		return cause
+	}
 	var warnings []string
 	if resp != nil {
 		warnings = slices.Clone(resp.Warnings)
