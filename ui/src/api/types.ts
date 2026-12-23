@@ -452,7 +452,6 @@ export interface StackDetail {
 /** The optional body of POST /v1/stacks/{id}/acknowledge-removal. */
 export interface AcknowledgeRemovalRequest {
   reason?: string;
-  /** The removed_at of the removal being acknowledged; another removal of the stack is refused. */
   removed_at?: string;
 }
 
