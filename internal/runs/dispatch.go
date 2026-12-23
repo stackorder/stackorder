@@ -393,8 +393,10 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 			return err
 		}
 		defer hold.Release()
-		ctx = gh.WithRetryCheck(ctx, func(ctx context.Context) error { return s.stillSendable(ctx, run.ID) })
+	} else if err := s.stillSendable(ctx, run.ID); err != nil {
+		return err
 	}
+	ctx = gh.WithRetryCheck(ctx, func(ctx context.Context) error { return s.stillSendable(ctx, run.ID) })
 	inputs := map[string]string{
 		"run_id": run.ID.String(),
 		"mode":   string(run.Mode),

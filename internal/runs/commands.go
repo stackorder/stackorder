@@ -111,6 +111,8 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
 	case command.Apply:
 		out, err = s.commandApply(ctx, repo, c, pr, cmd, login)
+	case command.Cancel:
+		out, err = s.commandCancel(ctx, repo, pr, cmd, login)
 	case command.Unlock:
 		out, err = s.commandUnlock(ctx, repo, pr, cmd, login)
 	}

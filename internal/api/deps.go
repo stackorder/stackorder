@@ -116,6 +116,8 @@ type RunService interface {
 	AcknowledgeRemoval(ctx context.Context, actor string, stackID string, req v1.AcknowledgeRemovalRequest) error
 	// Rerun starts a run again.
 	Rerun(ctx context.Context, actor string, runID string) (*v1.Run, error)
+	// CancelRun cancels a run that has not finished.
+	CancelRun(ctx context.Context, actor, runID string, req v1.CancelRunRequest) (*v1.Run, error)
 	// CanActOnRepo reports whether a GitHub user has push permission on a
 	// repository.
 	CanActOnRepo(ctx context.Context, login string, repoID int64) (bool, error)

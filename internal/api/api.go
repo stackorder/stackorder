@@ -205,6 +205,7 @@ func authRoutes(s *server) []authRoute {
 		{"POST /v1/stacks/{id}/unlock", maxBodyBytes, humanAuth | sameOrigin, s.unlockStack},
 		{"POST /v1/stacks/{id}/acknowledge-removal", maxBodyBytes, humanAuth | sameOrigin, s.acknowledgeRemoval},
 		{"POST /v1/runs/{id}/rerun", maxBodyBytes, humanAuth | sameOrigin, s.rerun},
+		{"POST /v1/runs/{id}/cancel", maxBodyBytes, humanAuth | sameOrigin, s.cancelRun},
 		{"GET /v1/me", 0, humanAuth, s.me},
 		{"GET /v1/overview", 0, humanAuth, s.overview},
 		{"GET /v1/repos", 0, humanAuth, s.repos},

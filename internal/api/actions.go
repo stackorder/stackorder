@@ -132,3 +132,26 @@ func (s *server) rerun(w http.ResponseWriter, r *http.Request, id identity) erro
 	s.writeJSON(w, r, status, resp)
 	return nil
 }
+
+func (s *server) cancelRun(w http.ResponseWriter, r *http.Request, id identity) error {
+	run, repo, err := s.visibleRun(r, id)
+	if err != nil {
+		return err
+	}
+	var req v1.CancelRunRequest
+	if err := decodeJSON(r, &req, false); err != nil {
+		return err
+	}
+	if err := s.requirePush(r, id, repo); err != nil {
+		return err
+	}
+	out, err := s.runs.CancelRun(r.Context(), id.Actor(), run.ID.String(), req)
+	if err != nil {
+		return err
+	}
+	if out.HTMLURL == "" {
+		out.HTMLURL = s.runURL(out.ID)
+	}
+	s.writeJSON(w, r, http.StatusOK, out)
+	return nil
+}

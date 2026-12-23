@@ -69,8 +69,12 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	}
 	switch res.Status {
 	case v1.ResultSuccess, v1.ResultFailure, v1.ResultError:
+	case v1.ResultCancelled:
+		if run.Mode != v1.ModeApply || run.Status != v1.RunCancelled {
+			return nil, principal.Wrap(principal.ErrConflict, "run %s is a %s run that is %s; only a stack of a cancelled apply run reports that it was cancelled", run.ID, run.Mode, run.Status)
+		}
 	default:
-		return nil, &principal.InvalidError{Field: "status", Reason: fmt.Sprintf("%q is not success, failure or error", res.Status)}
+		return nil, &principal.InvalidError{Field: "status", Reason: fmt.Sprintf("%q is not success, failure, error or cancelled", res.Status)}
 	}
 	target := resultStatus(run.Mode, row, res)
 	if pullRequestJob(p) && planFinished(run.Status) {
@@ -109,7 +113,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	s.recordResources(ctx, run, stack, res, false)
 	s.m.StackFinished(run.Mode, updated.Status, stackDuration(updated, res))
 	changed := []uuid.UUID{stack.ID}
-	if run.Mode == v1.ModeApply && updated.Status != v1.StackApplied && updated.Status != v1.StackNoop {
+	if run.Mode == v1.ModeApply && updated.Status != v1.StackApplied && updated.Status != v1.StackNoop && updated.Status != v1.StackCancelled {
 		blocked, err := s.blockDependents(ctx, run, updated)
 		if err != nil {
 			return nil, err
@@ -188,6 +192,8 @@ func (s *Service) recordStateObject(ctx context.Context, run store.Run, repo sto
 
 func resultStatus(mode v1.RunMode, row store.RunStack, res v1.StackResult) v1.StackStatus {
 	switch {
+	case res.Status == v1.ResultCancelled:
+		return v1.StackCancelled
 	case res.Unconfirmed:
 		return v1.StackUnconfirmed
 	case res.Status != v1.ResultSuccess:
@@ -202,7 +208,7 @@ func resultStatus(mode v1.RunMode, row store.RunStack, res v1.StackResult) v1.St
 
 func updatableStatuses(mode v1.RunMode) []v1.StackStatus {
 	if mode == v1.ModeApply {
-		return []v1.StackStatus{v1.StackPending, v1.StackPlanned, v1.StackApplying, v1.StackUnknown}
+		return []v1.StackStatus{v1.StackPending, v1.StackPlanned, v1.StackApplying, v1.StackUnknown, v1.StackCancelled}
 	}
 	statuses := []v1.StackStatus{v1.StackPending, v1.StackPlanning, v1.StackUnknown}
 	if mode == v1.ModePlan {

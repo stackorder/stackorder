@@ -660,7 +660,7 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 }
 
 func neverPlanned(r store.Run, st v1.StackStatus) bool {
-	return r.Status == v1.RunFailed && st == v1.StackPending
+	return r.Status == v1.RunFailed && st == v1.StackPending || st == v1.StackCancelled
 }
 
 func (v planView) row(key string) (v1.RunStack, bool) {

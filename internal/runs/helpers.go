@@ -332,8 +332,10 @@ func brokenStatus(s v1.StackStatus) bool {
 	return s == v1.StackFailed || s == v1.StackBlocked || s == v1.StackUnknown
 }
 
+func stackCancelled(rs store.RunStack) bool { return rs.Status == v1.StackCancelled }
+
 func planTarget(rows []store.RunStack) v1.RunStatus {
-	var broken, unconfirmed bool
+	var broken, unconfirmed, cancelled bool
 	for _, rs := range rows {
 		switch {
 		case !planDone(rs.Status):
@@ -342,9 +344,13 @@ func planTarget(rows []store.RunStack) v1.RunStatus {
 			broken = true
 		case rs.Status == v1.StackUnconfirmed:
 			unconfirmed = true
+		case rs.Status == v1.StackCancelled:
+			cancelled = true
 		}
 	}
 	switch {
+	case cancelled:
+		return v1.RunCancelled
 	case broken:
 		return v1.RunFailed
 	case unconfirmed:
