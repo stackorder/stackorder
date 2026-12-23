@@ -326,7 +326,7 @@ func (s *Service) cancelPlanWorkflowRun(ctx context.Context, repo store.Repo, ru
 }
 
 func (s *Service) cancelLateWorkflowRun(ctx context.Context, repo store.Repo, d store.Dispatch, wr gh.WorkflowRun) error {
-	if wr.Status == gh.RunStatusCompleted {
+	if wr.Status == gh.RunStatusCompleted || d.CompletedAt != nil {
 		return nil
 	}
 	run, err := s.st.GetRun(ctx, d.RunID)

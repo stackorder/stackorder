@@ -639,3 +639,21 @@ func TestCancelCommandThatFailsAfterTheCancelSaysTheRunWasCancelled(t *testing.T
 	assert.Contains(t, body, "Do not comment `stackorder cancel` again")
 	assert.NotContains(t, body, "Comment the command again")
 }
+
+func TestCancelledRunLeavesAReRunOfACompletedDispatchsWorkflowRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	d := e.gh.Dispatches()[0]
+	e.gh.SetWorkflowRunStatus(repoName, d.RunID, gh.RunStatusInProgress)
+	e.bind(d)
+
+	_, err := e.svc.CancelRun(e.ctx, applier, d.Inputs["run_id"], v1.CancelRunRequest{})
+	require.NoError(t, err)
+	require.Equal(t, []int64{d.RunID}, e.gh.CancelledWorkflowRuns(repoName))
+	e.endWorkflowRun(d, gh.ConclusionCancelled)
+
+	e.gh.SetWorkflowRunStatus(repoName, d.RunID, gh.RunStatusInProgress)
+	e.bind(d)
+	assert.Equal(t, []int64{d.RunID}, e.gh.CancelledWorkflowRuns(repoName), "a re-run after the dispatch completed is not cancelled again")
+}
