@@ -510,9 +510,11 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 				errs = append(errs, err)
 				continue
 			}
-			if abandoned, err := s.abandonCancelled(ctx, d); err != nil || abandoned {
-				errs = append(errs, err)
-				continue
+			if now.Sub(d.DispatchedAt) >= s.cfg.UnboundDispatchTimeout {
+				if abandoned, err := s.abandonCancelled(ctx, d); err != nil || abandoned {
+					errs = append(errs, err)
+					continue
+				}
 			}
 		}
 		if now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {

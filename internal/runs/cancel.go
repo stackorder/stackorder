@@ -331,14 +331,30 @@ func (s *Service) dispatchCancelled(ctx context.Context, d store.Dispatch) (bool
 }
 
 func (s *Service) abandonCancelled(ctx context.Context, d store.Dispatch) (bool, error) {
-	if cancelled, err := s.dispatchCancelled(ctx, d); err != nil || !cancelled {
-		return false, err
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		run, err := tx.GetRun(ctx, d.RunID)
+		if err != nil {
+			return err
+		}
+		if run.Status != v1.RunCancelled {
+			return errNotAbandoned
+		}
+		if idle, err := tx.TryLockKey(ctx, sendKey(d.ID)); err != nil || !idle {
+			return cmp.Or(err, errNotAbandoned)
+		}
+		_, err = tx.AbandonUnsentDispatch(ctx, d.ID, gh.ConclusionCancelled)
+		if errors.Is(err, store.ErrConflict) {
+			return errNotAbandoned
+		}
+		return err
+	})
+	if errors.Is(err, errNotAbandoned) {
+		return false, nil
 	}
-	_, err := s.st.AbandonUnsentDispatch(ctx, d.ID, gh.ConclusionCancelled)
-	if err != nil && !errors.Is(err, store.ErrConflict) {
+	if err != nil {
 		return false, storeErr(err, "abandon dispatch %s", d.ID)
 	}
-	return err == nil, nil
+	return true, nil
 }
 
 func (s *Service) cancelledInGitHub(ctx context.Context, run store.Run, rows []store.RunStack) (bool, error) {
