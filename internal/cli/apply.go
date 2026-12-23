@@ -144,6 +144,10 @@ func (s *session) confirmRun(ctx context.Context) (*v1.Run, *v1.RunStack, error)
 		}
 		return nil, nil, fmt.Errorf("confirming run %s: %w", s.runID, err)
 	}
+	if run.Status == v1.RunCancelled {
+		s.reportCancelled(ctx, run)
+		return nil, nil, refused("run %s was cancelled; refusing to apply %s", s.runID, s.key)
+	}
 	if run.Status != v1.RunPlanned && run.Status != v1.RunApplying {
 		return nil, nil, refused("run %s is %s, not planned or applying; refusing to apply %s", s.runID, run.Status, s.key)
 	}
@@ -169,6 +173,17 @@ func (s *session) confirmRun(ctx context.Context) (*v1.Run, *v1.RunStack, error)
 		return nil, nil, refused("run %s is for commit %s but the checkout is at %s; refusing to apply", s.runID, run.SHA, head)
 	}
 	return run, row, nil
+}
+
+func (s *session) reportCancelled(ctx context.Context, run *v1.Run) {
+	idx := slices.IndexFunc(run.Stacks, func(rs v1.RunStack) bool { return rs.Key == s.key })
+	if idx < 0 || (run.Stacks[idx].Status != v1.StackPlanned && run.Stacks[idx].Status != v1.StackApplying) {
+		return
+	}
+	res := v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultCancelled, ExitCode: ExitRefused, JobURL: s.gh.JobURL()}
+	if err := s.post(ctx, &res); err != nil {
+		s.a.warn(err.Error())
+	}
 }
 
 func checkRunLock(run *v1.Run, row *v1.RunStack) error {
