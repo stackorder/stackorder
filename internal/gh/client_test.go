@@ -1156,13 +1156,13 @@ func TestContents(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "directory")
 
-	for path, want := range map[string]bool{"stacks/prod": true, "stacks/prod/vpc/main.tf": true, "stacks/legacy": false} {
-		ok, err := c.PathExists(ctx, repo, path, "")
+	for path, want := range map[string]bool{"stacks/prod": true, "stacks/prod/vpc/main.tf": false, "stacks/legacy": false} {
+		ok, err := c.DirExists(ctx, repo, path, "")
 		require.NoError(t, err, path)
 		assert.Equal(t, want, ok, path)
 	}
 	fake.FailNext("GET /repos/{owner}/{repo}/contents/{path...}", http.StatusForbidden, 1)
-	_, err = c.PathExists(ctx, repo, "stacks/prod", "")
+	_, err = c.DirExists(ctx, repo, "stacks/prod", "")
 	require.Error(t, err, "only a missing path answers false")
 }
 

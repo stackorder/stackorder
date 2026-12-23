@@ -70,7 +70,7 @@ func (s *Service) pathAt(ctx context.Context, repo store.Repo, sha, dir string) 
 	if err != nil {
 		return false, err
 	}
-	ok, err := c.PathExists(ctx, repo.FullName, dir, sha)
+	ok, err := c.DirExists(ctx, repo.FullName, dir, sha)
 	if err != nil {
 		return false, fmt.Errorf("runs: %s of %s at %s: %w", dir, repo.FullName, shortSHA(sha), err)
 	}

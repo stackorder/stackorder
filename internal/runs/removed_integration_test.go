@@ -160,6 +160,17 @@ func removedKeys(removed []v1.RemovedStack) []string {
 	return keys
 }
 
+func TestRootConfigurationChangeDoesNotRemoveAStackWhosePathIsAFileAtTheHead(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+	e.gh.SetContents(repoName, headSHA, legacy, []byte("not a stack\n"))
+
+	_, resp, err := e.uploadPlan(7, testGraph(headSHA), "stackorder.yaml")
+	require.NoError(t, err)
+	assert.Empty(t, resp.Removed, "a file where the default branch has the stack's directory is not that directory")
+}
+
 func TestRootConfigurationChangeThatExcludesAnEditedStackRemovesIt(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.saveDefaultGraph()
