@@ -538,7 +538,7 @@ func (s *Service) timeOut(ctx context.Context, d store.Dispatch) error {
 	if _, err := s.st.CompleteDispatch(ctx, d.ID, "timed_out"); err != nil {
 		return storeErr(err, "complete dispatch %s", d.ID)
 	}
-	return s.markVanished(ctx, d, "workflow run not found; check that .github/workflows/"+s.cfg.WorkflowFile+" exists on the default branch")
+	return s.markVanished(ctx, d, nil, "workflow run not found; check that .github/workflows/"+s.cfg.WorkflowFile+" exists on the default branch")
 }
 
 // SyncInstallations reconciles the stored installations and repositories

@@ -603,6 +603,13 @@ func pickDispatch(run store.Run, jobs []gh.WorkflowJob, rows []store.RunStack, c
 }
 
 func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclusion string) error {
+	var jobs []gh.WorkflowJob
+	if conclusion == gh.ConclusionCancelled && d.Mode == v1.ModeApply && d.WorkflowRunID != nil {
+		var err error
+		if jobs, err = s.dispatchJobs(ctx, d); err != nil {
+			return err
+		}
+	}
 	if _, err := s.st.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
 		return storeErr(err, "complete dispatch %s", d.ID)
 	}
@@ -614,11 +621,27 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 			warning = fmt.Sprintf("workflow run %d of the wave %d dispatch was cancelled in GitHub", *d.WorkflowRunID, d.Wave)
 		}
 	}
-	return s.markVanished(ctx, d, warning)
+	return s.markVanished(ctx, d, jobs, warning)
 }
 
-func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning string) error {
-	run, changed, err := markCarriedUnknown(ctx, s.st, d)
+func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch) ([]gh.WorkflowJob, error) {
+	repo, err := s.st.GetRepo(ctx, d.RepoID)
+	if err != nil {
+		return nil, storeErr(err, "repository of dispatch %s", d.ID)
+	}
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	jobs, err := c.ListWorkflowJobs(ctx, repo.FullName, *d.WorkflowRunID)
+	if err != nil {
+		return nil, fmt.Errorf("runs: jobs of workflow run %d: %w", *d.WorkflowRunID, err)
+	}
+	return jobs, nil
+}
+
+func (s *Service) markVanished(ctx context.Context, d store.Dispatch, jobs []gh.WorkflowJob, warning string) error {
+	run, changed, err := markCarriedUnknown(ctx, s.st, d, jobs)
 	for _, rs := range changed {
 		s.m.StackFinished(run.Mode, rs.Status, 0)
 	}
@@ -631,7 +654,7 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, warning st
 	return s.settleUnknown(ctx, run, changed, warning)
 }
 
-func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) (store.Run, []store.RunStack, error) {
+func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch, jobs []gh.WorkflowJob) (store.Run, []store.RunStack, error) {
 	// Rows first: a stack is detached only after its run is marked stopped, so the later run read sees the marker.
 	rows, err := st.GetRunStacks(ctx, d.RunID)
 	if err != nil {
@@ -647,22 +670,48 @@ func markCarriedUnknown(ctx context.Context, st *store.Store, d store.Dispatch) 
 			carried = append(carried, rs)
 		}
 	}
-	changed, err := markRowsGone(ctx, st, run, carried, d.Conclusion == gh.ConclusionCancelled)
+	var cancelled func(store.RunStack) bool
+	if d.Conclusion == gh.ConclusionCancelled {
+		cancelled = neverStarted(run.Mode, carried, jobs)
+	}
+	changed, err := markRowsGone(ctx, st, run, carried, cancelled)
 	return run, changed, err
 }
 
-func markRowsUnknown(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
-	return markRowsGone(ctx, st, run, rows, false)
+func neverStarted(mode v1.RunMode, rows []store.RunStack, jobs []gh.WorkflowJob) func(store.RunStack) bool {
+	jobOf := map[uuid.UUID]gh.WorkflowJob{}
+	for _, j := range jobs {
+		if rs, ok := matchJobStack(j.Name, rows); ok {
+			jobOf[rs.StackID] = j
+		}
+	}
+	return func(rs store.RunStack) bool {
+		if j, ok := jobOf[rs.StackID]; ok {
+			return !jobStarted(j)
+		}
+		return slices.Contains(unstartedStatuses(mode), rs.Status)
+	}
 }
 
-func markRowsGone(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack, cancelled bool) ([]store.RunStack, error) {
+func jobStarted(j gh.WorkflowJob) bool {
+	if j.Status != gh.RunStatusCompleted {
+		return !jobNotStarted(j.Status)
+	}
+	return j.RunnerName != "" || len(j.Steps) > 0
+}
+
+func markRowsUnknown(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack) ([]store.RunStack, error) {
+	return markRowsGone(ctx, st, run, rows, nil)
+}
+
+func markRowsGone(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack, cancelled func(store.RunStack) bool) ([]store.RunStack, error) {
 	var changed []store.RunStack
 	for _, rs := range rows {
 		if finishedFor(run.Mode, rs.Status) {
 			continue
 		}
 		to := v1.StackUnknown
-		if cancelled && slices.Contains(unstartedStatuses(run.Mode), rs.Status) {
+		if cancelled != nil && cancelled(rs) {
 			to = v1.StackCancelled
 		}
 		_, err := st.UpdateRunStack(ctx, run.ID, rs.StackID, store.RunStackPatch{
