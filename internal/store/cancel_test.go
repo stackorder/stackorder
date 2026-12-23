@@ -1,0 +1,65 @@
+//go:build integration
+
+package store_test
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+func TestCancelRun(t *testing.T) {
+	f := newFixture(t)
+	_, ids := f.saveGraph(f.repo.ID, &v1.Graph{Repo: f.repo.FullName, SHA: "sha-1",
+		Stacks: []v1.Stack{{Key: "a", Path: "a"}, {Key: "b", Path: "b"}, {Key: "c", Path: "c"}}})
+	run := f.run(store.CreateRunParams{Mode: v1.ModeApply, Status: v1.RunApplying, PRNumber: 7})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, run.ID, []store.RunStack{
+		{StackID: ids["a"], Status: v1.StackApplying},
+		{StackID: ids["b"], Wave: 1, Status: v1.StackPlanned},
+		{StackID: ids["c"], Wave: 1, Status: v1.StackPlanned},
+	}))
+
+	got, err := f.s.CancelRun(f.ctx, run.ID, "alice")
+	require.NoError(t, err)
+	assert.Equal(t, v1.RunCancelled, got.Status)
+	assert.Equal(t, "alice", got.CancelledBy)
+	assert.NotNil(t, got.FinishedAt)
+	assert.NotNil(t, got.RenderDueAt, "a cancelled run renders its final status")
+	_, err = f.s.CancelRun(f.ctx, run.ID, "bob")
+	require.ErrorIs(t, err, store.ErrConflict, "a terminal run is not cancelled again")
+	_, err = f.s.CancelRun(f.ctx, uuid.New(), "bob")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	moved, err := f.s.CancelRunStacks(f.ctx, run.ID, []v1.StackStatus{v1.StackPlanned}, ids["b"])
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{ids["b"]}, moved, "only the named stacks move")
+	moved, err = f.s.CancelRunStacks(f.ctx, run.ID, []v1.StackStatus{v1.StackPlanned, v1.StackPending})
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{ids["c"]}, moved, "no stack ids means every stack in the given statuses")
+	rows, err := f.s.GetRunStacks(f.ctx, run.ID)
+	require.NoError(t, err)
+	for _, rs := range rows {
+		if rs.StackID == ids["a"] {
+			assert.Equal(t, v1.StackApplying, rs.Status)
+			continue
+		}
+		assert.Equal(t, v1.StackCancelled, rs.Status)
+		assert.NotNil(t, rs.FinishedAt)
+	}
+
+	claimed, err := f.s.ClaimCancelSettle(f.ctx, run.ID)
+	require.NoError(t, err)
+	assert.True(t, claimed)
+	claimed, err = f.s.ClaimCancelSettle(f.ctx, run.ID)
+	require.NoError(t, err)
+	assert.False(t, claimed, "a cancelled run settles once")
+	other := f.run(store.CreateRunParams{Mode: v1.ModeApply, Status: v1.RunApplying, PRNumber: 8})
+	claimed, err = f.s.ClaimCancelSettle(f.ctx, other.ID)
+	require.NoError(t, err)
+	assert.False(t, claimed, "a run that was not cancelled has nothing to settle")
+}

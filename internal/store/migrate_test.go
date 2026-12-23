@@ -40,11 +40,11 @@ func TestMigrateUpDownUp(t *testing.T) {
 		wantTables int
 		wantVer    uint
 	}{
-		{"up", s.Migrate, 24, 23},
-		{"up again is a no-op", s.Migrate, 24, 23},
+		{"up", s.Migrate, 24, 24},
+		{"up again is a no-op", s.Migrate, 24, 24},
 		{"down", s.MigrateDown, 0, 0},
 		{"down again is a no-op", s.MigrateDown, 0, 0},
-		{"up after down", s.Migrate, 24, 23},
+		{"up after down", s.Migrate, 24, 24},
 	}
 	for _, step := range steps {
 		require.NoError(t, step.apply(ctx), step.name)
@@ -80,6 +80,13 @@ func populateForDowngrade(f *fixture) {
 		{StackID: stackA, Status: v1.StackApplied, Via: []string{"a"}, PlanURL: "s3://plans/a", PlanOutput: "changes", BlockedBy: []string{"x"}},
 		{StackID: stackB, Wave: 1, Status: v1.StackApplied, ReplanAfter: []string{"a"}},
 	}))
+
+	cancelled := f.run(store.CreateRunParams{Mode: v1.ModeApply, SHA: "sha-cancel", PRNumber: 8})
+	require.NoError(t, s.UpsertRunStacks(ctx, cancelled.ID, []store.RunStack{{StackID: stackA, Status: v1.StackPlanned}}))
+	_, err = s.CancelRun(ctx, cancelled.ID, "alice")
+	require.NoError(t, err)
+	_, err = s.CancelRunStacks(ctx, cancelled.ID, []v1.StackStatus{v1.StackPlanned})
+	require.NoError(t, err, "a cancelled run and stack exercise the 0024 down migration, which must rewrite both statuses")
 
 	_, _, err = s.CreateDispatchChunk(ctx, apply.ID, 0, "prod", v1.ModeApply, 0)
 	require.NoError(t, err)
@@ -508,7 +515,7 @@ func TestMigrateWithSingleConnectionPool(t *testing.T) {
 	t.Cleanup(s.Close)
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(23), ver)
+	assert.Equal(t, uint(24), ver)
 	assert.False(t, dirty)
 }
 
