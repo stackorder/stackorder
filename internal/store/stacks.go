@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -149,21 +150,29 @@ func (s *Store) CountRemovedWithResources(ctx context.Context) (int, error) {
 }
 
 // AcknowledgeRemoval clears the removed-with-resources flag of a stack and
-// reports whether it was set, with the removal time it cleared it for. An
-// unknown stack is ErrNotFound.
-func (s *Store) AcknowledgeRemoval(ctx context.Context, id uuid.UUID) (bool, *time.Time, error) {
+// reports whether it was set, with the removal time it cleared it for.
+// With removedAt set, a stack removed at another time keeps its flag and
+// is ErrConflict. An unknown stack is ErrNotFound.
+func (s *Store) AcknowledgeRemoval(ctx context.Context, id uuid.UUID, removedAt *time.Time) (bool, *time.Time, error) {
 	const op = "acknowledge stack removal"
 	var (
-		was *bool
-		at  *time.Time
+		was     *bool
+		at      *time.Time
+		matched bool
 	)
 	err := s.db.QueryRow(ctx, `
-		WITH old AS (SELECT id, removed_with_resources, removed_at FROM stacks WHERE id = $1 FOR UPDATE)
-		UPDATE stacks s SET removed_with_resources = NULL
-		FROM old WHERE s.id = old.id
-		RETURNING old.removed_with_resources, old.removed_at`, id).Scan(&was, &at)
+		WITH old AS (SELECT id, removed_with_resources, removed_at FROM stacks WHERE id = $1 FOR UPDATE),
+		cleared AS (
+			UPDATE stacks s SET removed_with_resources = NULL
+			FROM old WHERE s.id = old.id AND ($2::timestamptz IS NULL OR old.removed_at = $2)
+			RETURNING s.id
+		)
+		SELECT old.removed_with_resources, old.removed_at, EXISTS (SELECT 1 FROM cleared) FROM old`, id, removedAt).Scan(&was, &at, &matched)
 	if err != nil {
 		return false, nil, wrap(op, err)
+	}
+	if !matched {
+		return false, utc(at), fmt.Errorf("store: %s: %w: the stack was removed at another time", op, ErrConflict)
 	}
 	return was != nil && *was && at != nil, utc(at), nil
 }

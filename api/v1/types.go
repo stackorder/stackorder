@@ -790,6 +790,9 @@ type StackDetail struct {
 // POST /v1/stacks/{id}/acknowledge-removal.
 type AcknowledgeRemovalRequest struct {
 	Reason string `json:"reason,omitempty"`
+	// RemovedAt is the removed_at of the removal being acknowledged; when
+	// set, a stack removed at another time is refused.
+	RemovedAt *time.Time `json:"removed_at,omitempty"`
 }
 
 // RunStackRef points at one stack row in one run.

@@ -727,11 +727,13 @@ The response is an `UnlockResponse`, as above.
 
 ### `POST /v1/stacks/{id}/acknowledge-removal` {#acknowledge-removal}
 
-Clears the flag of a stack [removed with resources left](/guide/concepts#removing-a-stack), once its resources are destroyed or moved, so it leaves the repository page's **Removed, resources left** list and the `removed_with_resources=true` lists. A person needs push permission on the repository; an API key needs a scope that is not read-only. The body is optional and carries `reason`:
+Clears the flag of a stack [removed with resources left](/guide/concepts#removing-a-stack), once its resources are destroyed or moved, so it leaves the repository page's **Removed, resources left** list and the `removed_with_resources=true` lists. A person needs push permission on the repository; an API key needs a scope that is not read-only. The body is optional and carries `reason` and `removed_at`, the stack's `removed_at` as the caller saw it:
 
 ```json
-{ "reason": "destroyed with terraform destroy, see acme/infra#57" }
+{ "reason": "destroyed with terraform destroy, see acme/infra#57", "removed_at": "2026-12-20T10:00:00Z" }
 ```
+
+With `removed_at` set, a stack that was restored or removed again since then answers `409 conflict` and keeps its flag, so the caller reviews the new removal; the repository page always sends it.
 
 The response is the stack's `StackDetail`, without `removed_with_resources`. Clearing the flag is audited as `acknowledge_removal` on `owner/repo//key`, with `repo`, `stack`, `stack_id`, `reason` and `removed_at`; a stack without the flag is left alone and nothing is audited. The flag comes back only if the stack returns to the default branch and is removed again.
 

@@ -334,7 +334,7 @@ func (s *Service) AcknowledgeRemoval(ctx context.Context, actor string, stackID 
 			removedAt *time.Time
 			err       error
 		)
-		if cleared, removedAt, err = tx.AcknowledgeRemoval(ctx, stack.ID); err != nil || !cleared {
+		if cleared, removedAt, err = tx.AcknowledgeRemoval(ctx, stack.ID, req.RemovedAt); err != nil || !cleared {
 			return err
 		}
 		details := map[string]any{"repo": repo.FullName, "stack": stack.Key, "stack_id": stack.ID.String(), "reason": req.Reason, "removed_at": *removedAt}
@@ -342,6 +342,9 @@ func (s *Service) AcknowledgeRemoval(ctx context.Context, actor string, stackID 
 			Target: v1.QualifiedStackKey(repo.FullName, stack.Key), Details: details})
 		return err
 	})
+	if errors.Is(err, store.ErrConflict) {
+		return principal.Wrap(principal.ErrConflict, "the removal of %s changed since it was listed; reload it and review it again", stack.Key)
+	}
 	if err != nil {
 		return storeErr(err, "acknowledge removal of %s", stack.Key)
 	}

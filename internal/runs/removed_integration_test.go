@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -423,7 +424,13 @@ func TestRemovedStackWithResourcesStaysFlaggedUntilAcknowledged(t *testing.T) {
 	require.ErrorIs(t, err, principal.ErrForbidden, "only someone with push permission acknowledges")
 	assert.NotNil(t, e.stack(legacy).RemovedWithResources)
 
-	require.NoError(t, e.svc.AcknowledgeRemoval(e.ctx, applier, st.ID.String(), v1.AcknowledgeRemovalRequest{Reason: "destroyed by hand"}))
+	earlier := got.RemovedAt.Add(-time.Hour)
+	err = e.svc.AcknowledgeRemoval(e.ctx, applier, st.ID.String(), v1.AcknowledgeRemovalRequest{Reason: "destroyed by hand", RemovedAt: &earlier})
+	require.ErrorIs(t, err, principal.ErrConflict, "an acknowledgement of another removal of the stack is refused")
+	assert.NotNil(t, e.stack(legacy).RemovedWithResources)
+	assert.Empty(t, e.audit("acknowledge_removal"))
+
+	require.NoError(t, e.svc.AcknowledgeRemoval(e.ctx, applier, st.ID.String(), v1.AcknowledgeRemovalRequest{Reason: "destroyed by hand", RemovedAt: got.RemovedAt}))
 	assert.Nil(t, e.stack(legacy).RemovedWithResources)
 	assert.Equal(t, 0, e.m.removedWithResources())
 	entries := e.audit("acknowledge_removal")
