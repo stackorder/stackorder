@@ -58,6 +58,18 @@ func (e *env) endWorkflowRun(d ghfake.Dispatch, conclusion string) {
 	require.NoError(e.t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: d.RunID})))
 }
 
+func (e *env) cancelJobs(d ghfake.Dispatch, started ...string) {
+	e.t.Helper()
+	jobs := matrixJobs(d)
+	for i := range jobs {
+		jobs[i].Status, jobs[i].Conclusion = gh.RunStatusCompleted, gh.ConclusionCancelled
+		if slices.ContainsFunc(started, func(key string) bool { return strings.Contains(jobs[i].Name, "("+key+", ") }) {
+			jobs[i].RunnerName = "runner-1"
+		}
+	}
+	e.gh.SetJobs(d.Repo, d.RunID, jobs)
+}
+
 func (e *env) startedApply() v1.Run {
 	e.t.Helper()
 	e.planned(7, headSHA)
@@ -334,6 +346,43 @@ func TestWorkflowRunCancelledInGitHubCancelsTheStacksThatNeverStarted(t *testing
 	audit := e.audit("run_cancelled")
 	require.Len(t, audit, 1)
 	assert.Equal(t, "workflow_run", audit[0].Details["via"])
+}
+
+func TestWorkflowRunCancelledInGitHubKeepsAStackWhoseJobStartedBeforeItsWebhook(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.cancelJobs(prod, vpc)
+	e.cancelJobs(stage)
+	require.Equal(t, v1.StackPlanned, stackStatuses(e.run(apply.ID))[vpc], "the workflow_job delivery has not arrived")
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackUnknown, staging: v1.StackCancelled, eks: v1.StackBlocked, apps: v1.StackBlocked},
+		stackStatuses(r), "a job that ran on a runner may have applied, whatever its stack last recorded")
+	assert.Len(t, e.locks(), 4, "the locks of a stack that may be half-applied stay held")
+}
+
+func TestWorkflowRunCancelledInGitHubWhileItsJobsAwaitApprovalCancelsTheirStacks(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.setJob(prod, vpc, gh.RunStatusWaiting)
+	e.setJob(stage, staging, gh.RunStatusWaiting)
+	require.Equal(t, v1.StackApplying, stackStatuses(e.run(apply.ID))[vpc])
+	e.cancelJobs(prod)
+	e.cancelJobs(stage)
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackCancelled, staging: v1.StackCancelled, eks: v1.StackCancelled, apps: v1.StackCancelled},
+		stackStatuses(r), "a job cancelled while it awaited approval never ran on a runner")
+	assert.Contains(t, e.lastComment(7), "No apply of this pull request reached its stacks, so the run's orchestration locks were released.")
+	assert.Empty(t, e.locks())
 }
 
 func TestWorkflowRunCancelledInGitHubWhileEveryStackAppliesCancelsTheRun(t *testing.T) {

@@ -489,7 +489,7 @@ func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d s
 		if err != nil {
 			return storeErr(err, "complete dispatch %s", d.ID)
 		}
-		run, changed, err = markCarriedUnknown(ctx, tx, d)
+		run, changed, err = markCarriedUnknown(ctx, tx, d, nil)
 		dropped = err == nil
 		return err
 	})
