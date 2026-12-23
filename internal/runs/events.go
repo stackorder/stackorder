@@ -655,7 +655,6 @@ func markRowsUnknown(ctx context.Context, st *store.Store, run store.Run, rows [
 	return markRowsGone(ctx, st, run, rows, false)
 }
 
-// markRowsGone returns the rows it changed with their new status.
 func markRowsGone(ctx context.Context, st *store.Store, run store.Run, rows []store.RunStack, cancelled bool) ([]store.RunStack, error) {
 	var changed []store.RunStack
 	for _, rs := range rows {
