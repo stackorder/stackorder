@@ -181,31 +181,14 @@ func jobNotStarted(status string) bool {
 }
 
 func cancelUnsent(ctx context.Context, db *store.Store, run store.Run) ([]uuid.UUID, error) {
-	unstarted := unstartedStatuses(run.Mode)
-	switch {
-	case run.Mode != v1.ModeApply:
-		return db.CancelRunStacks(ctx, run.ID, unstarted)
-	case run.Trigger == v1.TriggerManual:
-		return nil, nil
+	if run.Mode != v1.ModeApply {
+		return db.CancelRunStacks(ctx, run.ID, unstartedStatuses(run.Mode))
 	}
 	rows, err := db.GetRunStacks(ctx, run.ID)
 	if err != nil {
 		return nil, err
 	}
-	dispatches, err := db.ListDispatches(ctx, run.ID)
-	if err != nil {
-		return nil, err
-	}
-	var ids []uuid.UUID
-	for _, rs := range rows {
-		if slices.Contains(unstarted, rs.Status) && !sentToGitHub(rs, dispatches) {
-			ids = append(ids, rs.StackID)
-		}
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	return db.CancelRunStacks(ctx, run.ID, unstarted, ids...)
+	return cancelUndispatched(ctx, db, run, rows)
 }
 
 func cancelUndispatched(ctx context.Context, db *store.Store, run store.Run, rows []store.RunStack) ([]uuid.UUID, error) {
@@ -219,15 +202,7 @@ func cancelUndispatched(ctx context.Context, db *store.Store, run store.Run, row
 	unstarted := unstartedStatuses(run.Mode)
 	var ids []uuid.UUID
 	for _, rs := range rows {
-		if !slices.Contains(unstarted, rs.Status) {
-			continue
-		}
-		if rs.DispatchID == nil {
-			ids = append(ids, rs.StackID)
-			continue
-		}
-		i := slices.IndexFunc(dispatches, func(d store.Dispatch) bool { return d.ID == *rs.DispatchID })
-		if i >= 0 && dispatches[i].SentAt == nil && dispatches[i].WorkflowRunID == nil {
+		if slices.Contains(unstarted, rs.Status) && !sentToGitHub(rs, dispatches) {
 			ids = append(ids, rs.StackID)
 		}
 	}
@@ -242,7 +217,7 @@ func sentToGitHub(rs store.RunStack, dispatches []store.Dispatch) bool {
 		return false
 	}
 	i := slices.IndexFunc(dispatches, func(d store.Dispatch) bool { return d.ID == *rs.DispatchID })
-	return i >= 0 && dispatches[i].CompletedAt == nil && (dispatches[i].SentAt != nil || dispatches[i].WorkflowRunID != nil)
+	return i >= 0 && (dispatches[i].SentAt != nil || dispatches[i].WorkflowRunID != nil)
 }
 
 // Job statuses only move forward, so a job not started yet reaches its apply after the cancel, which the CLI refuses.
