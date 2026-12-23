@@ -698,3 +698,25 @@ func TestCancelledRunCancelsStacksLeftUnsentWhenItsLastDispatchEnds(t *testing.T
 	assert.NotNil(t, e.storedRun(apply.ID).CancelSettledAt, "the run settles")
 	assert.Contains(t, e.lastComment(7), "**Apply cancelled**")
 }
+
+func TestCancelledRunSettlementLeavesTheStacksOfADispatchGitHubAccepted(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.cancelJobs(prod, vpc)
+	e.cancelJobs(stage)
+	for _, stmt := range []string{
+		`UPDATE runs SET status = 'cancelled', finished_at = now() WHERE id = '` + apply.ID + `'`,
+		`UPDATE dispatches SET completed_at = now(), conclusion = 'cancelled' WHERE workflow_run_id = ` + strconv.FormatInt(prod.RunID, 10),
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err)
+	}
+
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+
+	statuses := stackStatuses(e.run(apply.ID))
+	assert.Equal(t, v1.StackPlanned, statuses[vpc], "a stack of a dispatch GitHub accepted waits for its classification, though the dispatch completed")
+	assert.Equal(t, v1.StackCancelled, statuses[eks], "a stack never dispatched is cancelled")
+	assert.Nil(t, e.storedRun(apply.ID).CancelSettledAt)
+}
