@@ -68,7 +68,7 @@ func TestCancelRun(t *testing.T) {
 
 func TestUnsettledCancelledRunsPages(t *testing.T) {
 	f := newFixture(t)
-	var cancelled []uuid.UUID
+	cancelled := make([]uuid.UUID, 0, 3)
 	for range 3 {
 		run := f.run(store.CreateRunParams{Mode: v1.ModeApply, Status: v1.RunApplying, PRNumber: 7})
 		_, err := f.s.CancelRun(f.ctx, run.ID, "alice", false)
