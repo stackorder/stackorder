@@ -278,6 +278,38 @@ func TestAHeldDispatchOutlivesAFreezeThatExpiresDuringAReconcilePass(t *testing.
 	assert.Len(t, e.gh.Dispatches(), 2, "the held dispatches are sent after the freeze")
 }
 
+func TestAHeldDispatchOutlivesAFailedExpiryOfItsFreeze(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext(dispatchRoute, http.StatusServiceUnavailable, 2)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	expiry := e.clock.Now().Add(time.Hour)
+	e.freeze(&e.repo, v1.CreateFreezeRequest{ExpiresAt: &expiry})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	require.Empty(t, e.gh.Dispatches())
+
+	for _, stmt := range []string{
+		`CREATE FUNCTION refuse_restart() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restart refused'; END $$`,
+		`CREATE TRIGGER refuse_restart BEFORE UPDATE OF dispatched_at ON dispatches FOR EACH ROW EXECUTE FUNCTION refuse_restart()`,
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err)
+	}
+	e.clock.Advance(2 * time.Hour)
+	require.Error(t, e.svc.Reconcile(e.ctx), "the expiry sweep fails")
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "a pass whose sweep failed times out none of the dispatches the freeze held")
+
+	_, err := e.st.Pool().Exec(e.ctx, `DROP TRIGGER refuse_restart ON dispatches`)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "the next sweep lifts the freeze and restarts the timeouts")
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2)
+}
+
 func TestAFreezeDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

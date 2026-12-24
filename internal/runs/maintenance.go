@@ -61,7 +61,9 @@ import (
 // newest first, from where the last pass stopped. Each pass first lifts, as
 // the scheduler, every freeze whose expiry has passed, restarting the
 // timeout of the unsent dispatches it held back and dispatching the apply
-// waves it held back.
+// waves it held back; a pass whose sweep fails times out no unsent
+// dispatch, as the timeouts of those an expired freeze held were not
+// restarted.
 func (s *Service) Reconcile(ctx context.Context) error {
 	now := s.now()
 	freezeErr := s.reconcileFreezes(ctx, now)
@@ -79,7 +81,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	}
 	errs := []error{freezeErr}
 	for _, id := range repoIDs {
-		if err := s.reconcileRepo(ctx, id, byRepo[id], now); err != nil {
+		if err := s.reconcileRepo(ctx, id, byRepo[id], now, freezeErr == nil); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -376,7 +378,7 @@ func abandonedApplyComment(run store.Run, reason string, released int, deployed 
 	return b.String()
 }
 
-func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []store.Dispatch, now time.Time) error {
+func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []store.Dispatch, now time.Time, freezesSwept bool) error {
 	repo, err := s.st.GetRepo(ctx, repoID)
 	if err != nil {
 		return storeErr(err, "repository %d", repoID)
@@ -420,6 +422,9 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 				continue
 			}
 			if age >= s.cfg.UnboundDispatchTimeout {
+				if !freezesSwept {
+					continue
+				}
 				cur, overdue, err := s.stillOverdue(ctx, d, now)
 				if err != nil || cur == nil {
 					errs = append(errs, err)
