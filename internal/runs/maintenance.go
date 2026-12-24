@@ -174,13 +174,6 @@ func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
 	waiting := func(w int) bool {
 		return slices.ContainsFunc(rows, func(rs store.RunStack) bool { return rs.Wave == w && undispatched(rs) })
 	}
-	wave := run.CurrentWave
-	if !waiting(wave) {
-		wave++
-		if !waveDone(rows, run.CurrentWave) || applyBroken(rows) || !waiting(wave) {
-			return nil
-		}
-	}
 	repo, err := s.st.GetRepo(ctx, run.RepoID)
 	if err != nil {
 		return storeErr(err, "repository of run %s", run.ID)
@@ -194,6 +187,13 @@ func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
 	}
 	if handCancelled {
 		return s.cancelledByHand(ctx, repo, run)
+	}
+	wave := run.CurrentWave
+	if !waiting(wave) {
+		wave++
+		if !waveDone(rows, run.CurrentWave) || applyBroken(rows) || !waiting(wave) {
+			return nil
+		}
 	}
 	return s.dispatchWave(ctx, run.ID, wave)
 }

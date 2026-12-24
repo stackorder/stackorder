@@ -929,3 +929,23 @@ func TestReconcileTimesOutAnUnsentDispatchOfACancelledRunWhileGitHubFailsToListW
 	assert.NotNil(t, ds[0].CompletedAt, "the dispatch times out though GitHub could not list workflow runs")
 	assert.Empty(t, e.gh.Dispatches(), "it is not resent")
 }
+
+func TestReconcileFinishesACancelInGitHubWhenAStackOfItIsUnknown(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	for _, stmt := range []string{
+		`UPDATE run_stacks SET status = 'unknown', finished_at = now() WHERE run_id = '` + apply.ID + `' AND wave = 0`,
+		`UPDATE dispatches SET completed_at = now(), conclusion = 'cancelled' WHERE workflow_run_id IN (` + strconv.FormatInt(prod.RunID, 10) + `, ` + strconv.FormatInt(stage.RunID, 10) + `)`,
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err, "the workflow runs' cancel was recorded, and the server stopped before it moved the run")
+	}
+
+	e.clock.Advance(5 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status, "an unknown stack does not keep the run applying")
+	assert.Len(t, e.gh.Dispatches(), 2)
+}
