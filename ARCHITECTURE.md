@@ -1291,7 +1291,8 @@ unlifted freeze per scope. `store.ActiveFreeze` returns the repository's
 or the server-wide freeze, whichever was set first, that is neither lifted
 nor past `expires_at`. It is checked before the gate by `commandApply`
 (refusal comment, command audited with reason `frozen`) and `applyOnMerge`
-(refusal comment, `apply_frozen`, never retried), and again inside the
+(refusal comment, `apply_frozen` recorded before it, which a replay of the
+merge finds, so it is never retried), and again inside the
 `startApply` and `createManualRun` transactions (`423 frozen` through a
 `principal.CodedError` of kind `ErrLocked`); by `dispatchWave` for apply
 runs before it advances the wave, and inside `dispatchStacks`'s dispatch
@@ -1299,13 +1300,15 @@ transaction, so a held run stays at its wave with its next stacks
 `planned` and no dispatch; by `send`, so a dispatch is not sent, and by
 `reconcileRepo` before it resends or times out an unsent dispatch, which
 it keeps for after the freeze with its `dispatched_at` moved to the pass
-(`store.RestartUnsentDispatch`), for apply waves and, under
+(`store.RestartUnsentDispatch`), judging the freezes at the pass's time
+and reading a dispatch again before it times it out, for apply waves and, under
 `include_drift`, drift checks; by `HandleDeploymentProtectionRule`, which
 rejects an apply; and by `ScheduleDrift` and `RunDriftStack` through
 `store.ActiveDriftFreeze`, the first covering freeze with `include_drift`,
 which may not be the one `ActiveFreeze` returns. Plans, unlock, cancel and reads never consult it. Lifting
 (`LiftFreeze`, or `expireFreezes` in each reconcile pass, as `stackorder`)
-enqueues `JobDispatchWave` under a key of its own (`wave:<run>:<n>:lifted:<freeze>`,
+moves, in the transaction that lifts it, the `dispatched_at` of the unsent
+dispatches it held to the lift (`store.RestartHeldDispatches`), and enqueues `JobDispatchWave` under a key of its own (`wave:<run>:<n>:lifted:<freeze>`,
 as the held wave's key stays taken) for every pending or applying apply
 in scope with an undispatched wave (`heldWave`), and renders the others;
 setting one renders them all so the sticky comment and the apply roll-up
