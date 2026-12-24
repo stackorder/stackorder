@@ -867,3 +867,27 @@ func TestReconcileSettlesACancelledRunWhoseSettlementDidNotRun(t *testing.T) {
 	assert.Empty(t, e.locks(), "the comment-triggered apply reached no stack, so its locks are released")
 	assert.Contains(t, e.lastComment(7), "**Apply cancelled**")
 }
+
+func TestReconcileTimesOutAnUnsentDispatchOfACancelledRunWhileGitHubFailsToListWorkflowRuns(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", http.StatusServiceUnavailable, 10)
+	e.comment(7, applier, "stackorder plan "+vpc)
+	e.gh.ClearFailures()
+	plans, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	runID := plans[0].ID
+	_, err = e.svc.CancelRun(e.ctx, applier, runID.String(), v1.CancelRunRequest{})
+	require.NoError(t, err)
+
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout + time.Minute)
+	e.gh.FailNext("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", http.StatusInternalServerError, 100)
+	require.Error(t, e.svc.Reconcile(e.ctx))
+	e.gh.ClearFailures()
+
+	ds, err := e.st.ListDispatches(e.ctx, runID)
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	assert.NotNil(t, ds[0].CompletedAt, "the dispatch times out though GitHub could not list workflow runs")
+	assert.Empty(t, e.gh.Dispatches(), "it is not resent")
+}
