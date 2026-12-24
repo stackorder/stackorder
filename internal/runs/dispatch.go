@@ -72,7 +72,7 @@ func (s *Service) dispatchWave(ctx context.Context, id uuid.UUID, wave int) erro
 			return nil
 		}
 	}
-	if held, err := s.holdFrozenWave(ctx, s.st, run, wave); err != nil || held {
+	if held, err := s.holdFrozenWave(ctx, s.st, run, wave, s.now()); err != nil || held {
 		return err
 	}
 	if stopped, err := s.closedBeforeWave(ctx, run, rows, wave); err != nil || stopped {
@@ -185,7 +185,7 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 			if stoppedByClose(current) {
 				return errStoppedAlready
 			}
-			if held, err := s.holdFrozenWave(ctx, tx, run, wave); err != nil || held {
+			if held, err := s.holdFrozenWave(ctx, tx, run, wave, s.now()); err != nil || held {
 				return cmp.Or(err, errFrozen)
 			}
 		}
@@ -405,14 +405,14 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 	} else if err := s.stillSendable(ctx, run.ID); err != nil {
 		return err
 	}
-	if frozen, err := s.dispatchFrozen(ctx, run, d.Wave); err != nil || frozen {
+	if frozen, err := s.dispatchFrozen(ctx, run, d.Wave, s.now()); err != nil || frozen {
 		return cmp.Or(err, errNotSent)
 	}
 	ctx = gh.WithRetryCheck(ctx, func(ctx context.Context) error {
 		if err := s.stillSendable(ctx, run.ID); err != nil {
 			return err
 		}
-		if frozen, err := s.dispatchFrozen(ctx, run, d.Wave); err != nil || frozen {
+		if frozen, err := s.dispatchFrozen(ctx, run, d.Wave, s.now()); err != nil || frozen {
 			return cmp.Or(err, errNotSent)
 		}
 		return nil

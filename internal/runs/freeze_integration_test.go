@@ -254,6 +254,30 @@ func TestAHeldDispatchOutlivesAFreezeThatEndsWhileReconcileIsDown(t *testing.T) 
 	}
 }
 
+func TestAHeldDispatchOutlivesAFreezeThatExpiresDuringAReconcilePass(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext(dispatchRoute, http.StatusServiceUnavailable, 2)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	expiry := e.clock.Now().Add(time.Hour)
+	e.freeze(&e.repo, v1.CreateFreezeRequest{ExpiresAt: &expiry})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	require.Empty(t, e.gh.Dispatches())
+
+	e.clock.Set(expiry.Add(-time.Second))
+	e.clock.AdvanceAfterNext(2 * time.Second)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "a freeze that expires after the pass swept the expired ones still holds the pass's dispatches")
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "the pass that lifts the freeze restarts the timeout of the held dispatches")
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2, "the held dispatches are sent after the freeze")
+}
+
 func TestAFreezeDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)

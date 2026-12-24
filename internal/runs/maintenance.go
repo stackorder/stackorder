@@ -420,8 +420,15 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 				continue
 			}
 			if age >= s.cfg.UnboundDispatchTimeout {
-				errs = append(errs, s.timeOut(ctx, d))
-				continue
+				cur, overdue, err := s.stillOverdue(ctx, d, now)
+				if err != nil || cur == nil {
+					errs = append(errs, err)
+					continue
+				}
+				if d = *cur; overdue {
+					errs = append(errs, s.timeOut(ctx, d))
+					continue
+				}
 			}
 			errs = append(errs, s.resend(ctx, d))
 		case d.WorkflowRunID == nil:
@@ -569,6 +576,20 @@ func (s *Service) timeOutStoppedUnsent(ctx context.Context, unbound []store.Disp
 		errs = append(errs, s.timeOut(ctx, d))
 	}
 	return errors.Join(errs...)
+}
+
+// stillOverdue reads an unsent dispatch again before it is timed out, as a
+// freeze lifted since the pass listed it restarted its timeout. It returns
+// nil when the dispatch is no longer unsent.
+func (s *Service) stillOverdue(ctx context.Context, d store.Dispatch, now time.Time) (*store.Dispatch, bool, error) {
+	cur, err := s.st.GetDispatch(ctx, d.ID)
+	if err != nil {
+		return nil, false, storeErr(err, "dispatch %s", d.ID)
+	}
+	if cur.SentAt != nil || cur.WorkflowRunID != nil || cur.CompletedAt != nil {
+		return nil, false, nil
+	}
+	return &cur, now.Sub(cur.DispatchedAt) >= s.cfg.UnboundDispatchTimeout, nil
 }
 
 func (s *Service) timeOut(ctx context.Context, d store.Dispatch) error {

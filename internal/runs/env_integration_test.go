@@ -55,14 +55,24 @@ const (
 )
 
 type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
+	mu    sync.Mutex
+	now   time.Time
+	after time.Duration
 }
 
 func (c *fakeClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.now
+	now := c.now
+	c.now, c.after = c.now.Add(c.after), 0
+	return now
+}
+
+// AdvanceAfterNext moves the clock by d right after its next reading.
+func (c *fakeClock) AdvanceAfterNext(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.after = d
 }
 
 func (c *fakeClock) Advance(d time.Duration) {

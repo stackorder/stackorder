@@ -208,7 +208,11 @@ func (s *Service) eachInFlightApply(ctx context.Context, f store.Freeze, fn func
 }
 
 func (s *Service) activeFreeze(ctx context.Context, db *store.Store, repoID int64) (*store.Freeze, error) {
-	f, err := db.ActiveFreeze(ctx, repoID, s.now())
+	return s.activeFreezeAt(ctx, db, repoID, s.now())
+}
+
+func (s *Service) activeFreezeAt(ctx context.Context, db *store.Store, repoID int64, at time.Time) (*store.Freeze, error) {
+	f, err := db.ActiveFreeze(ctx, repoID, at)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
@@ -218,13 +222,13 @@ func (s *Service) activeFreeze(ctx context.Context, db *store.Store, repoID int6
 	return &f, nil
 }
 
-// holdFrozenWave reports whether a freeze holds back a wave of an apply
-// run, logging it when one does.
-func (s *Service) holdFrozenWave(ctx context.Context, db *store.Store, run store.Run, wave int) (bool, error) {
+// holdFrozenWave reports whether a freeze active at at holds back a wave
+// of an apply run, logging it when one does.
+func (s *Service) holdFrozenWave(ctx context.Context, db *store.Store, run store.Run, wave int, at time.Time) (bool, error) {
 	if run.Mode != v1.ModeApply || run.Trigger == v1.TriggerManual {
 		return false, nil
 	}
-	f, err := s.activeFreeze(ctx, db, run.RepoID)
+	f, err := s.activeFreezeAt(ctx, db, run.RepoID, at)
 	if err != nil || f == nil {
 		return false, err
 	}
@@ -232,16 +236,18 @@ func (s *Service) holdFrozenWave(ctx context.Context, db *store.Store, run store
 	return true, nil
 }
 
-// dispatchFrozen reports whether a freeze holds back sending a dispatch
-// of a run: of an apply wave, or of a drift check under include_drift.
-func (s *Service) dispatchFrozen(ctx context.Context, run store.Run, wave int) (bool, error) {
+// dispatchFrozen reports whether a freeze active at at holds back sending
+// a dispatch of a run: of an apply wave, or of a drift check under
+// include_drift.
+func (s *Service) dispatchFrozen(ctx context.Context, run store.Run, wave int, at time.Time) (bool, error) {
 	if run.Mode == v1.ModeDrift {
-		return s.driftFrozen(ctx, run.RepoID)
+		return s.driftFrozen(ctx, run.RepoID, at)
 	}
-	return s.holdFrozenWave(ctx, s.st, run, wave)
+	return s.holdFrozenWave(ctx, s.st, run, wave, at)
 }
 
-// holdFrozenDispatch keeps an unsent dispatch a freeze holds back for
+// holdFrozenDispatch keeps an unsent dispatch a freeze active at now, the
+// time of the reconcile pass that swept expired freezes, holds back for
 // after the freeze, restarting its timeout, and reports whether it did.
 func (s *Service) holdFrozenDispatch(ctx context.Context, d store.Dispatch, now time.Time) (bool, error) {
 	run, err := s.st.GetRun(ctx, d.RunID)
@@ -251,7 +257,7 @@ func (s *Service) holdFrozenDispatch(ctx context.Context, d store.Dispatch, now 
 	if run.Status.Terminal() {
 		return false, nil
 	}
-	frozen, err := s.dispatchFrozen(ctx, run, d.Wave)
+	frozen, err := s.dispatchFrozen(ctx, run, d.Wave, now)
 	if err != nil || !frozen {
 		return false, err
 	}
