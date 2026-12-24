@@ -76,8 +76,9 @@ func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo,
 
 // LiftFreeze lifts a freeze that is not lifted yet, audits it as
 // freeze_lifted and dispatches the next wave of every apply it held back,
-// unless another freeze still covers its repository. The caller authorizes
-// actor.
+// unless another freeze still covers its repository; the comments and
+// checks of the other applies in its scope are rendered again. The caller
+// authorizes actor.
 func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
 	f, err := s.st.LiftFreeze(ctx, id, actor, s.now())
 	if errors.Is(err, store.ErrNotFound) {
@@ -98,12 +99,17 @@ func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expi
 	s.audit(ctx, actor, "freeze_lifted", freezeTarget(f), details)
 	s.refreshFreezeGauge(ctx)
 	s.eachInFlightApply(ctx, f, func(run store.Run, rows []store.RunStack) {
+		still, err := s.activeFreeze(ctx, s.st, run.RepoID)
+		if err != nil {
+			s.log.WarnContext(ctx, "freeze of an apply a lifted freeze held back", "run_id", run.ID, "error", err)
+			return
+		}
 		wave, ok := heldWave(run, rows)
-		if !ok {
+		if still != nil || !ok {
 			s.renderQuiet(ctx, run.ID, renderOpts{})
 			return
 		}
-		err := s.later(ctx, JobDispatchWave, DispatchWaveJob{RunID: run.ID.String(), Wave: wave},
+		err = s.later(ctx, JobDispatchWave, DispatchWaveJob{RunID: run.ID.String(), Wave: wave},
 			fmt.Sprintf("wave:%s:%d:lifted:%s", run.ID, wave, f.ID),
 			func(ctx context.Context) error { return s.dispatchWave(ctx, run.ID, wave) })
 		if err != nil {
