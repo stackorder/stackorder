@@ -661,6 +661,13 @@ func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt in
 	if err != nil {
 		return nil, false, err
 	}
+	wr, err := c.GetWorkflowRun(ctx, repo.FullName, *d.WorkflowRunID)
+	if err != nil && !errors.Is(err, gh.ErrNotFound) {
+		return nil, false, fmt.Errorf("runs: workflow run %d: %w", *d.WorkflowRunID, err)
+	}
+	if err == nil && wr.RunAttempt > max(attempt, 1) {
+		return nil, true, nil
+	}
 	var jobs []gh.WorkflowJob
 	if attempt > 0 {
 		jobs, err = c.ListWorkflowRunAttemptJobs(ctx, repo.FullName, *d.WorkflowRunID, attempt)

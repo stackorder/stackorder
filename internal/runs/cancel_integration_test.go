@@ -826,6 +826,24 @@ func TestReconcileClassifiesTheStacksOfAWorkflowRunCancelledInGitHubAfterAFailed
 	assert.NotNil(t, d.CompletedAt)
 }
 
+func TestWorkflowRunCancelledInGitHubReportedLateAfterAReRunStartedLeavesItsStacksUnknown(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	jobs := matrixJobs(prod)
+	for i := range jobs {
+		jobs[i].RunAttempt, jobs[i].Status, jobs[i].Conclusion = 1, gh.RunStatusCompleted, gh.ConclusionCancelled
+	}
+	e.gh.SetJobs(repoName, prod.RunID, jobs)
+	path := ".github/workflows/stackorder-run.yml"
+	e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{ID: prod.RunID, Path: path, Event: "workflow_dispatch", RunAttempt: 2, Status: gh.RunStatusInProgress})
+
+	late := gh.WorkflowRun{ID: prod.RunID, Path: path, Event: "workflow_dispatch", RunAttempt: 1, Status: gh.RunStatusCompleted, Conclusion: gh.ConclusionCancelled}
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, late)))
+
+	assert.Equal(t, v1.StackUnknown, stackStatuses(e.run(apply.ID))[vpc], "a re-run may have applied it since the cancelled attempt")
+}
+
 func TestReconcileSettlesACancelledRunWhoseSettlementDidNotRun(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply := e.startedApply()
