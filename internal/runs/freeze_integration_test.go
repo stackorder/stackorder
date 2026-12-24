@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,6 +100,46 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func TestAFreezeCommittedWhileACommentApplyIsAdmittedRefusesIt(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	dispatched := len(e.gh.Dispatches())
+	created, commit := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(commit) })
+	t.Cleanup(release)
+	setter := make(chan error, 1)
+	go func() {
+		setter <- e.st.InTx(e.ctx, func(tx *store.Store) error {
+			if _, err := tx.CreateFreeze(e.ctx, store.NewFreeze{RepoID: &e.repo.ID, Reason: "incident 42", CreatedBy: "alice", At: time.Now().UTC()}); err != nil {
+				return err
+			}
+			close(created)
+			<-commit
+			return nil
+		})
+	}()
+	<-created
+	applied := make(chan error, 1)
+	go func() {
+		applied <- e.svc.HandleIssueComment(e.ctx, e.gh.IssueCommentEvent(repoName, 7, "stackorder apply", applier))
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, e.st.Pool().QueryRow(e.ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting))
+		return waiting > 0
+	}, 10*time.Second, 10*time.Millisecond, "the apply waits for the freeze being set")
+	release()
+	require.NoError(t, <-setter)
+	require.NoError(t, <-applied)
+
+	assert.True(t, strings.HasPrefix(e.lastComment(7), "**`stackorder apply` was refused.**"), e.lastComment(7))
+	runsOf, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, runsOf, "the apply is refused, not held")
+	assert.Empty(t, e.locks())
+	assert.Len(t, e.gh.Dispatches(), dispatched)
 }
 
 func TestFreezeOfAnotherRepositoryLeavesApplyAlone(t *testing.T) {
