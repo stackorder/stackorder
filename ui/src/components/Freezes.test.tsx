@@ -154,6 +154,35 @@ describe('Freezes', () => {
     expect(within(screen.getByRole('region', { name: 'Freezes' })).getAllByRole('listitem')).toHaveLength(2);
   });
 
+  it('loads the freezes again when one reaches its expiry', async () => {
+    const expiring = { ...repoFreeze, expires_at: new Date(Date.now() + 100).toISOString() };
+    const handler = serve([
+      { freezes: [expiring], can_freeze: true, can_freeze_server: false },
+      { freezes: [], can_freeze: true, can_freeze_server: false },
+    ]);
+    renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    expect(await screen.findByText(/Applies to acme\/infra are frozen/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Freeze applies…' }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByText(/Applies to acme\/infra are frozen/)).not.toBeInTheDocument();
+  });
+
+  it('loads the freezes again when the freeze it lifts is no longer active', async () => {
+    let loads = 0;
+    const handler: Handler = (c) => {
+      if (c.method === 'GET' && c.path === '/v1/freezes') {
+        loads += 1;
+        return json({ freezes: loads > 1 ? [] : [repoFreeze], can_freeze: true, can_freeze_server: false });
+      }
+      if (c.method === 'DELETE') return json({ code: 'not_found', message: 'freeze f1 is not active' }, 404);
+      return undefined;
+    };
+    renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    fireEvent.click(await screen.findByRole('button', { name: 'Lift freeze' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('freeze f1 is not active');
+    expect(await screen.findByRole('button', { name: 'Freeze applies…' })).toBeInTheDocument();
+    expect(screen.queryByText(/Applies to acme\/infra are frozen/)).not.toBeInTheDocument();
+  });
+
   it('offers a server-wide freeze on the overview only to those who may set one', async () => {
     renderWithApp(<Freezes />, { handler: serve([{ freezes: [], can_freeze_server: true }]) });
     fireEvent.click(await screen.findByRole('button', { name: 'Freeze every repository…' }));

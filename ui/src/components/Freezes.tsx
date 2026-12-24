@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
 import { useApi } from '../api/context';
 import type { Freeze } from '../api/types';
@@ -7,6 +7,8 @@ import { Dialog } from './Dialog';
 import { TimeAgo } from './TimeAgo';
 
 const MAX_REASON = 500;
+const EXPIRY_SLACK_MS = 1000;
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 /** Props of FreezeDialog. */
 export interface FreezeDialogProps {
@@ -162,6 +164,17 @@ export function Freezes({ repo }: { repo?: string }) {
   const [error, setError] = useState<string>();
   const [flash, setFlash] = useState<string>();
   const list = res.data;
+  const { reload } = res;
+  const nextExpiry = Math.min(
+    ...(list?.freezes ?? []).flatMap((f) => (f.expires_at ? [new Date(f.expires_at).getTime()] : [])),
+  );
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return undefined;
+    const timer = setTimeout(reload, Math.min(Math.max(nextExpiry - Date.now(), 0) + EXPIRY_SLACK_MS, MAX_TIMEOUT_MS));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [nextExpiry, reload]);
   if (!list) {
     if (!res.error) return null;
     return (
@@ -186,6 +199,7 @@ export function Freezes({ repo }: { repo?: string }) {
       res.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      res.reload();
     } finally {
       setLifting(undefined);
     }
