@@ -75,8 +75,9 @@ func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo,
 }
 
 // LiftFreeze lifts a freeze that is not lifted yet, audits it as
-// freeze_lifted and dispatches the next wave of every apply it held back,
-// unless another freeze still covers its repository; the comments and
+// freeze_lifted, restarts the timeout of the unsent dispatches it held back
+// and dispatches the next wave of every apply it held back, unless another
+// freeze still covers its repository; the comments and
 // checks of the other applies in its scope are rendered again. The caller
 // authorizes actor.
 func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
@@ -98,6 +99,9 @@ func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expi
 	}
 	s.audit(ctx, actor, "freeze_lifted", freezeTarget(f), details)
 	s.refreshFreezeGauge(ctx)
+	if _, err := s.st.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, s.now()); err != nil {
+		s.log.WarnContext(ctx, "restart the timeout of the dispatches a lifted freeze held back", "freeze_id", f.ID, "error", err)
+	}
 	s.eachInFlightApply(ctx, f, func(run store.Run, rows []store.RunStack) {
 		still, err := s.activeFreeze(ctx, s.st, run.RepoID)
 		if err != nil {

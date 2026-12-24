@@ -58,15 +58,17 @@ import (
 // settling its stacks, leaves behind, has its unfinished stacks marked
 // unknown and is finished, under the lock that dispatching the run takes;
 // a pass reads 500 open plan runs of each status,
-// newest first, from where the last pass stopped. Each pass also lifts, as
-// the scheduler, every freeze whose expiry has passed, dispatching the
-// apply waves it held back, before it recovers stalled applies.
+// newest first, from where the last pass stopped. Each pass first lifts, as
+// the scheduler, every freeze whose expiry has passed, restarting the
+// timeout of the unsent dispatches it held back and dispatching the apply
+// waves it held back.
 func (s *Service) Reconcile(ctx context.Context) error {
+	now := s.now()
+	freezeErr := s.reconcileFreezes(ctx, now)
 	open, err := s.st.OpenDispatches(ctx)
 	if err != nil {
-		return storeErr(err, "open dispatches")
+		return errors.Join(freezeErr, storeErr(err, "open dispatches"))
 	}
-	now := s.now()
 	byRepo := map[int64][]store.Dispatch{}
 	var repoIDs []int64
 	for _, d := range open {
@@ -75,13 +77,12 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		}
 		byRepo[d.RepoID] = append(byRepo[d.RepoID], d)
 	}
-	var errs []error
+	errs := []error{freezeErr}
 	for _, id := range repoIDs {
 		if err := s.reconcileRepo(ctx, id, byRepo[id], now); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, s.reconcileFreezes(ctx, now))
 	errs = append(errs, s.recoverStalledApplies(ctx, now), s.settleCancelledRuns(ctx, now), s.recoverRenders(ctx, now), s.closeUnreportedPlans(ctx, now), s.refreshRemovedGauge(ctx))
 	return errors.Join(errs...)
 }

@@ -185,6 +185,34 @@ func TestFreezeHoldsTheRetryOfADispatchGitHubRefused(t *testing.T) {
 	assert.Len(t, e.dispatchesFrom(2), 1, "the apply goes on to its next wave")
 }
 
+func TestAHeldDispatchOutlivesAFreezeThatEndsWhileReconcileIsDown(t *testing.T) {
+	for name, end := range map[string]func(e *env, f v1.Freeze){
+		"expired": func(*env, v1.Freeze) {},
+		"lifted":  func(e *env, f v1.Freeze) { e.lift(f) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.planned(7, headSHA)
+			e.gh.FailNext(dispatchRoute, http.StatusServiceUnavailable, 2)
+			e.comment(7, applier, "stackorder apply")
+			apply := e.applyRun(7)
+			expiry := e.clock.Now().Add(time.Hour)
+			f := e.freeze(&e.repo, v1.CreateFreezeRequest{ExpiresAt: &expiry})
+			e.clock.Advance(2 * time.Minute)
+			require.NoError(t, e.svc.Reconcile(e.ctx))
+			require.Empty(t, e.gh.Dispatches())
+
+			e.clock.Advance(2 * time.Hour)
+			end(e, f)
+			require.NoError(t, e.svc.Reconcile(e.ctx))
+			assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "the time a freeze held a dispatch back does not time it out")
+			e.clock.Advance(2 * time.Minute)
+			require.NoError(t, e.svc.Reconcile(e.ctx))
+			assert.Len(t, e.gh.Dispatches(), 2, "the held dispatches are sent once reconcile runs again")
+		})
+	}
+}
+
 func TestAFreezeDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
