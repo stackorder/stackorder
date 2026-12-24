@@ -1147,8 +1147,12 @@ reached any of its stacks (`ReachedStacks`, which skips `cancelled` rows),
 else keeps them. Until it settles, `activeApply` counts a cancelled apply
 with a row still running as running, so a new apply of the pull request
 cannot take over its locks and overlap it. A `stackorder-run.yml` workflow run that completes
-`cancelled` without Stackorder asking (`markRowsGone`) lists its jobs and
-classifies each unfinished row by its job (`neverStarted`): `cancelled` when
+`cancelled` without Stackorder asking (`markRowsGone`) lists the jobs of
+the attempt that completed and classifies each unfinished row by its job
+(`neverStarted`), before `completeDispatch` marks the dispatch completed, so
+reconcile retries a classification that failed; a re-run attempt's
+completion leaves every unfinished row `unknown`, since an earlier attempt
+may have applied it. A row is `cancelled` when
 the job never reached a runner, `unknown` when it started, even if the row
 was still `planned` because its `workflow_job` delivery had not arrived,
 and, for a row whose job GitHub does not list, `cancelled` while it is still
