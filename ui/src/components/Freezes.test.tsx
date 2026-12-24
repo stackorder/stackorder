@@ -1,0 +1,127 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/preact';
+import { describe, expect, it } from 'vitest';
+
+import type { Freeze, FreezeList } from '../api/types';
+import { json, renderWithApp, type Handler } from '../test/render';
+import { Freezes } from './Freezes';
+
+const repoFreeze: Freeze = {
+  id: 'f1',
+  repo: 'acme/infra',
+  reason: 'incident 42: database failover',
+  include_drift: false,
+  created_by: 'alice',
+  created_at: '2026-09-28T08:00:00Z',
+};
+
+const serverFreeze: Freeze = {
+  id: 'f2',
+  reason: 'year-end change freeze',
+  include_drift: true,
+  created_by: 'apikey:ops',
+  created_at: '2026-09-28T07:00:00Z',
+  expires_at: '2099-01-02T00:00:00Z',
+};
+
+function serve(lists: FreezeList[]): Handler {
+  let i = 0;
+  return (c) => {
+    if (c.method === 'GET' && c.path === '/v1/freezes') {
+      const list = lists[Math.min(i, lists.length - 1)];
+      i += 1;
+      return json(list);
+    }
+    if (c.method === 'POST' && c.path === '/v1/freezes') return json({ ...repoFreeze, reason: 'release' }, 201);
+    if (c.method === 'DELETE') return json({ ...repoFreeze, lifted_by: 'octocat' });
+    return undefined;
+  };
+}
+
+describe('Freezes', () => {
+  it('shows nothing when nothing is frozen and the viewer may not freeze', async () => {
+    const { calls } = renderWithApp(<Freezes repo="acme/infra" />);
+    await waitFor(() => {
+      expect(calls.some((c) => c.path === '/v1/freezes')).toBe(true);
+    });
+    expect(calls.find((c) => c.path === '/v1/freezes')?.search).toBe('?repo=acme%2Finfra');
+    expect(screen.queryByRole('region', { name: 'Freezes' })).not.toBeInTheDocument();
+  });
+
+  it('shows every freeze and lifts only the ones the viewer may lift', async () => {
+    const handler = serve([
+      { freezes: [serverFreeze, repoFreeze], can_freeze: true, can_freeze_server: false },
+      { freezes: [serverFreeze], can_freeze: true, can_freeze_server: false },
+    ]);
+    const { calls } = renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    const banner = await screen.findByRole('region', { name: 'Freezes' });
+    const items = within(banner).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    const [server, repo] = items;
+    if (!server || !repo) throw new Error('two freezes');
+    expect(server).toHaveTextContent('Applies to every repository are frozen, drift checks too, since');
+    expect(server).toHaveTextContent('by apikey:ops: year-end change freeze');
+    expect(server).toHaveTextContent('Lifts itself');
+    expect(within(server).queryByRole('button')).not.toBeInTheDocument();
+    expect(repo).toHaveTextContent('Applies to acme/infra are frozen since');
+    expect(repo).toHaveTextContent('by alice: incident 42: database failover');
+    expect(within(banner).queryByRole('button', { name: 'Freeze applies…' })).not.toBeInTheDocument();
+
+    fireEvent.click(within(repo).getByRole('button', { name: 'Lift freeze' }));
+    expect(await screen.findByText('Lifted the freeze of acme/infra.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'DELETE')?.path).toBe('/v1/freezes/f1');
+    await waitFor(() => {
+      expect(within(screen.getByRole('region', { name: 'Freezes' })).getAllByRole('listitem')).toHaveLength(1);
+    });
+    expect(screen.getByRole('button', { name: 'Freeze applies…' })).toBeInTheDocument();
+  });
+
+  it('freezes a repository with a reason, drift checks and an expiry', async () => {
+    const handler = serve([
+      { freezes: [], can_freeze: true, can_freeze_server: false },
+      { freezes: [repoFreeze], can_freeze: true, can_freeze_server: false },
+    ]);
+    const { calls } = renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    fireEvent.click(await screen.findByRole('button', { name: 'Freeze applies…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Freeze applies of acme/infra' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Freeze applies' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Give a reason');
+    fireEvent.input(within(dialog).getByLabelText('Lift automatically at (optional)'), { target: { value: '2001-01-01T00:00' } });
+    fireEvent.input(within(dialog).getByLabelText('Reason'), { target: { value: '  release  ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Freeze applies' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('The expiry must be in the future.');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+
+    fireEvent.input(within(dialog).getByLabelText('Lift automatically at (optional)'), { target: { value: '2099-01-02T00:00' } });
+    fireEvent.click(within(dialog).getByLabelText('Stop scheduled drift checks too'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Freeze applies' }));
+    expect(await screen.findByText('Froze applies of acme/infra.')).toBeInTheDocument();
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.body).toEqual({
+      repo: 'acme/infra',
+      reason: 'release',
+      include_drift: true,
+      expires_at: new Date('2099-01-02T00:00').toISOString(),
+    });
+    expect(await screen.findByText(/Applies to acme\/infra are frozen/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Freeze applies…' })).not.toBeInTheDocument();
+  });
+
+  it('shows why the server refused a freeze', async () => {
+    const handler: Handler = (c) => {
+      if (c.path === '/v1/freezes' && c.method === 'GET') return json({ freezes: [], can_freeze: true, can_freeze_server: false });
+      if (c.method === 'POST') return json({ code: 'conflict', message: 'acme/infra is already frozen' }, 409);
+      return undefined;
+    };
+    renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    fireEvent.click(await screen.findByRole('button', { name: 'Freeze applies…' }));
+    fireEvent.input(screen.getByLabelText('Reason'), { target: { value: 'release' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Freeze applies' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('acme/infra is already frozen');
+  });
+
+  it('offers a server-wide freeze on the overview only to those who may set one', async () => {
+    renderWithApp(<Freezes />, { handler: serve([{ freezes: [], can_freeze_server: true }]) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Freeze every repository…' }));
+    expect(screen.getByRole('dialog', { name: 'Freeze applies of every repository' })).toBeInTheDocument();
+  });
+});

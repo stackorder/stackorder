@@ -2,7 +2,10 @@ import type {
   AcknowledgeRemovalRequest,
   ApiErrorBody,
   CancelRunRequest,
+  CreateFreezeRequest,
   CreateRunResponse,
+  Freeze,
+  FreezeList,
   GraphView,
   ModuleDetail,
   Overview,
@@ -214,6 +217,21 @@ export class ApiClient {
   /** POST /v1/runs/{id}/cancel: cancel a run that has not finished. */
   cancelRun(id: string, body: CancelRunRequest, opts?: RequestOptions): Promise<Run> {
     return this.send('POST', `/v1/runs/${segment(id)}/cancel`, body, opts);
+  }
+
+  /** GET /v1/freezes: the active freezes, narrowed to one repository and the server-wide one when repo is set. */
+  freezes(repo?: string, opts?: RequestOptions): Promise<FreezeList> {
+    return this.get(`/v1/freezes${repo ? `?${new URLSearchParams({ repo }).toString()}` : ''}`, opts);
+  }
+
+  /** POST /v1/freezes: freeze applies of a repository, or of the whole server without repo. */
+  setFreeze(body: CreateFreezeRequest, opts?: RequestOptions): Promise<Freeze> {
+    return this.send('POST', '/v1/freezes', body, opts);
+  }
+
+  /** DELETE /v1/freezes/{id}: lift a freeze. */
+  liftFreeze(id: string, opts?: RequestOptions): Promise<Freeze> {
+    return this.send('DELETE', `/v1/freezes/${segment(id)}`, undefined, opts);
   }
 
   /** POST /auth/logout: end the session. */
