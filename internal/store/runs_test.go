@@ -711,6 +711,13 @@ func TestRestartUnsentDispatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, at.Equal(got.DispatchedAt))
 
+	moved, err = f.s.RestartUnsentDispatch(f.ctx, unsent.ID, at.Add(-time.Minute))
+	require.NoError(t, err)
+	assert.False(t, moved, "an older time does not move a dispatch back")
+	got, err = f.s.GetDispatch(f.ctx, unsent.ID)
+	require.NoError(t, err)
+	assert.True(t, at.Equal(got.DispatchedAt))
+
 	moved, err = f.s.RestartUnsentDispatch(f.ctx, sent.ID, at)
 	require.NoError(t, err)
 	assert.False(t, moved, "a sent dispatch keeps its time")
