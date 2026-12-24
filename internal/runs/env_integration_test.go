@@ -89,6 +89,7 @@ type recMetrics struct {
 	pending        int
 	renders        int
 	removed        int
+	freezes        [2]int
 	commands       map[string]int
 	artifactWrites map[bool]int
 }
@@ -179,6 +180,18 @@ func (m *recMetrics) removedWithResources() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.removed
+}
+
+func (m *recMetrics) SetFreezesActive(repository, server int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.freezes = [2]int{repository, server}
+}
+
+func (m *recMetrics) freezesActive() [2]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.freezes
 }
 
 func (m *recMetrics) pendingRenders() int {

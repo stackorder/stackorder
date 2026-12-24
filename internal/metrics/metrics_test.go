@@ -29,6 +29,7 @@ type runsMetrics interface {
 	SetPendingObjectDeletions(n int)
 	SetPendingRenders(n int)
 	SetRemovedWithResources(n int)
+	SetFreezesActive(repository, server int)
 	CommandReceived(verb string, accepted bool)
 	ArtifactWrite(ok bool)
 }
@@ -49,6 +50,7 @@ func touchAll(r *metrics.Registry) {
 	r.SetPendingObjectDeletions(5)
 	r.SetPendingRenders(1)
 	r.SetRemovedWithResources(2)
+	r.SetFreezesActive(1, 1)
 	r.CommandReceived("apply", true)
 	r.WebhookReceived("push")
 	r.WebhookDuplicate()
@@ -91,6 +93,7 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 		"stackorder_drifted_stacks",
 		"stackorder_events_dead_total",
 		"stackorder_events_processed_total",
+		"stackorder_freezes_active",
 		"stackorder_github_rate_limit_remaining",
 		"stackorder_github_request_duration_seconds",
 		"stackorder_github_requests_total",
@@ -276,6 +279,18 @@ func TestRecording(t *testing.T) {
 			name:   "removed stacks with resources",
 			record: func(r *metrics.Registry) { r.SetRemovedWithResources(5); r.SetRemovedWithResources(1) },
 			series: "stackorder_stacks_removed_with_resources",
+			want:   1,
+		},
+		{
+			name:   "repository freezes",
+			record: func(r *metrics.Registry) { r.SetFreezesActive(3, 1); r.SetFreezesActive(2, 0) },
+			series: `stackorder_freezes_active{scope="repository"}`,
+			want:   2,
+		},
+		{
+			name:   "server-wide freeze",
+			record: func(r *metrics.Registry) { r.SetFreezesActive(0, 1) },
+			series: `stackorder_freezes_active{scope="server"}`,
 			want:   1,
 		},
 		{
