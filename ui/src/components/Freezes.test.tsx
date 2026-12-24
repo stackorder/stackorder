@@ -1,5 +1,5 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/preact';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/preact';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Freeze, FreezeList } from '../api/types';
 import { json, renderWithApp, type Handler } from '../test/render';
@@ -38,6 +38,10 @@ function serve(lists: FreezeList[]): Handler {
 }
 
 describe('Freezes', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('shows nothing when nothing is frozen and the viewer may not freeze', async () => {
     const { calls } = renderWithApp(<Freezes repo="acme/infra" />);
     await waitFor(() => {
@@ -164,6 +168,45 @@ describe('Freezes', () => {
     expect(await screen.findByText(/Applies to acme\/infra are frozen/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Freeze applies…' }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByText(/Applies to acme\/infra are frozen/)).not.toBeInTheDocument();
+  });
+
+  it('waits for an expiry further away than a timer can wait', async () => {
+    const maxTimeout = 2 ** 31 - 1;
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.now();
+    const expiring = { ...repoFreeze, expires_at: new Date(start + 30 * day).toISOString() };
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    const handler = serve([
+      { freezes: [expiring], can_freeze: true, can_freeze_server: false },
+      { freezes: [], can_freeze: true, can_freeze_server: false },
+    ]);
+    const { calls } = renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    expect(await screen.findByText(/Applies to acme\/infra are frozen/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(timeouts.mock.calls.some(([, ms]) => ms === maxTimeout)).toBe(true);
+    });
+    const capped = timeouts.mock.calls.find(([, ms]) => ms === maxTimeout);
+    if (!capped) throw new Error('a capped timer');
+    const loads = () => calls.filter((c) => c.method === 'GET' && c.path === '/v1/freezes').length;
+    expect(loads()).toBe(1);
+
+    vi.spyOn(Date, 'now').mockReturnValue(start + 29 * day);
+    const before = timeouts.mock.calls.length;
+    await act(() => {
+      (capped[0] as () => void)();
+    });
+    expect(loads()).toBe(1);
+    const rest = (ms: unknown) => typeof ms === 'number' && ms > day && ms < maxTimeout;
+    await waitFor(() => {
+      expect(timeouts.mock.calls.slice(before).some(([, ms]) => rest(ms))).toBe(true);
+    });
+    const rearmed = timeouts.mock.calls.slice(before).find(([, ms]) => rest(ms));
+    if (!rearmed) throw new Error('a timer for the rest of the wait');
+    await act(() => {
+      (rearmed[0] as () => void)();
+    });
+    expect(await screen.findByRole('button', { name: 'Freeze applies…' })).toBeInTheDocument();
+    expect(loads()).toBe(2);
   });
 
   it('loads the freezes again when the freeze it lifts is no longer active', async () => {
