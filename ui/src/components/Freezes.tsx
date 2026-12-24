@@ -128,6 +128,24 @@ export function FreezeDialog({ open, repo, onClose, onFrozen }: FreezeDialogProp
   );
 }
 
+interface LoadErrorProps {
+  error: Error;
+  stale: boolean;
+  loading: boolean;
+  onRetry: () => void;
+}
+
+function LoadError({ error, stale, loading, onRetry }: LoadErrorProps) {
+  return (
+    <p class="form-error" role="alert">
+      {stale ? 'Could not refresh the freezes; they may be out of date' : 'Could not load the freezes'}: {error.message}{' '}
+      <button type="button" class="button" disabled={loading} onClick={onRetry}>
+        Try again
+      </button>
+    </p>
+  );
+}
+
 function scopeOf(f: Freeze): string {
   return f.repo ? `Applies to ${f.repo} are frozen` : 'Applies to every repository are frozen';
 }
@@ -144,12 +162,19 @@ export function Freezes({ repo }: { repo?: string }) {
   const [error, setError] = useState<string>();
   const [flash, setFlash] = useState<string>();
   const list = res.data;
-  if (!list) return null;
+  if (!list) {
+    if (!res.error) return null;
+    return (
+      <section class="freeze-actions" aria-label="Freezes">
+        <LoadError error={res.error} stale={false} loading={res.loading} onRetry={res.reload} />
+      </section>
+    );
+  }
   const freezes = list.freezes ?? [];
   const mayLift = (f: Freeze) => (f.repo ? list.can_freeze === true : list.can_freeze_server);
   const scopeFrozen = freezes.some((f) => (repo ? f.repo === repo : !f.repo));
   const mayFreeze = !scopeFrozen && (repo ? list.can_freeze === true : list.can_freeze_server);
-  if (freezes.length === 0 && !mayFreeze && !flash) return null;
+  if (freezes.length === 0 && !mayFreeze && !flash && !res.error) return null;
 
   const lift = async (f: Freeze) => {
     setLifting(f.id);
@@ -200,6 +225,7 @@ export function Freezes({ repo }: { repo?: string }) {
           ))}
         </ul>
       )}
+      {res.error && <LoadError error={res.error} stale loading={res.loading} onRetry={res.reload} />}
       {error && (
         <p class="form-error" role="alert">
           {error}
