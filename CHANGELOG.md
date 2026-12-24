@@ -11,7 +11,7 @@ New metric: `stackorder_stacks_removed_with_resources`. New metric labels: `canc
 Behaviour changes for an existing deployment:
 
 - A pull request that removes a stack another stack still depends on now fails `stackorder/resolve` and `stackorder/plan`, where it passed with the warning `stack <key> depends_on unknown stack <key>`. A `depends_on` entry that names a key the default branch never had still only warns.
-- A `stackorder-run.yml` workflow run cancelled in GitHub no longer fails its run with every unfinished stack `unknown`. Its stacks whose job never started are `cancelled`, only those whose job had started are `unknown`, and the run ends `cancelled` with an "Apply cancelled" reply and a `cancelled` `stackorder/apply` check, where it ended `failed` with "Apply failed".
+- A `stackorder-run.yml` workflow run cancelled in GitHub no longer fails its run with every unfinished stack `unknown`. Its stacks whose job never started are `cancelled`, only those whose job had started are `unknown` (as are all its unfinished stacks when GitHub cancelled a re-run attempt, since an earlier attempt may have applied them), and the run ends `cancelled` with an "Apply cancelled" reply and a `cancelled` `stackorder/apply` check, where it ended `failed` with "Apply failed".
 
 ### Added
 
