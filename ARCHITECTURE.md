@@ -1299,8 +1299,10 @@ runs before it advances the wave, and inside `dispatchStacks`'s dispatch
 transaction, so a held run stays at its wave with its next stacks
 `planned` and no dispatch; by `send`, so a dispatch is not sent, and by
 `reconcileRepo` before it resends or times out an unsent dispatch, which
-it keeps for after the freeze with its `dispatched_at` moved to the pass
-(`store.RestartUnsentDispatch`), judging the freezes at the pass's time
+it keeps for after the freeze with its `held_at` moved to the pass
+(`store.RestartUnsentDispatch`), as the timeout counts from the later of
+`dispatched_at` and `held_at` while the search for its workflow run still
+starts at `dispatched_at`, judging the freezes at the pass's time
 and reading a dispatch again before it times it out, or timing out none
 when the pass's expiry sweep failed, for apply waves and, under
 `include_drift`, drift checks; by `HandleDeploymentProtectionRule`, which
@@ -1308,10 +1310,14 @@ rejects an apply; and by `ScheduleDrift` and `RunDriftStack` through
 `store.ActiveDriftFreeze`, the first covering freeze with `include_drift`,
 which may not be the one `ActiveFreeze` returns. Plans, unlock, cancel and reads never consult it. Lifting
 (`LiftFreeze`, or `expireFreezes` in each reconcile pass, as `stackorder`)
-moves, in the transaction that lifts it, the `dispatched_at` of the unsent
-dispatches it held to the lift (`store.RestartHeldDispatches`), and enqueues `JobDispatchWave` under a key of its own (`wave:<run>:<n>:lifted:<freeze>`,
+audits `freeze_lifted` and moves the `held_at` of the unsent dispatches it
+held to the lift (`store.RestartHeldDispatches`) in the transaction that
+lifts it, as setting one audits `freeze_set` in the transaction that
+creates it, and enqueues `JobDispatchWave` under a key of its own (`wave:<run>:<n>:lifted:<freeze>`,
 as the held wave's key stays taken) for every pending or applying apply
-in scope with an undispatched wave (`heldWave`), and renders the others;
+in scope with an undispatched wave (`heldWave`) that has dispatched one
+before, and renders the others, leaving an apply that never dispatched to
+`recoverStalledApply`, which checks that its plans are current;
 setting one renders them all so the sticky comment and the apply roll-up
 show it (`report.Options.Freeze`). `stackorder_freezes_active` is
 refreshed on each change and reconcile pass.
