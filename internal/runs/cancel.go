@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -469,6 +470,28 @@ func (s *Service) settleCancelled(ctx context.Context, repo store.Repo, run stor
 	return s.propagateCrossRepo(ctx, repo, run, rows)
 }
 
+func (s *Service) settleCancelledRuns(ctx context.Context, now time.Time) error {
+	runs, err := s.st.UnsettledCancelledRuns(ctx, now.Add(-unboundGrace), unsettledBatch)
+	if err != nil {
+		return storeErr(err, "unsettled cancelled runs")
+	}
+	var errs []error
+	for _, run := range runs {
+		repo, err := s.st.GetRepo(ctx, run.RepoID)
+		if err != nil {
+			errs = append(errs, storeErr(err, "repository of run %s", run.ID))
+			continue
+		}
+		rows, err := s.st.GetRunStacks(ctx, run.ID)
+		if err != nil {
+			errs = append(errs, storeErr(err, "stacks of run %s", run.ID))
+			continue
+		}
+		errs = append(errs, s.settleCancelled(ctx, repo, run, rows))
+	}
+	return errors.Join(errs...)
+}
+
 func (s *Service) releaseCancelled(ctx context.Context, repo store.Repo, run store.Run, rows []store.RunStack) bool {
 	if run.Mode != v1.ModeApply {
 		return false
@@ -510,6 +533,8 @@ func (s *Service) releaseCancelled(ctx context.Context, repo store.Repo, run sto
 	}
 	return true
 }
+
+const unsettledBatch = 100
 
 var (
 	errNotReleased     = errors.New("runs: the locks stay held")

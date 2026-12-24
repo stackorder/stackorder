@@ -430,6 +430,18 @@ func (s *Store) CancelRunStacks(ctx context.Context, runID uuid.UUID, from []v1.
 	return out, wrap("cancel run stacks", err)
 }
 
+// UnsettledCancelledRuns returns the cancelled runs that finished before
+// the given time and have not settled, oldest first, leaving out the
+// repositories of suspended installations.
+func (s *Store) UnsettledCancelledRuns(ctx context.Context, before time.Time, limit int) ([]Run, error) {
+	out, err := queryAll[Run](ctx, s.db, runSelect+`
+		JOIN installations i ON i.id = p.installation_id
+		WHERE r.status = $1 AND r.cancel_settled_at IS NULL AND r.finished_at < $2 AND i.suspended_at IS NULL
+		ORDER BY r.finished_at, r.id
+		LIMIT $3`, v1.RunCancelled, before, limit)
+	return out, wrap("list unsettled cancelled runs", err)
+}
+
 func (s *Store) ClaimCancelSettle(ctx context.Context, id uuid.UUID) (bool, error) {
 	tag, err := s.db.Exec(ctx, `
 		UPDATE runs SET cancel_settled_at = now()
