@@ -387,6 +387,44 @@ func TestFreezeRejectsAPendingDeployment(t *testing.T) {
 	assert.Contains(t, decisions[0].Comment, "change freeze")
 }
 
+const protectionRoute = "POST /repos/{owner}/{repo}/actions/runs/{run_id}/deployment_protection_rule"
+
+func TestAFreezeSetWhileAPendingDeploymentIsVettedRejectsIt(t *testing.T) {
+	for name, setup := range map[string]func(e *env, frozen *v1.Freeze){
+		"during the gate": func(e *env, frozen *v1.Freeze) {
+			e.gh.BeforeNext("GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews", func() {
+				*frozen = e.freeze(&e.repo, v1.CreateFreezeRequest{})
+			})
+		},
+		"during a rate limit wait of the approval": func(e *env, frozen *v1.Freeze) {
+			e.gh.BeforeNext(protectionRoute, func() {
+				*frozen = e.freeze(&e.repo, v1.CreateFreezeRequest{})
+				e.gh.SecondaryRateLimitNext(time.Second)
+			})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, baseConfig())
+			e.planned(7, headSHA)
+			e.comment(7, applier, "stackorder apply")
+			ds := e.gh.Dispatches()
+			require.Len(t, ds, 2)
+			for _, d := range ds {
+				e.gh.SetJobs(repoName, d.RunID, nil)
+			}
+			var f v1.Freeze
+			setup(e, &f)
+			env := entries(t, ds[0])[0].Environment
+			require.NoError(t, e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, ds[0].RunID, env, mainSHA)))
+			require.NotEmpty(t, f.ID, "the freeze was set while the deployment was vetted")
+			decisions := e.gh.ProtectionRuleDecisions()
+			require.Len(t, decisions, 1)
+			assert.Equal(t, gh.DeploymentRejected, decisions[0].State)
+			assert.Contains(t, decisions[0].Comment, "applies to acme/infra are frozen")
+		})
+	}
+}
+
 func TestFreezeWithDriftStopsDriftChecks(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
