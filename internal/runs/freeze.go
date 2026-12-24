@@ -206,6 +206,35 @@ func (s *Service) holdFrozenWave(ctx context.Context, db *store.Store, run store
 	return true, nil
 }
 
+// dispatchFrozen reports whether a freeze holds back sending a dispatch
+// of a run: of an apply wave, or of a drift check under include_drift.
+func (s *Service) dispatchFrozen(ctx context.Context, run store.Run, wave int) (bool, error) {
+	if run.Mode == v1.ModeDrift {
+		return s.driftFrozen(ctx, run.RepoID)
+	}
+	return s.holdFrozenWave(ctx, s.st, run, wave)
+}
+
+// holdFrozenDispatch keeps an unsent dispatch a freeze holds back for
+// after the freeze, restarting its timeout, and reports whether it did.
+func (s *Service) holdFrozenDispatch(ctx context.Context, d store.Dispatch, now time.Time) (bool, error) {
+	run, err := s.st.GetRun(ctx, d.RunID)
+	if err != nil {
+		return false, storeErr(err, "run %s", d.RunID)
+	}
+	if run.Status.Terminal() {
+		return false, nil
+	}
+	frozen, err := s.dispatchFrozen(ctx, run, d.Wave)
+	if err != nil || !frozen {
+		return false, err
+	}
+	if _, err := s.st.RestartUnsentDispatch(ctx, d.ID, now); err != nil {
+		return true, storeErr(err, "hold dispatch %s", d.ID)
+	}
+	return true, nil
+}
+
 func (s *Service) refreshFreezeGauge(ctx context.Context) {
 	active, err := s.st.ListActiveFreezes(ctx, s.now())
 	if err != nil {

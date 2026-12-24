@@ -1296,7 +1296,11 @@ nor past `expires_at`. It is checked before the gate by `commandApply`
 `principal.CodedError` of kind `ErrLocked`); by `dispatchWave` for apply
 runs before it advances the wave, and inside `dispatchStacks`'s dispatch
 transaction, so a held run stays at its wave with its next stacks
-`planned` and no dispatch; by `HandleDeploymentProtectionRule`, which
+`planned` and no dispatch; by `send`, so a dispatch is not sent, and by
+`reconcileRepo` before it resends or times out an unsent dispatch, which
+it keeps for after the freeze with its `dispatched_at` moved to the pass
+(`store.RestartUnsentDispatch`), for apply waves and, under
+`include_drift`, drift checks; by `HandleDeploymentProtectionRule`, which
 rejects an apply; and by `ScheduleDrift` and `RunDriftStack` through
 `store.ActiveDriftFreeze`, the first covering freeze with `include_drift`,
 which may not be the one `ActiveFreeze` returns. Plans, unlock, cancel and reads never consult it. Lifting

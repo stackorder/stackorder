@@ -15,9 +15,9 @@ While a freeze covers a repository:
 | A `stackorder apply` comment | Refused with a comment that names the freeze, its reason, who set it and when. The command is audited with `details.reason` `frozen`. Nothing is planned, locked or dispatched. |
 | An `on_merge` merge | No apply starts. The comment says the merge is not applied when the freeze is lifted: apply the stacks it changes afterwards with a manual run from the default branch, `stackorder apply --local --stack <stack>`, wave by wave, as for any other refused on-merge apply. The refusal is audited as `apply_frozen`. |
 | A manual apply, `stackorder apply --local` or `POST /v1/runs` | Refused with [`423 frozen`](/reference/api#errors); the CLI exits with code 3. |
-| An apply already running | The jobs already dispatched run to the end. No further wave is dispatched: the run stays `applying` at its current wave, with its later stacks `planned` and its locks held, until the freeze is lifted. |
+| An apply already running | The jobs already dispatched run to the end. No further wave is dispatched, and a dispatch GitHub refused before the freeze is not retried: the run stays `applying` at its current wave, with its later stacks `planned` and its locks held, until the freeze is lifted. |
 | A pending deployment the App is asked to approve, as a [deployment protection rule](/configuration/environments-and-authorization#layer-4) | Rejected with the freeze's reason, so the job does not run. When its workflow run ends, its stacks become `unknown` and the apply fails; once the freeze is lifted, check them as in [Runner died mid-apply](/operations/troubleshooting#force-state) and apply them again. |
-| Scheduled drift checks | Keep running, unless the freeze was set with `include_drift`. Then no drift check is scheduled or dispatched, and `stackorder_drift_checks_skipped_total{reason="frozen"}` counts each one skipped. |
+| Scheduled drift checks | Keep running, unless the freeze was set with `include_drift`. Then no drift check is scheduled, dispatched or retried, and `stackorder_drift_checks_skipped_total{reason="frozen"}` counts each one skipped. |
 
 Plans, re-runs of plans, `stackorder unlock`, `stackorder cancel` and every read keep working, so pull requests stay reviewable, a stuck lock can still be released and a running apply can still be cancelled.
 
@@ -40,7 +40,7 @@ curl -sS -X POST "$STACKORDER_URL/v1/freezes" \
 
 The reason is required and holds at most 500 characters. Setting and lifting are audited as `freeze_set` and `freeze_lifted`. [`GET /v1/freezes`](/reference/api#list-freezes) lists the active freezes the caller can see.
 
-Lifting a freeze dispatches the next wave of every apply it held back, unless another freeze still covers its repository. A refused comment apply is not retried: comment `stackorder apply` again. A refused `on_merge` merge is not retried either; see the table above.
+Lifting a freeze dispatches the next wave of every apply it held back, unless another freeze still covers its repository; a dispatch whose retry it held back is sent again by the next reconcile pass. A refused comment apply is not retried: comment `stackorder apply` again. A refused `on_merge` merge is not retried either; see the table above.
 
 ## Expiry {#expiry}
 
