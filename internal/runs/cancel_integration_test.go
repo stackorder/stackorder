@@ -774,3 +774,32 @@ func TestCancelLeavesTheStacksOfACompletedDispatchNotClassifiedYet(t *testing.T)
 	assert.Equal(t, v1.StackPlanned, statuses[vpc], "a stack of a dispatch GitHub accepted waits for its completion to classify it")
 	assert.Equal(t, v1.StackCancelled, statuses[eks])
 }
+
+func TestReconcileClassifiesTheStacksOfAWorkflowRunCancelledInGitHubAfterAFailedCompletion(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	e.cancelJobs(prod, vpc)
+	e.cancelJobs(stage)
+	for _, stmt := range []string{
+		`CREATE FUNCTION refuse_rows() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'rows refused'; END $$`,
+		`CREATE TRIGGER refuse_rows BEFORE UPDATE ON run_stacks FOR EACH ROW EXECUTE FUNCTION refuse_rows()`,
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err)
+	}
+	e.gh.CompleteWorkflowRun(repoName, prod.RunID, gh.ConclusionCancelled)
+	require.Error(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("completed", repoName, gh.WorkflowRun{ID: prod.RunID})))
+	_, err := e.st.Pool().Exec(e.ctx, `DROP TRIGGER refuse_rows ON run_stacks`)
+	require.NoError(t, err)
+	d, err := e.st.FindDispatchByWorkflowRun(e.ctx, prod.RunID)
+	require.NoError(t, err)
+	require.Nil(t, d.CompletedAt, "a dispatch whose stacks were not classified stays open")
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.StackUnknown, stackStatuses(e.run(apply.ID))[vpc], "reconcile classifies the stack whose job started")
+	d, err = e.st.FindDispatchByWorkflowRun(e.ctx, prod.RunID)
+	require.NoError(t, err)
+	assert.NotNil(t, d.CompletedAt)
+}
