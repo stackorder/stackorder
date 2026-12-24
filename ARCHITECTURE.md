@@ -995,6 +995,9 @@ with `next_cursor`.
 | `POST /v1/runs/{id}/rerun` | `v1.CreateRunResponse` |
 | `POST /v1/runs/{id}/cancel` | `v1.Run`; optional `v1.CancelRunRequest` (`interrupt`); 409 once the run finished |
 | `GET /v1/audit` | `v1.Page[v1.AuditEntry]` |
+| `GET /v1/freezes?repo=` | `v1.FreezeList`: the active freezes the caller sees (`store.ListActiveFreezes`), with `can_freeze` for `repo` and `can_freeze_server` |
+| `POST /v1/freezes` | `v1.Freeze` (201); `v1.CreateFreezeRequest`; without `repo` an administrator API key only, with it a session with admin permission on the repo (`CanAdministerRepo`) or a key that may write and sees it; 409 when the scope is frozen |
+| `DELETE /v1/freezes/{id}` | `v1.Freeze` with `lifted_at` set; same authorization as setting it; 404 once lifted |
 | `GET /v1/keys` | `v1.APIKeyList`; unscoped administrator API key only |
 | `POST /v1/keys` | `v1.CreatedAPIKey` (201), the secret shown once; `v1.CreateAPIKeyRequest` (optional `read_only`, `installation_id`, `expires_at`); unscoped administrator API key only |
 | `DELETE /v1/keys/{id}` | `v1.APIKey` with `revoked_at` set; unscoped administrator API key only |
@@ -1279,6 +1282,30 @@ at most one apply in flight. An apply of a PR that affects nothing is
 answered with a comment, while a `before_merge` PR whose head affects
 nothing still gets a successful `stackorder/apply` check so branch
 protection can pass.
+
+## Freezes
+
+A freeze (`freezes`, `runs/freeze.go`) covers one repository, or every
+repository when `repo_id` is null; a partial unique index keeps one
+unlifted freeze per scope. `store.ActiveFreeze` returns the repository's
+or the server-wide freeze, whichever was set first, that is neither lifted
+nor past `expires_at`. It is checked before the gate by `commandApply`
+(refusal comment, command audited with reason `frozen`) and `applyOnMerge`
+(refusal comment, `apply_frozen`, never retried), and again inside the
+`startApply` and `createManualRun` transactions (`423 frozen` through a
+`principal.CodedError` of kind `ErrLocked`); by `dispatchWave` for apply
+runs before it advances the wave, and inside `dispatchStacks`'s dispatch
+transaction, so a held run stays at its wave with its next stacks
+`planned` and no dispatch; by `HandleDeploymentProtectionRule`, which
+rejects an apply; and, with `include_drift`, by `ScheduleDrift` and
+`RunDriftStack`. Plans, unlock, cancel and reads never consult it. Lifting
+(`LiftFreeze`, or `expireFreezes` in each reconcile pass, as `stackorder`)
+enqueues `JobDispatchWave` under a key of its own (`wave:<run>:<n>:lifted:<freeze>`,
+as the held wave's key stays taken) for every pending or applying apply
+in scope with an undispatched wave (`heldWave`), and renders the others;
+setting one renders them all so the sticky comment and the apply roll-up
+show it (`report.Options.Freeze`). `stackorder_freezes_active` is
+refreshed on each change and reconcile pass.
 
 ## Apply gate, in order
 

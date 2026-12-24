@@ -95,6 +95,7 @@ Every error response has the same body. `details` is present only for the codes 
 | 413 | `invalid` | The body is larger than the route allows: 8 MB for a graph upload, 1 MB for every other `POST` under `/v1` and `/auth`. |
 | 422 | `unprocessable` | The server understood the request but cannot carry it out on what it read. |
 | 423 | `locked` | A stack is locked by another pull request or run. `details.conflicts` lists the locks. |
+| 423 | `frozen` | A [freeze](/operations/freezes) covers the repository, so a manual apply is refused. `details.freeze` is the `Freeze`; the message names its scope, who set it, when and why. |
 | 500 | `internal` | An unexpected server error; the message is generic and the details are in the server log. |
 | 503 | `unavailable` | GitHub's signing keys, GitHub itself, the database or a state object cannot be reached, or the server is in [setup mode](/reference/server-configuration#setup-mode). |
 
@@ -133,6 +134,9 @@ The CLI maps these to [exit codes](/reference/exit-codes#server-answers).
 | [`GET /v1/modules`](#modules) | Person, API key | `?q=` | `Page` of `ModuleDetail` |
 | [`GET /v1/modules/{id}`](#module) | Person, API key | | `ModuleDetail` |
 | [`GET /v1/audit`](#audit) | Person, API key | | `Page` of `AuditEntry` |
+| [`GET /v1/freezes`](#list-freezes) | Person, API key | `?repo=` | `FreezeList` |
+| [`POST /v1/freezes`](#set-freeze) | Person with admin permission, API key | `CreateFreezeRequest` | `201`, `Freeze` |
+| [`DELETE /v1/freezes/{id}`](#lift-freeze) | Person with admin permission, API key | | `Freeze` |
 | [`GET /v1/keys`](#list-keys) | API key | | `APIKeyList` |
 | [`POST /v1/keys`](#create-key) | API key | `CreateAPIKeyRequest` | `201`, `CreatedAPIKey` |
 | [`DELETE /v1/keys/{id}`](#revoke-key) | API key | | `APIKey` |
@@ -156,7 +160,7 @@ Finds or creates the run a job belongs to, and answers `201` for a new run or `2
 
 - **A `pull_request` token** registers the plan run of the pull request's head commit. `mode` must be `plan` (or empty), `repo` must be the token's repository, `pr_number` must match `refs/pull/<n>/merge` in the token's `ref`, and `sha` must be the pull request's current head, which the server reads from GitHub; an older head is `409 superseded`. A new run supersedes the plan runs of older heads of the same pull request.
 - **A `workflow_dispatch` token** registers a job the server dispatched. `run_id` is required and names the existing run; the job is [bound](#oidc-binding) to its dispatch.
-- **An API key** starts a manual apply run, as `stackorder apply --local` does. `trigger` must be `manual`, `mode` `apply`, `sha` set and `stacks` non-empty; the server takes the stacks' locks before it answers (`423 locked` when one is held) and releases them when the results arrive.
+- **An API key** starts a manual apply run, as `stackorder apply --local` does. `trigger` must be `manual`, `mode` `apply`, `sha` set and `stacks` non-empty; the server takes the stacks' locks before it answers (`423 locked` when one is held) and releases them when the results arrive. While a [freeze](/operations/freezes) covers the repository it answers `423 frozen` and creates no run.
 
 A pull request plan job:
 
@@ -1104,7 +1108,7 @@ One module with its released versions and its consumers across repositories. `la
 
 ### `GET /v1/audit` {#audit}
 
-A page of audited actions, newest first: unlocks (`unlock`), acknowledged removals (`acknowledge_removal`), re-runs (`rerun`), cancelled runs (`run_cancelled`, by a person, an API key, or `stackorder` with `details.via` `workflow_run` when a workflow run was cancelled in GitHub) and the workflow runs a cancel stopped (`workflow_run_cancelled`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), cross-repository plans and invalid configuration notices.
+A page of audited actions, newest first: unlocks (`unlock`), acknowledged removals (`acknowledge_removal`), re-runs (`rerun`), cancelled runs (`run_cancelled`, by a person, an API key, or `stackorder` with `details.via` `workflow_run` when a workflow run was cancelled in GitHub) and the workflow runs a cancel stopped (`workflow_run_cancelled`), manual applies (`manual_apply`), comment commands (`command`, `command_ignored`, `command_rate_limited`; `details.reason` of a `command_ignored` entry is `no write permission` or, for a GitHub App account, `bot sender`), reads of a stack's outputs (`outputs_read`, `outputs_refused`), lock warnings and reminders, applies stopped because their pull request was closed (`apply_stopped`), [freezes](/operations/freezes) set and lifted (`freeze_set`, `freeze_lifted`, by `stackorder` with `details.expired` when the freeze expired) and `on_merge` merges a freeze refused (`apply_frozen`), cross-repository plans and invalid configuration notices.
 
 ```json
 {
@@ -1130,6 +1134,70 @@ A page of audited actions, newest first: unlocks (`unlock`), acknowledged remova
 ```
 
 Unlocks target the qualified stack key `owner/repo//key` and keep the stack's id in `details.stack_id`; re-runs and comment commands target `owner/repo` and keep the pull request in `details.pr`. Reads of a stack's outputs target the producer's qualified key and keep `details.stack`, `details.reader_repo`, `details.reader` and `details.run_id`; `outputs_read` adds the counts `details.outputs`, `details.sensitive` and `details.withheld`, and `outputs_refused` the error code as `details.reason`. Their `details.repo` is the producer, or the runner's own repository when a runner was refused before the producer was found. Every one of them carries `details.repo`. A person sees the entries they made and those whose `details.repo`, or whose `target` (`owner/repo…` or `kind:owner/repo…`), names a repository they see.
+
+## Freezes {#freezes}
+
+A [freeze](/operations/freezes) stops every new apply of one repository, or of every repository the server serves, and holds back the later waves of the applies already running, until it is lifted or expires. A repository holds at most one freeze at a time, and the server one server-wide freeze.
+
+Who may set and lift one:
+
+| Scope | Session | API key |
+| --- | --- | --- |
+| One repository | A person with admin permission on it in GitHub | A key that is not read-only and sees its installation |
+| Every repository | Refused with `403 forbidden` | An administrator key: unscoped, read-write and not expiring |
+
+A request for a repository the caller cannot see answers `404 not_found`. Session requests must be same-origin, as for every state-changing route. Setting and lifting are audited as `freeze_set` and `freeze_lifted`, targeting `owner/repo`, or `server` for a server-wide freeze, with the freeze in `details`.
+
+A `Freeze`:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | The freeze's UUID |
+| `repo` | `owner/repo`, omitted for a server-wide freeze |
+| `reason` | Why it was set, shown wherever it refuses an apply |
+| `include_drift` | Whether scheduled drift checks stop too |
+| `created_by`, `created_at` | Who set it and when |
+| `expires_at` | When it lifts itself, omitted when it lasts until lifted |
+| `lifted_by`, `lifted_at` | Who lifted it and when, `stackorder` for an expired freeze; omitted while it is active |
+
+### `GET /v1/freezes` {#list-freezes}
+
+The active freezes the caller can see: the server-wide one first, then the freezes of the repositories it sees, by name. A freeze past its `expires_at` is not listed, even before the next reconcile pass lifts it. With `?repo=owner/repo`, only that repository's freeze and the server-wide one are listed, and `can_freeze` says whether the caller may set and lift a freeze of the repository. `can_freeze_server` says whether it may set and lift a server-wide one.
+
+```json
+{
+  "freezes": [
+    {
+      "id": "8a1f0c2e-6b4d-4e8f-9a10-2b3c4d5e6f70",
+      "repo": "acme/infra",
+      "reason": "incident 42: database failover in progress",
+      "include_drift": false,
+      "created_by": "octocat",
+      "created_at": "2026-12-24T09:00:00Z",
+      "expires_at": "2026-12-24T18:00:00Z"
+    }
+  ],
+  "can_freeze": true,
+  "can_freeze_server": false
+}
+```
+
+### `POST /v1/freezes` {#set-freeze}
+
+Sets a freeze and returns it with `201`. `reason` is required, trimmed, and at most 500 characters; `expires_at`, RFC 3339, must be in the future; omitting `repo` freezes every repository. Each is `400 invalid` otherwise, and a scope that already holds a freeze is `409 conflict`: lift it first.
+
+```json
+{
+  "repo": "acme/infra",
+  "reason": "incident 42: database failover in progress",
+  "include_drift": false,
+  "expires_at": "2026-12-24T18:00:00Z"
+}
+```
+
+### `DELETE /v1/freezes/{id}` {#lift-freeze}
+
+Lifts the freeze with `id` and returns it with `lifted_by` and `lifted_at` set. Every apply it held back dispatches its next wave, unless another freeze still covers its repository. A freeze that is already lifted, or an unknown or malformed id, is `404 not_found`.
 
 ## API keys {#keys}
 

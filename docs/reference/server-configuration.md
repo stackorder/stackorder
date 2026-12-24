@@ -226,6 +226,17 @@ Revoke such a key by setting its `revoked_at`, or by its id with the subcommand 
 psql "$DATABASE_URL" -c "UPDATE api_keys SET revoked_at = now() WHERE name = 'ci' AND revoked_at IS NULL"
 ```
 
+## Freezes {#freezes}
+
+A [freeze](/operations/freezes) stops applies, and optionally drift checks, of one repository or of every repository the server serves, without a restart or a configuration change. It needs no variable: set and lift one over the [API](/reference/api#freezes) or, for one repository, from the UI. Only an administrator API key, unscoped, read-write and not expiring, freezes every repository:
+
+```sh
+curl -sS -H "Authorization: Bearer $STACKORDER_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"reason":"maintenance of the database"}' https://stackorder.example.com/v1/freezes       # freeze every repository
+curl -sS -H "Authorization: Bearer $STACKORDER_API_KEY" https://stackorder.example.com/v1/freezes   # list the active freezes
+curl -sS -X DELETE -H "Authorization: Bearer $STACKORDER_API_KEY" https://stackorder.example.com/v1/freezes/<freeze-id>   # lift
+```
+
 ## Pinning the reusable workflow {#required-workflow-ref}
 
 `STACKORDER_REQUIRED_WORKFLOW_REF` makes the server accept runner tokens only from jobs whose `job_workflow_ref` matches the glob, so a locally edited copy of the workflow cannot register runs or post results; other tokens are refused with `403 forbidden`. To accept only the canonical reusable workflows at a `v1` tag:
