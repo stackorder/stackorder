@@ -188,6 +188,13 @@ func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
 	if repo.Suspended {
 		return nil
 	}
+	handCancelled, err := s.cancelledInGitHub(ctx, run, rows)
+	if err != nil {
+		return err
+	}
+	if handCancelled {
+		return s.cancelledByHand(ctx, repo, run)
+	}
 	return s.dispatchWave(ctx, run.ID, wave)
 }
 

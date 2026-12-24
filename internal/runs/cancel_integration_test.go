@@ -216,6 +216,28 @@ func TestCancelLeavesAStackWhoseJobAwaitsADeploymentReview(t *testing.T) {
 	assert.Equal(t, v1.StackCancelled, stackStatuses(e.run(apply.ID))[vpc])
 }
 
+func TestReconcileFinishesACancelInGitHubBeforeItDispatchesTheNextWave(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	for _, stmt := range []string{
+		`UPDATE run_stacks SET status = 'cancelled', finished_at = now() WHERE run_id = '` + apply.ID + `' AND wave = 0`,
+		`UPDATE dispatches SET completed_at = now(), conclusion = 'cancelled' WHERE workflow_run_id IN (` + strconv.FormatInt(prod.RunID, 10) + `, ` + strconv.FormatInt(stage.RunID, 10) + `)`,
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err, "the workflow runs' cancel was recorded, and the server stopped before it moved the run")
+	}
+	require.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.clock.Advance(5 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+
+	assert.Len(t, e.gh.Dispatches(), 2, "the next wave is not dispatched")
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, v1.StackCancelled, stackStatuses(r)[eks])
+}
+
 func TestCancelKeepsADispatchedStackWhoseJobStartedBeforeItsWebhook(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply := e.startedApply()
