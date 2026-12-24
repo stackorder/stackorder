@@ -86,9 +86,10 @@ func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo,
 // LiftFreeze lifts a freeze that is not lifted yet and, in the same
 // transaction, audits it as freeze_lifted and restarts the timeout of the
 // unsent dispatches it held back. It then dispatches the next wave of every
-// apply it held back, unless another freeze still covers its repository;
-// the comments and checks of the other applies in its scope are rendered
-// again. The caller authorizes actor.
+// apply it held back, unless another freeze still covers its repository or
+// the apply never dispatched a wave, which the reconcile pass dispatches
+// only while its plans are current; the comments and checks of the other
+// applies in its scope are rendered again. The caller authorizes actor.
 func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
 	now := s.now()
 	var f store.Freeze
@@ -137,6 +138,13 @@ func (s *Service) lifted(ctx context.Context, f store.Freeze) {
 		}
 		wave, ok := heldWave(run, rows)
 		if still != nil || !ok {
+			s.renderQuiet(ctx, run.ID, renderOpts{})
+			return
+		}
+		if never, err := s.neverDispatched(ctx, run); err != nil || never {
+			if err != nil {
+				s.log.WarnContext(ctx, "dispatches of an apply a lifted freeze held back", "run_id", run.ID, "error", err)
+			}
 			s.renderQuiet(ctx, run.ID, renderOpts{})
 			return
 		}

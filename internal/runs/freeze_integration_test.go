@@ -406,6 +406,22 @@ func TestLiftingAFreezeQueuesTheHeldWave(t *testing.T) {
 	assert.Len(t, e.gh.Dispatches(), 3)
 }
 
+func TestLiftingAFreezeLeavesAnApplyThatNeverStartedToTheChecksOfReconcile(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	planRun := e.planned(7, headSHA)
+	applyID := e.stalledApply(7, planRun)
+	f := e.freeze(&e.repo, v1.CreateFreezeRequest{})
+	e.openPull(7, newHeadSHA)
+
+	e.lift(f)
+	assert.Empty(t, e.gh.Dispatches(), "the lift does not dispatch an apply that never started")
+	e.clock.Set(e.run(applyID).CreatedAt.Add(3 * time.Minute))
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, v1.RunFailed, e.run(applyID).Status)
+	assert.Empty(t, e.gh.Dispatches(), "stale plans are never applied")
+	assert.Contains(t, e.lastComment(7), "moved on to 4444444")
+}
+
 func TestLiftingOneFreezeKeepsTheOtherHolding(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
