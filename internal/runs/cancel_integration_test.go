@@ -825,3 +825,27 @@ func TestReconcileClassifiesTheStacksOfAWorkflowRunCancelledInGitHubAfterAFailed
 	require.NoError(t, err)
 	assert.NotNil(t, d.CompletedAt)
 }
+
+func TestReconcileSettlesACancelledRunWhoseSettlementDidNotRun(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	for _, stmt := range []string{
+		`CREATE FUNCTION refuse_settle() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'settle refused'; END $$`,
+		`CREATE TRIGGER refuse_settle BEFORE UPDATE OF cancel_settled_at ON runs FOR EACH ROW EXECUTE FUNCTION refuse_settle()`,
+	} {
+		_, err := e.st.Pool().Exec(e.ctx, stmt)
+		require.NoError(t, err)
+	}
+	_, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.Error(t, err, "the cancel commits and its settlement fails")
+	require.Equal(t, v1.RunCancelled, e.run(apply.ID).Status)
+	require.Len(t, e.locks(), 4)
+	_, err = e.st.Pool().Exec(e.ctx, `DROP TRIGGER refuse_settle ON runs`)
+	require.NoError(t, err)
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.NotNil(t, e.storedRun(apply.ID).CancelSettledAt)
+	assert.Empty(t, e.locks(), "the comment-triggered apply reached no stack, so its locks are released")
+	assert.Contains(t, e.lastComment(7), "**Apply cancelled**")
+}

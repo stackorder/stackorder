@@ -79,7 +79,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, s.recoverStalledApplies(ctx, now), s.recoverRenders(ctx, now), s.closeUnreportedPlans(ctx, now), s.refreshRemovedGauge(ctx))
+	errs = append(errs, s.recoverStalledApplies(ctx, now), s.settleCancelledRuns(ctx, now), s.recoverRenders(ctx, now), s.closeUnreportedPlans(ctx, now), s.refreshRemovedGauge(ctx))
 	return errors.Join(errs...)
 }
 
