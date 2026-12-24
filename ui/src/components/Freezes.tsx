@@ -165,16 +165,23 @@ export function Freezes({ repo }: { repo?: string }) {
   const [flash, setFlash] = useState<string>();
   const list = res.data;
   const { reload } = res;
+  const [rearm, setRearm] = useState(0);
   const nextExpiry = Math.min(
     ...(list?.freezes ?? []).flatMap((f) => (f.expires_at ? [new Date(f.expires_at).getTime()] : [])),
   );
   useEffect(() => {
     if (!Number.isFinite(nextExpiry)) return undefined;
-    const timer = setTimeout(reload, Math.min(Math.max(nextExpiry - Date.now(), 0) + EXPIRY_SLACK_MS, MAX_TIMEOUT_MS));
+    const wait = Math.max(nextExpiry - Date.now(), 0) + EXPIRY_SLACK_MS;
+    const timer =
+      wait > MAX_TIMEOUT_MS
+        ? setTimeout(() => {
+            setRearm((n) => n + 1);
+          }, MAX_TIMEOUT_MS)
+        : setTimeout(reload, wait);
     return () => {
       clearTimeout(timer);
     };
-  }, [nextExpiry, reload]);
+  }, [nextExpiry, reload, rearm]);
   if (!list) {
     if (!res.error) return null;
     return (
