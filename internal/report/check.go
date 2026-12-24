@@ -467,6 +467,9 @@ func rollupSummary(run v1.Run, t tally, p phase, o Options) string {
 	case v1.RunCancelled:
 		b.WriteString(cancelledNote(run, p) + "\n\n")
 	}
+	if p == phaseApply {
+		b.WriteString(freezeSection(o))
+	}
 	b.WriteString(overtakenSection(run, o))
 	if p == phasePlan {
 		b.WriteString(baseMovedSection(run, o))

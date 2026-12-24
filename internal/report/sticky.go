@@ -24,7 +24,7 @@ func StickyComment(run v1.Run, o Options) string {
 	if run.Status != v1.RunSuperseded && phaseOf(run) == phasePlan {
 		head += baseMovedSection(run, o) + appliedNotPlannedSection(o)
 	}
-	applies := appliesSection(o)
+	applies := freezeSection(o) + appliesSection(o)
 	approvals := approvalsSection(o)
 	locks := locksSection(run, o)
 	warnings := warningsSection(run.Warnings)
