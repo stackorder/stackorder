@@ -185,6 +185,29 @@ func TestFreezeHoldsTheRetryOfADispatchGitHubRefused(t *testing.T) {
 	assert.Len(t, e.dispatchesFrom(2), 1, "the apply goes on to its next wave")
 }
 
+func TestAFreezeDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	var f v1.Freeze
+	e.gh.BeforeNext(dispatchRoute, func() {
+		f = e.freeze(&e.repo, v1.CreateFreezeRequest{})
+		e.gh.SecondaryRateLimitNext(time.Second)
+	})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	assert.Empty(t, e.gh.Dispatches(), "GitHub refused the first attempt, and the freeze came before its retry")
+
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Empty(t, e.gh.Dispatches(), "reconcile does not resend a dispatch a freeze holds back")
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status)
+
+	e.lift(f)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 2, "the pass after the lift sends the held dispatches")
+}
+
 func TestFreezeWithDriftHoldsTheRetryOfADriftDispatch(t *testing.T) {
 	cfg := baseConfig()
 	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
