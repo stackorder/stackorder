@@ -693,6 +693,32 @@ func TestDispatches(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
+func TestRestartUnsentDispatch(t *testing.T) {
+	f := newFixture(t)
+	r := f.run(store.CreateRunParams{Mode: v1.ModeApply})
+	unsent, _, err := f.s.CreateDispatch(f.ctx, r.ID, 0, "production", v1.ModeApply)
+	require.NoError(t, err)
+	sent, _, err := f.s.CreateDispatch(f.ctx, r.ID, 1, "production", v1.ModeApply)
+	require.NoError(t, err)
+	_, err = f.s.MarkDispatchSent(f.ctx, sent.ID)
+	require.NoError(t, err)
+
+	at := unsent.DispatchedAt.Add(time.Hour).UTC().Truncate(time.Microsecond)
+	moved, err := f.s.RestartUnsentDispatch(f.ctx, unsent.ID, at)
+	require.NoError(t, err)
+	assert.True(t, moved)
+	got, err := f.s.GetDispatch(f.ctx, unsent.ID)
+	require.NoError(t, err)
+	assert.True(t, at.Equal(got.DispatchedAt))
+
+	moved, err = f.s.RestartUnsentDispatch(f.ctx, sent.ID, at)
+	require.NoError(t, err)
+	assert.False(t, moved, "a sent dispatch keeps its time")
+	got, err = f.s.GetDispatch(f.ctx, sent.ID)
+	require.NoError(t, err)
+	assert.True(t, sent.DispatchedAt.Equal(got.DispatchedAt))
+}
+
 func TestAbandonUnsentDispatch(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(store.CreateRunParams{Mode: v1.ModeDrift})
