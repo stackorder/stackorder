@@ -1111,9 +1111,11 @@ new work: `dispatchWave` and `resend` return for a terminal run,
 rejects the jobs, and the CLI refuses to apply. After the commit,
 `cancelWaitingJobs` lists the jobs of each bound, open apply dispatch whose
 workflow run is still on its first attempt, from that attempt, and
-moves a `pending`, `planned` or `applying` row whose job GitHub still lists
-as queued, waiting or pending, or a `pending` or `planned` one whose job it
-does not list, to `cancelled`; a row of a dispatch not bound yet waits for
+moves a `pending` or `planned` row whose job GitHub still lists as queued,
+waiting or pending, or does not list, to `cancelled`, and leaves an
+`applying` one, whose job a `workflow_job` delivery already reported in
+progress or waiting, since a listing older than that delivery cannot
+overrule it; a row of a dispatch not bound yet waits for
 its job's result; job statuses only move forward, so such a job
 reaches the CLI's run check after the cancel. A job that confirms its run
 once it is `cancelled` posts the result status `cancelled` for a row still
