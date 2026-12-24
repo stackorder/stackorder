@@ -414,6 +414,10 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 				unbound = append(unbound, d)
 				continue
 			}
+			if held, err := s.holdFrozenDispatch(ctx, d, now); err != nil || held {
+				errs = append(errs, err)
+				continue
+			}
 			if age >= s.cfg.UnboundDispatchTimeout {
 				errs = append(errs, s.timeOut(ctx, d))
 				continue

@@ -4,6 +4,7 @@ package runs_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +153,61 @@ func TestFreezeHoldsTheLaterWavesOfAnApplyUntilLifted(t *testing.T) {
 			assert.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
 		})
 	}
+}
+
+const dispatchRoute = "POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+
+func TestFreezeHoldsTheRetryOfADispatchGitHubRefused(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext(dispatchRoute, http.StatusServiceUnavailable, 2)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	require.Empty(t, e.gh.Dispatches())
+
+	f := e.freeze(&e.repo, v1.CreateFreezeRequest{})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Empty(t, e.gh.Dispatches(), "reconcile does not resend a dispatch a freeze holds back")
+	e.clock.Advance(runs.DefaultUnboundDispatchTimeout + time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Empty(t, e.gh.Dispatches())
+	assert.Equal(t, v1.RunApplying, e.run(apply.ID).Status, "a held dispatch does not time out")
+
+	e.lift(f)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	sent := e.gh.Dispatches()
+	require.Len(t, sent, 2, "the pass after the lift resends the held dispatches")
+	for _, d := range sent {
+		e.reportAll(d, nil)
+	}
+	assert.Len(t, e.dispatchesFrom(2), 1, "the apply goes on to its next wave")
+}
+
+func TestFreezeWithDriftHoldsTheRetryOfADriftDispatch(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	g := testGraph(mainSHA)
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
+	st := e.stack(vpc)
+	e.gh.FailNext(dispatchRoute, http.StatusServiceUnavailable, 1)
+	require.Error(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+	require.Empty(t, e.gh.Dispatches())
+
+	f := e.freeze(nil, v1.CreateFreezeRequest{IncludeDrift: true})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Empty(t, e.gh.Dispatches(), "reconcile does not resend a drift dispatch a freeze with include_drift holds back")
+
+	e.lift(f)
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
 func TestLiftingAFreezeQueuesTheHeldWave(t *testing.T) {

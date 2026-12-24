@@ -405,6 +405,9 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 	} else if err := s.stillSendable(ctx, run.ID); err != nil {
 		return err
 	}
+	if frozen, err := s.dispatchFrozen(ctx, run, d.Wave); err != nil || frozen {
+		return cmp.Or(err, errNotSent)
+	}
 	ctx = gh.WithRetryCheck(ctx, func(ctx context.Context) error { return s.stillSendable(ctx, run.ID) })
 	inputs := map[string]string{
 		"run_id": run.ID.String(),
