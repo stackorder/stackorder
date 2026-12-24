@@ -393,7 +393,7 @@ func (s *Service) reconcileRepo(ctx context.Context, repoID int64, dispatches []
 	var errs []error
 	var unbound []store.Dispatch
 	for _, d := range dispatches {
-		age := now.Sub(d.DispatchedAt)
+		age := now.Sub(d.TimeoutFrom())
 		switch {
 		case d.SentAt == nil && d.WorkflowRunID == nil:
 			if age < unboundGrace {
@@ -540,14 +540,14 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 				errs = append(errs, err)
 				continue
 			}
-			if now.Sub(d.DispatchedAt) >= s.cfg.UnboundDispatchTimeout {
+			if now.Sub(d.TimeoutFrom()) >= s.cfg.UnboundDispatchTimeout {
 				if handled, err := s.abandonCancelled(ctx, d); err != nil || handled {
 					errs = append(errs, err)
 					continue
 				}
 			}
 		}
-		if now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
+		if now.Sub(d.TimeoutFrom()) < s.cfg.UnboundDispatchTimeout {
 			continue
 		}
 		if repo.Archived && d.SentAt == nil {
@@ -562,7 +562,7 @@ func (s *Service) bindByTitle(ctx context.Context, c *gh.Client, repo store.Repo
 func (s *Service) timeOutStoppedUnsent(ctx context.Context, unbound []store.Dispatch, now time.Time) error {
 	var errs []error
 	for _, d := range unbound {
-		if d.SentAt != nil || now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
+		if d.SentAt != nil || now.Sub(d.TimeoutFrom()) < s.cfg.UnboundDispatchTimeout {
 			continue
 		}
 		cancelled, err := s.dispatchCancelled(ctx, d)
@@ -594,7 +594,7 @@ func (s *Service) stillOverdue(ctx context.Context, d store.Dispatch, now time.T
 	if cur.SentAt != nil || cur.WorkflowRunID != nil || cur.CompletedAt != nil {
 		return nil, false, nil
 	}
-	return &cur, now.Sub(cur.DispatchedAt) >= s.cfg.UnboundDispatchTimeout, nil
+	return &cur, now.Sub(cur.TimeoutFrom()) >= s.cfg.UnboundDispatchTimeout, nil
 }
 
 func (s *Service) timeOut(ctx context.Context, d store.Dispatch) error {
