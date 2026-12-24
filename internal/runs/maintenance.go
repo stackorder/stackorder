@@ -536,6 +536,9 @@ func (s *Service) timeOutStoppedUnsent(ctx context.Context, unbound []store.Disp
 			continue
 		}
 		stopped, err := s.dispatchStopped(ctx, d)
+		if err == nil && !stopped {
+			stopped, err = s.dispatchCancelled(ctx, d)
+		}
 		if err != nil || !stopped {
 			errs = append(errs, err)
 			continue
