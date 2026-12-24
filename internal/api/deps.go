@@ -121,6 +121,14 @@ type RunService interface {
 	// CanActOnRepo reports whether a GitHub user has push permission on a
 	// repository.
 	CanActOnRepo(ctx context.Context, login string, repoID int64) (bool, error)
+	// CanAdministerRepo reports whether a GitHub user has admin permission
+	// on a repository.
+	CanAdministerRepo(ctx context.Context, login string, repoID int64) (bool, error)
+	// SetFreeze freezes applies of repo, or of every repository when repo
+	// is nil; the API has authorized actor.
+	SetFreeze(ctx context.Context, actor string, repo *store.Repo, req v1.CreateFreezeRequest) (v1.Freeze, error)
+	// LiftFreeze lifts a freeze; the API has authorized actor.
+	LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error)
 	// StackOutputs returns the root-module outputs of stack key of repo
 	// ("owner/repo") to reader, a stack of run runID, when the producer's
 	// default-branch configuration lists it; an API key may leave run and
@@ -236,6 +244,9 @@ type dataStore interface {
 	ModuleConsumers(ctx context.Context, moduleID uuid.UUID) ([]store.ModuleConsumer, error)
 
 	ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, string, error)
+
+	GetFreeze(ctx context.Context, id uuid.UUID) (store.Freeze, error)
+	ListActiveFreezes(ctx context.Context, now time.Time) ([]store.Freeze, error)
 }
 
 var _ dataStore = (*store.Store)(nil)

@@ -95,6 +95,8 @@ func codedError(e *principal.CodedError) (*apiError, bool) {
 		status = http.StatusForbidden
 	case errors.Is(e.Kind, principal.ErrConflict):
 		status = http.StatusConflict
+	case errors.Is(e.Kind, principal.ErrLocked):
+		status = http.StatusLocked
 	case errors.Is(e.Kind, principal.ErrUnprocessable):
 		status = http.StatusUnprocessableEntity
 	case errors.Is(e.Kind, principal.ErrUnavailable):
