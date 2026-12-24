@@ -1297,8 +1297,9 @@ nor past `expires_at`. It is checked before the gate by `commandApply`
 runs before it advances the wave, and inside `dispatchStacks`'s dispatch
 transaction, so a held run stays at its wave with its next stacks
 `planned` and no dispatch; by `HandleDeploymentProtectionRule`, which
-rejects an apply; and, with `include_drift`, by `ScheduleDrift` and
-`RunDriftStack`. Plans, unlock, cancel and reads never consult it. Lifting
+rejects an apply; and by `ScheduleDrift` and `RunDriftStack` through
+`store.ActiveDriftFreeze`, the first covering freeze with `include_drift`,
+which may not be the one `ActiveFreeze` returns. Plans, unlock, cancel and reads never consult it. Lifting
 (`LiftFreeze`, or `expireFreezes` in each reconcile pass, as `stackorder`)
 enqueues `JobDispatchWave` under a key of its own (`wave:<run>:<n>:lifted:<freeze>`,
 as the held wave's key stays taken) for every pending or applying apply

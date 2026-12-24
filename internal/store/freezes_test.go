@@ -91,6 +91,45 @@ func TestFreezeScopesAndLifting(t *testing.T) {
 	assert.Equal(t, again.ID, active[0].ID)
 }
 
+func TestActiveDriftFreezeLooksPastAFreezeWithoutDrift(t *testing.T) {
+	cases := []struct {
+		name                     string
+		repoDrift, serverDrift   bool
+		repoFirst, wantRepo, any bool
+	}{
+		{name: "repository first without drift", serverDrift: true, repoFirst: true, any: true},
+		{name: "server first without drift", repoDrift: true, wantRepo: true, any: true},
+		{name: "both with drift", repoDrift: true, serverDrift: true, repoFirst: true, wantRepo: true, any: true},
+		{name: "neither with drift", repoFirst: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			repoAt, serverAt := now.Add(-time.Minute), now.Add(-2*time.Minute)
+			if tc.repoFirst {
+				repoAt, serverAt = serverAt, repoAt
+			}
+			repoFreeze, err := f.s.CreateFreeze(f.ctx, store.NewFreeze{RepoID: &f.repo.ID, Reason: "incident 42", IncludeDrift: tc.repoDrift, CreatedBy: "alice", At: repoAt})
+			require.NoError(t, err)
+			server, err := f.s.CreateFreeze(f.ctx, store.NewFreeze{Reason: "change freeze", IncludeDrift: tc.serverDrift, CreatedBy: "alice", At: serverAt})
+			require.NoError(t, err)
+
+			got, err := f.s.ActiveDriftFreeze(f.ctx, f.repo.ID, now)
+			if !tc.any {
+				require.ErrorIs(t, err, store.ErrNotFound)
+				return
+			}
+			require.NoError(t, err)
+			want := server.ID
+			if tc.wantRepo {
+				want = repoFreeze.ID
+			}
+			assert.Equal(t, want, got.ID)
+		})
+	}
+}
+
 func TestCreateFreezeValidates(t *testing.T) {
 	f := newFixture(t)
 	now := time.Now()

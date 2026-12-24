@@ -39,7 +39,7 @@ func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(
 	if repo.Suspended || repo.Archived || repoConfig(repo).Drift.Schedule == "" {
 		return nil
 	}
-	if frozen, err := s.driftFrozen(ctx, repo); err != nil || frozen {
+	if frozen, err := s.driftFrozen(ctx, repo.ID); err != nil || frozen {
 		return err
 	}
 	g, _, err := s.currentGraph(ctx, repoID)
@@ -97,7 +97,7 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 	if repo.Suspended || repo.Archived {
 		return nil
 	}
-	if frozen, err := s.driftFrozen(ctx, repo); err != nil || frozen {
+	if frozen, err := s.driftFrozen(ctx, repo.ID); err != nil || frozen {
 		if frozen {
 			s.m.DriftCheckSkipped(driftSkipFrozen)
 		}
@@ -258,12 +258,15 @@ func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run stor
 	return nil, nil
 }
 
-func (s *Service) driftFrozen(ctx context.Context, repo store.Repo) (bool, error) {
-	f, err := s.activeFreeze(ctx, s.st, repo.ID)
-	if err != nil || f == nil || !f.IncludeDrift {
-		return false, err
+func (s *Service) driftFrozen(ctx context.Context, repoID int64) (bool, error) {
+	f, err := s.st.ActiveDriftFreeze(ctx, repoID, s.now())
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
 	}
-	s.log.InfoContext(ctx, "skip drift while applies and drift are frozen", "repo", repo.FullName, "freeze_id", f.ID)
+	if err != nil {
+		return false, storeErr(err, "drift freeze of repository %d", repoID)
+	}
+	s.log.InfoContext(ctx, "skip drift while applies and drift are frozen", "repo_id", repoID, "freeze_id", f.ID)
 	return true, nil
 }
 

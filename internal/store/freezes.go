@@ -105,6 +105,16 @@ func (s *Store) ActiveFreeze(ctx context.Context, repoID int64, now time.Time) (
 	return out, wrap("active freeze", err)
 }
 
+// ActiveDriftFreeze returns the freeze with IncludeDrift covering a
+// repository at now, whichever was set first, even when a freeze without
+// it was set before. It is ErrNotFound when none is active.
+func (s *Store) ActiveDriftFreeze(ctx context.Context, repoID int64, now time.Time) (Freeze, error) {
+	out, err := queryOne[Freeze](ctx, s.db, freezeSelect+` WHERE `+freezeActive+`
+		AND f.include_drift AND (f.repo_id IS NULL OR f.repo_id = $2)
+		ORDER BY f.created_at, f.id LIMIT 1`, now, repoID)
+	return out, wrap("active drift freeze", err)
+}
+
 // LiftFreeze lifts a freeze that is not lifted yet, expired or not, and
 // returns it as lifted. It is ErrNotFound when no such freeze is left to
 // lift.

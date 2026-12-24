@@ -340,6 +340,39 @@ func TestFreezeWithDriftStopsDriftChecks(t *testing.T) {
 	assert.Len(t, q.take(), 5, "drift checks resume once the freeze is lifted")
 }
 
+func TestAnyFreezeWithDriftStopsDriftChecks(t *testing.T) {
+	for _, repoFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "repository freeze first", false: "server freeze first"}[repoFirst], func(t *testing.T) {
+			cfg := baseConfig()
+			cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+			e := newEnv(t, cfg)
+			g := testGraph(mainSHA)
+			gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+			require.NoError(t, err)
+			_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+			require.NoError(t, err)
+			st := e.stack(vpc)
+			q := &jobQueue{keys: map[string]bool{}}
+
+			if repoFirst {
+				e.freeze(&e.repo, v1.CreateFreezeRequest{})
+				e.clock.Advance(time.Minute)
+				e.freeze(nil, v1.CreateFreezeRequest{Reason: "change freeze", IncludeDrift: true})
+			} else {
+				e.freeze(nil, v1.CreateFreezeRequest{Reason: "change freeze"})
+				e.clock.Advance(time.Minute)
+				e.freeze(&e.repo, v1.CreateFreezeRequest{IncludeDrift: true})
+			}
+			require.NoError(t, e.svc.ScheduleDrift(e.ctx, repoID, q.enqueue))
+			assert.Empty(t, q.take(), "a later freeze with include_drift stops drift checks behind an earlier one without it")
+			dispatched := len(e.gh.Dispatches())
+			require.NoError(t, e.svc.RunDriftStack(e.ctx, repoID, st.ID.String()))
+			assert.Len(t, e.gh.Dispatches(), dispatched)
+			assert.Equal(t, 1, e.m.driftChecksSkipped()["frozen"])
+		})
+	}
+}
+
 func TestFreezeKeepsUnlockWorking(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
