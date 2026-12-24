@@ -6,7 +6,7 @@ description: 'The Postgres schema behind the Stackorder server: graph, run, queu
 
 Postgres is the server's only stateful dependency. It holds the graphs, the run history, the locks, the audit log and the work queue. Nothing in it is needed to operate Terraform, except by stacks that read [shared outputs](/configuration/outputs): wiping the database loses history and locks, never state. It also loses where each stack's state lives, so shared outputs answer `state_location_unknown` for a stack until its next apply or drift job, and the plans of the stacks that read its outputs fail until then. Each stack's resource list is gone too until its next apply or drift job reports it again.
 
-All timestamps are UTC `timestamptz`. Stackorder's own ids (`runs.id`, `stacks.id`, `modules.id`, `graphs.id`, `dispatches.id`) are UUIDs; `installations.id` and `repos.id` are GitHub's numeric ids. The schema is created by the migrations in `migrations/`, `0001_graph` to `0024_run_cancel`. `repos` and `graphs` reference each other (`repos.default_graph_id` → `graphs`, `graphs.repo_id` → `repos`), and `repos.default_graph_id` is `DEFERRABLE INITIALLY DEFERRED` so a data-only dump of both tables restores in a single transaction; see [Upgrades and backups](/operations/upgrades-and-backups#data-only).
+All timestamps are UTC `timestamptz`. Stackorder's own ids (`runs.id`, `stacks.id`, `modules.id`, `graphs.id`, `dispatches.id`) are UUIDs; `installations.id` and `repos.id` are GitHub's numeric ids. The schema is created by the migrations in `migrations/`, `0001_graph` to `0025_freezes`. `repos` and `graphs` reference each other (`repos.default_graph_id` → `graphs`, `graphs.repo_id` → `repos`), and `repos.default_graph_id` is `DEFERRABLE INITIALLY DEFERRED` so a data-only dump of both tables restores in a single transaction; see [Upgrades and backups](/operations/upgrades-and-backups#data-only).
 
 ## Tables {#tables}
 
@@ -47,6 +47,7 @@ All timestamps are UTC `timestamptz`. Stackorder's own ids (`runs.id`, `stacks.i
 | `oidc_jtis` | `jti`, `expires_at` | Runner token ids already accepted, so a token is used once |
 | `sessions` | `id`, `login`, `user_id`, `avatar_url`, `orgs`, `created_at`, `expires_at` | `id` is the SHA-256 of the session token |
 | `api_keys` | `id`, `name`, `key_hash` (unique), `prefix`, `created_by`, `created_at`, `last_used_at`, `revoked_at`, `read_only`, `installation_id`, `expires_at` | `key_hash` is the SHA-256 of the key, `prefix` its first 10 characters; `read_only` (default false), `installation_id` (null = every installation) and `expires_at` (null = never) scope the key |
+| `freezes` | `id`, `repo_id`, `reason`, `include_drift`, `created_by`, `created_at`, `expires_at`, `lifted_by`, `lifted_at` | One row per [freeze](/operations/freezes) ever set; `repo_id` null is a server-wide freeze. A unique index on the scope of rows with `lifted_at` null keeps one unlifted freeze per repository and one server-wide; `reason` holds 1 to 500 characters, and a freeze lifted by its expiry has `lifted_by` `stackorder` |
 | `audit` | `id`, `at`, `actor`, `action`, `target`, `details` (jsonb) | Unlocks, re-runs, manual applies, commands, reads of a stack's outputs (`outputs_read`, `outputs_refused`, with counts and never values) and other audited actions |
 
 `trace_context` (added in migration 0015) holds the [W3C trace context](/reference/metrics#tracing) of the request or job that queued the row, as a JSON object, so the worker span continues that trace; it is `NULL` when tracing is off and on rows queued before the upgrade.
@@ -106,7 +107,7 @@ An hourly `prune` job applies the retention settings:
 | Sessions | Until they expire, 7 days after sign-in by default | `STACKORDER_SESSION_TTL`, default `168h` |
 | Locks | Until released | |
 | Resource list of a stack | Until a newer list replaces it, or the stack's repository is deleted; it outlives its run | |
-| Runs, stack rows, summaries, checks, graphs, API keys, audit log | Indefinitely | |
+| Runs, stack rows, summaries, checks, graphs, API keys, freezes, audit log | Indefinitely | |
 
 ## Migrations {#migrations}
 

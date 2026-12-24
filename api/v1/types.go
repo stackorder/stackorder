@@ -1016,6 +1016,51 @@ type APIKeyList struct {
 	Keys []APIKey `json:"keys"`
 }
 
+// MaxFreezeReason is the longest reason a freeze may carry, in characters.
+const MaxFreezeReason = 500
+
+// ErrCodeFrozen is the code of the 423 Error that refuses a manual apply
+// while a freeze covers its repository; its details carry the freeze under
+// "freeze".
+const ErrCodeFrozen = "frozen"
+
+// Freeze stops every new apply of one repository, or of every repository
+// when Repo is empty, until it is lifted or expires, and holds back the
+// later waves of applies already running. IncludeDrift also stops
+// scheduled drift checks.
+type Freeze struct {
+	ID           string     `json:"id"`
+	Repo         string     `json:"repo,omitempty"`
+	Reason       string     `json:"reason"`
+	IncludeDrift bool       `json:"include_drift"`
+	CreatedBy    string     `json:"created_by"`
+	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	LiftedBy     string     `json:"lifted_by,omitempty"`
+	LiftedAt     *time.Time `json:"lifted_at,omitempty"`
+}
+
+// FreezeList is the body of GET /v1/freezes: the active freezes the caller
+// can see, server-wide first, then by repository. CanFreeze, present when
+// the request named a repository, says whether the caller may set and
+// lift a freeze of it; CanFreezeServer says whether the caller may set and
+// lift a server-wide freeze.
+type FreezeList struct {
+	Freezes         []Freeze `json:"freezes"`
+	CanFreeze       *bool    `json:"can_freeze,omitempty"`
+	CanFreezeServer bool     `json:"can_freeze_server"`
+}
+
+// CreateFreezeRequest is the body of POST /v1/freezes. An empty Repo
+// freezes every repository of the server. Reason is required, and
+// ExpiresAt, when set, must be in the future.
+type CreateFreezeRequest struct {
+	Repo         string     `json:"repo,omitempty"`
+	Reason       string     `json:"reason"`
+	IncludeDrift bool       `json:"include_drift,omitempty"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+}
+
 // AuditEntry is one audited action, such as an unlock or a re-run, as
 // listed by GET /v1/audit.
 type AuditEntry struct {
