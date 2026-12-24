@@ -434,6 +434,7 @@ type fakeRuns struct {
 	outputs    *v1.StackOutputs
 	canAct     bool
 	canActErr  error
+	canAdmin   bool
 	githubName map[int64]string
 }
 
@@ -560,6 +561,31 @@ func (f *fakeRuns) CanActOnRepo(_ context.Context, login string, repoID int64) (
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, runsCall{method: "CanActOnRepo", login: login, repoID: repoID})
 	return f.canAct, f.canActErr
+}
+
+func (f *fakeRuns) CanAdministerRepo(_ context.Context, login string, repoID int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, runsCall{method: "CanAdministerRepo", login: login, repoID: repoID})
+	return f.canAdmin, f.canActErr
+}
+
+func (f *fakeRuns) SetFreeze(_ context.Context, actor string, repo *store.Repo, req v1.CreateFreezeRequest) (v1.Freeze, error) {
+	c := runsCall{method: "SetFreeze", actor: actor, body: req}
+	if repo != nil {
+		c.repo, c.repoID = repo.FullName, repo.ID
+	}
+	if err := f.record(c); err != nil {
+		return v1.Freeze{}, err
+	}
+	return v1.Freeze{ID: uuid.NewString(), Repo: c.repo, Reason: req.Reason, CreatedBy: actor}, nil
+}
+
+func (f *fakeRuns) LiftFreeze(_ context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
+	if err := f.record(runsCall{method: "LiftFreeze", actor: actor, name: id.String()}); err != nil {
+		return v1.Freeze{}, err
+	}
+	return v1.Freeze{ID: id.String(), LiftedBy: actor}, nil
 }
 
 func (f *fakeRuns) FollowRepoName(_ context.Context, repo store.Repo, fullName string) (store.Repo, error) {

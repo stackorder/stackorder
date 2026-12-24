@@ -87,7 +87,12 @@ func TestToAPIError(t *testing.T) {
 			status: 404, code: "outputs_disabled", message: "outputs are off",
 		},
 		{
-			name: "coded of an unknown kind", err: &principal.CodedError{Kind: principal.ErrLocked, Code: "odd", Message: "odd refusal"},
+			name: "coded locked", err: &principal.CodedError{Kind: principal.ErrLocked, Code: v1.ErrCodeFrozen, Message: "applies to acme/infra are frozen",
+				Details: map[string]any{"freeze": "f"}},
+			status: 423, code: "frozen", message: "applies to acme/infra are frozen", details: map[string]any{"freeze": "f"},
+		},
+		{
+			name: "coded of an unknown kind", err: &principal.CodedError{Kind: principal.ErrRefused, Code: "odd", Message: "odd refusal"},
 			status: 500, code: "odd", message: "odd refusal", unexpected: true,
 		},
 		{name: "api error", err: fmt.Errorf("wrapped: %w", forbidden("nope")), status: 403, code: "forbidden", message: "nope"},
