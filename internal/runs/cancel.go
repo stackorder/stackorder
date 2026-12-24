@@ -440,6 +440,7 @@ func (s *Service) settleCancelled(ctx context.Context, repo store.Repo, run stor
 		for range ids {
 			s.m.StackFinished(run.Mode, v1.StackCancelled, 0)
 		}
+		s.requeueRender(ctx, run.ID)
 		if rows, err = s.st.GetRunStacks(ctx, run.ID); err != nil {
 			return storeErr(err, "stacks of run %s", run.ID)
 		}
@@ -471,25 +472,33 @@ func (s *Service) settleCancelled(ctx context.Context, repo store.Repo, run stor
 }
 
 func (s *Service) settleCancelledRuns(ctx context.Context, now time.Time) error {
-	runs, err := s.st.UnsettledCancelledRuns(ctx, now.Add(-unboundGrace), unsettledBatch)
-	if err != nil {
-		return storeErr(err, "unsettled cancelled runs")
-	}
 	var errs []error
-	for _, run := range runs {
-		repo, err := s.st.GetRepo(ctx, run.RepoID)
+	var after *store.Run
+	for {
+		runs, err := s.st.UnsettledCancelledRuns(ctx, now.Add(-unboundGrace), after, unsettledBatch)
 		if err != nil {
-			errs = append(errs, storeErr(err, "repository of run %s", run.ID))
-			continue
+			return errors.Join(append(errs, storeErr(err, "unsettled cancelled runs"))...)
 		}
-		rows, err := s.st.GetRunStacks(ctx, run.ID)
-		if err != nil {
-			errs = append(errs, storeErr(err, "stacks of run %s", run.ID))
-			continue
+		for _, run := range runs {
+			errs = append(errs, s.settleCancelledRun(ctx, run))
 		}
-		errs = append(errs, s.settleCancelled(ctx, repo, run, rows))
+		if len(runs) < unsettledBatch || ctx.Err() != nil {
+			return errors.Join(errs...)
+		}
+		after = &runs[len(runs)-1]
 	}
-	return errors.Join(errs...)
+}
+
+func (s *Service) settleCancelledRun(ctx context.Context, run store.Run) error {
+	repo, err := s.st.GetRepo(ctx, run.RepoID)
+	if err != nil {
+		return storeErr(err, "repository of run %s", run.ID)
+	}
+	rows, err := s.st.GetRunStacks(ctx, run.ID)
+	if err != nil {
+		return storeErr(err, "stacks of run %s", run.ID)
+	}
+	return s.settleCancelled(ctx, repo, run, rows)
 }
 
 func (s *Service) releaseCancelled(ctx context.Context, repo store.Repo, run store.Run, rows []store.RunStack) bool {
