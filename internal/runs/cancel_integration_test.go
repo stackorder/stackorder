@@ -189,15 +189,31 @@ func TestCancelledResultIsRefusedForARunThatWasNotCancelled(t *testing.T) {
 func TestCancelMovesStacksWhoseJobIsStillQueuedToCancelled(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply := e.startedApply()
-	prod := e.dispatchOf(vpc)
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
 	e.setJob(prod, vpc, gh.RunStatusInProgress)
-	e.setJob(e.dispatchOf(staging), staging, gh.RunStatusInProgress)
 	e.gh.SetJobs(repoName, prod.RunID, matrixJobs(prod))
+	e.gh.SetJobs(repoName, stage.RunID, matrixJobs(stage))
 
 	out, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
 	require.NoError(t, err)
-	assert.Equal(t, v1.StackCancelled, stackStatuses(*out)[vpc], "a job GitHub still lists as queued has not started applying")
-	assert.Equal(t, v1.StackApplying, stackStatuses(*out)[staging])
+	assert.Equal(t, v1.StackCancelled, stackStatuses(*out)[staging], "a job GitHub still lists as queued has not started applying")
+	assert.Equal(t, v1.StackApplying, stackStatuses(*out)[vpc], "a queued listing of a job GitHub reported in progress is stale")
+}
+
+func TestCancelLeavesAStackWhoseJobAwaitsADeploymentReview(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod := e.dispatchOf(vpc)
+	e.setJob(prod, vpc, gh.RunStatusWaiting)
+
+	out, err := e.svc.CancelRun(e.ctx, applier, apply.ID, v1.CancelRunRequest{})
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackApplying, stackStatuses(*out)[vpc], "the job reports, or its workflow run ends, once the review ends")
+	assert.Len(t, e.locks(), 4)
+
+	_, err = e.svc.RecordResult(e.ctx, e.dispatchJob(prod.RunID, "production"), apply.ID, vpc, cancelledResult())
+	require.NoError(t, err, "an approved job refuses to apply and reports its stack cancelled")
+	assert.Equal(t, v1.StackCancelled, stackStatuses(e.run(apply.ID))[vpc])
 }
 
 func TestCancelKeepsADispatchedStackWhoseJobStartedBeforeItsWebhook(t *testing.T) {
