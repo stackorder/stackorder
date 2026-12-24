@@ -103,6 +103,16 @@ func (r *Registry) SetRemovedWithResources(n int) {
 	r.removedStacks.Set(float64(n))
 }
 
+// SetFreezesActive sets the number of active repository freezes and
+// whether a server-wide freeze is active.
+func (r *Registry) SetFreezesActive(repository, server int) {
+	if r == nil {
+		return
+	}
+	r.freezesActive.WithLabelValues("repository").Set(float64(repository))
+	r.freezesActive.WithLabelValues("server").Set(float64(server))
+}
+
 // CommandReceived counts a PR comment command and whether it was accepted.
 // A verb that is not one of the known commands is counted as Other.
 func (r *Registry) CommandReceived(verb string, accepted bool) {

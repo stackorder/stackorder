@@ -102,6 +102,7 @@ type Metrics interface {
 	SetPendingObjectDeletions(n int)
 	SetPendingRenders(n int)
 	SetRemovedWithResources(n int)
+	SetFreezesActive(repository, server int)
 	CommandReceived(verb string, accepted bool)
 	ArtifactWrite(ok bool)
 }
@@ -138,6 +139,9 @@ func (NopMetrics) SetPendingRenders(int) {}
 
 // SetRemovedWithResources implements Metrics.
 func (NopMetrics) SetRemovedWithResources(int) {}
+
+// SetFreezesActive implements Metrics.
+func (NopMetrics) SetFreezesActive(int, int) {}
 
 // CommandReceived implements Metrics.
 func (NopMetrics) CommandReceived(string, bool) {}

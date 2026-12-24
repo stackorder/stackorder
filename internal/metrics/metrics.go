@@ -80,6 +80,7 @@ type Registry struct {
 	pendingDeletions prometheus.Gauge
 	pendingRenders   prometheus.Gauge
 	removedStacks    prometheus.Gauge
+	freezesActive    *prometheus.GaugeVec
 	commands         *prometheus.CounterVec
 
 	webhookReceived   *prometheus.CounterVec
@@ -153,6 +154,10 @@ func New() *Registry {
 			Namespace: Namespace, Name: "stacks_removed_with_resources",
 			Help: "Stacks removed from the default branch whose last recorded resource list was not empty, until their removal is acknowledged.",
 		}),
+		freezesActive: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "freezes_active",
+			Help: "Freezes stopping applies, by scope: repository or server, after the last change or reconcile.",
+		}, []string{"scope"}),
 		commands: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "commands_total",
 			Help: "PR comment commands received, by verb and whether they were accepted.",
@@ -224,7 +229,7 @@ func New() *Registry {
 	r.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.pendingRenders, r.removedStacks, r.commands,
+		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.pendingRenders, r.removedStacks, r.freezesActive, r.commands,
 		r.webhookReceived, r.webhookDuplicates, r.webhookLag,
 		r.eventsProcessed, r.eventsDead, r.jobsProcessed, r.queueDepth, r.schedulerLeader,
 		r.artifactOps,
@@ -262,6 +267,7 @@ func (r *Registry) initFixedSeries() {
 		}
 	}
 	r.eventsProcessed.WithLabelValues(Other, string(ResultIgnored))
+	r.SetFreezesActive(0, 0)
 }
 
 // InitEventKind exports the processing series of events of kind at 0. The
