@@ -390,7 +390,7 @@ func TestFreezeRefusesAnOnMergeApply(t *testing.T) {
 	cfg.Apply.Mode = v1.ApplyOnMerge
 	e := newEnv(t, cfg)
 	e.planned(7, headSHA)
-	e.freeze(nil, v1.CreateFreezeRequest{Reason: "change freeze"})
+	f := e.freeze(nil, v1.CreateFreezeRequest{Reason: "change freeze"})
 	merged := e.gh.PullRequestEvent("closed", repoName, gh.PullRequest{
 		Number: 7, State: gh.IssueClosed, Merged: true, MergeCommitSHA: mergeSHA, HeadSHA: headSHA, BaseSHA: baseSHA, User: gh.User{Login: author},
 	})
@@ -410,6 +410,13 @@ func TestFreezeRefusesAnOnMergeApply(t *testing.T) {
 	require.Len(t, refused, 1)
 	assert.Equal(t, applier, refused[0].Actor)
 	assert.InDelta(t, 7, refused[0].Details["pr"], 0)
+
+	e.lift(f)
+	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
+	runsOf, _, err = e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeApply})
+	require.NoError(t, err)
+	assert.Empty(t, runsOf, "a replay of the refused merge after the freeze does not apply it")
+	assert.Equal(t, body, e.lastComment(7), "nor comments it again")
 }
 
 func TestFreezeRefusesAManualApply(t *testing.T) {
