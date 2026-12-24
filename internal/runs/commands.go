@@ -593,6 +593,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		if refusal != "" {
 			return removalRefused(refusal)
 		}
+		if err := tx.HoldFreezes(ctx); err != nil {
+			return err
+		}
 		if frozenBy, err = s.activeFreeze(ctx, tx, req.repo.ID); err != nil {
 			return err
 		}
