@@ -10,6 +10,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | --- | --- |
 | A neutral `unconfirmed` check | [Unconfirmed checks](#unconfirmed) |
 | A comment refusing `stackorder apply` | [Apply refused](#apply-refused) |
+| A refusal saying "Applies are frozen", `423 frozen`, or an apply that stopped between waves | [Applies frozen](#frozen) |
 | `stackorder/apply` red, stacks `blocked` | [Apply failed in a wave](#apply-failed) |
 | An apply or plan that must stop, or a run `cancelled` | [Stop a run in progress](#cancel-run) |
 | Applies refused with `locked` after a PR was closed | [Locks after a closed PR](#locks-after-close) |
@@ -82,8 +83,17 @@ The gate checks every layer and reports all failures in one comment:
 | A stack is locked by another PR | Wait for that PR to merge, or see [Locks after a closed PR](#locks-after-close). |
 | Another apply of this PR is in flight | Wait for it to finish. An apply the server recorded but never dispatched is dispatched by the server within about three minutes, or, when its plans are no longer the head's, failed with its locks released and a comment. The locks stay held when an earlier apply of the PR changed what is deployed. |
 | `apply.mode` is `on_merge` | Merge the PR; the merge starts the apply. |
+| Applies are frozen | See [Applies frozen](#frozen). |
 
 Gate policy comes from `stackorder.yaml` on the default branch. Changing it in the PR does not change the gate for that PR.
+
+## Applies frozen {#frozen}
+
+**Symptom.** A comment refuses `stackorder apply`, or `stackorder apply (on merge)`, with "Applies are frozen for this repository" or "on every repository of this Stackorder server", naming who set the freeze, when and why. A manual apply exits with code 3 and `423 frozen`. Or an apply stays `applying` after a wave finished, its sticky comment and `stackorder/apply` check showing **Frozen**.
+
+**Why.** An operator [froze applies](/operations/freezes) of the repository or of the whole server. A freeze refuses every new apply and dispatches no further wave of an apply already running until it is lifted or expires.
+
+**Fix.** Wait for the freeze to be lifted, or ask whoever set it. The overview and repository pages of the UI, and [`GET /v1/freezes`](/reference/api#list-freezes), list the active freezes. Once it is lifted, a held apply dispatches its next wave by itself; comment `stackorder apply` again for a refused comment; for a refused `on_merge` merge, apply the stacks it changes with a manual run from the default branch, `stackorder apply --local --stack <stack>`, wave by wave. A freeze that should already have expired is lifted by the next reconcile pass, about a minute after its expiry; until then it no longer refuses anything.
 
 ## Plan out of date {#plan-out-of-date}
 

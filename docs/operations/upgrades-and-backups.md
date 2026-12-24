@@ -59,6 +59,8 @@ A pull request plan that fails before it plans all of its stacks crosses a windo
 
 [Stopping an apply](/guide/how-it-works#waves) when its pull request is closed without merging crosses a window too when you upgrade from v0.7.0 or earlier. A replica of the older release does not know the run warning that marks an apply stopped, so while one still serves, it can dispatch a stopped apply's next wave, or resend a dispatch of it GitHub had not accepted, and apply stacks of the closed pull request, as v0.7.0 always did. Drain the old replicas before the new ones serve.
 
+[Freezes](/operations/freezes) cross a window too when you upgrade from v0.8.0 or earlier. A replica of the older release does not read the `freezes` table, so while one still serves it can start an apply a freeze refuses, dispatch a wave a freeze holds back, approve a pending deployment and schedule drift checks. Do not rely on a freeze until every replica runs the new release.
+
 During a rolling deploy already-running old replicas keep serving and draining normally, but a replica of the previous version cannot start once the new one has migrated the database: its start-up migration refuses a schema newer than it knows. So do not count on restarting or rescheduling an old replica after the migration has run without first rolling the schema back or restoring the snapshot.
 
 To go back to a previous release, see [Rolling back](#rollback).
