@@ -1292,7 +1292,7 @@ or the server-wide freeze, whichever was set first, that is neither lifted
 nor past `expires_at`. It is checked before the gate by `commandApply`
 (refusal comment, command audited with reason `frozen`) and `applyOnMerge`
 (refusal comment, `apply_frozen` recorded before it, which a replay of the
-merge finds, so it is never retried), and again inside the
+merge finds by repository id and merge SHA, so it is never retried), and again inside the
 `startApply` and `createManualRun` transactions (`423 frozen` through a
 `principal.CodedError` of kind `ErrLocked`); by `dispatchWave` for apply
 runs before it advances the wave, and inside `dispatchStacks`'s dispatch
@@ -1301,7 +1301,8 @@ transaction, so a held run stays at its wave with its next stacks
 `reconcileRepo` before it resends or times out an unsent dispatch, which
 it keeps for after the freeze with its `dispatched_at` moved to the pass
 (`store.RestartUnsentDispatch`), judging the freezes at the pass's time
-and reading a dispatch again before it times it out, for apply waves and, under
+and reading a dispatch again before it times it out, or timing out none
+when the pass's expiry sweep failed, for apply waves and, under
 `include_drift`, drift checks; by `HandleDeploymentProtectionRule`, which
 rejects an apply; and by `ScheduleDrift` and `RunDriftStack` through
 `store.ActiveDriftFreeze`, the first covering freeze with `include_drift`,
