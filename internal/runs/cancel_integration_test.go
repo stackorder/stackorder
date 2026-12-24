@@ -775,6 +775,28 @@ func TestCancelLeavesTheStacksOfACompletedDispatchNotClassifiedYet(t *testing.T)
 	assert.Equal(t, v1.StackCancelled, statuses[eks])
 }
 
+func TestWorkflowRunCancelledInGitHubOnAReRunAttemptLeavesItsStacksUnknown(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	apply := e.startedApply()
+	prod, stage := e.dispatchOf(vpc), e.dispatchOf(staging)
+	jobs := matrixJobs(prod)
+	for i := range jobs {
+		jobs[i].RunAttempt, jobs[i].Status, jobs[i].Conclusion = 2, gh.RunStatusCompleted, gh.ConclusionCancelled
+	}
+	e.gh.SetJobs(repoName, prod.RunID, jobs)
+	e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{ID: prod.RunID, Path: ".github/workflows/stackorder-run.yml", Event: "workflow_dispatch", RunAttempt: 2, Status: gh.RunStatusInProgress})
+	e.cancelJobs(stage)
+
+	e.endWorkflowRun(prod, gh.ConclusionCancelled)
+	e.endWorkflowRun(stage, gh.ConclusionCancelled)
+
+	r := e.run(apply.ID)
+	assert.Equal(t, v1.RunCancelled, r.Status)
+	assert.Equal(t, v1.StackUnknown, stackStatuses(r)[vpc], "an earlier attempt may have applied it, whatever the cancelled attempt's jobs show")
+	assert.Equal(t, v1.StackCancelled, stackStatuses(r)[staging])
+	assert.Len(t, e.locks(), 4)
+}
+
 func TestReconcileClassifiesTheStacksOfAWorkflowRunCancelledInGitHubAfterAFailedCompletion(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	apply := e.startedApply()
