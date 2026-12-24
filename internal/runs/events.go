@@ -604,24 +604,34 @@ func pickDispatch(run store.Run, jobs []gh.WorkflowJob, rows []store.RunStack, c
 
 func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclusion string, attempt int) error {
 	var jobs []gh.WorkflowJob
-	if conclusion == gh.ConclusionCancelled && d.Mode == v1.ModeApply && d.WorkflowRunID != nil {
-		var err error
-		if jobs, err = s.dispatchJobs(ctx, d, attempt); err != nil {
-			return err
-		}
-	}
-	if _, err := s.st.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
-		return storeErr(err, "complete dispatch %s", d.ID)
-	}
 	warning := ""
 	if conclusion == gh.ConclusionCancelled {
-		d.Conclusion = conclusion
 		warning = fmt.Sprintf("the workflow run of the wave %d dispatch was cancelled in GitHub", d.Wave)
 		if d.WorkflowRunID != nil {
 			warning = fmt.Sprintf("workflow run %d of the wave %d dispatch was cancelled in GitHub", *d.WorkflowRunID, d.Wave)
 		}
+		if d.Mode == v1.ModeApply && d.WorkflowRunID != nil {
+			var err error
+			if jobs, err = s.dispatchJobs(ctx, d, attempt); err != nil {
+				return err
+			}
+		}
+		d.Conclusion = conclusion
 	}
-	return s.markVanished(ctx, d, jobs, warning)
+	run, changed, err := markCarriedUnknown(ctx, s.st, d, jobs)
+	for _, rs := range changed {
+		s.m.StackFinished(run.Mode, rs.Status, 0)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := s.st.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
+		return storeErr(err, "complete dispatch %s", d.ID)
+	}
+	if run.Status == v1.RunCancelled && run.CancelledBy != "" {
+		warning = ""
+	}
+	return s.settleUnknown(ctx, run, changed, warning)
 }
 
 func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt int) ([]gh.WorkflowJob, error) {
