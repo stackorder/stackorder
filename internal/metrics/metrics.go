@@ -136,7 +136,7 @@ func New() *Registry {
 		}),
 		driftSkipped: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "drift_checks_skipped_total",
-			Help: "Drift checks not dispatched, or drift results not recorded, because Stackorder applied the stack, by reason.",
+			Help: "Drift checks not dispatched, or drift results not recorded, because Stackorder applied the stack or a freeze stops drift checks, by reason.",
 		}, []string{"reason"}),
 		locksHeld: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: Namespace, Name: "locks_held",

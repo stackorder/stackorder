@@ -1,0 +1,260 @@
+package runs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+const serverFreezeTarget = "server"
+
+var errFrozen = errors.New("runs: applies are frozen")
+
+type frozenError struct {
+	freeze store.Freeze
+}
+
+func (e *frozenError) Error() string { return "runs: applies are frozen: " + e.freeze.Reason }
+
+// SetFreeze freezes applies of repo, or of every repository when repo is
+// nil, until the freeze is lifted or reaches req.ExpiresAt, and audits it
+// as freeze_set. The caller authorizes actor. A scope already frozen is a
+// conflict. The comments and checks of the applies the freeze holds back
+// are rendered again so they show it.
+func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo, req v1.CreateFreezeRequest) (v1.Freeze, error) {
+	reason := strings.TrimSpace(req.Reason)
+	switch {
+	case reason == "":
+		return v1.Freeze{}, &principal.InvalidError{Field: "reason", Reason: "is required"}
+	case utf8.RuneCountInString(reason) > v1.MaxFreezeReason:
+		return v1.Freeze{}, &principal.InvalidError{Field: "reason", Reason: fmt.Sprintf("must be at most %d characters", v1.MaxFreezeReason)}
+	case !utf8.ValidString(reason) || strings.ContainsRune(reason, 0):
+		return v1.Freeze{}, &principal.InvalidError{Field: "reason", Reason: "must be valid UTF-8 text"}
+	}
+	now := s.now()
+	n := store.NewFreeze{Reason: reason, IncludeDrift: req.IncludeDrift, CreatedBy: actor, At: now}
+	if req.ExpiresAt != nil {
+		if !req.ExpiresAt.After(now) {
+			return v1.Freeze{}, &principal.InvalidError{Field: "expires_at", Reason: "must be in the future"}
+		}
+		exp := req.ExpiresAt.UTC()
+		n.ExpiresAt = &exp
+	}
+	scope, target := "the server", serverFreezeTarget
+	if repo != nil {
+		n.RepoID = &repo.ID
+		scope, target = repo.FullName, repo.FullName
+	}
+	if err := s.expireFreezes(ctx, now); err != nil {
+		return v1.Freeze{}, err
+	}
+	f, err := s.st.CreateFreeze(ctx, n)
+	if errors.Is(err, store.ErrConflict) {
+		return v1.Freeze{}, principal.Wrap(principal.ErrConflict, "%s is already frozen; lift that freeze before setting another", scope)
+	}
+	if err != nil {
+		return v1.Freeze{}, storeErr(err, "freeze %s", scope)
+	}
+	s.audit(ctx, actor, "freeze_set", target, freezeDetails(f))
+	s.refreshFreezeGauge(ctx)
+	s.eachInFlightApply(ctx, f, func(run store.Run, _ []store.RunStack) {
+		s.renderQuiet(ctx, run.ID, renderOpts{})
+	})
+	return f.ToV1(), nil
+}
+
+// LiftFreeze lifts a freeze that is not lifted yet, audits it as
+// freeze_lifted and dispatches the next wave of every apply it held back,
+// unless another freeze still covers its repository. The caller authorizes
+// actor.
+func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
+	f, err := s.st.LiftFreeze(ctx, id, actor, s.now())
+	if errors.Is(err, store.ErrNotFound) {
+		return v1.Freeze{}, principal.Wrap(principal.ErrNotFound, "freeze %s is not active", id)
+	}
+	if err != nil {
+		return v1.Freeze{}, storeErr(err, "lift freeze %s", id)
+	}
+	s.lifted(ctx, actor, f, false)
+	return f.ToV1(), nil
+}
+
+func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expired bool) {
+	details := freezeDetails(f)
+	if expired {
+		details["expired"] = true
+	}
+	s.audit(ctx, actor, "freeze_lifted", freezeTarget(f), details)
+	s.refreshFreezeGauge(ctx)
+	s.eachInFlightApply(ctx, f, func(run store.Run, rows []store.RunStack) {
+		wave, ok := heldWave(run, rows)
+		if !ok {
+			s.renderQuiet(ctx, run.ID, renderOpts{})
+			return
+		}
+		err := s.later(ctx, JobDispatchWave, DispatchWaveJob{RunID: run.ID.String(), Wave: wave},
+			fmt.Sprintf("wave:%s:%d:lifted:%s", run.ID, wave, f.ID),
+			func(ctx context.Context) error { return s.dispatchWave(ctx, run.ID, wave) })
+		if err != nil {
+			s.log.WarnContext(ctx, "dispatch an apply wave a freeze held back", "run_id", run.ID, "wave", wave, "error", err)
+		}
+	})
+}
+
+// expireFreezes lifts the freezes whose expiry has passed, as the
+// scheduler, and resumes what they held back.
+func (s *Service) expireFreezes(ctx context.Context, now time.Time) error {
+	expired, err := s.st.ExpireFreezes(ctx, now)
+	if err != nil {
+		return storeErr(err, "expire freezes")
+	}
+	for _, f := range expired {
+		s.lifted(ctx, schedulerActor, f, true)
+	}
+	return nil
+}
+
+func (s *Service) reconcileFreezes(ctx context.Context, now time.Time) error {
+	err := s.expireFreezes(ctx, now)
+	s.refreshFreezeGauge(ctx)
+	return err
+}
+
+func heldWave(run store.Run, rows []store.RunStack) (int, bool) {
+	waiting := func(w int) bool {
+		return slices.ContainsFunc(rows, func(rs store.RunStack) bool { return rs.Wave == w && undispatched(rs) })
+	}
+	switch {
+	case waiting(run.CurrentWave):
+		return run.CurrentWave, true
+	case waveDone(rows, run.CurrentWave) && !applyBroken(rows) && waiting(run.CurrentWave+1):
+		return run.CurrentWave + 1, true
+	}
+	return 0, false
+}
+
+func (s *Service) eachInFlightApply(ctx context.Context, f store.Freeze, fn func(store.Run, []store.RunStack)) {
+	for _, status := range []v1.RunStatus{v1.RunPending, v1.RunApplying} {
+		filter := store.RunFilter{Status: status, Mode: v1.ModeApply, Limit: 500}
+		if f.RepoID != nil {
+			filter.RepoID = *f.RepoID
+		}
+		for {
+			runs, next, err := s.st.ListRuns(ctx, filter)
+			if err != nil {
+				s.log.WarnContext(ctx, "list the applies of a freeze", "freeze_id", f.ID, "status", status, "error", err)
+				break
+			}
+			for _, run := range runs {
+				if run.Trigger == v1.TriggerManual {
+					continue
+				}
+				rows, err := s.st.GetRunStacks(ctx, run.ID)
+				if err != nil {
+					s.log.WarnContext(ctx, "stacks of an apply of a freeze", "run_id", run.ID, "error", err)
+					continue
+				}
+				fn(run, rows)
+			}
+			if next == "" {
+				break
+			}
+			filter.Cursor = next
+		}
+	}
+}
+
+func (s *Service) activeFreeze(ctx context.Context, db *store.Store, repoID int64) (*store.Freeze, error) {
+	f, err := db.ActiveFreeze(ctx, repoID, s.now())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, storeErr(err, "freeze of repository %d", repoID)
+	}
+	return &f, nil
+}
+
+// holdFrozenWave reports whether a freeze holds back a wave of an apply
+// run, logging it when one does.
+func (s *Service) holdFrozenWave(ctx context.Context, db *store.Store, run store.Run, wave int) (bool, error) {
+	if run.Mode != v1.ModeApply || run.Trigger == v1.TriggerManual {
+		return false, nil
+	}
+	f, err := s.activeFreeze(ctx, db, run.RepoID)
+	if err != nil || f == nil {
+		return false, err
+	}
+	s.log.InfoContext(ctx, "hold an apply wave while applies are frozen", "run_id", run.ID, "wave", wave, "freeze_id", f.ID)
+	return true, nil
+}
+
+func (s *Service) refreshFreezeGauge(ctx context.Context) {
+	active, err := s.st.ListActiveFreezes(ctx, s.now())
+	if err != nil {
+		s.log.WarnContext(ctx, "count freezes", "error", err)
+		return
+	}
+	var repos, server int
+	for _, f := range active {
+		if f.ServerWide() {
+			server++
+		} else {
+			repos++
+		}
+	}
+	s.m.SetFreezesActive(repos, server)
+}
+
+func reportFreeze(f *store.Freeze) *report.Freeze {
+	if f == nil {
+		return nil
+	}
+	return &report.Freeze{ServerWide: f.ServerWide(), Reason: f.Reason, By: f.CreatedBy, At: f.CreatedAt, ExpiresAt: f.ExpiresAt}
+}
+
+func freezeTarget(f store.Freeze) string {
+	if f.ServerWide() {
+		return serverFreezeTarget
+	}
+	return f.Repo
+}
+
+func freezeDetails(f store.Freeze) map[string]any {
+	d := map[string]any{"freeze_id": f.ID.String(), "reason": f.Reason, "include_drift": f.IncludeDrift, "server_wide": f.ServerWide()}
+	if !f.ServerWide() {
+		d["repo"] = f.Repo
+	}
+	if f.ExpiresAt != nil {
+		d["expires_at"] = f.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return d
+}
+
+func frozenMessage(f store.Freeze) string {
+	scope := f.Repo
+	if f.ServerWide() {
+		scope = "every repository of this server"
+	}
+	msg := fmt.Sprintf("applies to %s are frozen since %s by %s: %s", scope, f.CreatedAt.UTC().Format(time.RFC3339), f.CreatedBy, f.Reason)
+	if f.ExpiresAt != nil {
+		msg += fmt.Sprintf(" (until %s)", f.ExpiresAt.UTC().Format(time.RFC3339))
+	}
+	return msg
+}
+
+func frozenAPIError(f store.Freeze) error {
+	return &principal.CodedError{Kind: principal.ErrLocked, Code: v1.ErrCodeFrozen, Message: frozenMessage(f),
+		Details: map[string]any{"freeze": f.ToV1()}}
+}

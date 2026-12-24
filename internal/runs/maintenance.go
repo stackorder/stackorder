@@ -58,7 +58,9 @@ import (
 // settling its stacks, leaves behind, has its unfinished stacks marked
 // unknown and is finished, under the lock that dispatching the run takes;
 // a pass reads 500 open plan runs of each status,
-// newest first, from where the last pass stopped.
+// newest first, from where the last pass stopped. Each pass also lifts, as
+// the scheduler, every freeze whose expiry has passed, dispatching the
+// apply waves it held back, before it recovers stalled applies.
 func (s *Service) Reconcile(ctx context.Context) error {
 	open, err := s.st.OpenDispatches(ctx)
 	if err != nil {
@@ -79,6 +81,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	errs = append(errs, s.reconcileFreezes(ctx, now))
 	errs = append(errs, s.recoverStalledApplies(ctx, now), s.settleCancelledRuns(ctx, now), s.recoverRenders(ctx, now), s.closeUnreportedPlans(ctx, now), s.refreshRemovedGauge(ctx))
 	return errors.Join(errs...)
 }
@@ -959,19 +962,27 @@ func (s *Service) deleteStackObjects(ctx context.Context, runID uuid.UUID, key s
 // CanActOnRepo reports whether login has push permission on the
 // repository, cached for TeamCacheTTL.
 func (s *Service) CanActOnRepo(ctx context.Context, login string, repoID int64) (bool, error) {
+	perm, err := s.repoPermission(ctx, login, repoID)
+	return gh.HasPushPermission(perm), err
+}
+
+// CanAdministerRepo reports whether login has admin permission on the
+// repository, cached for TeamCacheTTL.
+func (s *Service) CanAdministerRepo(ctx context.Context, login string, repoID int64) (bool, error) {
+	perm, err := s.repoPermission(ctx, login, repoID)
+	return perm == gh.PermissionAdmin, err
+}
+
+func (s *Service) repoPermission(ctx context.Context, login string, repoID int64) (string, error) {
 	repo, err := s.st.GetRepo(ctx, repoID)
 	if err != nil {
-		return false, storeErr(err, "repository %d", repoID)
+		return "", storeErr(err, "repository %d", repoID)
 	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	perm, err := s.permission(ctx, c, repo, login)
-	if err != nil {
-		return false, err
-	}
-	return gh.HasPushPermission(perm), nil
+	return s.permission(ctx, c, repo, login)
 }
 
 func (s *Service) authorizeActor(ctx context.Context, actor string, repo store.Repo) error {
