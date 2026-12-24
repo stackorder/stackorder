@@ -542,10 +542,15 @@ func (s *Service) timeOutStoppedUnsent(ctx context.Context, unbound []store.Disp
 		if d.SentAt != nil || now.Sub(d.DispatchedAt) < s.cfg.UnboundDispatchTimeout {
 			continue
 		}
-		stopped, err := s.dispatchStopped(ctx, d)
-		if err == nil && !stopped {
-			stopped, err = s.dispatchCancelled(ctx, d)
+		cancelled, err := s.dispatchCancelled(ctx, d)
+		if err != nil || cancelled {
+			if err == nil {
+				_, err = s.abandonCancelled(ctx, d)
+			}
+			errs = append(errs, err)
+			continue
 		}
+		stopped, err := s.dispatchStopped(ctx, d)
 		if err != nil || !stopped {
 			errs = append(errs, err)
 			continue
