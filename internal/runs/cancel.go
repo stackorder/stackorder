@@ -235,7 +235,7 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 	}
 	var c *gh.Client
 	var out []uuid.UUID
-	open := []v1.StackStatus{v1.StackPending, v1.StackPlanned, v1.StackApplying}
+	unstarted := unstartedStatuses(v1.ModeApply)
 	for _, d := range dispatches {
 		var carried []store.RunStack
 		for _, rs := range rows {
@@ -243,7 +243,7 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 				carried = append(carried, rs)
 			}
 		}
-		if !slices.ContainsFunc(carried, func(rs store.RunStack) bool { return slices.Contains(open, rs.Status) }) ||
+		if !slices.ContainsFunc(carried, func(rs store.RunStack) bool { return slices.Contains(unstarted, rs.Status) }) ||
 			d.WorkflowRunID == nil || d.CompletedAt != nil {
 			continue
 		}
@@ -275,14 +275,14 @@ func (s *Service) cancelWaitingJobs(ctx context.Context, repo store.Repo, run st
 		var ids []uuid.UUID
 		for _, rs := range carried {
 			st, listed := status[rs.StackID]
-			if slices.Contains(open, rs.Status) && (listed && jobNotStarted(st) || !listed && rs.Status != v1.StackApplying) {
+			if slices.Contains(unstarted, rs.Status) && (!listed || jobNotStarted(st)) {
 				ids = append(ids, rs.StackID)
 			}
 		}
 		if len(ids) == 0 {
 			continue
 		}
-		moved, err := s.st.CancelRunStacks(ctx, run.ID, open, ids...)
+		moved, err := s.st.CancelRunStacks(ctx, run.ID, unstarted, ids...)
 		if err != nil {
 			s.log.WarnContext(ctx, "cancel waiting stacks", "run_id", run.ID, "error", err)
 			continue
