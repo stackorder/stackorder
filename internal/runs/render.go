@@ -451,6 +451,11 @@ func (s *Service) reportOptions(ctx context.Context, db *store.Store, repo store
 			o.Locks = append(o.Locks, l.ToV1())
 		}
 	}
+	f, err := s.activeFreeze(ctx, db, repo.ID)
+	if err != nil {
+		return report.Options{}, err
+	}
+	o.Freeze = reportFreeze(f)
 	return o, nil
 }
 

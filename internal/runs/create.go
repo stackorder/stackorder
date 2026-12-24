@@ -283,9 +283,16 @@ func (s *Service) createManualRun(ctx context.Context, p principal.Principal, re
 	var (
 		run       store.Run
 		conflicts []store.Lock
+		frozen    *store.Freeze
 	)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
 		var err error
+		if frozen, err = s.activeFreeze(ctx, tx, repo.ID); err != nil {
+			return err
+		}
+		if frozen != nil {
+			return errFrozen
+		}
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{
 			RepoID: repo.ID, SHA: req.SHA, BaseSHA: req.BaseSHA, Trigger: v1.TriggerManual,
 			Mode: v1.ModeApply, Status: v1.RunPending, RequestedBy: p.Actor(),
@@ -317,6 +324,9 @@ func (s *Service) createManualRun(ctx context.Context, p principal.Principal, re
 		run, err = tx.UpdateRunStatus(ctx, run.ID, v1.RunApplying)
 		return err
 	})
+	if errors.Is(err, errFrozen) {
+		return nil, frozenAPIError(*frozen)
+	}
 	if errors.Is(err, errLockConflict) {
 		return nil, &principal.LockedError{Conflicts: lockInfos(conflicts)}
 	}

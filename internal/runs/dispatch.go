@@ -75,6 +75,9 @@ func (s *Service) dispatchWave(ctx context.Context, id uuid.UUID, wave int) erro
 	if stopped, err := s.closedBeforeWave(ctx, run, rows, wave); err != nil || stopped {
 		return err
 	}
+	if held, err := s.holdFrozenWave(ctx, s.st, run, wave); err != nil || held {
+		return err
+	}
 	if wave > run.CurrentWave {
 		err := s.st.InTx(ctx, func(tx *store.Store) error {
 			if err := tx.LockKey(ctx, dispatchKey(id)); err != nil {
@@ -182,6 +185,9 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 			if stoppedByClose(current) {
 				return errStoppedAlready
 			}
+			if held, err := s.holdFrozenWave(ctx, tx, run, wave); err != nil || held {
+				return cmp.Or(err, errFrozen)
+			}
 		}
 		size := func(rs store.RunStack) int { return entrySize(run, rs, nodes, cfg) }
 		for _, g := range dispatchGroups(run.Mode, live, cfg.Apply.MaxParallel, size) {
@@ -203,6 +209,9 @@ func (s *Service) dispatchStacks(ctx context.Context, run store.Run, wave int, t
 	})
 	if errors.Is(err, errStoppedAlready) {
 		return s.advance(ctx, run.ID)
+	}
+	if errors.Is(err, errFrozen) {
+		return nil
 	}
 	if err != nil {
 		return err

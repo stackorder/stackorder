@@ -23,13 +23,14 @@ const hourSlot = "2006010215"
 const (
 	driftSkipLocked  = "locked"
 	driftSkipApplied = "applied"
+	driftSkipFrozen  = "frozen"
 )
 
 // ScheduleDrift fans a repository's drift check out into one JobDrift per
 // stack of its current graph, spread evenly across the next hour. The
 // dedupe key carries the hour, so scheduling twice in an hour enqueues
-// nothing new. A suspended or archived repository, or one without
-// drift.schedule, is skipped.
+// nothing new. A suspended or archived repository, one without
+// drift.schedule, or one a freeze with include_drift covers, is skipped.
 func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(ctx context.Context, kind string, payload any, runAfter time.Time, dedupeKey string) error) error {
 	repo, err := s.st.GetRepo(ctx, repoID)
 	if err != nil {
@@ -37,6 +38,9 @@ func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(
 	}
 	if repo.Suspended || repo.Archived || repoConfig(repo).Drift.Schedule == "" {
 		return nil
+	}
+	if frozen, err := s.driftFrozen(ctx, repo); err != nil || frozen {
+		return err
 	}
 	g, _, err := s.currentGraph(ctx, repoID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -79,7 +83,8 @@ func (s *Service) ScheduleDrift(ctx context.Context, repoID int64, enqueue func(
 // sent: what is deployed may come from an apply the default branch does
 // not have yet, and a drift job queued behind the stack's apply job in
 // the same concurrency group would replace it. Nothing is dispatched to a
-// suspended or archived repository.
+// suspended or archived repository, nor to one a freeze with include_drift
+// covers.
 func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID string) error {
 	id, err := uuid.Parse(stackID)
 	if err != nil {
@@ -91,6 +96,12 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 	}
 	if repo.Suspended || repo.Archived {
 		return nil
+	}
+	if frozen, err := s.driftFrozen(ctx, repo); err != nil || frozen {
+		if frozen {
+			s.m.DriftCheckSkipped(driftSkipFrozen)
+		}
+		return err
 	}
 	stack, err := s.st.GetStack(ctx, id)
 	if err != nil {
@@ -245,6 +256,15 @@ func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run stor
 		return nil, storeErr(err, "complete dispatch %s", d.ID)
 	}
 	return nil, nil
+}
+
+func (s *Service) driftFrozen(ctx context.Context, repo store.Repo) (bool, error) {
+	f, err := s.activeFreeze(ctx, s.st, repo.ID)
+	if err != nil || f == nil || !f.IncludeDrift {
+		return false, err
+	}
+	s.log.InfoContext(ctx, "skip drift while applies and drift are frozen", "repo", repo.FullName, "freeze_id", f.ID)
+	return true, nil
 }
 
 func (s *Service) driftSkipped(ctx context.Context, repo store.Repo, key, reason string, attrs ...any) {

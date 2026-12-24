@@ -436,6 +436,9 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
 		return commandOutcome{reason: reason}, nil
 	}
+	if f, err := s.activeFreeze(ctx, s.st, repo.ID); err != nil || f != nil {
+		return s.frozenOutcome(ctx, repo, pr, cmd.String(), f, err)
+	}
 	opts, err := s.reportOptions(ctx, s.st, repo, pr)
 	if err != nil {
 		return commandOutcome{}, err
@@ -462,6 +465,10 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		repo: repo, pr: pr, sha: res.pull.HeadSHA, baseSHA: res.pull.BaseSHA, view: res.view,
 		keys: res.keys, trigger: v1.TriggerComment, requester: login,
 	})
+	var frozen *frozenError
+	if errors.As(err, &frozen) {
+		return s.frozenOutcome(ctx, repo, pr, cmd.String(), &frozen.freeze, nil)
+	}
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -470,6 +477,14 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		return commandOutcome{reason: gateSummary(failures)}, nil
 	}
 	return commandOutcome{accepted: true, dispatched: true, runID: run.ID}, nil
+}
+
+func (s *Service) frozenOutcome(ctx context.Context, repo store.Repo, pr int, cmd string, f *store.Freeze, err error) (commandOutcome, error) {
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	s.comment(ctx, repo, pr, report.FrozenRefusal(cmd, *reportFreeze(f), false))
+	return commandOutcome{reason: "frozen"}, nil
 }
 
 func nothingToApply(res gateResult) bool {
@@ -560,6 +575,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		conflicts []store.Lock
 		running   store.Run
 		order     []report.GateFailure
+		frozenBy  *store.Freeze
 	)
 	preds := waitingPredecessors(g, req.view.keys(), req.keys)
 	head := req.view.runs[0].SHA
@@ -576,6 +592,12 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		}
 		if refusal != "" {
 			return removalRefused(refusal)
+		}
+		if frozenBy, err = s.activeFreeze(ctx, tx, req.repo.ID); err != nil {
+			return err
+		}
+		if frozenBy != nil {
+			return errFrozen
 		}
 		active, found, err := activeApply(ctx, tx, req.repo.ID, req.pr, s.now())
 		if err != nil {
@@ -621,6 +643,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		}
 		return tx.SetRunGraph(ctx, run.ID, graphID, last+1, nil)
 	})
+	if errors.Is(err, errFrozen) {
+		return store.Run{}, nil, &frozenError{freeze: *frozenBy}
+	}
 	if errors.Is(err, errApplyRunning) {
 		reason := fmt.Sprintf("apply run %s of this pull request is still %s; wait for it to finish before applying again", running.ID, running.Status)
 		if running.Status == v1.RunCancelled {

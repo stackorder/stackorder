@@ -316,6 +316,13 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 		return nil
 	}
 	cmd := "stackorder apply (on merge)"
+	frozen, err := s.activeFreeze(ctx, s.st, repo.ID)
+	if err != nil {
+		return err
+	}
+	if frozen != nil && (len(res.failures) > 0 || len(res.keys) > 0) {
+		return s.refuseFrozenMerge(ctx, repo, pr, sha, merger, cmd, *frozen)
+	}
 	if len(res.failures) > 0 {
 		s.comment(ctx, repo, pr.Number, report.RefusalComment(cmd, res.failures, opts))
 		return nil
@@ -327,12 +334,22 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 		repo: repo, pr: pr.Number, sha: sha, baseSHA: pr.BaseSHA, view: res.view,
 		keys: res.keys, trigger: v1.TriggerPullRequest, requester: merger,
 	})
+	var held *frozenError
+	if errors.As(err, &held) {
+		return s.refuseFrozenMerge(ctx, repo, pr, sha, merger, cmd, held.freeze)
+	}
 	if err != nil {
 		return err
 	}
 	if len(failures) > 0 {
 		s.comment(ctx, repo, pr.Number, report.RefusalComment(cmd, failures, opts))
 	}
+	return nil
+}
+
+func (s *Service) refuseFrozenMerge(ctx context.Context, repo store.Repo, pr *gh.PullRequest, sha, merger, cmd string, f store.Freeze) error {
+	s.audit(ctx, merger, "apply_frozen", repo.FullName, withDetail(withDetail(withDetail(freezeDetails(f), "repo", repo.FullName), "pr", pr.Number), "sha", sha))
+	s.comment(ctx, repo, pr.Number, report.FrozenRefusal(cmd, *reportFreeze(&f), true))
 	return nil
 }
 
@@ -1354,8 +1371,9 @@ func (s *Service) recordRepos(ctx context.Context, installationID int64, repos [
 
 // HandleDeploymentProtectionRule answers GitHub for the App's custom
 // deployment protection rule: a job of an apply the server dispatched may
-// start in its environment when its requester still passes apply gate
-// layers 1 and 2 for the stacks it deploys there.
+// start in its environment when no freeze covers its repository and its
+// requester still passes apply gate layers 1 and 2 for the stacks it
+// deploys there.
 func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.DeploymentProtectionRuleEvent) error {
 	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
 	if err != nil || !ok {
@@ -1407,6 +1425,13 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 	}
 	if run.Mode != v1.ModeApply {
 		return decide(gh.DeploymentApproved, "Stackorder "+string(run.Mode)+" dispatch of run "+run.ID.String()+": read-only, nothing is applied.")
+	}
+	frozen, err := s.activeFreeze(ctx, s.st, repo.ID)
+	if err != nil {
+		return err
+	}
+	if frozen != nil {
+		return decide(gh.DeploymentRejected, fmt.Sprintf("Stackorder run %s was not approved: %s. Start a new apply once the freeze is lifted.", run.ID, frozenMessage(*frozen)))
 	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
