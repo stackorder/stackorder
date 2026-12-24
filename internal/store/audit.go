@@ -86,6 +86,16 @@ func (s *Store) CountAuditDetail(ctx context.Context, action, target, key, value
 	return n, wrap("count audit by detail", err)
 }
 
+// HasAudit reports whether an entry with an action has details that
+// contain every key and value of details, whatever its target.
+func (s *Store) HasAudit(ctx context.Context, action string, details map[string]any) (bool, error) {
+	var ok bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM audit WHERE action = $1 AND details @> $2::jsonb)`,
+		action, details).Scan(&ok)
+	return ok, wrap("has audit", err)
+}
+
 // CountAudit counts the entries with an action and target recorded at or
 // after since, which is how per-target rate limits are enforced.
 func (s *Store) CountAudit(ctx context.Context, action, target string, since time.Time) (int, error) {
