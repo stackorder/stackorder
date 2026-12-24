@@ -32,7 +32,7 @@ func (e *frozenError) Error() string { return "runs: applies are frozen: " + e.f
 
 // SetFreeze freezes applies of repo, or of every repository when repo is
 // nil, until the freeze is lifted or reaches req.ExpiresAt, and audits it
-// as freeze_set. The caller authorizes actor. A scope already frozen is a
+// as freeze_set in the same transaction. The caller authorizes actor. A scope already frozen is a
 // conflict. The comments and checks of the applies the freeze holds back
 // are rendered again so they show it.
 func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo, req v1.CreateFreezeRequest) (v1.Freeze, error) {
@@ -62,14 +62,20 @@ func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo,
 	if err := s.expireFreezes(ctx, now); err != nil {
 		return v1.Freeze{}, err
 	}
-	f, err := s.st.CreateFreeze(ctx, n)
+	var f store.Freeze
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if f, err = tx.CreateFreeze(ctx, n); err != nil {
+			return err
+		}
+		return auditIn(ctx, tx, actor, "freeze_set", target, freezeDetails(f))
+	})
 	if errors.Is(err, store.ErrConflict) {
 		return v1.Freeze{}, principal.Wrap(principal.ErrConflict, "%s is already frozen; lift that freeze before setting another", scope)
 	}
 	if err != nil {
 		return v1.Freeze{}, storeErr(err, "freeze %s", scope)
 	}
-	s.audit(ctx, actor, "freeze_set", target, freezeDetails(f))
 	s.refreshFreezeGauge(ctx)
 	s.eachInFlightApply(ctx, f, func(run store.Run, _ []store.RunStack) {
 		s.renderQuiet(ctx, run.ID, renderOpts{})
@@ -77,12 +83,12 @@ func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo,
 	return f.ToV1(), nil
 }
 
-// LiftFreeze lifts a freeze that is not lifted yet, audits it as
-// freeze_lifted, restarts the timeout of the unsent dispatches it held back
-// and dispatches the next wave of every apply it held back, unless another
-// freeze still covers its repository; the comments and
-// checks of the other applies in its scope are rendered again. The caller
-// authorizes actor.
+// LiftFreeze lifts a freeze that is not lifted yet and, in the same
+// transaction, audits it as freeze_lifted and restarts the timeout of the
+// unsent dispatches it held back. It then dispatches the next wave of every
+// apply it held back, unless another freeze still covers its repository;
+// the comments and checks of the other applies in its scope are rendered
+// again. The caller authorizes actor.
 func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
 	now := s.now()
 	var f store.Freeze
@@ -91,8 +97,7 @@ func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v
 		if f, err = tx.LiftFreeze(ctx, id, actor, now); err != nil {
 			return err
 		}
-		_, err = tx.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, now)
-		return err
+		return liftedIn(ctx, tx, actor, f, now, false)
 	})
 	if errors.Is(err, store.ErrNotFound) {
 		return v1.Freeze{}, principal.Wrap(principal.ErrNotFound, "freeze %s is not active", id)
@@ -100,16 +105,29 @@ func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v
 	if err != nil {
 		return v1.Freeze{}, storeErr(err, "lift freeze %s", id)
 	}
-	s.lifted(ctx, actor, f, false)
+	s.lifted(ctx, f)
 	return f.ToV1(), nil
 }
 
-func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expired bool) {
+// liftedIn records, in the transaction that lifts a freeze, its
+// freeze_lifted audit and the restart of the timeouts it held back.
+func liftedIn(ctx context.Context, tx *store.Store, actor string, f store.Freeze, now time.Time, expired bool) error {
+	if _, err := tx.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, now); err != nil {
+		return err
+	}
 	details := freezeDetails(f)
 	if expired {
 		details["expired"] = true
 	}
-	s.audit(ctx, actor, "freeze_lifted", freezeTarget(f), details)
+	return auditIn(ctx, tx, actor, "freeze_lifted", freezeTarget(f), details)
+}
+
+func auditIn(ctx context.Context, tx *store.Store, actor, action, target string, details map[string]any) error {
+	_, err := tx.RecordAudit(ctx, store.AuditEntry{Actor: actor, Action: action, Target: target, Details: details})
+	return err
+}
+
+func (s *Service) lifted(ctx context.Context, f store.Freeze) {
 	s.refreshFreezeGauge(ctx)
 	s.eachInFlightApply(ctx, f, func(run store.Run, rows []store.RunStack) {
 		still, err := s.activeFreeze(ctx, s.st, run.RepoID)
@@ -132,8 +150,9 @@ func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expi
 }
 
 // expireFreezes lifts the freezes whose expiry has passed, as the
-// scheduler, restarting in the same transaction the timeout of the unsent
-// dispatches they held back, and resumes what they held back.
+// scheduler, auditing them and restarting the timeout of the unsent
+// dispatches they held back in the same transaction, and resumes what they
+// held back.
 func (s *Service) expireFreezes(ctx context.Context, now time.Time) error {
 	var expired []store.Freeze
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
@@ -142,7 +161,7 @@ func (s *Service) expireFreezes(ctx context.Context, now time.Time) error {
 			return err
 		}
 		for _, f := range expired {
-			if _, err := tx.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, now); err != nil {
+			if err := liftedIn(ctx, tx, schedulerActor, f, now, true); err != nil {
 				return err
 			}
 		}
@@ -152,7 +171,7 @@ func (s *Service) expireFreezes(ctx context.Context, now time.Time) error {
 		return storeErr(err, "expire freezes")
 	}
 	for _, f := range expired {
-		s.lifted(ctx, schedulerActor, f, true)
+		s.lifted(ctx, f)
 	}
 	return nil
 }
