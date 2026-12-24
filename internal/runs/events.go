@@ -626,30 +626,7 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 			}
 		}
 	}
-	var (
-		run     store.Run
-		changed []store.RunStack
-	)
-	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		var err error
-		if run, changed, err = markCarriedUnknown(ctx, tx, d, jobs); err != nil {
-			return err
-		}
-		if _, err := tx.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
-			return storeErr(err, "complete dispatch %s", d.ID)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	for _, rs := range changed {
-		s.m.StackFinished(run.Mode, rs.Status, 0)
-	}
-	if run.Status == v1.RunCancelled && run.CancelledBy != "" {
-		warning = ""
-	}
-	return s.settleUnknown(ctx, run, changed, warning)
+	return s.markVanished(ctx, d, conclusion, jobs, warning)
 }
 
 func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt int) ([]gh.WorkflowJob, bool, error) {
@@ -680,13 +657,26 @@ func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt in
 	return jobs, false, nil
 }
 
-func (s *Service) markVanished(ctx context.Context, d store.Dispatch, jobs []gh.WorkflowJob, warning string) error {
-	run, changed, err := markCarriedUnknown(ctx, s.st, d, jobs)
-	for _, rs := range changed {
-		s.m.StackFinished(run.Mode, rs.Status, 0)
-	}
+func (s *Service) markVanished(ctx context.Context, d store.Dispatch, conclusion string, jobs []gh.WorkflowJob, warning string) error {
+	var (
+		run     store.Run
+		changed []store.RunStack
+	)
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if run, changed, err = markCarriedUnknown(ctx, tx, d, jobs); err != nil {
+			return err
+		}
+		if _, err := tx.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
+			return storeErr(err, "complete dispatch %s", d.ID)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
+	}
+	for _, rs := range changed {
+		s.m.StackFinished(run.Mode, rs.Status, 0)
 	}
 	if run.Status == v1.RunCancelled && run.CancelledBy != "" {
 		warning = ""
