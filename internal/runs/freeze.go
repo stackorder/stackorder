@@ -84,7 +84,16 @@ func (s *Service) SetFreeze(ctx context.Context, actor string, repo *store.Repo,
 // checks of the other applies in its scope are rendered again. The caller
 // authorizes actor.
 func (s *Service) LiftFreeze(ctx context.Context, actor string, id uuid.UUID) (v1.Freeze, error) {
-	f, err := s.st.LiftFreeze(ctx, id, actor, s.now())
+	now := s.now()
+	var f store.Freeze
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if f, err = tx.LiftFreeze(ctx, id, actor, now); err != nil {
+			return err
+		}
+		_, err = tx.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, now)
+		return err
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return v1.Freeze{}, principal.Wrap(principal.ErrNotFound, "freeze %s is not active", id)
 	}
@@ -102,9 +111,6 @@ func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expi
 	}
 	s.audit(ctx, actor, "freeze_lifted", freezeTarget(f), details)
 	s.refreshFreezeGauge(ctx)
-	if _, err := s.st.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, s.now()); err != nil {
-		s.log.WarnContext(ctx, "restart the timeout of the dispatches a lifted freeze held back", "freeze_id", f.ID, "error", err)
-	}
 	s.eachInFlightApply(ctx, f, func(run store.Run, rows []store.RunStack) {
 		still, err := s.activeFreeze(ctx, s.st, run.RepoID)
 		if err != nil {
@@ -126,9 +132,22 @@ func (s *Service) lifted(ctx context.Context, actor string, f store.Freeze, expi
 }
 
 // expireFreezes lifts the freezes whose expiry has passed, as the
-// scheduler, and resumes what they held back.
+// scheduler, restarting in the same transaction the timeout of the unsent
+// dispatches they held back, and resumes what they held back.
 func (s *Service) expireFreezes(ctx context.Context, now time.Time) error {
-	expired, err := s.st.ExpireFreezes(ctx, now)
+	var expired []store.Freeze
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if expired, err = tx.ExpireFreezes(ctx, now); err != nil {
+			return err
+		}
+		for _, f := range expired {
+			if _, err := tx.RestartHeldDispatches(ctx, f.RepoID, f.IncludeDrift, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return storeErr(err, "expire freezes")
 	}
