@@ -137,14 +137,15 @@ func (s *Store) AbandonUnsentDispatch(ctx context.Context, id uuid.UUID, conclus
 	return out, wrap(op, err)
 }
 
-// RestartUnsentDispatch moves the dispatched_at of a dispatch that was
-// never sent, bound to a workflow run or completed to at, so the time a
-// freeze held it back does not count towards its timeout. It reports
-// whether it moved it.
+// RestartUnsentDispatch moves forward to at the dispatched_at of a
+// dispatch that was never sent, bound to a workflow run or completed, so
+// the time a freeze held it back does not count towards its timeout. It
+// reports whether it moved it; a later dispatched_at is kept.
 func (s *Store) RestartUnsentDispatch(ctx context.Context, id uuid.UUID, at time.Time) (bool, error) {
 	tag, err := s.db.Exec(ctx, `
 		UPDATE dispatches SET dispatched_at = $2
-		WHERE id = $1 AND sent_at IS NULL AND workflow_run_id IS NULL AND completed_at IS NULL`, id, at)
+		WHERE id = $1 AND sent_at IS NULL AND workflow_run_id IS NULL AND completed_at IS NULL
+			AND dispatched_at < $2`, id, at)
 	if err != nil {
 		return false, wrap("restart unsent dispatch", err)
 	}
