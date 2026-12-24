@@ -1140,9 +1140,10 @@ and its stacks' can leave, and settles once no row is still running:
 `runs.cancel_settled_at`
 (`ClaimCancelSettle`) is claimed first, so it posts the "cancelled" reply
 and settles the locks at most once, and an error after the claim is not
-retried, while reconcile (`settleCancelledRuns`) settles a cancelled run
-that finished over a minute ago and has not claimed its settlement, as a
-stop between the cancel and its settlement leaves; the reply says the locks were released only when the release
+retried, while reconcile (`settleCancelledRuns`, which pages through every
+such run) settles a cancelled run that finished over a minute ago and has
+not claimed its settlement, as a stop between the cancel and its settlement
+leaves, and queues a render when that cancels stacks; the reply says the locks were released only when the release
 succeeded. A non-comment apply releases them as on any finish; a
 comment-triggered one releases them only when no apply of the pull request
 reached any of its stacks (`ReachedStacks`, which skips `cancelled` rows),
