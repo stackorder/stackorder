@@ -614,22 +614,37 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 		case d.Mode != v1.ModeApply || d.WorkflowRunID == nil:
 			d.Conclusion = conclusion
 		case attempt <= 1:
-			var err error
-			if jobs, err = s.dispatchJobs(ctx, d, attempt); err != nil {
+			var (
+				rerun bool
+				err   error
+			)
+			if jobs, rerun, err = s.dispatchJobs(ctx, d, attempt); err != nil {
 				return err
 			}
-			d.Conclusion = conclusion
+			if !rerun {
+				d.Conclusion = conclusion
+			}
 		}
 	}
-	run, changed, err := markCarriedUnknown(ctx, s.st, d, jobs)
-	for _, rs := range changed {
-		s.m.StackFinished(run.Mode, rs.Status, 0)
-	}
+	var (
+		run     store.Run
+		changed []store.RunStack
+	)
+	err := s.st.InTx(ctx, func(tx *store.Store) error {
+		var err error
+		if run, changed, err = markCarriedUnknown(ctx, tx, d, jobs); err != nil {
+			return err
+		}
+		if _, err := tx.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
+			return storeErr(err, "complete dispatch %s", d.ID)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	if _, err := s.st.CompleteDispatch(ctx, d.ID, conclusion); err != nil {
-		return storeErr(err, "complete dispatch %s", d.ID)
+	for _, rs := range changed {
+		s.m.StackFinished(run.Mode, rs.Status, 0)
 	}
 	if run.Status == v1.RunCancelled && run.CancelledBy != "" {
 		warning = ""
@@ -637,14 +652,14 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 	return s.settleUnknown(ctx, run, changed, warning)
 }
 
-func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt int) ([]gh.WorkflowJob, error) {
+func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt int) ([]gh.WorkflowJob, bool, error) {
 	repo, err := s.st.GetRepo(ctx, d.RepoID)
 	if err != nil {
-		return nil, storeErr(err, "repository of dispatch %s", d.ID)
+		return nil, false, storeErr(err, "repository of dispatch %s", d.ID)
 	}
 	c, err := s.client(ctx, repo)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	var jobs []gh.WorkflowJob
 	if attempt > 0 {
@@ -653,9 +668,9 @@ func (s *Service) dispatchJobs(ctx context.Context, d store.Dispatch, attempt in
 		jobs, err = c.ListWorkflowJobs(ctx, repo.FullName, *d.WorkflowRunID)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("runs: jobs of workflow run %d: %w", *d.WorkflowRunID, err)
+		return nil, false, fmt.Errorf("runs: jobs of workflow run %d: %w", *d.WorkflowRunID, err)
 	}
-	return jobs, nil
+	return jobs, false, nil
 }
 
 func (s *Service) markVanished(ctx context.Context, d store.Dispatch, jobs []gh.WorkflowJob, warning string) error {
