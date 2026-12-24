@@ -29,10 +29,21 @@ type Dispatch struct {
 	SentAt      *time.Time `db:"sent_at"`
 	CompletedAt *time.Time `db:"completed_at"`
 	Conclusion  string     `db:"conclusion"`
+	// HeldAt is when a freeze last held the dispatch back unsent; nil when none did.
+	HeldAt *time.Time `db:"held_at"`
+}
+
+// TimeoutFrom is when the timeout of a dispatch never sent starts: its
+// dispatch time, or the last time a freeze held it back when later.
+func (d Dispatch) TimeoutFrom() time.Time {
+	if d.HeldAt != nil && d.HeldAt.After(d.DispatchedAt) {
+		return *d.HeldAt
+	}
+	return d.DispatchedAt
 }
 
 const dispatchCols = `d.id, d.run_id, r.repo_id, d.wave, d.environment, d.mode, d.chunk, d.workflow_run_id,
-	d.dispatched_at, d.sent_at, d.completed_at, d.conclusion`
+	d.dispatched_at, d.sent_at, d.completed_at, d.conclusion, d.held_at`
 
 const dispatchSelect = `SELECT ` + dispatchCols + ` FROM dispatches d JOIN runs r ON r.id = d.run_id`
 
@@ -137,32 +148,33 @@ func (s *Store) AbandonUnsentDispatch(ctx context.Context, id uuid.UUID, conclus
 	return out, wrap(op, err)
 }
 
-// RestartUnsentDispatch moves forward to at the dispatched_at of a
-// dispatch that was never sent, bound to a workflow run or completed, so
-// the time a freeze held it back does not count towards its timeout. It
-// reports whether it moved it; a later dispatched_at is kept.
+// RestartUnsentDispatch moves forward to at the held_at of a dispatch that
+// was never sent, bound to a workflow run or completed, so the time a
+// freeze held it back does not count towards its timeout, while its
+// dispatched_at still bounds the search for its workflow run. It reports
+// whether it moved it; a later time is kept.
 func (s *Store) RestartUnsentDispatch(ctx context.Context, id uuid.UUID, at time.Time) (bool, error) {
 	tag, err := s.db.Exec(ctx, `
-		UPDATE dispatches SET dispatched_at = $2
+		UPDATE dispatches SET held_at = $2
 		WHERE id = $1 AND sent_at IS NULL AND workflow_run_id IS NULL AND completed_at IS NULL
-			AND dispatched_at < $2`, id, at)
+			AND GREATEST(dispatched_at, held_at) < $2`, id, at)
 	if err != nil {
 		return false, wrap("restart unsent dispatch", err)
 	}
 	return tag.RowsAffected() == 1, nil
 }
 
-// RestartHeldDispatches moves to at the dispatched_at of every dispatch
+// RestartHeldDispatches moves to at the held_at of every dispatch
 // never sent, bound to a workflow run or completed that a freeze of repoID,
 // or of every repository when it is nil, held back: of an apply that is not
 // manual, and of a drift check when includeDrift. It returns how many it
 // moved.
 func (s *Store) RestartHeldDispatches(ctx context.Context, repoID *int64, includeDrift bool, at time.Time) (int64, error) {
 	tag, err := s.db.Exec(ctx, `
-		UPDATE dispatches d SET dispatched_at = $1
+		UPDATE dispatches d SET held_at = $1
 		FROM runs r
 		WHERE r.id = d.run_id AND d.sent_at IS NULL AND d.workflow_run_id IS NULL AND d.completed_at IS NULL
-			AND d.dispatched_at < $1 AND ($2::bigint IS NULL OR r.repo_id = $2)
+			AND GREATEST(d.dispatched_at, d.held_at) < $1 AND ($2::bigint IS NULL OR r.repo_id = $2)
 			AND ((r.mode = $3 AND r.trigger <> $4) OR (r.mode = $5 AND $6))`,
 		at, repoID, v1.ModeApply, v1.TriggerManual, v1.ModeDrift, includeDrift)
 	if err != nil {

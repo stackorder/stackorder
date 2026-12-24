@@ -11,3 +11,5 @@ CREATE TABLE freezes (
 );
 
 CREATE UNIQUE INDEX freezes_one_active_per_scope ON freezes ((COALESCE(repo_id, 0))) WHERE lifted_at IS NULL;
+
+ALTER TABLE dispatches ADD COLUMN held_at timestamptz;

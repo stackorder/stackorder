@@ -292,7 +292,7 @@ func TestAHeldDispatchOutlivesAFailedExpiryOfItsFreeze(t *testing.T) {
 
 	for _, stmt := range []string{
 		`CREATE FUNCTION refuse_restart() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'restart refused'; END $$`,
-		`CREATE TRIGGER refuse_restart BEFORE UPDATE OF dispatched_at ON dispatches FOR EACH ROW EXECUTE FUNCTION refuse_restart()`,
+		`CREATE TRIGGER refuse_restart BEFORE UPDATE OF held_at ON dispatches FOR EACH ROW EXECUTE FUNCTION refuse_restart()`,
 	} {
 		_, err := e.st.Pool().Exec(e.ctx, stmt)
 		require.NoError(t, err)
@@ -308,6 +308,28 @@ func TestAHeldDispatchOutlivesAFailedExpiryOfItsFreeze(t *testing.T) {
 	e.clock.Advance(2 * time.Minute)
 	require.NoError(t, e.svc.Reconcile(e.ctx))
 	assert.Len(t, e.gh.Dispatches(), 2)
+}
+
+func TestAHeldDispatchStillLooksForItsWorkflowRunFromItsDispatch(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.FailNext(dispatchRoute, http.StatusServiceUnavailable, 2)
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	e.freeze(&e.repo, v1.CreateFreezeRequest{})
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	require.Empty(t, e.gh.Dispatches())
+	ds, err := e.st.ListDispatches(e.ctx, uuid.MustParse(apply.ID))
+	require.NoError(t, err)
+	require.NotEmpty(t, ds)
+	e.gh.AddWorkflowRun(repoName, gh.WorkflowRun{Path: ".github/workflows/stackorder-run.yml", Event: "workflow_dispatch",
+		DisplayTitle: "stackorder apply " + apply.ID + " wave 0", Status: gh.RunStatusInProgress, CreatedAt: ds[0].DispatchedAt})
+
+	e.closePull(7)
+	e.clock.Advance(5 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	assert.Equal(t, map[string]int{vpc: 7, staging: 7}, e.locks(), "a stopped apply keeps the locks of its held wave while GitHub lists a workflow run, created at its dispatch, that may be its own")
 }
 
 func TestAFreezeDuringARateLimitWaitStopsTheRetryOfTheSend(t *testing.T) {

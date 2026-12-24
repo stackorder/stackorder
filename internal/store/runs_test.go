@@ -709,21 +709,23 @@ func TestRestartUnsentDispatch(t *testing.T) {
 	assert.True(t, moved)
 	got, err := f.s.GetDispatch(f.ctx, unsent.ID)
 	require.NoError(t, err)
-	assert.True(t, at.Equal(got.DispatchedAt))
+	assert.True(t, at.Equal(got.TimeoutFrom()))
+	assert.True(t, unsent.DispatchedAt.Equal(got.DispatchedAt), "the dispatch time still bounds the search for its workflow run")
 
 	moved, err = f.s.RestartUnsentDispatch(f.ctx, unsent.ID, at.Add(-time.Minute))
 	require.NoError(t, err)
 	assert.False(t, moved, "an older time does not move a dispatch back")
 	got, err = f.s.GetDispatch(f.ctx, unsent.ID)
 	require.NoError(t, err)
-	assert.True(t, at.Equal(got.DispatchedAt))
+	assert.True(t, at.Equal(got.TimeoutFrom()))
 
 	moved, err = f.s.RestartUnsentDispatch(f.ctx, sent.ID, at)
 	require.NoError(t, err)
 	assert.False(t, moved, "a sent dispatch keeps its time")
 	got, err = f.s.GetDispatch(f.ctx, sent.ID)
 	require.NoError(t, err)
-	assert.True(t, sent.DispatchedAt.Equal(got.DispatchedAt))
+	assert.Nil(t, got.HeldAt)
+	assert.True(t, sent.DispatchedAt.Equal(got.TimeoutFrom()))
 }
 
 func TestRestartHeldDispatches(t *testing.T) {
@@ -747,7 +749,7 @@ func TestRestartHeldDispatches(t *testing.T) {
 		t.Helper()
 		got, err := f.s.GetDispatch(f.ctx, d.ID)
 		require.NoError(t, err)
-		return at.Equal(got.DispatchedAt)
+		return at.Equal(got.TimeoutFrom()) && d.DispatchedAt.Equal(got.DispatchedAt)
 	}
 
 	at := apply.DispatchedAt.Add(time.Hour).UTC().Truncate(time.Microsecond)
