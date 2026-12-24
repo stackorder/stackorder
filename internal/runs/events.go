@@ -610,13 +610,16 @@ func (s *Service) completeDispatch(ctx context.Context, d store.Dispatch, conclu
 		if d.WorkflowRunID != nil {
 			warning = fmt.Sprintf("workflow run %d of the wave %d dispatch was cancelled in GitHub", *d.WorkflowRunID, d.Wave)
 		}
-		if d.Mode == v1.ModeApply && d.WorkflowRunID != nil {
+		switch {
+		case d.Mode != v1.ModeApply || d.WorkflowRunID == nil:
+			d.Conclusion = conclusion
+		case attempt <= 1:
 			var err error
 			if jobs, err = s.dispatchJobs(ctx, d, attempt); err != nil {
 				return err
 			}
+			d.Conclusion = conclusion
 		}
-		d.Conclusion = conclusion
 	}
 	run, changed, err := markCarriedUnknown(ctx, s.st, d, jobs)
 	for _, rs := range changed {
