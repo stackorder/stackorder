@@ -145,3 +145,42 @@ func TestCreateFreezeValidates(t *testing.T) {
 	_, err = f.s.CreateFreeze(f.ctx, store.NewFreeze{RepoID: &missing, Reason: "x", CreatedBy: "alice", At: now})
 	require.ErrorIs(t, err, store.ErrNotFound, "a freeze of an unknown repository is refused")
 }
+
+func TestCreateFreezeWaitsForTheHoldersOfFreezes(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	held, release := make(chan struct{}), make(chan struct{})
+	holder := make(chan error, 1)
+	go func() {
+		holder <- f.s.InTx(f.ctx, func(tx *store.Store) error {
+			if err := tx.HoldFreezes(f.ctx); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	require.NoError(t, f.s.InTx(f.ctx, func(tx *store.Store) error { return tx.HoldFreezes(f.ctx) }), "holders do not wait for each other")
+
+	created := make(chan error, 1)
+	go func() {
+		_, err := f.s.CreateFreeze(f.ctx, store.NewFreeze{RepoID: &f.repo.ID, Reason: "incident", CreatedBy: "alice", At: now})
+		created <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, f.s.Pool().QueryRow(f.ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`).Scan(&waiting))
+		return waiting > 0
+	}, 10*time.Second, 10*time.Millisecond, "setting a freeze waits for the holder")
+	assert.Empty(t, created)
+	_, err := f.s.ActiveFreeze(f.ctx, f.repo.ID, now)
+	require.ErrorIs(t, err, store.ErrNotFound, "the freeze is not set while a holder runs")
+
+	close(release)
+	require.NoError(t, <-holder)
+	require.NoError(t, <-created)
+	_, err = f.s.ActiveFreeze(f.ctx, f.repo.ID, now)
+	require.NoError(t, err)
+}
