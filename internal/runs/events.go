@@ -1388,7 +1388,7 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 	if err != nil {
 		return err
 	}
-	decide := func(state, comment string) error {
+	answer := func(ctx context.Context, state, comment string) error {
 		err := c.ReviewDeploymentProtectionRule(ctx, repo.FullName, runID, ev.Environment, state, comment)
 		var apiErr *gh.APIError
 		if errors.As(err, &apiErr) && apiErr.Status == http.StatusUnprocessableEntity {
@@ -1403,6 +1403,7 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 		})
 		return nil
 	}
+	decide := func(state, comment string) error { return answer(ctx, state, comment) }
 	d, found, err := s.dispatchForProtection(ctx, c, repo, runID, ev.Environment)
 	if err != nil {
 		return err
@@ -1426,12 +1427,23 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 	if run.Mode != v1.ModeApply {
 		return decide(gh.DeploymentApproved, "Stackorder "+string(run.Mode)+" dispatch of run "+run.ID.String()+": read-only, nothing is applied.")
 	}
-	frozen, err := s.activeFreeze(ctx, s.st, repo.ID)
-	if err != nil {
+	var frozen *store.Freeze
+	notFrozen := func(ctx context.Context) error {
+		f, err := s.activeFreeze(ctx, s.st, repo.ID)
+		if err == nil && f != nil {
+			frozen = f
+			return errFrozen
+		}
 		return err
 	}
-	if frozen != nil {
-		return decide(gh.DeploymentRejected, fmt.Sprintf("Stackorder run %s was not approved: %s. Start a new apply once the freeze is lifted.", run.ID, frozenMessage(*frozen)))
+	refuseFrozen := func(err error) error {
+		if errors.Is(err, errFrozen) {
+			return decide(gh.DeploymentRejected, fmt.Sprintf("Stackorder run %s was not approved: %s. Start a new apply once the freeze is lifted.", run.ID, frozenMessage(*frozen)))
+		}
+		return err
+	}
+	if err := notFrozen(ctx); err != nil {
+		return refuseFrozen(err)
 	}
 	rows, err := s.st.GetRunStacks(ctx, run.ID)
 	if err != nil {
@@ -1462,7 +1474,10 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 		}
 		return decide(gh.DeploymentRejected, report.RefusalComment("stackorder apply", res.failures, opts))
 	}
-	return decide(gh.DeploymentApproved, protectionApproval(run, ev.Environment, stacks, layers))
+	if err := notFrozen(ctx); err != nil {
+		return refuseFrozen(err)
+	}
+	return refuseFrozen(answer(gh.WithRetryCheck(ctx, notFrozen), gh.DeploymentApproved, protectionApproval(run, ev.Environment, stacks, layers)))
 }
 
 func (s *Service) dispatchForProtection(ctx context.Context, c *gh.Client, repo store.Repo, runID int64, environment string) (store.Dispatch, bool, error) {
