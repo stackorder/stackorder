@@ -45,6 +45,11 @@ func TestDecodeError(t *testing.T) {
 			wantCode: CodeLocked, wantMessage: "stacks/prod/vpc is locked by #12", wantIs: []error{ErrLocked, ErrRefused},
 		},
 		{
+			name: "frozen as 423", status: 423, body: `{"code":"frozen","message":"applies to acme/infra are frozen","details":{"freeze":{"id":"f"}}}`,
+			wantCode: "frozen", wantMessage: "applies to acme/infra are frozen", wantDetails: map[string]any{"freeze": map[string]any{"id": "f"}},
+			wantIs: []error{ErrLocked, ErrRefused},
+		},
+		{
 			name: "locked code on 409", status: 409, body: `{"code":"locked","message":"locked"}`,
 			wantCode: CodeLocked, wantMessage: "locked", wantIs: []error{ErrLocked, ErrConflict, ErrRefused},
 		},
