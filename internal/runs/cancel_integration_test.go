@@ -926,7 +926,8 @@ func TestReconcileTimesOutAnUnsentDispatchOfACancelledRunWhileGitHubFailsToListW
 	ds, err := e.st.ListDispatches(e.ctx, runID)
 	require.NoError(t, err)
 	require.Len(t, ds, 1)
-	assert.NotNil(t, ds[0].CompletedAt, "the dispatch times out though GitHub could not list workflow runs")
+	assert.NotNil(t, ds[0].CompletedAt, "the dispatch is closed though GitHub could not list workflow runs")
+	assert.Equal(t, gh.ConclusionCancelled, ds[0].Conclusion)
 	assert.Empty(t, e.gh.Dispatches(), "it is not resent")
 }
 
