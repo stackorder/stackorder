@@ -1,4 +1,5 @@
 import type {
+  FreezeList,
   GraphView,
   ModuleDetail,
   Overview,
@@ -29,6 +30,9 @@ import stacksJson from './stacks.json' with { type: 'json' };
 export function clone<T>(value: T): T {
   return structuredClone(value);
 }
+
+/** GET /v1/freezes: nothing is frozen. */
+export const noFreezes: FreezeList = { freezes: [], can_freeze_server: false };
 
 /** GET /v1/me: the signed-in user. */
 export const me = meJson as Whoami;
@@ -96,7 +100,7 @@ export const ids = {
 
 /** A canned API response keyed by method and path, without the query string; a string body is served as text/plain. */
 export interface FixtureRoute {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   pattern: RegExp;
   body: (url: URL) => unknown;
 }
@@ -105,6 +109,11 @@ export interface FixtureRoute {
 export const routes: FixtureRoute[] = [
   { method: 'GET', pattern: /^\/v1\/me$/, body: () => me },
   { method: 'GET', pattern: /^\/v1\/overview$/, body: () => overview },
+  {
+    method: 'GET',
+    pattern: /^\/v1\/freezes$/,
+    body: (url) => (url.searchParams.get('repo') ? { ...noFreezes, can_freeze: false } : noFreezes),
+  },
   { method: 'GET', pattern: /^\/v1\/repos$/, body: () => repos },
   {
     method: 'GET',

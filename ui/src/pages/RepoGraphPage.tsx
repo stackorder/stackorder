@@ -6,6 +6,7 @@ import type { Edge, GraphView, Run, StackDetail } from '../api/types';
 import { useResource } from '../api/useResource';
 import { AcknowledgeRemovalDialog } from '../components/AcknowledgeRemovalDialog';
 import { ErrorState } from '../components/ErrorState';
+import { Freezes } from '../components/Freezes';
 import { Graph, GraphLegend } from '../components/Graph';
 import { Loading } from '../components/Loading';
 import { RunLink, runTitle } from '../components/RunLink';
@@ -197,6 +198,7 @@ export function RepoGraphPage({ owner, repo }: { owner: string; repo: string }) 
           </p>
         )}
       </div>
+      <Freezes repo={fullName} />
       <div class="controls">
         <form
           class="controls__ref"

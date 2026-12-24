@@ -82,6 +82,21 @@ describe('OverviewPage', () => {
     expect(screen.getAllByText('None yet.')).toHaveLength(2);
   });
 
+  it('shows the active freezes above the counts', async () => {
+    renderWithApp(<OverviewPage />, {
+      handler: (c) =>
+        c.path === '/v1/freezes'
+          ? json({
+              freezes: [{ id: 'f1', reason: 'change freeze', include_drift: false, created_by: 'apikey:ops', created_at: '2026-09-28T07:00:00Z' }],
+              can_freeze_server: false,
+            })
+          : undefined,
+    });
+    const banner = await screen.findByRole('region', { name: 'Freezes' });
+    expect(banner).toHaveTextContent('Applies to every repository are frozen since');
+    expect(banner).toHaveTextContent('by apikey:ops: change freeze');
+  });
+
   it('shows an error and retries', async () => {
     let fail = true;
     const { calls } = renderWithApp(<OverviewPage />, {

@@ -462,6 +462,33 @@ details.card[open] > summary {
   color: var(--success-fg);
 }
 
+.freeze-banner {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--warning-fg);
+  border-radius: var(--radius);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.freeze-banner__list {
+  margin: 0 0 0.5rem;
+  padding-left: 1.1rem;
+}
+
+.freeze-banner__list li + li {
+  margin-top: 0.25rem;
+}
+
+.freeze-actions {
+  margin: 0 0 1rem;
+}
+
+.checkbox {
+  display: block;
+  margin: 0.75rem 0;
+}
+
 .form-error {
   margin: 0.5rem 0 0;
   color: var(--danger-fg);

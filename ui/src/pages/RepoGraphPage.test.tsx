@@ -30,6 +30,22 @@ describe('RepoGraphPage', () => {
     expect(calls.some((c) => c.path.startsWith('/v1/runs/'))).toBe(false);
   });
 
+  it('shows the freeze of the repository and lets an admin lift it', async () => {
+    const handler: Handler = (c) =>
+      c.path === '/v1/freezes'
+        ? json({
+            freezes: [{ id: 'f1', repo: 'acme/infra', reason: 'incident 42', include_drift: false, created_by: 'alice', created_at: '2026-09-28T07:00:00Z' }],
+            can_freeze: true,
+            can_freeze_server: false,
+          })
+        : undefined;
+    const { calls } = renderWithApp(page, { url: '/repos/acme/infra', handler });
+    const banner = await screen.findByRole('region', { name: 'Freezes' });
+    expect(banner).toHaveTextContent('Applies to acme/infra are frozen since');
+    expect(within(banner).getByRole('button', { name: 'Lift freeze' })).toBeInTheDocument();
+    expect(calls.find((c) => c.path === '/v1/freezes')?.search).toBe('?repo=acme%2Finfra');
+  });
+
   it('replays a run: affected set, waves and statuses', async () => {
     const { calls } = renderWithApp(page, { url: `/repos/acme/infra?run=${ids.run}` });
     const panel = await screen.findByRole('region', { name: 'Affected set' });

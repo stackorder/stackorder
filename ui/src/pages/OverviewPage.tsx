@@ -2,6 +2,7 @@ import { useApi } from '../api/context';
 import { RUN_STATUSES, STACK_STATUSES, type RunStatus, type StackStatus } from '../api/types';
 import { useResource } from '../api/useResource';
 import { ErrorState } from '../components/ErrorState';
+import { Freezes } from '../components/Freezes';
 import { Loading } from '../components/Loading';
 import { RunsTable } from '../components/RunsTable';
 import { StatusBadge, statusTone } from '../components/StatusBadge';
@@ -61,6 +62,7 @@ export function OverviewPage() {
   return (
     <div class="page">
       <h1>Overview</h1>
+      <Freezes />
       <dl class="stats">
         <div class="stat">
           <dt>Repositories</dt>

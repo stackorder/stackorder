@@ -586,6 +586,34 @@ export interface UnlockResponse {
   released: LockInfo[] | null;
 }
 
+/** A freeze of applies, of one repository or, without repo, of the whole server. */
+export interface Freeze {
+  id: string;
+  repo?: string;
+  reason: string;
+  include_drift: boolean;
+  created_by: string;
+  created_at: string;
+  expires_at?: string;
+  lifted_by?: string;
+  lifted_at?: string;
+}
+
+/** GET /v1/freezes: the active freezes the caller can see. */
+export interface FreezeList {
+  freezes: Freeze[] | null;
+  can_freeze?: boolean;
+  can_freeze_server: boolean;
+}
+
+/** Body of POST /v1/freezes; without repo it freezes the whole server. */
+export interface CreateFreezeRequest {
+  repo?: string;
+  reason: string;
+  include_drift?: boolean;
+  expires_at?: string;
+}
+
 /** One row of GET /v1/audit. */
 export interface AuditEntry {
   at: string;
