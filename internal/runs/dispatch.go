@@ -72,10 +72,10 @@ func (s *Service) dispatchWave(ctx context.Context, id uuid.UUID, wave int) erro
 			return nil
 		}
 	}
-	if stopped, err := s.closedBeforeWave(ctx, run, rows, wave); err != nil || stopped {
+	if held, err := s.holdFrozenWave(ctx, s.st, run, wave); err != nil || held {
 		return err
 	}
-	if held, err := s.holdFrozenWave(ctx, s.st, run, wave); err != nil || held {
+	if stopped, err := s.closedBeforeWave(ctx, run, rows, wave); err != nil || stopped {
 		return err
 	}
 	if wave > run.CurrentWave {
