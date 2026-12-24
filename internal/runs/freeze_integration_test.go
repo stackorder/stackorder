@@ -468,11 +468,14 @@ func TestFreezeRefusesAnOnMergeApply(t *testing.T) {
 	assert.InDelta(t, 7, refused[0].Details["pr"], 0)
 
 	e.lift(f)
+	_, err = e.st.Pool().Exec(e.ctx, `UPDATE audit SET target = 'acme/old-name' WHERE action = 'apply_frozen'`)
+	require.NoError(t, err, "the merge was refused under the repository's earlier name")
+	comments := len(e.comments(7))
 	require.NoError(t, e.svc.HandlePullRequest(e.ctx, merged))
 	runsOf, _, err = e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, Mode: v1.ModeApply})
 	require.NoError(t, err)
 	assert.Empty(t, runsOf, "a replay of the refused merge after the freeze does not apply it")
-	assert.Equal(t, body, e.lastComment(7), "nor comments it again")
+	assert.Len(t, e.comments(7), comments, "nor comments it again")
 }
 
 func TestFreezeRefusesAManualApply(t *testing.T) {
