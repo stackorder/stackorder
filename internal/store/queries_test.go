@@ -52,6 +52,30 @@ func TestCountAuditDetail(t *testing.T) {
 	assert.Zero(t, n, "entries before since are not counted")
 }
 
+func TestHasAudit(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.s.RecordAudit(f.ctx, store.AuditEntry{Actor: "octocat", Action: "apply_frozen", Target: "acme/infra",
+		Details: map[string]any{"repo_id": 100, "pr": 7, "sha": "abc"}})
+	require.NoError(t, err)
+	_, err = f.s.RecordAudit(f.ctx, store.AuditEntry{Actor: "octocat", Action: "command", Target: "acme/infra",
+		Details: map[string]any{"repo_id": 100, "sha": "def"}})
+	require.NoError(t, err)
+	for _, c := range []struct {
+		action  string
+		details map[string]any
+		want    bool
+	}{
+		{"apply_frozen", map[string]any{"repo_id": 100, "sha": "abc"}, true},
+		{"apply_frozen", map[string]any{"repo_id": 101, "sha": "abc"}, false},
+		{"apply_frozen", map[string]any{"repo_id": 100, "sha": "def"}, false},
+		{"command", map[string]any{"sha": "def"}, true},
+	} {
+		got, err := f.s.HasAudit(f.ctx, c.action, c.details)
+		require.NoError(t, err)
+		assert.Equal(t, c.want, got, "%s %v", c.action, c.details)
+	}
+}
+
 func TestLockKeySerialisesTransactions(t *testing.T) {
 	f := newFixture(t)
 	require.ErrorIs(t, f.s.LockKey(f.ctx, ""), store.ErrInvalid)
