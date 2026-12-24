@@ -719,6 +719,50 @@ func TestRestartUnsentDispatch(t *testing.T) {
 	assert.True(t, sent.DispatchedAt.Equal(got.DispatchedAt))
 }
 
+func TestRestartHeldDispatches(t *testing.T) {
+	f := newFixture(t)
+	other := f.addRepo(2, 200, "globex", "globex/platform")
+	unsent := func(p store.CreateRunParams) store.Dispatch {
+		t.Helper()
+		r := f.run(p)
+		d, _, err := f.s.CreateDispatch(f.ctx, r.ID, 0, "production", p.Mode)
+		require.NoError(t, err)
+		return d
+	}
+	apply := unsent(store.CreateRunParams{Mode: v1.ModeApply, Trigger: v1.TriggerComment})
+	drift := unsent(store.CreateRunParams{Mode: v1.ModeDrift, Trigger: v1.TriggerSchedule})
+	plan := unsent(store.CreateRunParams{Mode: v1.ModePlan})
+	elsewhere := unsent(store.CreateRunParams{RepoID: other.ID, Mode: v1.ModeApply, Trigger: v1.TriggerComment})
+	sent := unsent(store.CreateRunParams{Mode: v1.ModeApply, Trigger: v1.TriggerComment})
+	_, err := f.s.MarkDispatchSent(f.ctx, sent.ID)
+	require.NoError(t, err)
+	restarted := func(d store.Dispatch, at time.Time) bool {
+		t.Helper()
+		got, err := f.s.GetDispatch(f.ctx, d.ID)
+		require.NoError(t, err)
+		return at.Equal(got.DispatchedAt)
+	}
+
+	at := apply.DispatchedAt.Add(time.Hour).UTC().Truncate(time.Microsecond)
+	moved, err := f.s.RestartHeldDispatches(f.ctx, &f.repo.ID, false, at)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), moved)
+	assert.True(t, restarted(apply, at))
+	assert.False(t, restarted(drift, at), "a freeze without drift held no drift check")
+	assert.False(t, restarted(plan, at), "a freeze holds no plan")
+	assert.False(t, restarted(elsewhere, at), "a freeze of a repository holds nothing of another")
+	assert.False(t, restarted(sent, at), "a sent dispatch keeps its time")
+
+	later := at.Add(time.Hour)
+	moved, err = f.s.RestartHeldDispatches(f.ctx, nil, true, later)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), moved)
+	assert.True(t, restarted(apply, later))
+	assert.True(t, restarted(drift, later))
+	assert.True(t, restarted(elsewhere, later))
+	assert.False(t, restarted(plan, later))
+}
+
 func TestAbandonUnsentDispatch(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(store.CreateRunParams{Mode: v1.ModeDrift})

@@ -151,6 +151,25 @@ func (s *Store) RestartUnsentDispatch(ctx context.Context, id uuid.UUID, at time
 	return tag.RowsAffected() == 1, nil
 }
 
+// RestartHeldDispatches moves to at the dispatched_at of every dispatch
+// never sent, bound to a workflow run or completed that a freeze of repoID,
+// or of every repository when it is nil, held back: of an apply that is not
+// manual, and of a drift check when includeDrift. It returns how many it
+// moved.
+func (s *Store) RestartHeldDispatches(ctx context.Context, repoID *int64, includeDrift bool, at time.Time) (int64, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE dispatches d SET dispatched_at = $1
+		FROM runs r
+		WHERE r.id = d.run_id AND d.sent_at IS NULL AND d.workflow_run_id IS NULL AND d.completed_at IS NULL
+			AND d.dispatched_at < $1 AND ($2::bigint IS NULL OR r.repo_id = $2)
+			AND ((r.mode = $3 AND r.trigger <> $4) OR (r.mode = $5 AND $6))`,
+		at, repoID, v1.ModeApply, v1.TriggerManual, v1.ModeDrift, includeDrift)
+	if err != nil {
+		return 0, wrap("restart held dispatches", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // ListDispatches returns the dispatches of a run ordered by wave,
 // environment, chunk and dispatch time.
 func (s *Store) ListDispatches(ctx context.Context, runID uuid.UUID) ([]Dispatch, error) {
