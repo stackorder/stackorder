@@ -286,6 +286,9 @@ func (s *Service) createManualRun(ctx context.Context, p principal.Principal, re
 		frozen    *store.Freeze
 	)
 	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		if err := tx.HoldFreezes(ctx); err != nil {
+			return err
+		}
 		var err error
 		if frozen, err = s.activeFreeze(ctx, tx, repo.ID); err != nil {
 			return err

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
@@ -62,23 +63,44 @@ const freezeSelect = `SELECT ` + freezeCols + ` FROM freezes f` + freezeJoins
 
 const freezeActive = `f.lifted_at IS NULL AND (f.expires_at IS NULL OR f.expires_at > $1::timestamptz)`
 
+const freezesLockKey = "freezes"
+
 // CreateFreeze sets a freeze. A scope holds at most one freeze that is not
 // lifted, so a second one is ErrConflict, even when the first one has
-// expired but ExpireFreezes has not lifted it yet.
+// expired but ExpireFreezes has not lifted it yet. It waits for the
+// transactions that called HoldFreezes to end, so none of them commits
+// after it without having seen the freeze.
 func (s *Store) CreateFreeze(ctx context.Context, n NewFreeze) (Freeze, error) {
 	const op = "create freeze"
 	if n.Reason == "" || n.CreatedBy == "" || n.At.IsZero() {
 		return Freeze{}, invalid(op, "reason, creator and time are required")
 	}
-	out, err := queryOne[Freeze](ctx, s.db, `
-		WITH f AS (
-			INSERT INTO freezes (repo_id, reason, include_drift, created_by, created_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING *
-		)
-		SELECT `+freezeCols+` FROM f`+freezeJoins,
-		n.RepoID, n.Reason, n.IncludeDrift, n.CreatedBy, n.At, n.ExpiresAt)
+	var out Freeze
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, freezesLockKey); err != nil {
+			return err
+		}
+		var err error
+		out, err = queryOne[Freeze](ctx, tx, `
+			WITH f AS (
+				INSERT INTO freezes (repo_id, reason, include_drift, created_by, created_at, expires_at)
+				VALUES ($1, $2, $3, $4, $5, $6)
+				RETURNING *
+			)
+			SELECT `+freezeCols+` FROM f`+freezeJoins,
+			n.RepoID, n.Reason, n.IncludeDrift, n.CreatedBy, n.At, n.ExpiresAt)
+		return err
+	})
 	return out, wrap(op, err)
+}
+
+// HoldFreezes keeps CreateFreeze waiting until the transaction ends, so a
+// freeze the transaction does not see once it holds them is set only after
+// it commits. Holders do not wait for each other. It is only meaningful on a
+// Store handed to an InTx callback.
+func (s *Store) HoldFreezes(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`, freezesLockKey)
+	return wrap("hold freezes", err)
 }
 
 // GetFreeze returns a freeze, active or not.
