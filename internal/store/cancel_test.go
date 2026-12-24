@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -63,4 +64,40 @@ func TestCancelRun(t *testing.T) {
 	claimed, err = f.s.ClaimCancelSettle(f.ctx, other.ID)
 	require.NoError(t, err)
 	assert.False(t, claimed, "a run that was not cancelled has nothing to settle")
+}
+
+func TestUnsettledCancelledRunsPages(t *testing.T) {
+	f := newFixture(t)
+	var cancelled []uuid.UUID
+	for range 3 {
+		run := f.run(store.CreateRunParams{Mode: v1.ModeApply, Status: v1.RunApplying, PRNumber: 7})
+		_, err := f.s.CancelRun(f.ctx, run.ID, "alice", false)
+		require.NoError(t, err)
+		cancelled = append(cancelled, run.ID)
+	}
+	settled := f.run(store.CreateRunParams{Mode: v1.ModeApply, Status: v1.RunApplying, PRNumber: 8})
+	_, err := f.s.CancelRun(f.ctx, settled.ID, "alice", false)
+	require.NoError(t, err)
+	claimed, err := f.s.ClaimCancelSettle(f.ctx, settled.ID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	f.run(store.CreateRunParams{Mode: v1.ModeApply, Status: v1.RunApplying, PRNumber: 9})
+
+	var got []uuid.UUID
+	var after *store.Run
+	for {
+		page, err := f.s.UnsettledCancelledRuns(f.ctx, time.Now().Add(time.Minute), after, 1)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		require.Len(t, page, 1)
+		got = append(got, page[0].ID)
+		after = &page[0]
+	}
+	assert.ElementsMatch(t, cancelled, got, "every unsettled cancelled run is reached, page by page, and no other run")
+
+	none, err := f.s.UnsettledCancelledRuns(f.ctx, time.Now().Add(-time.Hour), nil, 10)
+	require.NoError(t, err)
+	assert.Empty(t, none, "a run cancelled after the cutoff waits for its own settlement")
 }
