@@ -123,6 +123,9 @@ type Options struct {
 	// head commit removes; the resolve check and the sticky comment list
 	// them.
 	Removed []v1.RemovedStack
+	// Freeze is the freeze covering the repository, nil when none does; the
+	// sticky comment and the apply roll-up check show it.
+	Freeze *Freeze
 }
 
 // Overtaken is the apply that made the saved plan of a stack stale: a
