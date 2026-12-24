@@ -17,7 +17,10 @@ import (
 	"github.com/stackorder/stackorder/internal/store"
 )
 
-const serverFreezeTarget = "server"
+const (
+	serverFreezeTarget = "server"
+	auditApplyFrozen   = "apply_frozen"
+)
 
 var errFrozen = errors.New("runs: applies are frozen")
 

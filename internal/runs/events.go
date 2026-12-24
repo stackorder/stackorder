@@ -290,7 +290,12 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 			return err
 		}
 		runs, _, err := tx.ListRuns(ctx, store.RunFilter{RepoID: repo.ID, PRNumber: pr.Number, SHA: sha, Mode: v1.ModeApply, Limit: 1})
-		existing = len(runs) > 0
+		if err != nil || len(runs) > 0 {
+			existing = len(runs) > 0
+			return err
+		}
+		refused, err := tx.CountAuditDetail(ctx, auditApplyFrozen, repo.FullName, "sha", sha, time.Time{})
+		existing = refused > 0
 		return err
 	})
 	if err != nil {
@@ -347,8 +352,13 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	return nil
 }
 
+// refuseFrozenMerge records the refusal of a merge a freeze stopped before
+// commenting it, so a replay of the merge after the freeze does not apply
+// it.
 func (s *Service) refuseFrozenMerge(ctx context.Context, repo store.Repo, pr *gh.PullRequest, sha, merger, cmd string, f store.Freeze) error {
-	s.audit(ctx, merger, "apply_frozen", repo.FullName, withDetail(withDetail(withDetail(freezeDetails(f), "repo", repo.FullName), "pr", pr.Number), "sha", sha))
+	if err := s.recordAudit(ctx, merger, auditApplyFrozen, repo.FullName, withDetail(withDetail(withDetail(freezeDetails(f), "repo", repo.FullName), "pr", pr.Number), "sha", sha)); err != nil {
+		return storeErr(err, "record the frozen merge of #%d", pr.Number)
+	}
 	s.comment(ctx, repo, pr.Number, report.FrozenRefusal(cmd, *reportFreeze(&f), true))
 	return nil
 }
