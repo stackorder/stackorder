@@ -108,6 +108,15 @@ func (s *Service) findOrCreatePlanRun(ctx context.Context, p store.CreateRunPara
 		run, err := tx.FindOpenRun(ctx, p.RepoID, p.SHA, p.PRNumber, p.Mode)
 		switch {
 		case err == nil && reusablePlanRun(run, p):
+			if err := tx.LockKey(ctx, dispatchKey(run.ID)); err != nil {
+				return err
+			}
+			if run, err = tx.GetRun(ctx, run.ID); err != nil {
+				return err
+			}
+			if run.Status.Terminal() {
+				break
+			}
 			out = run
 			if p.WorkflowRunID == 0 || (run.WorkflowRunID == p.WorkflowRunID && run.WorkflowRunAttempt == p.WorkflowRunAttempt) {
 				return nil
