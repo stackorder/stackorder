@@ -119,6 +119,41 @@ describe('Freezes', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('acme/infra is already frozen');
   });
 
+  it('says when the freezes cannot be loaded and loads them again on retry', async () => {
+    let fail = true;
+    const handler: Handler = (c) => {
+      if (c.method !== 'GET' || c.path !== '/v1/freezes') return undefined;
+      if (fail) return json({ code: 'internal', message: 'database unavailable' }, 500);
+      return json({ freezes: [repoFreeze], can_freeze: true, can_freeze_server: false });
+    };
+    renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load the freezes: database unavailable');
+    fail = false;
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/Applies to acme\/infra are frozen/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the freezes it showed and warns when a refresh fails', async () => {
+    let loads = 0;
+    const handler: Handler = (c) => {
+      if (c.method === 'GET' && c.path === '/v1/freezes') {
+        loads += 1;
+        if (loads > 1) return json({ code: 'internal', message: 'database unavailable' }, 500);
+        return json({ freezes: [serverFreeze, repoFreeze], can_freeze: true, can_freeze_server: false });
+      }
+      if (c.method === 'DELETE') return json({ ...repoFreeze, lifted_by: 'octocat' });
+      return undefined;
+    };
+    renderWithApp(<Freezes repo="acme/infra" />, { handler });
+    fireEvent.click(await screen.findByRole('button', { name: 'Lift freeze' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not refresh the freezes; they may be out of date: database unavailable',
+    );
+    expect(within(screen.getByRole('region', { name: 'Freezes' })).getAllByRole('listitem')).toHaveLength(2);
+  });
+
   it('offers a server-wide freeze on the overview only to those who may set one', async () => {
     renderWithApp(<Freezes />, { handler: serve([{ freezes: [], can_freeze_server: true }]) });
     fireEvent.click(await screen.findByRole('button', { name: 'Freeze every repository…' }));
