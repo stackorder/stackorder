@@ -23,7 +23,7 @@ Plans, re-runs of plans, `stackorder unlock`, `stackorder cancel` and every read
 
 The freeze shows on the UI's overview and repository pages, and on the sticky comment and the `stackorder/apply` check of a pull request each time they are rendered. Setting a freeze renders the applies it holds back again at once; other pull requests show it from their next update, and keep showing a lifted freeze until then. The `stackorder_freezes_active` gauge counts the active freezes by `scope`, `repository` or `server`; see [Metrics](/reference/metrics).
 
-A repository holds at most one freeze, and the server one server-wide freeze. When both cover a repository, the one set first is the one refusals name, and its applies stay held until both are lifted.
+A repository holds at most one freeze, and the server one server-wide freeze. When both cover a repository, the one set first is the one refusals name, its applies stay held until both are lifted, and its drift checks stop while either of them has `include_drift`.
 
 ## Set and lift a freeze {#set-and-lift}
 
