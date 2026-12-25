@@ -158,3 +158,18 @@ func TestEmptyPlansTakenBeforeAnEarlierApplyFinishedKeepTheApplyCheckPending(t *
 	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion)
 	assert.Equal(t, "Nothing to apply: every plan is empty", checks[len(checks)-1].Output.Title)
 }
+
+func TestAnotherPullRequestsLockOnAnEmptyPlanDoesNotRefuseTheApply(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(8, newHeadSHA, map[string]int{vpc: 1})
+	e.comment(8, applier, "stackorder apply")
+	require.Equal(t, map[string]int{vpc: 8}, e.locks())
+
+	e.plannedWith(7, headSHA, map[string]int{eks: 1})
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	statuses := stackStatuses(apply)
+	assert.Equal(t, v1.StackNoop, statuses[vpc], "the apply skips the empty plan of the stack #8 holds")
+	assert.Equal(t, v1.StackPlanned, statuses[eks])
+	assert.Equal(t, map[string]int{vpc: 8, eks: 7}, e.locks())
+}

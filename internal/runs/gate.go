@@ -212,7 +212,7 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		res.overridable(in, gateChecks(res.view, res.keys))
 	}
 	if in.layers&layerLocks != 0 {
-		f, err := s.gateLocks(ctx, in, res.keys)
+		f, err := s.gateLocks(ctx, in, res.view.lockedAtApply(res.keys))
 		if err != nil {
 			return res, err
 		}
@@ -920,6 +920,13 @@ func gateChecks(view planView, keys []string) []report.GateFailure {
 		}
 	}
 	return out
+}
+
+func (v planView) lockedAtApply(keys []string) []string {
+	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool {
+		rs, ok := v.stored[key]
+		return ok && v.plannedNoop(rs)
+	})
 }
 
 func (s *Service) gateLocks(ctx context.Context, in gateInput, keys []string) ([]report.GateFailure, error) {
