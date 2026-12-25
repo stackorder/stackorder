@@ -276,7 +276,8 @@ func (c *Command) checkVariant() string {
 // CanonicalAddress parses addr as Terraform and OpenTofu parse a -replace
 // address, such as aws_instance.web[0] or
 // module.app["blue"].aws_instance.web["a"], and returns it in the form their
-// plans write it, so aws_instance.web["\u0061"] becomes aws_instance.web["a"].
+// plans write it, so aws_instance.web["\u0061"] becomes aws_instance.web["a"]
+// and Terraform's optional resource. prefix is dropped.
 // ok is false unless addr is the address of a managed resource or resource
 // instance.
 func CanonicalAddress(addr string) (canonical string, ok bool) {
@@ -304,12 +305,14 @@ func CanonicalAddress(addr string) (canonical string, ok bool) {
 		}
 	}
 	i := 0
-	for ; len(parts)-i > 2; i += 2 {
-		if parts[i] != "module" {
-			return "", false
-		}
+	for len(parts)-i > 2 && parts[i] == "module" {
+		i += 2
 	}
-	if len(parts)-i != 2 || keyed[i] || parts[i] == "data" || parts[i] == "module" {
+	if len(parts)-i == 3 && parts[i] == "resource" && !keyed[i] {
+		parts = slices.Delete(parts, i, i+1)
+		keyed[i], keyed[i+1] = keyed[i+1], keyed[i+2]
+	}
+	if len(parts)-i != 2 || keyed[i] || slices.Contains([]string{"data", "module", "resource"}, parts[i]) {
 		return "", false
 	}
 	return strings.Join(parts, "."), true
