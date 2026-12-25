@@ -169,9 +169,17 @@ func TestRunsToV1SumsUpStacks(t *testing.T) {
 
 	empty := f.run(store.CreateRunParams{SHA: "s2", PRNumber: 2})
 
-	got, err := f.s.RunsToV1(f.ctx, []store.Run{planned, apply, empty})
+	refreshOnly := f.run(store.CreateRunParams{SHA: "s3", PRNumber: 3, Status: v1.RunPlanned})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, refreshOnly.ID, []store.RunStack{
+		{StackID: ids["stacks/a"], Status: v1.StackPlanned, Variant: &v1.PlanVariant{RefreshOnly: true},
+			Summary: &v1.PlanSummary{Drifts: 2, Drifted: []string{"aws_s3_bucket.a", "aws_s3_bucket.b"}}},
+		{StackID: ids["stacks/b"], Status: v1.StackPlanned, Variant: &v1.PlanVariant{RefreshOnly: true},
+			Summary: &v1.PlanSummary{Drifts: 1, Drifted: []string{"aws_s3_bucket.c"}}},
+	}))
+
+	got, err := f.s.RunsToV1(f.ctx, []store.Run{planned, apply, empty, refreshOnly})
 	require.NoError(t, err)
-	require.Len(t, got, 3)
+	require.Len(t, got, 4)
 
 	assert.Equal(t, planned.ID.String(), got[0].ID)
 	assert.Equal(t, 7, got[0].StackCount)
@@ -186,6 +194,10 @@ func TestRunsToV1SumsUpStacks(t *testing.T) {
 	assert.Zero(t, got[2].StackCount)
 	assert.Nil(t, got[2].StackKeys)
 	assert.Nil(t, got[2].Summary)
+
+	require.NotNil(t, got[3].Summary)
+	assert.Equal(t, &v1.PlanSummary{Drifts: 3}, got[3].Summary, "a refresh-only run sums up its drift")
+	assert.False(t, got[3].Summary.Empty())
 
 	none, err := f.s.RunsToV1(f.ctx, nil)
 	require.NoError(t, err)
