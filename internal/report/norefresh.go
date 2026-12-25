@@ -13,6 +13,10 @@ func noRefreshNote(p phase) string {
 		"so changes made outside Terraform or OpenTofu since the last refresh are neither shown nor corrected by the apply."
 }
 
+// NoRefreshNote renders the paragraph that marks a result of mode whose plan
+// skipped refreshing state.
+func NoRefreshNote(mode v1.RunMode) string { return noRefreshNote(modePhase(mode)) }
+
 func noRefreshSection(run v1.Run, stacks []v1.RunStack) string {
 	if run.Status == v1.RunSuperseded || phaseOf(run) == phaseDrift {
 		return ""

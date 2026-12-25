@@ -21,7 +21,7 @@ func bindValidate(t *testing.T, report *v1.ValidationReport, err error) {
 	}})
 }
 
-func report(diags ...v1.Diagnostic) *v1.ValidationReport {
+func validationReport(diags ...v1.Diagnostic) *v1.ValidationReport {
 	r := &v1.ValidationReport{Diagnostics: diags, Valid: true}
 	for _, d := range diags {
 		switch d.Severity {
@@ -37,7 +37,7 @@ func report(diags ...v1.Diagnostic) *v1.ValidationReport {
 
 func TestValidateValid(t *testing.T) {
 	h := newHarness(t)
-	bindValidate(t, report(), nil)
+	bindValidate(t, validationReport(), nil)
 	r := h.run("validate")
 	require.Equal(t, 0, r.code, r.stderr)
 	assert.Equal(t, "valid: no problems found\n", r.stdout)
@@ -45,7 +45,7 @@ func TestValidateValid(t *testing.T) {
 
 func TestValidateErrorsExitOne(t *testing.T) {
 	h := newHarness(t)
-	bindValidate(t, report(
+	bindValidate(t, validationReport(
 		v1.Diagnostic{Severity: v1.SeverityError, File: "stackorder.yaml", Line: 3, Message: `unknown field "bogus"`},
 		v1.Diagnostic{Severity: v1.SeverityError, Message: "dependency cycle: stacks/a -> stacks/b -> stacks/a"},
 	), nil)
@@ -57,7 +57,7 @@ func TestValidateErrorsExitOne(t *testing.T) {
 }
 
 func TestValidateWarningsExitZeroUnlessStrict(t *testing.T) {
-	warn := report(v1.Diagnostic{Severity: v1.SeverityWarning, Message: "stacks/app: a var file is missing"})
+	warn := validationReport(v1.Diagnostic{Severity: v1.SeverityWarning, Message: "stacks/app: a var file is missing"})
 
 	h := newHarness(t)
 	bindValidate(t, warn, nil)
@@ -76,7 +76,7 @@ func TestValidateWarningsExitZeroUnlessStrict(t *testing.T) {
 
 func TestValidateJSON(t *testing.T) {
 	h := newHarness(t)
-	want := report(v1.Diagnostic{Severity: v1.SeverityError, File: "stackorder.yaml", Line: 3, Message: `unknown field "bogus"`})
+	want := validationReport(v1.Diagnostic{Severity: v1.SeverityError, File: "stackorder.yaml", Line: 3, Message: `unknown field "bogus"`})
 	bindValidate(t, want, nil)
 	r := h.run("--format", "json", "validate")
 	require.Equal(t, 1, r.code)
@@ -87,7 +87,7 @@ func TestValidateJSON(t *testing.T) {
 
 func TestValidateRejectsDotFormat(t *testing.T) {
 	h := newHarness(t)
-	bindValidate(t, report(), nil)
+	bindValidate(t, validationReport(), nil)
 	r := h.run("--format", "dot", "validate")
 	require.Equal(t, 1, r.code)
 	assert.Contains(t, r.stderr, "--format dot is only supported by graph and affected")
