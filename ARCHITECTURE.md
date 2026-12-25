@@ -1289,7 +1289,8 @@ protection can pass. With `apply.skip_empty_plans`, `renderRollup` writes
 `stackorder/apply` from the plan roll-up the same way, through
 `report.EmptyPlansCheck`, when `planView.nothingToChange` holds (the head
 commit's plans are `planned`, every row is a planned no-op and no named
-check failed), `staleNoopKeys` finds no stale row and the newest comment
+check failed), `staleNoopKeys` finds no stale row (with the setting on it
+checks every planned no-op, not only `applied` ones) and the newest comment
 apply of the head SHA, if any, is `applied`, `failed` or a settled
 `cancelled` and every row's plan started after it settled
 (`emptyPlansOnly`, `planView.plannedAfter`); a failed or out-of-date plan
