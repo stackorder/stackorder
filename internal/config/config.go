@@ -223,6 +223,12 @@ func Validate(c *v1.RepoConfig) error {
 		}
 	}
 	validateTeams(add, "apply.allowed_teams", c.Apply.AllowedTeams)
+	if bg := c.Apply.BreakGlass; bg != nil {
+		if len(bg.Teams) == 0 {
+			add("apply.break_glass.teams: name at least one team")
+		}
+		validateTeams(add, "apply.break_glass.teams", bg.Teams)
+	}
 	validateOutputs(add, "outputs.", c.Outputs)
 	return errors.Join(errs...)
 }
