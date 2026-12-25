@@ -178,13 +178,16 @@ Inputs: `server-url` (required), `aws-role-arn`, `aws-role-arn-map`, `aws-role-s
 
 ### `run.yml` {#run-yml}
 
-Called from `stackorder-run.yml`, which the server dispatches once per wave and environment. One job, `run`, fans out over the `stacks` input with `fail-fast: false` and `max-parallel`, named `<mode> wave <n> <key>`. Each job:
+Called from `stackorder-run.yml`, which the server dispatches once per wave and environment. A `version` job resolves the `stackorder` release once, then one job, `run`, fans out over the `stacks` input with `fail-fast: false` and `max-parallel`, named `<mode> wave <n> <key>`. Each job:
 
 - runs under `environment: ${{ matrix.environment }}` and in the concurrency group `stackorder-stack-<key>`, without cancel-in-progress, and from v1.4.0 with `queue: max`, so up to 100 jobs of a stack wait in the order they were queued instead of a later one replacing the one waiting. The group orders only the jobs the server dispatches; pull request plans from `plan.yml` run outside it and wait for the state lock instead (see [Waiting for the state lock](/configuration/workflows#state-lock));
 - fails before checkout unless `mode` is `plan`, `apply` or `drift`;
 - checks out `sha`, falling back to the entry's `sha`, then to the dispatched ref;
 - installs the entry's tool and `stackorder`, exports `env`, selects and assumes the AWS role, restores the [plugin cache](/configuration/workflows#plugin-cache) (from v1.3.2, only when the stack has a lock file);
-- runs exactly one of the `plan`, `apply` or `drift` actions, according to `mode`.
+- runs exactly one of the `plan`, `apply` or `drift` actions, according to `mode`;
+- from v1.5.0, whatever the result, records the stack's result as a small JSON file and uploads it as the artifact `stackorder-result-<wave>-<job index>`, kept 30 days so that a re-run of the failed jobs still finds the results of the others. Neither step can fail the job.
+
+From v1.5.0 a `results` job, named `results ()` so that the server reads no stack key from its name, runs after every `run` job, even when some failed or were cancelled, with no environment and `permissions: {}`. It downloads the result artifacts of its workflow run and sets the [outputs](#run-yml-outputs). It needs `jq` on the runner, as the result step does.
 
 Inputs: `run-id`, `mode` and `stacks` (required), `wave`, `sha`, `server-url` (required), `aws-role-arn-map`, `aws-role-arn`, `aws-plan-role-arn`, `aws-role-session-name`, `aws-region`, `tool`, `tool-version`, `stackorder-version`, `runner`, `max-parallel`, `working-directory`, `env`. Secret: `env`, optional. An environment secret named `ENV` on the job's GitHub environment takes its place, but only when the caller passes `env`, even from an unset secret; without it the job gets an empty value. This is the runner's observed behaviour, which GitHub does not document. See [Passing the secret](/configuration/workflows#env-secret).
 
@@ -193,6 +196,45 @@ Inputs: `run-id`, `mode` and `stacks` (required), `wave`, `sha`, `server-url` (r
 **Session name.** `aws-role-session-name` is passed to `configure-aws-credentials` as `role-session-name`. It is a name, or a JSON object, recognised by its leading `{`, with `plan`, `apply` and `drift` keys from which the job's mode picks one: `drift` falls back to `plan`, and `plan.yml` always uses `plan`. Every byte outside `[A-Za-z0-9_+=,.@-]` becomes `-`, and the name is cut at 64 characters. Nothing is added, so every stack of a job's mode gets the same name. An empty result keeps the action's default, `GitHubActions`.
 
 **Environment variables.** The `env` input and the `env` secret hold environment variables as `KEY=VALUE` lines or `KEY<<DELIMITER` multi-line values, the syntax of `$GITHUB_ENV`. A step after `setup` and before the AWS credentials step masks every value of the secret, then appends the input and the secret, in that order, to `$GITHUB_ENV`. It refuses the prefixes `GITHUB_`, `RUNNER_`, `ACTIONS_`, `STACKORDER_` and `LD_` and the names `PATH`, `HOME`, `NODE_OPTIONS`, `BASH_ENV`, `BASHOPTS`, `SHELLOPTS` and `PS4`, in any letter case, except, from v1.4.0, the [GitHub provider's variables](/configuration/workflows#github-provider) `GITHUB_TOKEN`, `GITHUB_OWNER`, `GITHUB_BASE_URL`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `GITHUB_APP_PEM_FILE`, failing the job with an error that names the variable and exporting nothing. `plan.yml` runs the same step in its plan jobs, never in `resolve`. See [Provider credentials](/configuration/workflows#env).
+
+#### Outputs {#run-yml-outputs}
+
+From v1.5.0, for a job in the caller with `needs: run`; see [Routing results](/configuration/workflows#results).
+
+| Output | Meaning |
+| --- | --- |
+| `results` | A JSON array with one entry per `stacks` entry, in its order |
+| `failed` | `true` when a stack's `outcome` is not `success`, or a `run` job did not succeed; otherwise `false` |
+| `failed-stacks` | A JSON array of the keys of the stacks whose `outcome` is not `success` |
+| `drifted` | `true` when a stack drifted; otherwise `false` |
+| `drifted-stacks` | A JSON array of the keys of the stacks that drifted |
+| `run-url` | The run's page on the server, `<server-url>/runs/<run-id>`; empty when `server-url` is empty |
+
+```json
+[
+  {
+    "key": "stacks/prod/eks",
+    "environment": "default",
+    "mode": "drift",
+    "wave": "0",
+    "outcome": "success",
+    "drifted": true,
+    "has_changes": true,
+    "unconfirmed": false,
+    "summary": { "adds": 0, "changes": 1, "destroys": 0, "replaces": 0, "changed": ["aws_eks_cluster.main"] }
+  }
+]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `key`, `environment` | The stack key and the GitHub environment of its job, from its matrix entry |
+| `mode`, `wave` | The dispatch inputs, as passed |
+| `outcome` | `success`, `failure` or `cancelled`: the status of the stack's job once its `plan`, `apply` or `drift` step ended. `unknown` when the job left no result, such as a job cancelled while it waited for an environment's reviewers |
+| `drifted` | `true` when a drift check found drift. Drift never fails a job, so this is where it shows |
+| `has_changes` | For a plan, the `plan` action's `has-changes`; for a drift check, `drifted`; for an apply, whether its summary counts any change |
+| `unconfirmed` | `true` when the server could not confirm a plan; `false` for applies and drift checks |
+| `summary` | The plan summary the CLI writes as the `summary` output: counts and resource addresses, never attribute values. `null` when the step wrote none. When `results` would exceed the 1 MB a job output holds, the address lists are left out of every summary and the job warns |
 
 ### Hooks {#hooks}
 
