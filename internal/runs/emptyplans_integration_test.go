@@ -217,3 +217,24 @@ func TestAPlanWithChangesWithdrawsTheApplyCheckOfEmptyPlans(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion)
 	assert.Equal(t, gh.ConclusionActionRequired, checks[0].Conclusion, "the apply's own check, created later, carries the result")
 }
+
+func TestAnEmptyPlanOfAStackAnApplyStillDeploysKeepsTheApplyCheckPending(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(7, headSHA, map[string]int{vpc: 1})
+	e.comment(7, applier, "stackorder apply")
+	inFlight := e.applyRun(7)
+	require.Equal(t, v1.StackPlanned, stackStatuses(inFlight)[vpc])
+	e.comment(7, applier, "stackorder unlock "+vpc)
+	require.Empty(t, e.locks())
+
+	e.plannedWith(7, newHeadSHA, nil)
+	plans, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, plans)
+	rows, err := e.st.GetRunStacks(e.ctx, plans[0].ID)
+	require.NoError(t, err)
+	for _, rs := range rows {
+		require.NotContains(t, rs.Reasons, v1.ReasonApplied, "with its lock released %s carries no applied reason", rs.Key)
+	}
+	assert.Empty(t, e.applyChecksAt(newHeadSHA), "the earlier apply may still deploy vpc, so its empty plan is out of date")
+}
