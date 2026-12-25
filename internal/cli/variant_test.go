@@ -42,6 +42,7 @@ func TestPlanTakesTheVariantOfItsRun(t *testing.T) {
 	tests := []struct {
 		name     string
 		root     string
+		env      map[string]string
 		variant  *v1.PlanVariant
 		showJSON string
 		wantArgs []string
@@ -62,11 +63,30 @@ func TestPlanTakesTheVariantOfItsRun(t *testing.T) {
 			wantArgs: []string{"-refresh-only"},
 			wantSum:  v1.PlanSummary{Drifts: 2, Drifted: []string{"aws_s3_bucket.old", "aws_security_group.web"}, OutputChanges: 1},
 		},
+		{
+			name:     "a refresh-only plan refreshes although TF_CLI_ARGS_plan does not",
+			env:      map[string]string{"TF_CLI_ARGS_plan": "-refresh=false"},
+			variant:  &v1.PlanVariant{RefreshOnly: true},
+			showJSON: "plan_refresh_only.json",
+			wantArgs: []string{"-refresh=true", "-refresh-only"},
+			wantSum:  v1.PlanSummary{Drifts: 2, Drifted: []string{"aws_s3_bucket.old", "aws_security_group.web"}, OutputChanges: 1},
+		},
+		{
+			name:     "a refresh-only plan refreshes although a configured TF_CLI_ARGS does not",
+			root:     "env:\n  TF_CLI_ARGS: \"-parallelism=4 -refresh=false\"\n",
+			variant:  &v1.PlanVariant{RefreshOnly: true},
+			showJSON: "plan_refresh_only.json",
+			wantArgs: []string{"-refresh=true", "-refresh-only"},
+			wantSum:  v1.PlanSummary{Drifts: 2, Drifted: []string{"aws_s3_bucket.old", "aws_security_group.web"}, OutputChanges: 1},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, fs := dispatchedPlan(t, tt.variant)
 			writeFile(t, filepath.Join(h.root, "stackorder.yaml"), "version: 1\n"+tt.root)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
 			if tt.showJSON != "" {
 				h.tf.ShowJSON = filepath.Join(filepath.Dir(h.tf.ShowJSON), tt.showJSON)
 			}
