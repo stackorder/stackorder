@@ -64,7 +64,7 @@ func applyViewAt(ctx context.Context, db *store.Store, plan planView, repoID int
 				continue
 			}
 			decided[rs.Key] = true
-			if rs.Status != v1.StackNoop || len(plan.runs) == 0 || plannedNoop(src) || replannedNoop(plan, rs) {
+			if rs.Status != v1.StackNoop || len(plan.runs) == 0 || plan.plannedNoop(src) || replannedNoop(plan, rs) {
 				rs.Wave = src.Wave
 				covered[rs.Key] = rs
 			}
@@ -103,8 +103,8 @@ func covers(r store.Run, rs store.RunStack) bool {
 	return rs.Status != v1.StackSkipped && rs.Status != v1.StackCancelled && (rs.Status.Terminal() || !r.Status.Terminal() || r.Status == v1.RunCancelled)
 }
 
-func plannedNoop(rs store.RunStack) bool {
-	return rs.Status == v1.StackPlanned && noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges)
+func (v planView) plannedNoop(rs store.RunStack) bool {
+	return rs.Status == v1.StackPlanned && noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges, v.skipEmpty)
 }
 
 func replannedNoop(plan planView, rs store.RunStack) bool {

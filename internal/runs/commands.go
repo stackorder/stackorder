@@ -466,6 +466,11 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
 		return commandOutcome{reason: reason}, nil
 	}
+	if emptyPlansGate(res) {
+		reason := "Every affected stack plans no changes at " + shortSHA(res.pull.HeadSHA) + ", so there is nothing to apply (`apply.skip_empty_plans`)."
+		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
+		return commandOutcome{reason: reason}, nil
+	}
 	if len(res.failures) > 0 {
 		s.comment(ctx, repo, pr, report.RefusalComment(cmd.String(), res.failures, opts))
 		return commandOutcome{reason: gateSummary(res.failures)}, nil
@@ -537,7 +542,7 @@ func markReplans(req applyRequest, g *v1.Graph, prior applyView, rows []store.Ru
 		}
 		src := req.view.stored[key]
 		rows[i].ReplanAfter = replan[key]
-		if len(rows[i].ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges) {
+		if len(rows[i].ReplanAfter) == 0 && noopCandidate(src.Reasons, src.Summary, src.HasChanges, req.view.skipEmpty) {
 			rows[i].Status = v1.StackNoop
 		}
 	}
