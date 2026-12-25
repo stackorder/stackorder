@@ -556,9 +556,14 @@ type StackResult struct {
 	// ReplanRefused is set when the CLI refused to apply the new plan it made
 	// after the stacks in replan_after applied; Summary and PlanText are that plan's.
 	ReplanRefused bool `json:"replan_refused,omitempty"`
-	// NoRefresh is set when the plan the job made skipped refreshing state.
-	NoRefresh bool `json:"no_refresh,omitempty"`
+	// NoRefresh says whether the plan this result carries skipped refreshing
+	// state. Plan and drift jobs set it only when true. An apply job sets it
+	// when it made a new plan and leaves it nil when it applied the saved plan.
+	NoRefresh *bool `json:"no_refresh,omitempty"`
 }
+
+// WithoutRefresh reports whether the plan the result carries skipped refreshing state.
+func (r StackResult) WithoutRefresh() bool { return r.NoRefresh != nil && *r.NoRefresh }
 
 // MaxResultBytes is the largest StackResult body the server accepts.
 const MaxResultBytes = 1 << 20

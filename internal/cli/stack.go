@@ -571,6 +571,13 @@ func (s *session) plansWithoutRefresh() bool {
 	return !s.st.eff.RefreshFor(s.mode) || s.envSkipsRefresh()
 }
 
+func (s *session) noRefreshMark() *bool {
+	if s.plansWithoutRefresh() {
+		return tf.Bool(true)
+	}
+	return nil
+}
+
 func (s *session) init(ctx context.Context, r *tf.Runner) error {
 	dataDir := s.dataDir()
 	opts := tf.InitOptions{Reconfigure: len(s.st.eff.BackendConfig) > 0}

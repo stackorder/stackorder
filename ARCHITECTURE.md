@@ -663,11 +663,15 @@ and `outputs`.
   and `apply` when `RefreshFor(mode)` is false, never to `drift`.
   `plansWithoutRefresh` also counts a last `-refresh=false` in
   `TF_CLI_ARGS_plan` or `TF_CLI_ARGS` (`envCLIFlags`, read like the lock
-  flags) and sets `StackResult.NoRefresh`; a drift check it reaches warns.
+  flags); a drift check it reaches warns. `StackResult.NoRefresh` is a
+  `*bool`: plan and drift results set it only when true, and an apply
+  result sets it, true or false, once a new plan produced a summary, and
+  leaves it nil when the job applied the saved plan or its new plan failed.
   `resultPatch` stores it in `run_stacks.no_refresh` for plan and drift
   results, and for an apply result only when set, `startApply` copies it
-  to the apply row, and `internal/report` marks such plans in the stack
-  check, the sticky comment and the step summary.
+  to the apply row, and `stackMarkdown` and `internal/report` mark such
+  plans in the step summary, the stack check, the sticky comment and its
+  refused new plans.
 - The tool process and the hooks get the process environment without
   `STACKORDER_GITHUB_TOKEN` (`tf.EnvGitHubToken`, stripped in
   `tf.processEnv`), then `EnvFor(mode)` after the automation

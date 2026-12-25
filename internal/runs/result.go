@@ -249,8 +249,12 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 	if res.JobURL != "" {
 		p.JobURL = &res.JobURL
 	}
-	if run.Mode != v1.ModeApply || res.NoRefresh {
-		p.NoRefresh = &res.NoRefresh
+	switch {
+	case run.Mode != v1.ModeApply:
+		noRefresh := res.WithoutRefresh()
+		p.NoRefresh = &noRefresh
+	case res.NoRefresh != nil:
+		p.NoRefresh = res.NoRefresh
 	}
 	if run.Mode != v1.ModeApply {
 		if res.Artifact != "" {
