@@ -227,11 +227,13 @@ GitHub cancels a job when a newer push supersedes a plan under `cancel-in-progre
 | `base-ref` | `plan.yml` | empty | The ref to diff against; empty uses the pull request base. |
 | `stacks` | `plan.yml` | empty | Comma separated stack keys to restrict the plan to. |
 | `env` | both | empty | Environment variables that are not secret, as `KEY=VALUE` lines or `KEY<<DELIMITER` multi-line values. See [Provider credentials](#env). |
+| `git-app-client-id` | both | empty | The client ID of a GitHub App that can read the module repositories. With the `git-app-private-key` secret, each job fetches git modules from the owner's other private repositories with a read-only installation token. See [Modules in other private repositories](#private-modules). From `stackorder/actions` v1.5.0. |
+| `git-repositories` | both | empty | Comma separated repositories of the owner that the App's token covers, such as `terraform-modules,policy-modules`; empty covers every repository the App's installation can read. From `stackorder/actions` v1.5.0. |
 | `run-id`, `mode`, `wave`, `sha`, `stacks` | `run.yml` | | The dispatch inputs, passed through. `run-id`, `mode` and `stacks` are required. |
 
 Instances select their apply role with the key forms of `aws-role-arn-map`, and name their AWS session with `aws-role-session-name`; see [AWS roles](./instances#aws-roles). When no role applies to a stack, the job logs a notice and skips AWS credentials, which suits self-hosted runners with an instance role. Reading `aws-role-arn-map` needs `jq` on the runner.
 
-Both workflows also declare one optional secret, `env`, for environment variables whose values are secret, in the syntax of the `env` input. See [Provider credentials](#env).
+Both workflows also declare optional secrets: `env`, for environment variables whose values are secret, in the syntax of the `env` input (see [Provider credentials](#env)), and from `stackorder/actions` v1.5.0 `git-app-private-key`, the private key of the App of `git-app-client-id`, and `git-token`, a token git uses when no App is set (see [Modules in other private repositories](#private-modules)).
 
 Every job installs the stack's tool with `hashicorp/setup-terraform@v3` or `opentofu/setup-opentofu@v1` (wrapper disabled), sets `STACKORDER_TOOL` to it, installs `stackorder` with the [`setup` action](/reference/actions#setup), and points `TF_PLUGIN_CACHE_DIR` at `$RUNNER_TEMP/terraform-plugin-cache`, which it caches with `actions/cache@v4` (see [Provider plugin cache](#plugin-cache)).
 
@@ -320,6 +322,40 @@ A stack that manages GitHub itself, such as the repositories, teams and branch p
 Here `STACKORDER_ENV` holds `GITHUB_TOKEN=<token>`, a token that can read what the stacks manage, and the `ENV` secret of the environments that gate applies holds one that can change it, as [above](#env-plans).
 
 The job's own token never reaches the provider: the `resolve`, `plan` and `drift` actions pass their `github-token` input to the CLI as `STACKORDER_GITHUB_TOKEN`, for the fallback checks only, and the CLI removes it from the environment of Terraform, OpenTofu and the hooks; the `apply` action passes none. So the provider gets the same credentials in plan, apply and drift jobs: the ones the `env` input and secret give it, or none. With `stackorder/actions` v1.3.2 or earlier, the `plan` and `drift` actions set `GITHUB_TOKEN` to the job's token, which covers only the calling repository with the job's permissions: a provider without its own `token` read other repositories and the organization's settings with it, and failed with `403` or `404` or planned against what it could see, while the apply job had no `GITHUB_TOKEN` at all.
+
+## Modules in other private repositories {#private-modules}
+
+The scanner and the server never fetch a [module from another repository](./cross-repo#modules), but `init` in the plan, apply and drift jobs does. When the module repository is private, such as `acme/terraform-modules`, the job's `GITHUB_TOKEN` cannot read it, since it covers only the calling repository, and `init` fails with an authentication error; see [Module download failed](/operations/troubleshooting#module-download). From `stackorder/actions` v1.5.0, both reusable workflows take credentials for git, best given as a GitHub App:
+
+1. Create a GitHub App owned by the organization, with its webhook turned off and one repository permission, **Contents: Read-only**, to which GitHub adds **Metadata: Read-only**. Keep it apart from the Stackorder server's App.
+2. Install it on the module repositories only.
+3. Store its client ID as the Actions variable `STACKORDER_GIT_APP_CLIENT_ID` and one of its private keys as the secret `STACKORDER_GIT_APP_PRIVATE_KEY`, and add to both workflow files:
+
+```yaml
+    with:
+      git-app-client-id: ${{ vars.STACKORDER_GIT_APP_CLIENT_ID }}
+      git-repositories: terraform-modules,policy-modules
+    secrets:
+      git-app-private-key: ${{ secrets.STACKORDER_GIT_APP_PRIVATE_KEY }}
+```
+
+Each plan, apply and drift job then mints an installation token with `actions/create-github-app-token` for the repository's owner, with `contents: read` only, for the repositories that `git-repositories` lists, or for every repository the installation covers when it is empty. The token lasts one hour, the same limit as a chained AWS role session, and is revoked when the job ends. The job masks it and points git at it for every source that starts with `https://github.com/acme/`, `ssh://git@github.com/acme/` or `git@github.com:acme/`, so `git::https://`, `git::ssh://` and `github.com/acme/...` sources all work; on GitHub Enterprise Server the host is the server's own. Sources of other owners and other hosts are left alone, and the `resolve` job, which fetches no module, gets none of it.
+
+- **Pass the key by name.** `secrets: inherit` passes nothing to these workflows, as for the [`env` secret](#env-secret). A `git-app-client-id` without the key, or the key without it, fails the job with an error that says so.
+- **What a plan can read.** A pull request plan runs the pull request's code, which can read the token like any variable of its job; see [What a plan may hold](#env-plans). Read access to the module repositories is all it gets, so give the App no other permission and install it nowhere else. The server's own App is not used for this: a pull request that changed a module `source` could then read any repository the server's installation covers.
+- **A personal access token.** Where an App cannot be used, pass a fine-grained personal access token with **Contents: Read-only** on the module repositories as the `git-token` secret instead. It belongs to a person and lasts until it expires. When both are set, the App's token is used.
+- **Letter case.** git compares the source with each prefix letter for letter, so write the owner in module sources as GitHub spells it.
+- **The runner.** The job adds its git configuration to the job's environment through `GIT_CONFIG_COUNT`, after any `GIT_CONFIG_*` entries of the `env` input or secret, and writes nothing to the runner's own git configuration, so a self-hosted runner keeps no token after the job. It needs git 2.31 or later, and fails on an older git.
+
+With an older `stackorder/actions`, or for modules of another owner or host, git can be configured by hand through the [`env` secret](#env), with a token that lasts, since nothing mints a short-lived one there:
+
+```text
+GIT_CONFIG_COUNT=1
+GIT_CONFIG_KEY_0=url.https://x-access-token:<token>@github.com/acme/.insteadOf
+GIT_CONFIG_VALUE_0=https://github.com/acme/
+```
+
+This covers HTTPS sources only; add a `GIT_CONFIG_KEY_1` with the same key and `GIT_CONFIG_VALUE_1=ssh://git@github.com/acme/`, and set `GIT_CONFIG_COUNT=2`, for SSH sources.
 
 ## Permissions {#permissions}
 

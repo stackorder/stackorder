@@ -78,6 +78,8 @@ module "vpc" {
 
 Git-pinned modules never make a consumer "changed" in a pull request. A change in the module repository does not change consumers until they bump `ref`.
 
+The scanner reads only the `source`, but the plan, apply and drift jobs fetch the module in `init`. For a module in a private repository, give them read access as in [Modules in other private repositories](./workflows#private-modules).
+
 When the module repository has the App installed and pushes a semver tag, the server records the version. The module page in the UI then lists every consumer stack, the ref it pins, and how many releases it is behind. Bumping is left to Renovate or Dependabot.
 
 <Screenshot
