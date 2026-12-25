@@ -409,7 +409,7 @@ func TestRunStacks(t *testing.T) {
 	source := f.run(store.CreateRunParams{Mode: v1.ModePlan}).ID
 	rows := []store.RunStack{
 		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}, SourceRunID: &source,
-			Tool: v1.ToolTofu, ToolVersion: "1.10.6"},
+			Tool: v1.ToolTofu, ToolVersion: "1.10.6", NoRefresh: true},
 		{StackID: ids["stacks/a"], Wave: 0, Reasons: []v1.Reason{v1.ReasonChanged, v1.ReasonModule}, Environment: "production"},
 		{StackID: ids["stacks/c"], Wave: 0, Status: v1.StackSkipped, Mode: v1.ModePlan},
 	}
@@ -440,6 +440,9 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, "1.10.6", got[2].ToV1().ToolVersion)
 	assert.Empty(t, got[0].Tool)
 	assert.Empty(t, got[0].ToolVersion)
+	assert.True(t, got[2].NoRefresh)
+	assert.True(t, got[2].ToV1().NoRefresh)
+	assert.False(t, got[0].NoRefresh)
 
 	a := ids["stacks/a"]
 	planned := v1.StackPlanned
@@ -457,6 +460,7 @@ func TestRunStacks(t *testing.T) {
 		PlanRunAttempt: ptr(3),
 		Tool:           ptr(v1.ToolTerraform),
 		ToolVersion:    ptr("1.14.4"),
+		NoRefresh:      ptr(true),
 		PlanText:       &text,
 	})
 	require.NoError(t, err)
@@ -473,6 +477,7 @@ func TestRunStacks(t *testing.T) {
 	assert.Zero(t, got[0].PlanRunAttempt)
 	assert.Equal(t, v1.ToolTerraform, updated.Tool)
 	assert.Equal(t, "1.14.4", updated.ToolVersion)
+	assert.True(t, updated.NoRefresh)
 	assert.Equal(t, summary, updated.Summary)
 	assert.True(t, updated.PlanTextTruncated)
 	assert.LessOrEqual(t, len(updated.PlanText), store.MaxPlanTextBytes)
@@ -495,6 +500,7 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, 4, one.Wave)
 	assert.Equal(t, v1.StackPlanned, one.Status, "re-upserting keeps reported results")
 	assert.Equal(t, "1.14.4", one.ToolVersion, "re-upserting keeps the plan's tool version")
+	assert.True(t, one.NoRefresh, "re-upserting keeps the plan's refresh")
 
 	applying := v1.StackApplying
 	mode := v1.ModeApply

@@ -357,6 +357,7 @@ export interface RunStack {
   plan_artifact?: string;
   tool?: Tool;
   tool_version?: string;
+  no_refresh?: boolean;
   plan_text?: string;
   truncated?: boolean;
   checks?: Check[];
