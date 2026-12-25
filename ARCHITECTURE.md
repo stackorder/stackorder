@@ -762,10 +762,11 @@ From `stackorder/actions` v1.5.0 each `run` job ends, whatever its result,
 by uploading its stack's result (key, environment, mode, wave, job status,
 drift, changes, plan summary, run attempt) as the artifact
 `stackorder-result-<wave>-<job index>`, and a `results` job with
-`needs: run`, `if: always()` and `permissions: {}` merges them, in the order
+`needs: [version, run]`, `if: always()` and `permissions: {}` merges them, in the order
 of `stacks`, into the workflow outputs `results`, `failed`, `failed-stacks`,
 `drifted`, `drifted-stacks` and `run-url`; a stack with no artifact is
 `unknown`, and so is one whose artifact an earlier attempt uploaded when
+the `version` job ran in this attempt, so every job was re-run, or when
 the `run` job failed but every artifact says `success`. Callers route these to chat or incident tools from their own
 `stackorder-run.yml`, so the server keeps no outbound destinations. The
 job is named `results ()`, from which `jobStackValue` reads no key, and the
