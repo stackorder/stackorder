@@ -771,8 +771,9 @@ of `stacks`, into the workflow outputs `results`, `failed`, `failed-stacks`,
 the `version` job ran in this attempt, so every job was re-run, or when
 the `run` job failed but every artifact says `success`. A job of a
 later attempt first uploads its stack as `unknown` under the same name,
-so a re-run job that dies before it reports never keeps an earlier
-attempt's result. Callers route these to chat or incident tools from their own
+so a re-run job that starts but dies before it reports never keeps an
+earlier attempt's result; one rejected or cancelled before its first
+step ran nothing and keeps it. Callers route these to chat or incident tools from their own
 `stackorder-run.yml`, so the server keeps no outbound destinations. The
 job is named `results ()`, from which `jobStackValue` reads no key, and the
 result steps use `continue-on-error`, so neither can fail a reported plan
