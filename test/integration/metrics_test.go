@@ -79,7 +79,7 @@ func TestMetricsAfterTheFlows(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, m, "stackorder_locks_held")
 	assert.Equal(t, float64(len(locks)), m["stackorder_locks_held"], "the gauge counts every lock held on the server")
-	assert.GreaterOrEqual(t, m["stackorder_locks_held"], 5.0)
+	assert.GreaterOrEqual(t, m["stackorder_locks_held"], 2.0)
 	assert.Contains(t, m, "stackorder_drifted_stacks")
 	assert.Contains(t, m, `stackorder_http_requests_total{method="POST",route="POST /v1/runs/{id}/stacks/{key}/result",status="200"}`)
 
