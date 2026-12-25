@@ -109,7 +109,7 @@ func (a *app) runApply(ctx context.Context, o applyOptions, lockTimeout *time.Du
 	}
 	defer s.close()
 	s.lockTimeout = lockTimeout
-	if err := s.loadStack(); err != nil {
+	if err := s.loadStack(ctx); err != nil {
 		return failed("%w", err)
 	}
 	var row *v1.RunStack
@@ -459,7 +459,7 @@ func (s *session) finishApply(ctx context.Context, oc *applyOutcome) error {
 	if shown.NoRefresh == nil && oc.savedNoRefresh {
 		shown.NoRefresh = tf.Bool(true)
 	}
-	s.a.stepSummary(stackMarkdown(v1.ModeApply, s.key, &shown, ""))
+	s.a.stepSummary(stackMarkdown(v1.ModeApply, s.key, &shown, "", ""))
 	line := "applied: " + summaryLine(oc.res.Summary)
 	if oc.res.Status != v1.ResultSuccess {
 		line = "apply " + string(oc.res.Status)

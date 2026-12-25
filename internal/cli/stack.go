@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -46,8 +45,6 @@ var (
 	actionsReportTimeout    = 3 * time.Second
 )
 
-var plainVersion = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
-
 type instanceKeyError struct{ error }
 
 func (e instanceKeyError) Unwrap() error { return e.error }
@@ -59,9 +56,11 @@ type stack struct {
 	dir       string
 	cfg       *v1.RepoConfig
 	eff       config.Effective
+	// declared holds the warnings of reading the stack's declared tool version.
+	declared []string
 }
 
-func loadStack(root, key string) (*stack, error) {
+func loadStack(ctx context.Context, root, key string) (*stack, error) {
 	key = config.NormalizePath(key)
 	p, suffix := v1.SplitStackKey(key)
 	if p == "" || p == ".." || strings.HasPrefix(p, "../") {
@@ -109,11 +108,15 @@ func loadStack(root, key string) (*stack, error) {
 		adHoc.Workspace = suffix
 		resolved = &adHoc
 	}
-	eff, err := config.ResolveMatched(cfg, p, resolved, instance, matched)
+	declared, err := declaredToolVersion(ctx, root, p, cmp.Or(resolved.Tool, cfg.Tool))
+	if err != nil {
+		return nil, fmt.Errorf("stack %s: reading its declared tool version: %w", key, err)
+	}
+	eff, err := config.ResolveDeclared(cfg, p, resolved, instance, matched, declared)
 	if err != nil {
 		return nil, fmt.Errorf("stack %s: %w", key, err)
 	}
-	return &stack{key: eff.Key, path: p, workspace: eff.Workspace, dir: dir, cfg: cfg, eff: eff}, nil
+	return &stack{key: eff.Key, path: p, workspace: eff.Workspace, dir: dir, cfg: cfg, eff: eff, declared: declared.Warnings}, nil
 }
 
 func backendConfig(root string, configured []string) []string {
@@ -193,14 +196,6 @@ func stateObject(be *v1.Backend, prefix, workspace string) *v1.StateObject {
 	}
 }
 
-func versionMatches(want, got string) bool {
-	want = strings.TrimPrefix(strings.TrimSpace(want), "v")
-	if !plainVersion.MatchString(want) {
-		return true
-	}
-	return got == want || strings.HasPrefix(got, want+".")
-}
-
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
@@ -243,8 +238,10 @@ type session struct {
 	tool        v1.Tool
 	bin         string
 	toolVersion string
-	backend     *v1.Backend
-	state       *v1.StateObject
+	// toolVersionSource is the file the version the stack wants comes from.
+	toolVersionSource string
+	backend           *v1.Backend
+	state             *v1.StateObject
 }
 
 func (a *app) newSession(ctx context.Context, key, runID string, mode v1.RunMode) (*session, error) {
@@ -325,8 +322,8 @@ func (s *session) flush() {
 	}
 }
 
-func (s *session) loadStack() error {
-	st, err := loadStack(s.root, s.key)
+func (s *session) loadStack(ctx context.Context) error {
+	st, err := loadStack(ctx, s.root, s.key)
 	if err != nil {
 		return err
 	}
@@ -432,10 +429,20 @@ func (s *session) detectTool(ctx context.Context) error {
 	if actual != cmp.Or(tool, v1.ToolTerraform) {
 		s.a.warn(fmt.Sprintf("stack %s is configured for %s but %s reports %s %s", s.key, tool, bin, actual, ver))
 	}
-	if want := firstNonEmpty(os.Getenv(EnvToolVersion), s.st.eff.ToolVersion); want != "" && !versionMatches(want, ver) {
+	for _, w := range append(slices.Clone(s.st.declared), s.st.eff.ToolVersionWarnings...) {
+		s.a.warn(w)
+	}
+	want, source := s.st.eff.ToolVersion, s.st.eff.ToolVersionSource
+	if env := os.Getenv(EnvToolVersion); env != "" {
+		want, source = env, EnvToolVersion
+	}
+	if want != "" && !config.VersionMatches(want, ver) {
 		s.a.warn(fmt.Sprintf("stack %s wants %s %s but %s is %s", s.key, actual, want, bin, ver))
 	}
-	s.tool, s.bin, s.toolVersion = actual, bin, ver
+	if r, bad := config.UnsatisfiedRequirement(ver, s.st.eff.RequiredVersions); bad {
+		s.a.warn(fmt.Sprintf("stack %s requires %s %s in %s but %s is %s", s.key, actual, r.Constraint, r.Source, bin, ver))
+	}
+	s.tool, s.bin, s.toolVersion, s.toolVersionSource = actual, bin, ver, source
 	s.a.log.Debug("detected tool", "tool", actual, "version", ver, "bin", bin)
 	return nil
 }

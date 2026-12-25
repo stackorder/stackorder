@@ -76,7 +76,7 @@ func (a *app) runCheck(ctx context.Context, o checkOptions) error {
 		return err
 	}
 	secrets := envSecrets()
-	st, err := loadStack(a.root, key)
+	st, err := loadStack(ctx, a.root, key)
 	var keyErr instanceKeyError
 	switch {
 	case errors.As(err, &keyErr):

@@ -75,7 +75,7 @@ func (a *app) runDrift(ctx context.Context, o driftOptions, lockTimeout *time.Du
 		output{"drifted", strconv.FormatBool(drifted)},
 		output{"summary", summary},
 	)
-	a.stepSummary(stackMarkdown(v1.ModeDrift, s.key, &res, ""))
+	a.stepSummary(stackMarkdown(v1.ModeDrift, s.key, &res, "", s.toolVersionSource))
 	line := "no drift"
 	switch {
 	case driftErr != nil:
@@ -103,7 +103,7 @@ func (a *app) runDrift(ctx context.Context, o driftOptions, lockTimeout *time.Du
 }
 
 func (s *session) drift(ctx context.Context, res *v1.StackResult) error {
-	if err := s.loadStack(); err != nil {
+	if err := s.loadStack(ctx); err != nil {
 		return err
 	}
 	varFiles, err := s.varFiles()

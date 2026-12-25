@@ -97,7 +97,7 @@ func TestLoadStackInstances(t *testing.T) {
 			for _, f := range tt.files {
 				writeFile(t, filepath.Join(dir, f), "")
 			}
-			st, err := loadStack(root, tt.key)
+			st, err := loadStack(t.Context(), root, tt.key)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

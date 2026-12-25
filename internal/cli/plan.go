@@ -80,7 +80,7 @@ func (a *app) runPlan(ctx context.Context, o planOptions, lockTimeout *time.Dura
 }
 
 func (s *session) plan(ctx context.Context, out string, oc *planOutcome) error {
-	if err := s.loadStack(); err != nil {
+	if err := s.loadStack(ctx); err != nil {
 		return err
 	}
 	if err := s.readVariant(ctx); err != nil {
@@ -147,7 +147,7 @@ func (s *session) finishPlan(ctx context.Context, oc *planOutcome) error {
 		if oc.res.Status != v1.ResultSuccess {
 			title = "Unconfirmed: plan " + string(oc.res.Status)
 		}
-		s.a.neutralCheck(ctx, s.gh, "stackorder/plan: "+s.key, title, stackMarkdown(v1.ModePlan, s.key, &oc.res, note))
+		s.a.neutralCheck(ctx, s.gh, "stackorder/plan: "+s.key, title, stackMarkdown(v1.ModePlan, s.key, &oc.res, note, s.toolVersionSource))
 	}
 	summary := "null"
 	if oc.res.Summary != nil {
@@ -161,7 +161,7 @@ func (s *session) finishPlan(ctx context.Context, oc *planOutcome) error {
 		output{"summary", summary},
 		output{"unconfirmed", strconv.FormatBool(unconfirmed)},
 	)
-	s.a.stepSummary(stackMarkdown(v1.ModePlan, s.key, &oc.res, note))
+	s.a.stepSummary(stackMarkdown(v1.ModePlan, s.key, &oc.res, note, s.toolVersionSource))
 	line := summaryLine(oc.res.Summary)
 	if oc.res.Status != v1.ResultSuccess {
 		line = "plan " + string(oc.res.Status)

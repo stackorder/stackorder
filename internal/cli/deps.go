@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/config"
 )
 
 var (
@@ -35,6 +36,9 @@ type Deps struct {
 	// Validate checks the repository's configuration files and dependency
 	// graph and returns every problem it found as a report.
 	Validate func(ctx context.Context, root, repo, sha string) (*v1.ValidationReport, error)
+	// DeclaredToolVersion reads the tool version the stack directory
+	// stackPath declares for tool in its version files and required_version.
+	DeclaredToolVersion func(ctx context.Context, root, stackPath string, tool v1.Tool) (config.DeclaredToolVersion, error)
 }
 
 // Bind replaces the scanning and resolution functions with d's non-nil
@@ -55,6 +59,9 @@ func Bind(d Deps) {
 	if d.Validate != nil {
 		validateRepo = d.Validate
 	}
+	if d.DeclaredToolVersion != nil {
+		declaredToolVersion = d.DeclaredToolVersion
+	}
 }
 
 var (
@@ -72,5 +79,8 @@ var (
 	}
 	validateRepo = func(context.Context, string, string, string) (*v1.ValidationReport, error) {
 		return nil, ErrScanNotLinked
+	}
+	declaredToolVersion = func(context.Context, string, string, v1.Tool) (config.DeclaredToolVersion, error) {
+		return config.DeclaredToolVersion{}, nil
 	}
 )
