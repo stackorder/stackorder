@@ -137,7 +137,7 @@ func staleNoopKeys(ctx context.Context, db *store.Store, view planView, pr int, 
 	var stale []string
 	for _, rs := range candidates {
 		started := created[rs.RunID]
-		if rs.StartedAt != nil {
+		if rs.StartedAt != nil && !view.skipEmpty {
 			started = *rs.StartedAt
 		}
 		overtaken, err := appliedSince(ctx, db, applies, rowsOf, rs, started)
