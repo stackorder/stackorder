@@ -110,7 +110,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		out = commandOutcome{accepted: true}
 	case command.Plan:
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
-	case command.Apply:
+	case command.Apply, command.BreakGlass:
 		out, err = s.commandApply(ctx, repo, c, pr, cmd, login)
 	case command.Cancel:
 		out, err = s.commandCancel(ctx, repo, pr, cmd, login)
@@ -432,10 +432,18 @@ func planRefusal(resp *v1.ResolveResponse, rerr error, req serverPlan) string {
 }
 
 func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login string) (commandOutcome, error) {
-	if repoConfig(repo).Apply.Mode == v1.ApplyOnMerge {
+	cfg := repoConfig(repo)
+	if cfg.Apply.Mode == v1.ApplyOnMerge {
 		reason := "This repository applies on merge (`apply.mode: on_merge`), so the apply starts when the pull request is merged."
 		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
 		return commandOutcome{reason: reason}, nil
+	}
+	breakGlass := cmd.Verb == command.BreakGlass
+	if breakGlass {
+		if refusal := breakGlassRefusal(cfg, cmd); refusal != "" {
+			s.comment(ctx, repo, pr, refusalText(cmd.String(), refusal))
+			return commandOutcome{reason: refusal}, nil
+		}
 	}
 	if f, err := s.activeFreeze(ctx, s.st, repo.ID); err != nil || f != nil {
 		return s.frozenOutcome(ctx, repo, pr, cmd.String(), f, err)
@@ -444,7 +452,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr, requester: login, keys: cmd.Stacks, layers: layersAll, unapplied: true})
+	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr, requester: login, keys: cmd.Stacks, layers: layersAll, unapplied: true, breakGlass: breakGlass})
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -462,10 +470,14 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		s.comment(ctx, repo, pr, report.RefusalComment(cmd.String(), res.failures, opts))
 		return commandOutcome{reason: gateSummary(res.failures)}, nil
 	}
-	run, failures, err := s.startApply(ctx, applyRequest{
+	req := applyRequest{
 		repo: repo, pr: pr, sha: res.pull.HeadSHA, baseSHA: res.pull.BaseSHA, view: res.view,
 		keys: res.keys, trigger: v1.TriggerComment, requester: login,
-	})
+	}
+	if len(res.overridden) > 0 {
+		req.breakGlass = &breakGlassApply{command: cmd.String(), record: v1.BreakGlass{Reason: cmd.Reason, Overridden: v1Failures(res.overridden)}, failures: res.overridden}
+	}
+	run, failures, err := s.startApply(ctx, req)
 	var frozen *frozenError
 	if errors.As(err, &frozen) {
 		return s.frozenOutcome(ctx, repo, pr, cmd.String(), &frozen.freeze, nil)
@@ -501,14 +513,15 @@ func gateSummary(failures []report.GateFailure) string {
 }
 
 type applyRequest struct {
-	repo      store.Repo
-	pr        int
-	sha       string
-	baseSHA   string
-	view      planView
-	keys      []string
-	trigger   v1.Trigger
-	requester string
+	repo       store.Repo
+	pr         int
+	sha        string
+	baseSHA    string
+	view       planView
+	keys       []string
+	trigger    v1.Trigger
+	requester  string
+	breakGlass *breakGlassApply
 }
 
 func markReplans(req applyRequest, g *v1.Graph, prior applyView, rows []store.RunStack) {
@@ -628,11 +641,18 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			}
 		}
 		markReplans(req, g, prior, rows)
-		run, err = tx.CreateRun(ctx, store.CreateRunParams{
+		params := store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
 			Trigger: req.trigger, Mode: v1.ModeApply, Status: v1.RunPending, RequestedBy: req.requester,
-		})
+		}
+		if req.breakGlass != nil {
+			params.BreakGlass = &req.breakGlass.record
+		}
+		run, err = tx.CreateRun(ctx, params)
 		if err != nil {
+			return err
+		}
+		if err := auditBreakGlass(ctx, tx, req, run); err != nil {
 			return err
 		}
 		reason := fmt.Sprintf("apply of #%d by %s", req.pr, req.requester)
@@ -682,6 +702,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	s.m.RunCreated(run.Trigger, run.Mode)
 	s.m.RunStatusChanged(run.Status, run.Trigger, run.Mode)
 	s.refreshLocksGauge(ctx)
+	s.announceBreakGlass(ctx, req, run)
 	if err := s.dispatchWave(ctx, run.ID, 0); err != nil {
 		return store.Run{}, nil, err
 	}

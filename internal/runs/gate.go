@@ -39,22 +39,24 @@ const (
 )
 
 type gateInput struct {
-	repo      store.Repo
-	client    *gh.Client
-	pr        int
-	requester string
-	keys      []string
-	layers    gateLayers
-	reviewSHA string
-	mergeSHA  string
-	preMerge  *v1.Graph
-	pull      *gh.PullRequest
-	stacks    []store.RunStack
-	unapplied bool
+	repo       store.Repo
+	client     *gh.Client
+	pr         int
+	requester  string
+	keys       []string
+	layers     gateLayers
+	reviewSHA  string
+	mergeSHA   string
+	preMerge   *v1.Graph
+	pull       *gh.PullRequest
+	stacks     []store.RunStack
+	unapplied  bool
+	breakGlass bool
 }
 
 type gateResult struct {
 	failures   []report.GateFailure
+	overridden []report.GateFailure
 	pull       *gh.PullRequest
 	view       planView
 	keys       []string
@@ -136,13 +138,23 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			return res, err
 		}
 		res.failures = append(res.failures, f...)
+		if in.breakGlass {
+			f, err := s.gateBreakGlass(ctx, in, cfg)
+			if err != nil {
+				return res, err
+			}
+			res.failures = append(res.failures, f...)
+		}
 	}
 	if in.layers&layerApprovals != 0 && pull != nil {
-		f, err := s.gateApprovals(ctx, in, cfg, pull, res.keys)
+		for _, reason := range pullStateRefusals(pull) {
+			res.failures = append(res.failures, report.GateFailure{Layer: report.LayerApprovals, Reason: reason})
+		}
+		f, err := s.gateReviews(ctx, in, cfg, pull, res.keys)
 		if err != nil {
 			return res, err
 		}
-		res.failures = append(res.failures, f...)
+		res.overridable(in, f)
 	}
 	if in.layers&layerPlans != 0 && pull != nil {
 		overtaken, err := res.view.overtaken(ctx, s.st, in.pr)
@@ -192,7 +204,7 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		}
 	}
 	if in.layers&layerChecks != 0 {
-		res.failures = append(res.failures, gateChecks(res.view, res.keys)...)
+		res.overridable(in, gateChecks(res.view, res.keys))
 	}
 	if in.layers&layerLocks != 0 {
 		f, err := s.gateLocks(ctx, in, res.keys)
@@ -202,6 +214,14 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		res.failures = append(res.failures, f...)
 	}
 	return res, nil
+}
+
+func (r *gateResult) overridable(in gateInput, f []report.GateFailure) {
+	if in.breakGlass {
+		r.overridden = append(r.overridden, f...)
+		return
+	}
+	r.failures = append(r.failures, f...)
 }
 
 func (s *Service) defaultStackConfigs(ctx context.Context, repo store.Repo, keys []string) (map[string]*v1.StackConfig, error) {
@@ -380,30 +400,67 @@ func (s *Service) gateAuthorization(ctx context.Context, in gateInput, cfg *v1.R
 		if err != nil {
 			var apiErr *gh.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.RateLimited() {
-				out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks, Reason: membershipRefusal(apiErr)})
+				out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks, Reason: membershipRefusal(apiErr, "apply.allowed_teams")})
 				continue
 			}
 			return nil, err
 		}
 		if !member {
-			names := make([]string, len(teams))
-			for i, t := range teams {
-				org, slug := splitTeam(owner, t)
-				names[i] = "`" + org + "/" + slug + "`"
-			}
 			out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks,
-				Reason: fmt.Sprintf("%s is not an active member of %s, which apply.allowed_teams requires", in.requester, strings.Join(names, " or "))})
+				Reason: fmt.Sprintf("%s is not an active member of %s, which apply.allowed_teams requires", in.requester, teamNames(owner, teams))})
 		}
 	}
 	return out, nil
 }
 
-func membershipRefusal(apiErr *gh.APIError) string {
+func teamNames(owner string, teams []string) string {
+	names := make([]string, len(teams))
+	for i, t := range teams {
+		org, slug := splitTeam(owner, t)
+		names[i] = "`" + org + "/" + slug + "`"
+	}
+	return strings.Join(names, " or ")
+}
+
+func (s *Service) gateBreakGlass(ctx context.Context, in gateInput, cfg *v1.RepoConfig) ([]report.GateFailure, error) {
+	refuse := func(reason string) []report.GateFailure {
+		return []report.GateFailure{{Layer: report.LayerAuthorization, Name: "break glass", Reason: reason}}
+	}
+	if cfg.Apply.BreakGlass == nil || len(cfg.Apply.BreakGlass.Teams) == 0 {
+		return refuse("the default-branch configuration sets no apply.break_glass, so nobody may break glass"), nil
+	}
+	if in.requester == "" || strings.HasPrefix(in.requester, "apikey:") {
+		return refuse("only a person's pull request comment can break glass"), nil
+	}
+	perm, err := s.permission(ctx, in.client, in.repo, in.requester)
+	if err != nil {
+		return nil, err
+	}
+	if !gh.HasPushPermission(perm) {
+		return refuse(fmt.Sprintf("%s has %s permission on %s; breaking glass needs write access", in.requester, perm, in.repo.FullName)), nil
+	}
+	owner, _, _ := strings.Cut(in.repo.FullName, "/")
+	teams := cfg.Apply.BreakGlass.Teams
+	member, err := s.inAnyTeam(ctx, in.client, owner, teams, in.requester)
+	if err != nil {
+		var apiErr *gh.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.RateLimited() {
+			return refuse(membershipRefusal(apiErr, "apply.break_glass.teams")), nil
+		}
+		return nil, err
+	}
+	if !member {
+		return refuse(fmt.Sprintf("%s is not an active member of %s, which apply.break_glass.teams requires", in.requester, teamNames(owner, teams))), nil
+	}
+	return nil, nil
+}
+
+func membershipRefusal(apiErr *gh.APIError, key string) string {
 	reason := "team membership could not be checked"
 	if msg := strings.TrimSpace(apiErr.Message); msg != "" {
 		reason += " (GitHub: \"" + report.Escape(msg) + "\")"
 	}
-	return reason + "; the App needs the Members: Read permission for apply.allowed_teams"
+	return reason + "; the App needs the Members: Read permission for " + key
 }
 
 func (s *Service) inAnyTeam(ctx context.Context, c *gh.Client, owner string, teams []string, login string) (bool, error) {
@@ -420,11 +477,8 @@ func (s *Service) inAnyTeam(ctx context.Context, c *gh.Client, owner string, tea
 	return false, nil
 }
 
-func (s *Service) gateApprovals(ctx context.Context, in gateInput, cfg *v1.RepoConfig, pull *gh.PullRequest, keys []string) ([]report.GateFailure, error) {
+func (s *Service) gateReviews(ctx context.Context, in gateInput, cfg *v1.RepoConfig, pull *gh.PullRequest, keys []string) ([]report.GateFailure, error) {
 	var out []report.GateFailure
-	for _, reason := range pullStateRefusals(pull) {
-		out = append(out, report.GateFailure{Layer: report.LayerApprovals, Reason: reason})
-	}
 	sha := firstNonEmpty(in.reviewSHA, pull.HeadSHA)
 	reviews, err := in.client.ListReviews(ctx, in.repo.FullName, pull.Number)
 	if err != nil {

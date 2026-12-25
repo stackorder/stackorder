@@ -1472,7 +1472,7 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 		layers |= layerApprovals
 	}
 	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: run.PRNumber, requester: run.RequestedBy,
-		layers: layers, reviewSHA: run.SHA, stacks: stacks})
+		layers: layers, reviewSHA: run.SHA, stacks: stacks, breakGlass: run.BreakGlass != nil})
 	if err != nil {
 		return err
 	}
@@ -1481,7 +1481,11 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 		if err != nil {
 			return err
 		}
-		return decide(gh.DeploymentRejected, report.RefusalComment("stackorder apply", res.failures, opts))
+		cmd := command.Command{Verb: command.Apply}
+		if run.BreakGlass != nil {
+			cmd.Verb = command.BreakGlass
+		}
+		return decide(gh.DeploymentRejected, report.RefusalComment(cmd.String(), res.failures, opts))
 	}
 	if err := notFrozen(ctx); err != nil {
 		return refuseFrozen(err)
@@ -1518,7 +1522,11 @@ func protectionApproval(run store.Run, env string, stacks []store.RunStack, laye
 	var b strings.Builder
 	fmt.Fprintf(&b, "Stackorder approved the %s deployment of %s for run %s, requested by %s. Checked:", env, strings.Join(keys, ", "), run.ID, run.RequestedBy)
 	b.WriteString(" layer 1, the requester may apply every stack (apply.allowed_teams or write access)")
-	if layers&layerApprovals != 0 {
+	switch {
+	case run.BreakGlass != nil && layers&layerApprovals != 0:
+		fmt.Fprintf(&b, " and is an active member of an apply.break_glass team; layer 2, draft state and mergeability on %s. "+
+			"This is a break-glass apply, so approvals, four eyes and code owner review were not checked", shortSHA(run.SHA))
+	case layers&layerApprovals != 0:
 		fmt.Fprintf(&b, "; layer 2, draft state, approvals, mergeability, four eyes and code owner review on %s", shortSHA(run.SHA))
 	}
 	b.WriteString(".")
