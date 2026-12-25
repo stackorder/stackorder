@@ -282,3 +282,26 @@ func TestTheGateNamesAnotherPullRequestsLockOnAnEmptyPlanThatIsPlannedAgain(t *t
 	}
 	assert.Equal(t, []string{eks}, locked, "eks plans empty but is planned again after vpc's outputs change, so it takes its lock")
 }
+
+func TestAnotherPullRequestsApplyMakesAnEmptyPlanStale(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(7, headSHA, nil)
+	checks := e.applyChecksAt(headSHA)
+	require.Len(t, checks, 1)
+	require.Equal(t, gh.ConclusionSuccess, checks[0].Conclusion)
+
+	e.plannedWith(8, newHeadSHA, map[string]int{vpc: 1})
+	planned := len(e.gh.Dispatches())
+	e.comment(8, applier, "stackorder apply")
+	for _, d := range e.dispatchesFrom(planned) {
+		e.reportAll(d, nil)
+	}
+	require.Equal(t, v1.RunApplied, e.applyRun(8).Status)
+
+	checks = e.applyChecksAt(headSHA)
+	assert.Equal(t, gh.ConclusionActionRequired, checks[len(checks)-1].Conclusion, "#8 changed vpc after the empty plan of #7 started")
+	assert.Contains(t, checks[len(checks)-1].Output.Title, "Stale")
+	e.comment(7, applier, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "applied by #8")
+	assert.Empty(t, e.applyRuns(7))
+}
