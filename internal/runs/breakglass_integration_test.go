@@ -147,26 +147,33 @@ func TestBreakGlassApply(t *testing.T) {
 	assert.NotContains(t, decisions[1].Comment, "four eyes", "the protection rule still skips the review checks of a break-glass apply")
 }
 
-func TestBreakGlassReplacesAllowedTeams(t *testing.T) {
-	cfg := breakGlassConfig()
+func TestBreakGlassOverridesAllowedTeams(t *testing.T) {
+	cfg := baseConfig()
 	cfg.Apply.AllowedTeams = []string{"platform"}
+	cfg.Apply.BreakGlass = &v1.BreakGlassConfig{Teams: []string{"acme/" + breakGlassTeam}}
 	e := newEnv(t, cfg)
-	e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
-	e.gh.SetTeamMembership("acme", breakGlassTeam, author, gh.MembershipActive)
+	e.planned(7, headSHA)
+	e.gh.SetTeamMembership("acme", breakGlassTeam, applier, gh.MembershipActive)
 
-	e.comment(7, author, "stackorder apply")
+	e.comment(7, applier, "stackorder apply")
 	refused := e.lastComment(7)
 	assert.Contains(t, refused, "**`stackorder apply` was refused.**")
 	assert.Contains(t, refused, "which apply.allowed_teams requires")
 
-	e.comment(7, author, "stackorder break-glass\n\nINC-43: the platform team is asleep")
+	e.comment(7, applier, "stackorder break-glass\n\nINC-43: the platform team is asleep")
 	ds := e.gh.Dispatches()
 	require.Len(t, ds, 2, "a break-glass team reaches stacks outside its allowed_teams")
 	apply := e.applyRun(7)
-	require.NotNil(t, apply.BreakGlass)
+	require.NotNil(t, apply.BreakGlass, "going past allowed_teams alone is a break-glass apply")
+	require.NotEmpty(t, apply.BreakGlass.Overridden)
 	for _, f := range apply.BreakGlass.Overridden {
-		assert.NotEqual(t, report.LayerAuthorization, f.Layer, "layer 1 is replaced, not overridden")
+		assert.Equal(t, report.LayerAuthorization, f.Layer)
+		assert.Contains(t, f.Reason, "which apply.allowed_teams requires")
 	}
+	rows := e.audit("break_glass_apply")
+	require.Len(t, rows, 1)
+	assert.Equal(t, apply.BreakGlass.Reason, rows[0].Details["reason"])
+	assert.Contains(t, e.runComment(7, apply.ID).Body, "**Layer 1, authorization**")
 
 	e.gh.SetJobs(repoName, ds[0].RunID, nil)
 	env := entries(t, ds[0])[0].Environment
