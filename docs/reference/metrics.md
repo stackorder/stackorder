@@ -139,6 +139,8 @@ The `increase()` rules fire on the first dead letter, failed dispatch or failed 
 
 Also alert on `/readyz`: it fails when the database is unreachable.
 
+The metrics have no repository or stack labels: `stackorder_drifted_stacks` and `stackorder_stack_finished_total` say that some stack drifted or failed, not which one. To be told which, add a job to `stackorder-run.yml` that reads the outputs of `run.yml` and posts them where your team looks; see [Routing results](/configuration/workflows#results).
+
 ## Tracing {#tracing}
 
 Tracing uses OpenTelemetry with the OTLP HTTP exporter. It is enabled only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, to the collector's base URL; spans are sent to `<endpoint>/v1/traces`. The exporter's other standard `OTEL_EXPORTER_OTLP_*` variables, such as headers, still apply.

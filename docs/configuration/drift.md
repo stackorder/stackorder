@@ -63,6 +63,9 @@ Checks resume at the first schedule after the repository is unarchived, with not
 - `GET /v1/stacks/{id}` returns the latest observation under `drift`: `checked_at`, `drifted`, the plan `summary`, and the issue number and URL when there is one.
 - `GET /v1/overview` and `GET /v1/repos` report drifted counts, leaving out [archived repositories](#archived).
 - The drifted-stacks gauge in [metrics](/reference/metrics).
+- The outputs of `run.yml`, from `stackorder/actions` v1.5.0, which a job of your own in `stackorder-run.yml` can send to a chat channel or an incident tool: see [Routing results](/configuration/workflows#results).
+
+The drift check's job succeeds when it finds drift, so GitHub shows no failed job for it. The gauge says that some stack drifted; the workflow outputs say which.
 
 <Screenshot
   name="ui-stack-drift"
