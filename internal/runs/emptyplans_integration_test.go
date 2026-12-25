@@ -353,3 +353,46 @@ func TestEmptyPlansPassTheApplyCheckOnlyOnceTheirPlanJobsSucceed(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion)
 	assert.Equal(t, "Nothing to apply: every plan is empty", checks[len(checks)-1].Output.Title)
 }
+
+func TestAPlanJobEndingRendersTheEmptyPlansOfAFailedRunThatStillCounts(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA, vpc+"/main.tf")
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	jobs := make([]gh.WorkflowJob, 0, len(resp.Affected))
+	for _, a := range resp.Affected {
+		res, j := planResult(a.Key, headSHA, 0), gh.WorkflowJob{Name: planJobName(a.Key), RunAttempt: 1, Status: gh.RunStatusInProgress}
+		if a.Key == vpc {
+			res = v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultFailure, ExitCode: 1}
+			j.Status, j.Conclusion = gh.RunStatusCompleted, gh.ConclusionFailure
+		}
+		jobs = append(jobs, j)
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, res)
+		require.NoError(t, err)
+	}
+	e.gh.SetJobs(repoName, wr.ID, jobs)
+	require.Equal(t, v1.RunFailed, e.run(runID).Status)
+
+	from := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder plan "+vpc)
+	ds := e.dispatchesFrom(from)
+	require.Len(t, ds, 1)
+	require.NoError(t, e.svc.HandleWorkflowRun(e.ctx, e.gh.WorkflowRunEvent("requested", repoName, gh.WorkflowRun{ID: ds[0].RunID})))
+	e.succeedJobs(ds[0])
+	_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(ds[0].RunID, v1.DefaultEnvironment), ds[0].Inputs["run_id"], vpc, planResult(vpc, headSHA, 0))
+	require.NoError(t, err)
+	for _, c := range e.applyChecksAt(headSHA) {
+		require.NotEqual(t, gh.ConclusionSuccess, c.Conclusion, "the failed run's plan jobs of eks and apps are still running")
+	}
+
+	for i := range jobs {
+		if jobs[i].Status != gh.RunStatusCompleted {
+			jobs[i].Status, jobs[i].Conclusion = gh.RunStatusCompleted, gh.ConclusionSuccess
+		}
+	}
+	e.gh.SetJobs(repoName, wr.ID, jobs)
+	e.endPlanJob(wr.ID, 1, planJobName(eks), gh.ConclusionSuccess)
+	checks := e.applyChecksAt(headSHA)
+	require.NotEmpty(t, checks)
+	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion, "the job's end renders the failed run whose plans still count")
+}
