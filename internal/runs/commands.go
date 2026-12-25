@@ -529,13 +529,17 @@ type applyRequest struct {
 	breakGlass *v1.BreakGlass
 }
 
-func markReplans(req applyRequest, g *v1.Graph, prior applyView, rows []store.RunStack) {
+func replansAt(view planView, g *v1.Graph, prior applyView, keys []string) map[string][]string {
 	applied := prior.withStatus(v1.StackApplied)
-	summaries := make(map[string]*v1.PlanSummary, len(req.keys)+len(applied))
-	for _, key := range slices.Concat(req.keys, applied) {
-		summaries[key] = req.view.stored[key].Summary
+	summaries := make(map[string]*v1.PlanSummary, len(keys)+len(applied))
+	for _, key := range slices.Concat(keys, applied) {
+		summaries[key] = view.stored[key].Summary
 	}
-	replan := replanAfter(g, req.keys, slices.Concat(applied, prior.withStatus(v1.StackNoop)), summaries)
+	return replanAfter(g, keys, slices.Concat(applied, prior.withStatus(v1.StackNoop)), summaries)
+}
+
+func markReplans(req applyRequest, g *v1.Graph, prior applyView, rows []store.RunStack) {
+	replan := replansAt(req.view, g, prior, req.keys)
 	for i, key := range req.view.keys() {
 		if !slices.Contains(req.keys, key) {
 			continue

@@ -1411,8 +1411,9 @@ refreshed on each change and reconcile pass.
 5. No affected stack is locked by another PR, and no other apply of this PR
    is in flight. `startApply` locks only the rows `markReplans` left
    `planned`: a `noop` row is never dispatched, so it takes no lock, and
-   `gateLocks` leaves out the planned no-ops (`planView.lockedAtApply`); one
-   `markReplans` keeps `planned` meets another PR's lock in `TryLockStacks`.
+   `gateLocks` leaves out the planned no-ops that `markReplans` would mark
+   `noop` (`Service.lockedAtApply`, through the same `replansAt`), so a
+   planned no-op kept `planned` to be planned again is checked as well.
 
 All failures are collected and reported together in one PR comment naming
 the failing layer and the exact reason. Policy for the gate is read from the

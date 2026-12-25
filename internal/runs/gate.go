@@ -212,7 +212,11 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		res.overridable(in, gateChecks(res.view, res.keys))
 	}
 	if in.layers&layerLocks != 0 {
-		f, err := s.gateLocks(ctx, in, res.view.lockedAtApply(res.keys))
+		keys, err := s.lockedAtApply(ctx, in, res, applied)
+		if err != nil {
+			return res, err
+		}
+		f, err := s.gateLocks(ctx, in, keys)
 		if err != nil {
 			return res, err
 		}
@@ -922,11 +926,30 @@ func gateChecks(view planView, keys []string) []report.GateFailure {
 	return out
 }
 
-func (v planView) lockedAtApply(keys []string) []string {
-	return slices.DeleteFunc(slices.Clone(keys), func(key string) bool {
-		rs, ok := v.stored[key]
-		return ok && v.plannedNoop(rs)
-	})
+func (s *Service) lockedAtApply(ctx context.Context, in gateInput, res gateResult, applied *applyView) ([]string, error) {
+	view := res.view
+	noop := func(key string) bool {
+		rs, ok := view.stored[key]
+		return ok && view.plannedNoop(rs)
+	}
+	graphID, ok := view.graphID()
+	if res.pull == nil || !ok || !slices.ContainsFunc(res.keys, noop) {
+		return res.keys, nil
+	}
+	g, err := s.st.GetGraphByID(ctx, graphID)
+	if err != nil {
+		return nil, storeErr(err, "graph %s", graphID)
+	}
+	var prior applyView
+	if applied != nil {
+		prior = *applied
+	} else if prior, err = applyViewAt(ctx, s.st, view, in.repo.ID, in.pr, res.pull.HeadSHA); err != nil {
+		return nil, err
+	}
+	replan := replansAt(view, g, prior, res.keys)
+	return slices.DeleteFunc(slices.Clone(res.keys), func(key string) bool {
+		return noop(key) && len(replan[key]) == 0
+	}), nil
 }
 
 func (s *Service) gateLocks(ctx context.Context, in gateInput, keys []string) ([]report.GateFailure, error) {
