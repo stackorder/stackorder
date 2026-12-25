@@ -202,6 +202,30 @@ func TestRefreshOnlyIsRefusedForAChangedStackTheWorkflowLeftOut(t *testing.T) {
 	assert.Len(t, e.gh.Dispatches(), 1)
 }
 
+func TestRefreshOnlyIsRefusedForAnUnplannedDependentWithPropagationOff(t *testing.T) {
+	cfg := baseConfig()
+	off := false
+	cfg.Propagate.Dependents = &off
+	e := newEnv(t, cfg)
+	e.openPull(7, headSHA)
+	changed := []string{"modules/vpc/main.tf"}
+	e.gh.SetFiles(repoName, 7, changed)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: changed})
+	require.NoError(t, err)
+	for _, a := range resp.Affected {
+		require.NotEqual(t, eks, a.Key, "without propagation the workflow does not plan the dependent")
+		_, err := e.svc.RecordResult(e.ctx, job.p, created.RunID, a.Key, planResult(a.Key, headSHA, 0))
+		require.NoError(t, err)
+	}
+
+	e.comment(7, applier, "stackorder plan --refresh-only "+eks)
+	assert.Contains(t, e.lastComment(7), "This pull request affects `"+eks+"`, which has no plan of 3333333 yet")
+	assert.Empty(t, e.gh.Dispatches())
+}
+
 func TestRefreshOnlyIsRefusedWhenThePullRequestFilesAreTruncated(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
