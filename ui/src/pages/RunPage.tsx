@@ -3,7 +3,15 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../api/client';
 import { useApi } from '../api/context';
-import { runSettled, runTerminal, type PlanSummary, type Run, type RunMode, type RunStack } from '../api/types';
+import {
+  runSettled,
+  runTerminal,
+  type PlanSummary,
+  type PlanVariant,
+  type Run,
+  type RunMode,
+  type RunStack,
+} from '../api/types';
 import { useResource } from '../api/useResource';
 import { Dialog } from '../components/Dialog';
 import { ErrorState, LOGIN_PATH } from '../components/ErrorState';
@@ -43,6 +51,7 @@ function AddressList({ summary }: { summary: PlanSummary | undefined }) {
     ['Destroyed', summary.destroyed],
     ['Replaced', summary.replaced],
     ['Forgotten', summary.forgotten],
+    ['Changed outside Terraform or OpenTofu', summary.drifted],
   ];
   const present = groups.filter(([, list]) => list?.length);
   if (present.length === 0) return null;
@@ -155,6 +164,41 @@ function NoRefreshNote({ mode }: { mode: RunMode }) {
   );
 }
 
+function VariantNote({ variant, summary }: { variant: PlanVariant; summary: PlanSummary | undefined }) {
+  const by = variant.requested_by ? ` by ${variant.requested_by}` : '';
+  if (variant.refresh_only) {
+    return (
+      <p class="text-warning">
+        Refresh-only plan requested{by}: applying it writes the changes made outside Terraform or OpenTofu into state and
+        changes no infrastructure.
+      </p>
+    );
+  }
+  const replace = variant.replace ?? [];
+  const missing = summary ? replace.filter((a) => !(summary.replaced ?? []).includes(a)) : [];
+  return (
+    <div class="text-warning">
+      <p>
+        Replacement requested{by}: the plan forces these resources to be replaced, whatever the configuration says.
+      </p>
+      <ul>
+        {replace.map((a) => (
+          <li key={a}>
+            <code>{a}</code>
+            {missing.includes(a) && ' (not replaced: the state holds no such resource instance)'}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function variantLabel(variant: PlanVariant | undefined): string | undefined {
+  if (variant?.refresh_only) return 'refresh-only';
+  if (variant?.replace?.length) return 'replacement requested';
+  return undefined;
+}
+
 function StackDetails({
   runId,
   mode,
@@ -178,6 +222,7 @@ function StackDetails({
       <p>
         <StatusBadge status={stack.status} /> <SummaryCounts summary={stack.summary} />
       </p>
+      {stack.variant && variantLabel(stack.variant) && <VariantNote variant={stack.variant} summary={stack.summary} />}
       {stack.no_refresh && <NoRefreshNote mode={mode} />}
       <dl class="kv">
         <dt>Wave</dt>
@@ -284,6 +329,7 @@ function StackCard({ stack, onDetails }: { stack: RunStack; onDetails: () => voi
       <p class="stack-card__meta">
         {stack.environment ?? 'default'}
         {stack.reasons?.length ? ` · ${stack.reasons.map(humanize).join(', ')}` : ''}
+        {variantLabel(stack.variant) && <span class="text-warning"> · {variantLabel(stack.variant)}</span>}
         {stack.no_refresh && <span class="text-warning"> · without refresh</span>}
       </p>
       <div class="stack-card__actions">

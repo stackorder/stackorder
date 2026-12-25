@@ -9,6 +9,7 @@ export function describeSummary(s: PlanSummary): string {
   if (s.moves) parts.push(`${s.moves} to move`);
   if (s.forgets) parts.push(`${s.forgets} to forget`);
   if (s.output_changes) parts.push(plural(s.output_changes, 'output change'));
+  if (s.drifts) parts.push(`${plural(s.drifts, 'object')} changed outside Terraform or OpenTofu`);
   return parts.join(', ');
 }
 
@@ -22,7 +23,7 @@ export function SummaryCounts({ summary }: { summary: PlanSummary | undefined })
       </span>
     );
   }
-  if (summaryTotal(summary) === 0 && !summary.output_changes) {
+  if (summaryTotal(summary) === 0 && !summary.output_changes && !summary.drifts) {
     return <span class="counts counts--empty">No changes</span>;
   }
   return (
@@ -38,6 +39,7 @@ export function SummaryCounts({ summary }: { summary: PlanSummary | undefined })
         {summary.output_changes && summaryTotal(summary) === 0 ? (
           <span class="count count--other">{plural(summary.output_changes, 'output')}</span>
         ) : null}
+        {summary.drifts ? <span class="count count--other">{summary.drifts} changed outside</span> : null}
       </span>
       <span class="sr-only">{describeSummary(summary)}</span>
     </span>
