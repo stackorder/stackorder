@@ -79,6 +79,9 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	default:
 		return nil, &principal.InvalidError{Field: "status", Reason: fmt.Sprintf("%q is not success, failure, error or cancelled", res.Status)}
 	}
+	if run.Mode != v1.ModeApply && res.Status == v1.ResultSuccess && !row.Variant.SamePlan(res.Variant) {
+		res = variantMismatch(row, res)
+	}
 	target := resultStatus(run.Mode, row, res)
 	if pullRequestJob(p) && planFinished(run.Status) {
 		if duplicateResult(row, target, res) {
@@ -255,6 +258,9 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 		p.NoRefresh = &noRefresh
 	case res.NoRefresh != nil:
 		p.NoRefresh = res.NoRefresh
+	}
+	if run.Mode == v1.ModeApply && row.Variant == nil && res.Variant.Active() {
+		p.Variant = &v1.PlanVariant{Replace: res.Variant.Replace, RefreshOnly: res.Variant.RefreshOnly, RequestedBy: run.RequestedBy}
 	}
 	if run.Mode != v1.ModeApply {
 		if res.Artifact != "" {
@@ -533,4 +539,25 @@ func (s *Service) renderPolicyCheck(ctx context.Context, run store.Run, repo sto
 	if err = errors.Join(err, errors.Join(ghErrs...)); err != nil {
 		s.log.WarnContext(ctx, "update policy check run", "run_id", run.ID, "check", name, "error", err)
 	}
+}
+
+// variantMismatch turns a successful plan or drift result whose job planned
+// another variant than its row records into a failure, so a plan made
+// without a requested -replace or -refresh-only, such as by a CLI that
+// predates them, or with one nobody requested, is never applied.
+func variantMismatch(row store.RunStack, res v1.StackResult) v1.StackResult {
+	res.Status = v1.ResultFailure
+	res.ErrorText = "The job planned " + variantText(res.Variant) + ", but " + variantText(row.Variant) + " was requested for this stack, so the plan is not accepted. " +
+		"A stackorder CLI older than plan variants plans every stack as an ordinary plan: upgrade the CLI and comment the command again."
+	return res
+}
+
+func variantText(v *v1.PlanVariant) string {
+	switch {
+	case v != nil && v.RefreshOnly:
+		return "a refresh-only plan"
+	case v.Active():
+		return "a plan replacing " + strings.Join(v.Replace, ", ")
+	}
+	return "an ordinary plan"
 }

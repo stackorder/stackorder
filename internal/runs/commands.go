@@ -57,6 +57,12 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	target := repo.FullName
 	prDetail := strconv.Itoa(pr)
 	details := map[string]any{"repo": repo.FullName, "pr": pr, "verb": string(cmd.Verb), "stacks": cmd.Stacks, "comment_id": ev.Comment.ID}
+	if len(cmd.Replace) > 0 {
+		details["replace"] = cmd.Replace
+	}
+	if cmd.RefreshOnly {
+		details["refresh_only"] = true
+	}
 	if bot {
 		self, err := c.Login(ctx)
 		if err != nil {
@@ -103,18 +109,21 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	}
 	s.react(ctx, c, repo, ev.Comment.ID, gh.ReactionEyes)
 	var out commandOutcome
-	switch cmd.Verb {
-	case command.Help:
+	switch {
+	case cmd.Invalid != "":
+		s.comment(ctx, repo, pr, refusalText(strings.ReplaceAll(cmd.Raw, "`", ""), cmd.Invalid+" Comment `stackorder help` for the list of commands."))
+		out = commandOutcome{reason: cmd.Invalid}
+	case cmd.Verb == command.Help:
 		cfg := repoConfig(repo)
 		s.comment(ctx, repo, pr, command.HelpText(cfg.Apply.Mode == v1.ApplyOnMerge, cfg.Apply.BreakGlass != nil))
 		out = commandOutcome{accepted: true}
-	case command.Plan:
+	case cmd.Verb == command.Plan:
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
-	case command.Apply, command.BreakGlass:
+	case cmd.Verb == command.Apply, cmd.Verb == command.BreakGlass:
 		out, err = s.commandApply(ctx, repo, c, pr, cmd, login)
-	case command.Cancel:
+	case cmd.Verb == command.Cancel:
 		out, err = s.commandCancel(ctx, repo, pr, cmd, login)
-	case command.Unlock:
+	case cmd.Verb == command.Unlock:
 		out, err = s.commandUnlock(ctx, repo, pr, cmd, login)
 	}
 	if err != nil {
@@ -219,7 +228,11 @@ func refusalText(cmd, reason string) string {
 }
 
 func (s *Service) commandPlan(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login string, trigger v1.Trigger) (commandOutcome, error) {
-	run, refusal, err := s.planPullRequest(ctx, repo, c, pr, cmd.Stacks, trigger, login)
+	var variant *v1.PlanVariant
+	if cmd.Variant() {
+		variant = &v1.PlanVariant{Replace: cmd.Replace, RefreshOnly: cmd.RefreshOnly, RequestedBy: login}
+	}
+	run, refusal, err := s.planPullRequest(ctx, repo, c, pr, cmd.Stacks, variant, trigger, login)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -230,7 +243,7 @@ func (s *Service) commandPlan(ctx context.Context, repo store.Repo, c *gh.Client
 	return commandOutcome{accepted: true, dispatched: true, runID: run.ID}, nil
 }
 
-func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Client, pr int, keys []string, trigger v1.Trigger, login string) (store.Run, string, error) {
+func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Client, pr int, keys []string, variant *v1.PlanVariant, trigger v1.Trigger, login string) (store.Run, string, error) {
 	pull, err := c.GetPull(ctx, repo.FullName, pr)
 	if err != nil {
 		return store.Run{}, "", fmt.Errorf("runs: pull request %s#%d: %w", repo.FullName, pr, err)
@@ -258,7 +271,7 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 	}
 	req := serverPlan{
 		repo: repo, pr: pr, sha: pull.HeadSHA, baseSHA: pull.BaseSHA, graph: g, graphID: graphID,
-		keys: keys, prior: view.stored, trigger: trigger, requester: login,
+		keys: keys, prior: view.stored, unplanned: view.unplanned(), variant: variant, trigger: trigger, requester: login,
 	}
 	if len(req.keys) == 0 {
 		req.keys = append(view.keys(), view.unplanned()...)
@@ -311,6 +324,10 @@ type serverPlan struct {
 	requester string
 	warnings  []string
 	claim     func(ctx context.Context, tx *store.Store) (bool, error)
+	// variant is the plan variant requested for every stack of the plan.
+	variant *v1.PlanVariant
+	// unplanned lists the affected stacks no plan of the head commit planned.
+	unplanned []string
 }
 
 var errPlanClaimed = errors.New("runs: plan already started")
@@ -347,6 +364,9 @@ func (s *Service) startServerPlanOnce(ctx context.Context, req serverPlan) (stor
 	if refusal != "" {
 		return store.Run{}, refusal, nil
 	}
+	if refusal := variantRefusal(req, resp.Affected); refusal != "" {
+		return store.Run{}, refusal, nil
+	}
 	if err := s.enforcePlanOutput(ctx, req.repo, resp.Affected); err != nil {
 		return store.Run{}, "", err
 	}
@@ -357,7 +377,7 @@ func (s *Service) startServerPlanOnce(ctx context.Context, req serverPlan) (stor
 			return store.Run{}, "", storeErr(err, "stack %s", a.Key)
 		}
 		row := store.RunStack{StackID: st.ID, Wave: a.Wave, Status: v1.StackPending, Mode: v1.ModePlan,
-			Reasons: a.Reasons, Via: a.Via, Environment: a.Environment, PlanOutput: a.PlanOutput}
+			Reasons: a.Reasons, Via: a.Via, Environment: a.Environment, PlanOutput: a.PlanOutput, Variant: req.variant}
 		if prior, ok := req.prior[a.Key]; ok {
 			row.Reasons, row.Via, row.Environment = replannedReasons(prior.Reasons, a.Reasons), prior.Via, firstNonEmpty(prior.Environment, a.Environment)
 		}
@@ -583,7 +603,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			Environment: env, PlanOutput: src.PlanOutput,
 			Summary: src.Summary, Adds: src.Adds, Changes: src.Changes, Destroys: src.Destroys, Replaces: src.Replaces,
 			HasChanges: src.HasChanges, PlanArtifact: src.PlanArtifact, PlanRunID: src.PlanRunID, SourceRunID: &src.RunID,
-			Tool: src.Tool, ToolVersion: src.ToolVersion, NoRefresh: src.NoRefresh,
+			Tool: src.Tool, ToolVersion: src.ToolVersion, NoRefresh: src.NoRefresh, Variant: src.Variant,
 		}
 		if slices.Contains(req.keys, key) {
 			row.Wave = waves[key]
@@ -820,4 +840,50 @@ func releasePullLocks(ctx context.Context, tx *store.Store, repoID int64, pr int
 		released = append(released, l)
 	}
 	return released, nil
+}
+
+func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
+	switch {
+	case !req.variant.Active():
+		return ""
+	case len(req.variant.Replace) > 0 && len(affected) != 1:
+		keys := make([]string, len(affected))
+		for i, a := range affected {
+			keys[i] = "`" + a.Key + "`"
+		}
+		return "`--replace` needs exactly one stack, since resource addresses are relative to a stack, but the plan covers " + strings.Join(keys, ", ") + "; name one instance as `<path>:<instance>`."
+	case !req.variant.RefreshOnly:
+		return ""
+	}
+	var unplanned, changing []string
+	for _, a := range affected {
+		if slices.Contains(req.unplanned, a.Key) {
+			unplanned = append(unplanned, "`"+a.Key+"`")
+			continue
+		}
+		if prior, ok := req.prior[a.Key]; ok && planProposesChanges(prior) {
+			changing = append(changing, "`"+a.Key+"`")
+		}
+	}
+	if len(unplanned) > 0 {
+		return "This pull request changes " + strings.Join(unplanned, ", ") + ", which has no plan of " + shortSHA(req.sha) + " yet, so a refresh-only plan could leave its changes unapplied. " +
+			"Comment `stackorder plan` first; a refresh-only plan is accepted once the stack's plan has no changes."
+	}
+	if len(changing) > 0 {
+		return "The current plan of " + strings.Join(changing, ", ") + " at " + shortSHA(req.sha) + " proposes resource changes that this pull request makes, and one apply never mixes them with a refresh-only plan. " +
+			"Apply them first and comment `stackorder plan` again, or split the pull request and accept the drift in a pull request of its own."
+	}
+	return ""
+}
+
+// planProposesChanges reports whether a plan row of a stack the pull request
+// affects proposes changes, or failed to say, other than a refresh-only plan.
+func planProposesChanges(rs store.RunStack) bool {
+	if rs.Variant != nil && rs.Variant.RefreshOnly {
+		return false
+	}
+	if !slices.ContainsFunc(rs.Reasons, func(r v1.Reason) bool { return r != v1.ReasonRequested }) {
+		return false
+	}
+	return rs.Status != v1.StackPlanned || rs.HasChanges || rs.Summary == nil || !rs.Summary.Empty()
 }
