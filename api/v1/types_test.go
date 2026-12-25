@@ -390,3 +390,20 @@ func TestValidationReportJSONShape(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &back))
 	assert.Equal(t, report, back)
 }
+
+func TestPlanVariantSamePlan(t *testing.T) {
+	replace := &v1.PlanVariant{Replace: []string{"aws_instance.web"}, RequestedBy: "alice"}
+	assert.True(t, (*v1.PlanVariant)(nil).SamePlan(nil))
+	assert.True(t, (*v1.PlanVariant)(nil).SamePlan(&v1.PlanVariant{RequestedBy: "alice"}), "a variant that requests nothing is an ordinary plan")
+	assert.True(t, replace.SamePlan(&v1.PlanVariant{Replace: []string{"aws_instance.web"}}), "who requested it does not matter")
+	assert.False(t, replace.SamePlan(nil))
+	assert.False(t, (*v1.PlanVariant)(nil).SamePlan(replace))
+	assert.False(t, replace.SamePlan(&v1.PlanVariant{Replace: []string{"aws_instance.db"}}))
+	assert.False(t, replace.SamePlan(&v1.PlanVariant{Replace: []string{"aws_instance.web", "aws_instance.db"}}))
+	assert.False(t, (&v1.PlanVariant{RefreshOnly: true}).SamePlan(nil))
+	assert.True(t, (&v1.PlanVariant{RefreshOnly: true}).SamePlan(&v1.PlanVariant{RefreshOnly: true, RequestedBy: "bob"}))
+	assert.True(t, replace.Active())
+	assert.True(t, (&v1.PlanVariant{RefreshOnly: true}).Active())
+	assert.False(t, (&v1.PlanVariant{RequestedBy: "alice"}).Active())
+	assert.False(t, (*v1.PlanVariant)(nil).Active())
+}
