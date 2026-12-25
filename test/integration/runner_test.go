@@ -48,7 +48,8 @@ func bindCLI() {
 			ResolveLocal: func(g *v1.Graph, changed []string, cfg *v1.RepoConfig, requested []string) (*v1.ResolveResponse, error) {
 				return graph.Resolve(g, graph.Input{ChangedPaths: changed, Config: cfg, Requested: requested})
 			},
-			RenderDOT: graph.ToDOT,
+			RenderDOT:           graph.ToDOT,
+			DeclaredToolVersion: scan.DeclaredToolVersion,
 		})
 	})
 }
