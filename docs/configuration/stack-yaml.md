@@ -57,10 +57,11 @@ instances:
 | `plan_output` | `full` or `summary` | root `plan_output` | How much of this stack's plan reaches the server and the PR comment. `summary` sends no plan text, only resource counts and the addresses of changes, and leaves the [resource list](/guide/concepts#resources) of apply and drift jobs as it is. A `summary` on the default branch wins over a pull request's `full`. |
 | `state_lock_timeout` | duration or `{plan, apply, drift}` | root `state_lock_timeout`, else `5m` | How long this stack's `plan`, `apply` and `drift` wait for a held state lock, per mode over the root's. See [Waiting for the state lock](./workflows#state-lock). |
 | `state_lock` | `true`, `false` or `{plan, drift}` | root `state_lock`, else `true` | `false` runs this stack's plans and drift checks without the state lock, per mode over the root's. An apply always takes it. |
+| `refresh` | boolean | root `refresh`, else `true` | `false` makes this stack's plans, and the new plan of its apply, skip refreshing state; its drift checks always refresh. See [Planning without refresh](./stackorder-yaml#refresh). |
 | `ignore_inferred` | list of stack keys | `[]` | Inferred `reads_state` edges to suppress. Each suppressed edge is reported as a warning by the scan. Entries may be templates. |
 | `outputs` | `readers` and `sensitive` | root `outputs` | The stacks that may read this stack's root-module outputs through the server, and whether sensitive outputs are served. `readers` set here, `[]` included, replaces the root list. The server reads it from the default branch. See [Shared outputs](./outputs). |
 
-An entry of the `instances` map may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock` and `outputs` for that instance.
+An entry of the `instances` map may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs` for that instance.
 
 ## `depends_on` entries {#depends-on}
 
@@ -94,6 +95,7 @@ For each stack, and for each instance of a stack with instances, the effective s
 | `var_files` | The root list, the stack's, the instance's `from_var_files` file, then the instance's list. |
 | `env` | Per variable name, the instance's value, else the stack's, else the root's. |
 | `state_lock_timeout`, `state_lock` | Per mode, the instance's value, else the stack's, else the root's, else `5m` and `true`. In the object form `drift` falls back to the `plan` value of the same level. |
+| `refresh` | The instance's, else the stack's, else the root's, else `true`; drift checks always refresh. |
 | `depends_on`, `ignore_inferred`, `apply.plan_files` | The stack's list followed by the instance's; the root file has no equivalent. |
 | `outputs.readers` | The list of the most specific level that sets one, `[]` included: the instance's, else the stack's, else the root list. Unset everywhere, the outputs are not shared. |
 | `outputs.sensitive` | The instance's value, else the stack's, else the root value, else `withhold`. |
@@ -152,7 +154,7 @@ The file is parsed strictly. It is rejected when it has:
 - an `apply.plan_files` entry that is empty, absolute or not a valid glob, that has a `..` element after its start, that ends in `/`, or that leaves the repository root;
 - an `outputs` or `outputs.readers` key with no value, here or in an instance, an empty `outputs.readers` item, or a reader that is not a valid glob, is not spelled as a stack key, or names a repository other than a literal `owner/repo`;
 - an `env` name that is not a valid variable name or is reserved in any letter case, a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
-- a `state_lock_timeout` or `state_lock` that the [root file refuses](./stackorder-yaml#validation), here or in an instance;
+- a `state_lock_timeout`, `state_lock` or `refresh` that the [root file refuses](./stackorder-yaml#validation), here or in an instance;
 - a template that does not parse, uses an action or builtin outside the [allowed set](./instances#templates), fails to render, or renders more than 4096 bytes.
 
 An empty file is valid and changes nothing.

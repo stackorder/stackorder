@@ -92,7 +92,7 @@ instances:
       TF_VAR_replicas: "3"
 ```
 
-An override may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock` and `outputs`. The map is the instance set, like the list, so name every instance, even those with nothing to override. A map that lists only `production` drops `staging` from the directory.
+An override may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs`. The map is the instance set, like the list, so name every instance, even those with nothing to override. A map that lists only `production` drops `staging` from the directory.
 
 In JSON, such as a stack's `config` in the API, `instances` is always a map.
 
@@ -124,6 +124,7 @@ The settings of an instance come from three levels: the root `stackorder.yaml`, 
 | `var_files` | Root entries, then stack entries, then the instance's `from_var_files` file if any, then instance entries, in that order |
 | `env` | Per variable name: the instance's value, else the stack's, else the root's |
 | `state_lock_timeout`, `state_lock` | Per mode: the instance's value, else the stack's, else the root's, else `5m` and `true`; in the object form `drift` falls back to the same level's `plan` |
+| `refresh` | The instance's, else the stack's, else the root's, else `true`; drift checks always refresh |
 | `depends_on`, `ignore_inferred` | The stack's list followed by the instance's |
 | `environment` | The first of the instance's `environment`, the stack's and the best match in the root `environments` map that renders non-empty, else the instance name, else `default` |
 | `workspace` | The instance's, else the stack's, rendered; none when neither is set or it renders empty or `default` |
@@ -269,6 +270,7 @@ A mode the object leaves out, other than `drift`, leaves the variable as the job
 - **Redaction.** A value whose variable name looks like a secret, such as `DB_PASSWORD`, is masked in everything the CLI reports, under the same rule as the process environment (see [Secrets](/reference/cli#secrets)). The values are still in the repository: never put a secret in `env`.
 - **Secrets.** Values are literal apart from their [templates](#templates), which read only the stack's path and instance: `env` reads no secret store and no environment variable. A provider credential, such as a Cloudflare API token, comes from the `env` secret of the reusable workflows instead, which the job exports before the CLI runs (see [Provider credentials](./workflows#env)). A variable of the same name in `env` replaces it for what the CLI runs.
 - **Where it applies.** `env` reaches only what the CLI runs. The workflow steps before it, such as the AWS credentials step, never see it.
+- **Refresh.** Drift checks need refresh: without it they compare the configuration with the stored state only and find no change made outside Terraform or OpenTofu. A `-refresh=false` in `TF_CLI_ARGS` or `TF_CLI_ARGS_plan` with a plain value, or a `plan` value and no `drift` value, reaches drift checks too, and each warns. To plan without refresh, set [`refresh: false`](./stackorder-yaml#refresh), which drift checks ignore.
 
 ### Plan-time values and ephemeral variables {#ephemeral}
 
@@ -539,13 +541,14 @@ The rest of `stackorder-run.yml`, its `run-name` and its dispatch inputs, is on 
 | An `env` step computing the state key | A `key=` entry in `backend_config` with a template |
 | `init` `extra_args: ["-backend-config=…"]` | `backend_config`: at the root only when every stack has a partial backend block, otherwise in each stack's `.stackorder.yaml` |
 | `TF_CLI_ARGS_plan="-var-file=…"` | `var_files`, or `from_var_files` for one file per instance |
+| `TF_CLI_ARGS_plan="-refresh=false"` | [`refresh: false`](./stackorder-yaml#refresh), which leaves drift checks refreshing |
 | An `oidc` step with a role per mode | `aws-plan-role-arn` and `aws-role-arn` on the workflows, and `aws-role-session-name` |
 | `TERRATEAM_DIR`, `TERRATEAM_WORKSPACE` in scripts | `STACKORDER_STACK_PATH` and `STACKORDER_INSTANCE` in hooks, `.Path` and `.Instance` in templates |
 | Hooks and custom workflow steps | `.stackorder/hooks/pre-plan.sh` and the other [hooks](./workflows#hooks) |
-| `default_branch_overrides` | Apply policy (`apply`, `environments`, `allowed_teams`, `plan_output`) always comes from the default branch; `env`, `backend_config` and `var_files` come from the commit being planned or applied |
+| `default_branch_overrides` | Apply policy (`apply`, `environments`, `allowed_teams`, `plan_output`) always comes from the default branch; `env`, `backend_config`, `var_files` and `refresh` come from the commit being planned or applied |
 | `engine` and its version | `tool` and `tool_version` |
 
-The last row matters for review. A pull request can change the `env`, `backend_config` and `var_files` its own apply uses, as it can change the code. Put `stackorder.yaml` and every `.stackorder.yaml` under a code owner you trust with production.
+The last row matters for review. A pull request can change the `env`, `backend_config`, `var_files` and `refresh` its own apply uses, as it can change the code. Put `stackorder.yaml` and every `.stackorder.yaml` under a code owner you trust with production.
 
 ## Complete example {#example}
 
