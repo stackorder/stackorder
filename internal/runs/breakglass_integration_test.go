@@ -3,6 +3,7 @@
 package runs_test
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,10 @@ import (
 	"github.com/stackorder/stackorder/internal/store"
 )
 
-const breakGlassTeam = "sre-oncall"
+const (
+	breakGlassTeam = "sre-oncall"
+	reviewsRoute   = "GET /repos/{owner}/{repo}/pulls/{pull_number}/reviews"
+)
 
 func breakGlassConfig() *v1.RepoConfig {
 	cfg := baseConfig()
@@ -128,7 +132,10 @@ func TestBreakGlassApply(t *testing.T) {
 	}
 	e.gh.SetJobs(repoName, prod, nil)
 	e.gh.SetJobs(repoName, stage, nil)
-	require.NoError(t, e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, prod, "production", mainSHA)))
+	e.gh.FailNext(reviewsRoute, http.StatusBadGateway, 1000)
+	require.NoError(t, e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, prod, "production", mainSHA)),
+		"the protection rule reads no reviews of a break-glass apply")
+	e.gh.ClearFailures()
 	decisions := e.gh.ProtectionRuleDecisions()
 	require.Len(t, decisions, 1)
 	assert.Equal(t, gh.DeploymentApproved, decisions[0].State, decisions[0].Comment)
