@@ -318,7 +318,7 @@ func VersionFileAffects(stackPath string, tool v1.Tool, source, changed string) 
 	}
 	srcDir := parentDir(source)
 	if srcDir == dir {
-		return !(path.Base(source) == file && base == ToolVersionsFile)
+		return path.Base(source) != file || base != ToolVersionsFile
 	}
 	return !within(srcDir, dir)
 }
