@@ -134,11 +134,14 @@ func TestRefreshOfApply(t *testing.T) {
 		root          string
 		saved         bool
 		upstream      bool
+		planNoRefresh bool
 		wantPlan      bool
 		wantPlanArgs  []string
 		wantNoRefresh *bool
+		wantNote      bool
 	}{
 		{name: "a saved plan is applied as it is", root: "refresh: false\n", saved: true},
+		{name: "a saved plan made without refresh keeps its note", root: "refresh: false\n", saved: true, planNoRefresh: true, wantNote: true},
 		{
 			name:          "a new plan when apply.from_plan is false",
 			root:          "refresh: false\napply:\n  from_plan: false\n",
@@ -146,8 +149,9 @@ func TestRefreshOfApply(t *testing.T) {
 			wantPlan:      true,
 			wantPlanArgs:  []string{"-refresh=false"},
 			wantNoRefresh: new(true),
+			wantNote:      true,
 		},
-		{name: "a new plan of a missing plan file", root: "refresh: false\n", wantPlan: true, wantPlanArgs: []string{"-refresh=false"}, wantNoRefresh: new(true)},
+		{name: "a new plan of a missing plan file", root: "refresh: false\n", wantPlan: true, wantPlanArgs: []string{"-refresh=false"}, wantNoRefresh: new(true), wantNote: true},
 		{name: "a new plan refreshes by default", root: "apply:\n  from_plan: false\n", saved: true, wantPlan: true, wantPlanArgs: []string{}, wantNoRefresh: new(false)},
 		{
 			name:          "a new plan that refreshes although the plan job did not",
@@ -156,6 +160,7 @@ func TestRefreshOfApply(t *testing.T) {
 			wantPlan:      true,
 			wantPlanArgs:  []string{},
 			wantNoRefresh: new(false),
+			planNoRefresh: true,
 		},
 		{
 			name:          "a new plan after upstream stacks applied",
@@ -165,16 +170,18 @@ func TestRefreshOfApply(t *testing.T) {
 			wantPlan:      true,
 			wantPlanArgs:  []string{"-refresh=false"},
 			wantNoRefresh: new(true),
+			wantNote:      true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, fs := newApplyHarness(t)
+			row := plannedRow()
+			row.NoRefresh = tt.planNoRefresh
 			if tt.upstream {
-				row := plannedRow()
 				row.ReplanAfter = []string{"stacks/vpc"}
-				fs.setRun(applyRun(h.sha, v1.RunApplying, row))
 			}
+			fs.setRun(applyRun(h.sha, v1.RunApplying, row))
 			if tt.saved {
 				h.savedPlan(h.sha)
 			}
@@ -188,7 +195,7 @@ func TestRefreshOfApply(t *testing.T) {
 				assert.NotContains(t, h.tfCommands(), "plan")
 			}
 			assert.Equal(t, tt.wantNoRefresh, fs.lastResult().Result.NoRefresh)
-			assert.Equal(t, fs.lastResult().Result.WithoutRefresh(), strings.Contains(h.stepSummary(), "**Planned without refresh:**"), h.stepSummary())
+			assert.Equal(t, tt.wantNote, strings.Contains(h.stepSummary(), "**Planned without refresh:**"), h.stepSummary())
 		})
 	}
 }
