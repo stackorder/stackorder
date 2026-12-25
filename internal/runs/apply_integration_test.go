@@ -3539,3 +3539,31 @@ func TestCrossRepoPlanJob(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func TestApplyDoesNotLockANoopStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA, vpc+"/main.tf")
+	for _, a := range resp.Affected {
+		adds := 1
+		if a.Key == apps {
+			adds = 0
+		}
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
+		require.NoError(t, err)
+	}
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	assert.Equal(t, map[string]v1.StackStatus{vpc: v1.StackPlanned, eks: v1.StackPlanned, apps: v1.StackNoop}, stackStatuses(apply))
+	assert.Equal(t, map[string]int{vpc: 7, eks: 7}, e.locks(), "a no-op stack is never dispatched, so the apply does not lock it")
+
+	e.openPull(8, newHeadSHA)
+	job, runID, resp = e.startPlan(8, newHeadSHA, apps+"/main.tf")
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, newHeadSHA, 1))
+		require.NoError(t, err)
+	}
+	e.comment(8, applier, "stackorder apply")
+	assert.Equal(t, map[string]v1.StackStatus{apps: v1.StackPlanned}, stackStatuses(e.applyRun(8)), "another pull request can apply the stack meanwhile")
+	assert.Equal(t, 8, e.locks()[apps])
+}
