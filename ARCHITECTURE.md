@@ -672,6 +672,36 @@ and `outputs`.
   to the apply row, and `stackMarkdown` and `internal/report` mark such
   plans in the step summary, the stack check, the sticky comment and its
   refused new plans.
+- Plan variants. `command.Parse` reads `--replace <address>` and
+  `--refresh-only` after `stackorder plan` into `Command.Replace` and
+  `Command.RefreshOnly`, and sets `Command.Invalid` for an unknown option,
+  an option after another verb, an address `command.ValidAddress` refuses,
+  both options, `--replace` without exactly one stack or `--refresh-only`
+  without one; `HandleIssueComment` refuses an invalid command with that
+  reason. `commandPlan` passes the `v1.PlanVariant`, with the commenter as
+  `RequestedBy`, through `planPullRequest` into `serverPlan.variant`;
+  `startServerPlanOnce` refuses it through `variantRefusal` (a replacement
+  resolving to other than one stack, or a refresh-only stack the pull
+  request affects, by a reason other than `requested`, whose latest plan
+  of the head is not an empty ordinary or refresh-only plan, or that is
+  unplanned), then stores it in `run_stacks.variant` (migration 0028,
+  jsonb) of every row; `startApply` copies it to the apply row. Pushes,
+  re-runs and later comments without the option build rows without it.
+  The dispatched plan job reads it in `session.readVariant`, only when
+  its event carries a `run_id` input, from `GET /v1/runs/{id}`, and
+  `planOptions` passes `Replace` and `RefreshOnly` to `tf.PlanOptions`,
+  never with `-refresh=false`; an apply job takes it from its row.
+  `session.summarize`, `addressSet`, `noChanges` and `sameChanges` read
+  `resource_drift` for a refresh-only plan (`tf.SummarizeRefreshOnly`
+  fills `PlanSummary.Drifts` and `Drifted`, which `Empty` counts and
+  `SummaryAddressSet` includes). Every result echoes the variant it planned
+  with in `StackResult.Variant`; `RecordResult` turns a successful plan or
+  drift result whose echo differs from the row's (`PlanVariant.SamePlan`)
+  into a failure (`variantMismatch`), so an older CLI cannot report an
+  ordinary plan as the requested one, and `resultPatch` records the echo of
+  a manual apply row that has none. `internal/report` labels the stack
+  check, the sticky comment (`variantSection`) and the step summaries
+  (`VariantNote`), and the run page shows it.
 - The tool process and the hooks get the process environment without
   `STACKORDER_GITHUB_TOKEN` (`tf.EnvGitHubToken`, stripped in
   `tf.processEnv`), then `EnvFor(mode)` after the automation

@@ -91,7 +91,7 @@ Rotating anything means rotating the App's private key, which runners never see.
 
 ## Comment commands {#commands}
 
-Commands are pull request comments. The first line whose first two words are `stackorder` and a known verb, both case insensitive, is the command; lines in code blocks, indented by four spaces or quoted with `>` are ignored. Stack keys follow the verb, separated by spaces or commas, with or without backticks. `stackorder` followed by an unknown word gets the help text.
+Commands are pull request comments. The first line whose first two words are `stackorder` and a known verb, both case insensitive, is the command; lines in code blocks, indented by four spaces or quoted with `>` are ignored. Stack keys follow the verb, separated by spaces or commas, with or without backticks. A word starting with `--` is an option: `stackorder plan` takes the two [plan variant](#plan-variants) options, and any other option, or one of them after another verb, is refused with the reason. `stackorder` followed by an unknown word gets the help text.
 
 | Command | Effect |
 | --- | --- |
@@ -111,6 +111,26 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 - Each pull request may send 10 commands a minute, counted from the audit log. The first command over the limit gets a comment asking to wait.
 - The App adds an eyes reaction when it accepts a command and a rocket when it dispatches, so a dropped command is visible. For an apply it then posts the apply comment under the command, edits it as the apply runs, and replies when the apply finishes, whether it succeeded or failed. Every refusal is a comment with the reason.
 - A comment runs at most once, however often GitHub delivers it. A command that fails part way is answered with a comment asking for it to be posted again.
+
+### Plan variants {#plan-variants}
+
+Two operations change what a plan does without any change to the code: forcing a replacement and accepting drift into state. Both are requested on the pull request as an option of `stackorder plan`, so their apply takes the orchestration lock, goes through the [apply gate](/guide/how-it-works#apply-gate) like any other, and is recorded as a run.
+
+| Command | Plan |
+| --- | --- |
+| `stackorder plan <key> --replace <address> [--replace <address>…]` | Plans the one named stack with `-replace=<address>` for each address, such as `aws_instance.web`, `aws_instance.web[0]` or `module.app["blue"].aws_instance.web`, for an instance with a corrupted disk, a certificate that must be re-issued or a resource damaged outside Terraform. Exactly one stack, since addresses are relative to it; name one instance of a directory with instances as `<path>:<instance>`. An address must be a syntactically valid address of a managed resource, without spaces; a data source or a wildcard is refused before anything is dispatched. |
+| `stackorder plan --refresh-only <key…>` | Plans each named stack with `-refresh-only`: the plan shows what changed outside Terraform or OpenTofu, and applying it writes those changes into state and changes no infrastructure. Use it for a resource deleted or replaced outside Terraform that should not come back, for [shared outputs](/configuration/outputs) that changed outside Terraform, or to bring state up to date while other changes in the code are not applied yet; see [Accepting drift](/configuration/drift#accepting-drift). A named stack only needs to be in the head commit's graph, not affected by the pull request. Refused for a stack the pull request affects while its current plan of the head commit proposes changes, failed or is missing, so one apply never mixes the pull request's changes with a refresh-only plan: apply them first, or accept the drift in a pull request of its own. |
+
+```text
+stackorder plan stacks/prod/app --replace aws_instance.web
+stackorder plan --refresh-only stacks/prod/app stacks/prod/dns
+```
+
+The two options cannot be combined, and both always plan the whole stack: Stackorder has no `-target` or `-exclude`, because the graph, the locks, the checks and the gate all treat the stack as the unit. The variant is recorded on the run's stack row with who requested it, and in the command's `command` audit entry. The stack's check run, the sticky comment, the run page and the [API](/reference/api#human) label the plan "replacement requested" or "refresh-only" and name the requested addresses, so a requested replacement is never mistaken for one that came from a configuration change; an address the plan does not replace, because the state holds no such resource instance, is named too. The apply keeps the label, applies the saved plan unchanged and, when it [plans again](/guide/how-it-works#apply-gate), plans with the same variant.
+
+A variant is tied to that plan only. A push, a later `stackorder plan` without the option, or a [re-run](/reference/api#rerun) of the plan run plans the stack as usual, while a re-run of a failed job in GitHub Actions reads the variant again, a merged pull request leaves nothing behind, and [drift checks](/configuration/drift) never use either. In `on_merge` repositories merging applies a variant plan like any planned stack.
+
+The plan job reads the variant from the run and reports it back with its result; the server records a plan made with another variant, or without the requested one, as failed. An older CLI that ignores the variant therefore cannot report an ordinary plan as the requested one: upgrade the CLI and comment the command again.
 
 ## Checks and comments {#checks}
 

@@ -171,6 +171,8 @@ Flags:
   -h, --help                  help for plan
       --lock-timeout string   how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default state_lock_timeout, else 5m)
       --out string            plan file to write (default <plan dir>/<artifact>.tfplan)
+      --refresh-only          plan with -refresh-only, so the apply writes the changes made outside Terraform or OpenTofu into state
+      --replace stringArray   plan with -replace=<address> for this resource address; repeat for more
       --run-id string         server run id (env STACKORDER_RUN_ID)
       --stack string          stack key: path or path:instance
 
@@ -181,11 +183,11 @@ Global Flags:
   -v, --verbose            log debug output
 ```
 
-1. Loads the stack's effective configuration and detects the tool (see [Tool selection](#tool)). Every step below runs with the `plan` values of the stack's [`env`](/configuration/instances#env).
+1. Loads the stack's effective configuration and detects the tool (see [Tool selection](#tool)). Every step below runs with the `plan` values of the stack's [`env`](/configuration/instances#env). In a job the server dispatched, one whose event carries a `run_id` input, it reads the run with `GET /v1/runs/{id}` and takes the [plan variant](#variants) of the stack's row.
 2. Runs the `pre-plan` [hook](/configuration/workflows#hooks).
 3. Runs `init -input=false -no-color`, with one `-backend-config=<value>` per entry of the stack's [`backend_config`](/configuration/instances#backend-config) (files as absolute paths), then one per item of `STACKORDER_BACKEND_CONFIG`, and `-reconfigure` when the stack has a `backend_config`. Then, for a stack with a workspace, it runs `workspace select -or-create <workspace>`. When the stack had a `.terraform.lock.hcl` and `init` added an `h1:` checksum to it, the CLI warns that the [provider plugin cache](/configuration/workflows#plugin-cache) could not serve those providers.
-4. Runs `plan -input=false -no-color -detailed-exitcode -out=<plan file>`, with one `-var-file=<path>` per [var file](/configuration/instances#var-files) of the stack, then the [state lock flags](#state-lock). A var file that does not exist fails the plan with an error that names it.
-5. Writes `show -json` of the plan next to the plan file, as `<artifact>.json`, and builds the summary: adds, changes, destroys, replaces, imports, moves, forgets, output changes and the addresses of each.
+4. Runs `plan -input=false -no-color -detailed-exitcode -out=<plan file>`, with `-refresh-only` or one `-replace=<address>` per address of a [plan variant](#variants), then one `-var-file=<path>` per [var file](/configuration/instances#var-files) of the stack, then the [state lock flags](#state-lock). A var file that does not exist fails the plan with an error that names it.
+5. Writes `show -json` of the plan next to the plan file, as `<artifact>.json`, and builds the summary: adds, changes, destroys, replaces, imports, moves, forgets, output changes and the addresses of each, and, for a refresh-only plan, the managed resources its `resource_drift` changes or deletes.
 6. Unless the stack's `plan_output` is `summary`, captures `show -no-color`, redacts it and cuts it at 256 KB.
 7. Runs the `post-plan` hook, with `STACKORDER_PLAN_FILE` and `STACKORDER_PLAN_JSON` set.
 8. Writes the [files the apply needs](/configuration/stack-yaml#plan-files) next to the plan file, as `<artifact>.tgz`: the stack's `.terraform.lock.hcl` and the files matching its `apply.plan_files`, leaving out those git tracks, at their paths relative to the repository root. With `--out`, the archive takes the plan file's name with `.tgz` in place of its extension, or with `.tgz` added when the extension already is `.tgz` in any letter case. With none, it writes no archive and removes an earlier one.
@@ -197,7 +199,7 @@ Results of `apply` and `drift` also carry `resources`, the stack's [resource lis
 
 The plan file is `<plan dir>/<artifact>.tfplan`, where the plan dir is `STACKORDER_PLAN_DIR` (default `.stackorder/plans`, relative to the repository root, so local plans write their files under `.stackorder/plans/` in the checkout; add it to `.gitignore`) and the artifact is `stackorder-plan-<slug>-<sha>`, where the slug is the key with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters of the key's SHA-256 (`stackorder-plan-stacks-prod-vpc-69df0ef0-<sha>`), so keys such as `a/b` and `a-b` get different artifacts. Outside a git checkout the SHA part is `local`. A key too long for a file name is cut: the slug loses the end of the key, cut at a UTF-8 boundary, and ends with `-` and the first 16 hex characters of the key's SHA-256 in place of 8, so keys that differ only after the cut still get different artifacts, and the artifact name is at most 248 bytes, so `<artifact>.tfplan` fits in the 255 bytes Linux and macOS allow in a file name. With a 40-character SHA, keys of up to 182 bytes are never cut.
 
-The text output is one line, `stacks/prod/vpc: 4 to add, 0 to change, 0 to destroy, 0 to replace, 2 output changes`, after Terraform's own output. The four counts are always there; `N to import`, `N moved`, `N to forget` and `N output changes` follow, in that order, only when they are not zero, and a plan with no changes reads `no changes`. `--format json` prints `{"stack", "run_id", "plan_file", "plan_files", "unconfirmed", "result"}`, where `plan_files` is the archive's path, left out when there is none, and `result` is the [`StackResult`](/reference/api#stack-result) that was, or would have been, posted.
+The text output is one line, `stacks/prod/vpc: 4 to add, 0 to change, 0 to destroy, 0 to replace, 2 output changes`, after Terraform's own output. The four counts are always there; `N to import`, `N moved`, `N to forget`, `N changed outside Terraform or OpenTofu` and `N output changes` follow, in that order, only when they are not zero, and a plan with no changes reads `no changes`. `--format json` prints `{"stack", "run_id", "plan_file", "plan_files", "unconfirmed", "result"}`, where `plan_files` is the archive's path, left out when there is none, and `result` is the [`StackResult`](/reference/api#stack-result) that was, or would have been, posted.
 
 | Output | Meaning |
 | --- | --- |
@@ -224,6 +226,8 @@ Flags:
       --local                 apply from outside GitHub Actions through a manual run; needs STACKORDER_API_KEY
       --lock-timeout string   how long to wait for a state lock another process holds, such as 10m; 0 fails at once (default state_lock_timeout, else 5m)
       --plan-file string      saved plan to apply (default <plan dir>/<artifact>.tfplan)
+      --refresh-only          plan with -refresh-only, so the apply writes the changes made outside Terraform or OpenTofu into state
+      --replace stringArray   plan with -replace=<address> for this resource address; repeat for more
       --run-id string         server run id (env STACKORDER_RUN_ID)
       --stack string          stack key: path or path:instance
 
@@ -259,7 +263,9 @@ A re-plan passes the stack's var files. `apply <plan file>` passes none: the pla
 
 A re-plan whose addresses differ, or a run that recorded no summary to compare with, is refused with exit 3 and the differing addresses. A re-plan after `replan_after` stacks whose changes differ from the saved plan, or with no saved plan to compare with, is refused with exit 3, names those stacks, and reports the new plan's summary and text. The `pre-apply` hook runs before `apply -input=false -no-color <plan file>`, with the [state lock flags](#state-lock) before the plan file, and the `post-apply` hook after a successful apply. Once the tool has run, whether the apply succeeded or failed, `apply` reads the resource list from the stack's state, after the `post-apply` hook, as its last step before reporting. An apply that stops before the tool runs, refused or failing in `init` or the `pre-apply` hook, reads none. Once the run is confirmed, the result is posted whatever happens: a failed apply exits 1 after reporting, and a failed post after a successful apply exits 1. A failing `post-apply` hook reports the stack as `failed` too, with the hook's exit code and its output as the error text; the apply's resources and state are still reported, because the state did change, but the server blocks the stack's dependents in later waves, and the command exits 1.
 
-**`--local`.** Outside Actions, `apply` needs `--local`, a server and `STACKORDER_API_KEY`, and takes neither `--run-id` nor `--plan-file`. It starts a manual run with `POST /v1/runs` (`trigger: manual`, `mode: apply`, `stacks: [<key>]`), which makes the server take the stack's lock before it answers, plans afresh, applies, and posts the result, which releases the lock. It warns when the working tree has uncommitted changes, because it applies what is on disk. An unreachable server is a refusal, exit 3.
+A row with a [plan variant](#variants) is planned again with it, and a refresh-only plan's address set includes the resources it found changed outside Terraform or OpenTofu, so an ordinary new plan never matches it.
+
+**`--local`.** Outside Actions, `apply` needs `--local`, a server and `STACKORDER_API_KEY`, and takes neither `--run-id` nor `--plan-file`. `--replace` and `--refresh-only` are taken only with `--local`, which plans with them and reports them, so the manual run records the variant. It starts a manual run with `POST /v1/runs` (`trigger: manual`, `mode: apply`, `stacks: [<key>]`), which makes the server take the stack's lock before it answers, plans afresh, applies, and posts the result, which releases the lock. It warns when the working tree has uncommitted changes, because it applies what is on disk. An unreachable server is a refusal, exit 3.
 
 | Output | Meaning |
 | --- | --- |
@@ -536,6 +542,12 @@ The tool reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` from 
 ## Refresh {#refresh}
 
 `plan` passes `-refresh=false` when the stack's [`refresh`](/configuration/stackorder-yaml#refresh) is `false`, and so does `apply` for each new plan it makes: when `apply.from_plan` is `false`, when the plan file is missing, and after earlier stacks changed outputs. `drift` never passes it. The CLI reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` as for [the state lock](#state-lock): when the last `-refresh` there is `-refresh=false`, the plan skips refresh too, and `drift` warns that it cannot find changes made outside Terraform or OpenTofu. Either way the result reports `no_refresh: true`, and the step summary says the plan was made without refresh. `apply` reports `no_refresh` only for a new plan that produced a summary, `false` when that plan refreshed, and leaves it out when it applies the saved plan, so the run keeps the refresh of the plan it applies.
+
+## Plan variants {#variants}
+
+A [plan variant](/reference/github-app#plan-variants) is requested on the pull request with `stackorder plan <key> --replace <address>` or `stackorder plan --refresh-only <key…>`, and travels with the run, so the workflows pass nothing for it. A `plan` job the server dispatched reads it from its stack's row in `GET /v1/runs/{id}`, plans with `-replace=<address>` for each address or with `-refresh-only`, and reports it back as the result's `variant`; the server records a result whose variant differs from the row's as failed. When the run cannot be read, the job warns and plans an ordinary plan, which the server refuses for a row with a variant. A plan in the pull request's own workflow never reads the run, since only the plans the server dispatches carry a variant. `apply` takes the variant of its row for each new plan it makes, and applies a saved plan, which holds its variant, unchanged.
+
+`--replace <address>`, repeatable, and `--refresh-only` set the variant of `plan` and `apply --local` by hand; they cannot be combined, and an address that is not a managed resource address is refused with exit 1. On a dispatched `plan` whose run requests another variant, they are refused too. A refresh-only plan never passes `-refresh=false`, which Terraform and OpenTofu refuse with `-refresh-only`, so [`refresh: false`](#refresh) does not apply to it. [`drift`](#drift) never plans a variant.
 
 ## Cancelling a job {#cancel}
 

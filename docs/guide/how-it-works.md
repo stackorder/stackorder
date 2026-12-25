@@ -94,6 +94,8 @@ With the key on, a push to the default branch that changes stacks an open PR has
 
 During an incident, a member of a team listed in `apply.break_glass` can comment `stackorder break-glass [stack…]` with a reason on the lines below it. That apply needs the requester in one of those teams, and it goes past the stacks' `allowed_teams` of layer 1, the review checks of layer 2 (`require_approvals`, `four_eyes`, `require_codeowner_review`) and the failed checks of layer 4, while every other check still refuses it. The run, the audit log and a comment on the pull request record the reason and the failures it went past. See [Break-glass applies](/configuration/environments-and-authorization#break-glass).
 
+A plan made with a [plan variant](/reference/github-app#plan-variants), `stackorder plan <stack> --replace <address>` to force a replacement or `stackorder plan --refresh-only <stack…>` to accept drift into state, goes through the same gate as any plan, and its apply is ordered, locked and recorded the same way. The variant is recorded on the plan's stack row and labelled in its check, the sticky comment and the run page, so a requested replacement is never mistaken for one that came from the code. It is tied to that plan: the next push, or the next `stackorder plan` without the option, plans the stack as usual.
+
 These checks are the fast, friendly layer. The hard stops are the GitHub environment gate and the IAM trust policy. See [Environments and authorization](/configuration/environments-and-authorization).
 
 ### Waves {#waves}
@@ -113,7 +115,7 @@ Waves are the longest-path layering of the affected stacks over `depends_on` and
   caption="The run page of the web UI, with sample data: stacks/prod/eks failed in wave 1, so stacks/prod/apps is blocked and wave 2 was never dispatched. The PR keeps its locks."
 />
 
-With `apply.from_plan: true`, the default, the apply job applies the saved plan file. If the artifact has expired, the CLI re-plans and refuses to apply unless the new plan's resource-address set matches the recorded one. An artifact that was never uploaded does not reach this fallback: the [apply gate](#apply-gate) refuses the stack first. Once the tool has run, the job reads the stack's [resource list](./concepts#resources) from its state and reports it with the result.
+With `apply.from_plan: true`, the default, the apply job applies the saved plan file. If the artifact has expired, the CLI re-plans and refuses to apply unless the new plan's resource-address set matches the recorded one. A re-plan of a [plan variant](/reference/github-app#plan-variants) is made with the same `-replace` or `-refresh-only`, and a refresh-only plan's set holds the resources it found changed outside Terraform or OpenTofu. An artifact that was never uploaded does not reach this fallback: the [apply gate](#apply-gate) refuses the stack first. Once the tool has run, the job reads the stack's [resource list](./concepts#resources) from its state and reports it with the result.
 
 Every plan of a pull request reads the outputs of the stacks it depends on as their last apply left them. When the plan of a stack in the run changes outputs, the stacks after it in the run, over `depends_on` and `reads_state`, would apply values read before it applied. The server marks each of them when the run starts, with the stacks it follows in the row's `replan_after`, and keeps it `planned` even when its plan is empty. Its apply job plans it again once those stacks have applied, whatever `apply.from_plan` says:
 

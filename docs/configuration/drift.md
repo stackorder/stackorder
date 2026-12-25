@@ -5,7 +5,7 @@ description: 'Run terraform plan -detailed-exitcode for every stack on a cron sc
 
 # Drift detection
 
-Drift is a difference between what a stack's code on the default branch says and what is deployed. Stackorder finds it by running a plan on a schedule. It never applies to fix drift; that stays a pull request.
+Drift is a difference between what a stack's code on the default branch says and what is deployed. Stackorder finds it by running a plan on a schedule. It never applies to fix drift; that stays a pull request, which either changes the code or [accepts the drift](#accepting-drift) into state.
 
 ## Enable it
 
@@ -76,6 +76,24 @@ The drift check's job succeeds when it finds drift, so GitHub shows no failed jo
 />
 
 The UI shows the latest row per stack. Drift history is kept 90 days by default, set by `STACKORDER_DRIFT_RETENTION`; the latest result of each stack, and its latest result that names a drift issue, are always kept, so the issue can still be closed when the stack is removed.
+
+## Accepting drift {#accepting-drift}
+
+An ordinary plan and apply reconcile drift by putting back what the code says. Sometimes the change made outside Terraform or OpenTofu should stay instead:
+
+- a resource deleted or replaced outside Terraform that should not come back, which a normal apply creates again and the drift check keeps marking drifted, since a removed object stays in the [resource list](/guide/concepts#resources) until an apply removes it;
+- producer outputs that changed outside Terraform, which [shared outputs](./outputs) keep serving from the stored state until an apply happens to run;
+- state that should be brought up to date while other changes in the code are not applied yet.
+
+For these, comment on a pull request:
+
+```text
+stackorder plan --refresh-only stacks/prod/vpc
+```
+
+The stack is planned with `-refresh-only`: the plan, its check run and the sticky comment show the objects changed outside Terraform or OpenTofu, and applying it, through the [apply gate](/guide/how-it-works#apply-gate) like any apply, writes them into state and changes no infrastructure. The stack does not need to be affected by the pull request, so a pull request with no code change, or one about something else, can carry it. For a stack the pull request does affect, the request is refused while the stack's current plan proposes changes, so the two kinds of plan never share an apply: apply those changes first, or accept the drift in a pull request of its own.
+
+After the apply, the job's resource list and state location are recorded as for any apply, so shared outputs serve the refreshed values, and the next drift check closes the stack's `stackorder-drift` issue if no drift remains. See [Plan variants](/reference/github-app#plan-variants) for the rules both variants follow, and `stackorder plan <key> --replace <address>` for the other one, forcing a replacement. Running `terraform apply -refresh-only` from a laptop instead bypasses the orchestration lock, the apply gate and the run history.
 
 ## Drift from upstream changes {#cross-repo}
 
