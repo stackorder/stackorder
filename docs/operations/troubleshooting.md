@@ -17,6 +17,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
 | `stackorder/plan` in progress after the plan workflow run finished, or a plan check titled `Result unknown: the job ended without reporting` | [Plan job ended without reporting](#plan-unreported) |
 | A plan check failed with "the plan job ended (…) after it reported the plan", or an apply refused because "the plan job … has not finished", "job … of workflow run … is named after no stack", "the plan artifact is missing" or "workflow run … that made the plan no longer exists" | [Plan job failed after reporting](#plan-job-failed) |
+| A plan, apply or drift job failed in `init` with `Failed to download module` and a git authentication error | [Module download failed](#module-download) |
 | A plan, apply or drift check failed with `Error acquiring the state lock` | [State lock held](#state-lock-held) |
 | `Error acquiring the state lock` after a cancelled plan, or a warning that a stack's state lock may still be held | [Cancelled job left the state lock](#cancelled-job) |
 | A wave finished but nothing happened next | [Lost webhooks](#lost-webhooks) |
@@ -178,6 +179,19 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 **Why.** The plan job ended before the CLI could report: a step before it failed, such as `actions/checkout`, the Terraform or OpenTofu setup, `Export env` on a reserved or malformed variable, or `aws-actions/configure-aws-credentials` when the role's trust policy refuses the token, or the runner was lost. A `resolve` job that dies after registering the run leaves no stacks, and the run fails with a warning that the workflow run never reported the affected stacks. When the pull request's workflow run completes, the server marks every stack that did not report `unknown` and fails the run. If that webhook is lost, the per-minute reconcile does the same once the run is two minutes old and GitHub reports the workflow run completed or no longer has it. A run whose pull request has moved on to another commit is superseded instead.
 
 **Fix.** Read the failed job's log and fix the cause, then plan again: re-run the stack's `stackorder/plan: <key>` check, or `stackorder/plan` for every affected stack, comment `stackorder plan`, re-run all jobs of the workflow run, or push. "Re-run failed jobs" reports to the finished run and its plan job gets `409 conflict`, as for any [finished plan run](#oidc).
+
+## Module download failed {#module-download}
+
+**Symptom.** `init` fails in a plan, apply or drift job with `Failed to download module`, and git's error below it, such as `could not read Username for 'https://github.com': terminal prompts disabled` or `Repository not found` for an HTTPS source, or `Permission denied (publickey)` for an SSH source. The `resolve` job and the graph showed the module without complaint.
+
+**Why.** The module's `source` is a git repository the job cannot read. The scanner and the server never fetch modules, so nothing fails before `init`. The job's `GITHUB_TOKEN` covers only the calling repository, and a GitHub-hosted runner has no SSH key.
+
+**Fix.** Give the jobs read access to the module repositories with a GitHub App, as in [Modules in other private repositories](/configuration/workflows#private-modules). If they already have it:
+
+- Check that the App is installed on the module repository and that `git-repositories`, when set, lists it.
+- Check the owner in the `source`: only sources of the calling repository's owner, spelled with the same letter case, get the token. A module of another owner needs the [`GIT_CONFIG_*` route](/configuration/workflows#private-modules) through the `env` secret, with a token for that owner.
+- If the `Select git credentials` step failed because the `git-app-private-key` secret is empty, pass the secret by name under `secrets:`; `secrets: inherit` passes nothing to the reusable workflows.
+- If the `Configure git credentials` step failed asking for git 2.31 or later, upgrade git on the self-hosted runner.
 
 ## State lock held {#state-lock-held}
 
