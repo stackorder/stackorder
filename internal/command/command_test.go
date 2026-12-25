@@ -214,3 +214,94 @@ func TestHelpTextOnMerge(t *testing.T) {
 	assert.False(t, ok, "help text must not parse as a command")
 	assert.True(t, strings.HasSuffix(help, "\n"))
 }
+
+func TestParsePlanVariants(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		stacks  []string
+		replace []string
+		refresh bool
+		invalid string
+	}{
+		{name: "replace one address", body: "stackorder plan stacks/prod/app --replace aws_instance.web",
+			stacks: []string{"stacks/prod/app"}, replace: []string{"aws_instance.web"}},
+		{name: "replace before the stack, with = and backticks", body: "stackorder plan --replace=`aws_instance.web[0]` `stacks/prod/app`",
+			stacks: []string{"stacks/prod/app"}, replace: []string{"aws_instance.web[0]"}},
+		{name: "replace several, duplicates removed", body: `stackorder plan stacks/a --replace module.db["blue"].aws_db_instance.main --replace aws_acm_certificate.api --replace aws_acm_certificate.api`,
+			stacks: []string{"stacks/a"}, replace: []string{`module.db["blue"].aws_db_instance.main`, "aws_acm_certificate.api"}},
+		{name: "an address with a comma is not split", body: `stackorder plan stacks/a --replace aws_iam_user.u["a,b"]`,
+			stacks: []string{"stacks/a"}, replace: []string{`aws_iam_user.u["a,b"]`}},
+		{name: "refresh-only several stacks", body: "stackorder plan --refresh-only stacks/a, stacks/b",
+			stacks: []string{"stacks/a", "stacks/b"}, refresh: true},
+		{name: "refresh-only after the stack", body: "stackorder plan stacks/a --refresh-only", stacks: []string{"stacks/a"}, refresh: true},
+		{name: "replace needs one stack", body: "stackorder plan --replace aws_instance.web", replace: []string{"aws_instance.web"},
+			invalid: "`--replace` needs exactly one stack"},
+		{name: "replace refuses two stacks", body: "stackorder plan stacks/a stacks/b --replace aws_instance.web",
+			stacks: []string{"stacks/a", "stacks/b"}, replace: []string{"aws_instance.web"}, invalid: "`--replace` needs exactly one stack"},
+		{name: "replace needs an address", body: "stackorder plan stacks/a --replace", stacks: []string{"stacks/a"},
+			invalid: "`--replace` needs a resource address"},
+		{name: "replace refuses a data source", body: "stackorder plan stacks/a --replace data.aws_ami.base", stacks: []string{"stacks/a"},
+			invalid: "`data.aws_ami.base` is not the address of a managed resource"},
+		{name: "refresh-only needs a stack", body: "stackorder plan --refresh-only", refresh: true, invalid: "`--refresh-only` needs the stacks to plan"},
+		{name: "replace and refresh-only are exclusive", body: "stackorder plan stacks/a --refresh-only --replace aws_instance.web",
+			stacks: []string{"stacks/a"}, replace: []string{"aws_instance.web"}, refresh: true, invalid: "cannot be combined"},
+		{name: "unknown option", body: "stackorder plan stacks/a --target aws_instance.web",
+			stacks: []string{"stacks/a", "aws_instance.web"}, invalid: "`--target` is not an option of `stackorder plan`"},
+		{name: "refresh-only takes no value", body: "stackorder plan stacks/a --refresh-only=true", stacks: []string{"stacks/a"},
+			invalid: "`--refresh-only=true` is not an option"},
+		{name: "options of plan only", body: "stackorder apply stacks/a --refresh-only", stacks: []string{"stacks/a"},
+			invalid: "`--refresh-only` is an option of `stackorder plan` only"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := Parse(tt.body)
+			require.True(t, ok)
+			assert.Equal(t, tt.stacks, got.Stacks)
+			assert.Equal(t, tt.replace, got.Replace)
+			assert.Equal(t, tt.refresh, got.RefreshOnly)
+			if tt.invalid == "" {
+				assert.Empty(t, got.Invalid)
+				assert.True(t, got.RoundTrips(), got.String())
+			} else {
+				assert.Contains(t, got.Invalid, tt.invalid)
+			}
+		})
+	}
+}
+
+func TestValidAddress(t *testing.T) {
+	for _, addr := range []string{
+		"aws_instance.web", "aws_instance.web[0]", `aws_instance.web["a"]`, `aws_iam_user.u["bob \"the\" builder"]`,
+		"module.app.aws_instance.web", `module.app["blue"].module.db[2].aws_db_instance.main`, "_x.y-z", "null_resource.a-1",
+	} {
+		assert.True(t, ValidAddress(addr), addr)
+	}
+	for _, addr := range []string{
+		"", "aws_instance", "aws_instance.", ".web", "aws_instance..web", "aws_instance.web.extra", "data.aws_ami.base", "data.foo",
+		"module.app", "module.app.aws_instance", "aws_instance.web[*]", "aws_instance.web[]", "aws_instance.web[a]", `aws_instance.web["a"`,
+		"aws_instance.web[0]x", "aws_instance[0].web", "module[0].app.aws_instance.web", "1aws.web", "aws_instance.9web", "aws_instance.web;rm",
+	} {
+		assert.False(t, ValidAddress(addr), addr)
+	}
+}
+
+func TestVariantString(t *testing.T) {
+	replace := Command{Verb: Plan, Stacks: []string{"stacks/a"}, Replace: []string{"aws_instance.web", "aws_acm_certificate.api"}}
+	assert.Equal(t, "stackorder plan stacks/a --replace aws_instance.web --replace aws_acm_certificate.api", replace.String())
+	assert.True(t, replace.RoundTrips())
+	assert.True(t, replace.Variant())
+	refresh := Command{Verb: Plan, Stacks: []string{"stacks/a", "stacks/b"}, RefreshOnly: true}
+	assert.Equal(t, "stackorder plan --refresh-only stacks/a stacks/b", refresh.String())
+	assert.True(t, refresh.RoundTrips())
+	assert.False(t, Command{Verb: Plan, Replace: []string{"aws_instance.web"}}.RoundTrips(), "a replacement without its stack is invalid")
+	assert.False(t, Command{Verb: Plan}.Variant())
+}
+
+func TestHelpTextListsPlanVariants(t *testing.T) {
+	for _, onMerge := range []bool{false, true} {
+		help := HelpText(onMerge, false)
+		assert.Contains(t, help, "| `stackorder plan <stack> --replace <address>…` |")
+		assert.Contains(t, help, "| `stackorder plan --refresh-only <stack…>` |")
+	}
+}

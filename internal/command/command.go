@@ -75,7 +75,7 @@ func (v Verb) Usage() string {
 func (v Verb) Description() string {
 	switch v {
 	case Plan:
-		return "Re-plan every affected stack, or only the named ones"
+		return "Re-plan every affected stack, or only the named ones; options `--replace` and `--refresh-only` request a plan variant, listed below"
 	case Apply:
 		return "Apply the planned stacks wave by wave; a named subset still honours dependency order"
 	case BreakGlass:
@@ -90,6 +90,14 @@ func (v Verb) Description() string {
 	return ""
 }
 
+// Options of the plan verb that request a plan variant.
+const (
+	// OptionReplace plans the one named stack with -replace=<address>.
+	OptionReplace = "--replace"
+	// OptionRefreshOnly plans each named stack with -refresh-only.
+	OptionRefreshOnly = "--refresh-only"
+)
+
 // Command is one parsed comment command.
 type Command struct {
 	// Verb is the requested action.
@@ -99,24 +107,44 @@ type Command struct {
 	// A token that normalises to nothing, such as ".", is kept as typed so
 	// the server refuses it rather than widening the command to every stack.
 	Stacks []string
+	// Replace lists the resource addresses given with --replace, in the
+	// order given and without duplicates.
+	Replace []string
+	// RefreshOnly is set by --refresh-only.
+	RefreshOnly bool
+	// Invalid explains, when not empty, why the command's options cannot
+	// be run; the command must be refused with it.
+	Invalid string
 	// Raw is the matching comment line with surrounding whitespace removed.
 	Raw    string
 	Reason string
 }
 
+// Variant reports whether the command requests a plan variant.
+func (c Command) Variant() bool { return len(c.Replace) > 0 || c.RefreshOnly }
+
 // String renders the command in its canonical form, such as
-// "stackorder apply stacks/prod/vpc".
+// "stackorder apply stacks/prod/vpc" or
+// "stackorder plan stacks/prod/app --replace aws_instance.web".
 func (c Command) String() string {
-	parts := make([]string, 0, 2+len(c.Stacks))
+	parts := make([]string, 0, 3+len(c.Stacks)+2*len(c.Replace))
 	parts = append(parts, Prefix, string(c.Verb))
+	if c.RefreshOnly {
+		parts = append(parts, OptionRefreshOnly)
+	}
 	parts = append(parts, c.Stacks...)
+	for _, a := range c.Replace {
+		parts = append(parts, OptionReplace, a)
+	}
 	return strings.Join(parts, " ")
 }
 
-// RoundTrips reports whether String parses back to the same verb and stacks.
+// RoundTrips reports whether String parses back to the same verb, stacks
+// and options.
 func (c Command) RoundTrips() bool {
 	parsed, ok := Parse(c.String())
-	return ok && parsed.Verb == c.Verb && slices.Equal(parsed.Stacks, c.Stacks)
+	return ok && parsed.Verb == c.Verb && slices.Equal(parsed.Stacks, c.Stacks) &&
+		slices.Equal(parsed.Replace, c.Replace) && parsed.RefreshOnly == c.RefreshOnly && parsed.Invalid == ""
 }
 
 // Parse finds the first comment command in a pull request comment body. A
@@ -126,7 +154,10 @@ func (c Command) RoundTrips() bool {
 // four or more columns (indented code blocks) and quoted lines starting
 // with ">" are ignored. The remaining tokens are stack keys,
 // normalised with config.NormalizePath; commas also separate keys and
-// enclosing backticks are dropped. ok is false when no line matches.
+// enclosing backticks are dropped. A token starting with "--" is an option:
+// plan takes "--refresh-only" and "--replace <address>" (or
+// "--replace=<address>"), and any other option, or a combination plan cannot
+// run, sets Invalid. ok is false when no line matches.
 func Parse(body string) (cmd *Command, ok bool) {
 	var fence fenceState
 	lines := strings.Split(body, "\n")
@@ -170,9 +201,159 @@ func parseLine(line string) (*Command, bool) {
 	}
 	c := &Command{Verb: verb, Raw: line}
 	if verb.TakesStacks() {
-		c.Stacks = stackKeys(tokens[2:])
+		var keys []string
+		keys, c.Replace, c.RefreshOnly, c.Invalid = options(verb, tokens[2:])
+		c.Stacks = stackKeys(keys)
+		if c.Invalid == "" {
+			c.Invalid = c.checkVariant()
+		}
 	}
 	return c, true
+}
+
+func options(verb Verb, tokens []string) (keys, replace []string, refreshOnly bool, invalid string) {
+	fail := func(reason string) {
+		if invalid == "" {
+			invalid = reason
+		}
+	}
+	for i := 0; i < len(tokens); i++ {
+		tok := strings.Trim(tokens[i], "`")
+		if !strings.HasPrefix(tok, "--") {
+			keys = append(keys, tokens[i])
+			continue
+		}
+		name, value, hasValue := strings.Cut(tok, "=")
+		switch {
+		case verb != Plan && (name == OptionReplace || name == OptionRefreshOnly):
+			fail("`" + name + "` is an option of `" + Prefix + " " + string(Plan) + "` only.")
+		case name == OptionRefreshOnly && !hasValue:
+			refreshOnly = true
+		case name == OptionReplace:
+			if !hasValue {
+				if i+1 == len(tokens) {
+					fail("`" + OptionReplace + "` needs a resource address, such as `" + OptionReplace + " aws_instance.web`.")
+					continue
+				}
+				i++
+				value = tokens[i]
+			}
+			addr := strings.Trim(value, "`")
+			if !ValidAddress(addr) {
+				fail("`" + addr + "` is not the address of a managed resource, such as `aws_instance.web` or `module.app.aws_instance.web[0]`.")
+				continue
+			}
+			if !slices.Contains(replace, addr) {
+				replace = append(replace, addr)
+			}
+		default:
+			fail("`" + tok + "` is not an option of `" + Prefix + " " + string(verb) + "`.")
+		}
+	}
+	return keys, replace, refreshOnly, invalid
+}
+
+func (c *Command) checkVariant() string {
+	switch {
+	case len(c.Replace) > 0 && c.RefreshOnly:
+		return "`" + OptionReplace + "` and `" + OptionRefreshOnly + "` cannot be combined; request each plan in a comment of its own."
+	case len(c.Replace) > 0 && len(c.Stacks) != 1:
+		return "`" + OptionReplace + "` needs exactly one stack, since resource addresses are relative to a stack: `" + Prefix + " plan <stack> " + OptionReplace + " <address>`."
+	case c.RefreshOnly && len(c.Stacks) == 0:
+		return "`" + OptionRefreshOnly + "` needs the stacks to plan: `" + Prefix + " plan " + OptionRefreshOnly + " <stack>…`."
+	}
+	return ""
+}
+
+// ValidAddress reports whether addr is the syntactically valid address of a
+// managed resource or resource instance, such as aws_instance.web,
+// aws_instance.web[0] or module.app["blue"].aws_instance.web["a"], the
+// addresses -replace accepts. Data sources, wildcards and spaces are not
+// accepted.
+func ValidAddress(addr string) bool {
+	parts, ok := addressParts(addr)
+	if !ok || len(parts) < 2 {
+		return false
+	}
+	for len(parts) > 2 {
+		if parts[0].name != "module" || parts[0].key != "" || parts[1].name == "" {
+			return false
+		}
+		parts = parts[2:]
+	}
+	typ := parts[0]
+	return len(parts) == 2 && typ.key == "" && typ.name != "data" && typ.name != "module"
+}
+
+type addressPart struct{ name, key string }
+
+func addressParts(addr string) ([]addressPart, bool) {
+	var parts []addressPart
+	for addr != "" {
+		n := 0
+		for n < len(addr) && identChar(addr[n], n == 0) {
+			n++
+		}
+		if n == 0 {
+			return nil, false
+		}
+		part := addressPart{name: addr[:n]}
+		addr = addr[n:]
+		if strings.HasPrefix(addr, "[") {
+			end := keyEnd(addr)
+			if end < 0 {
+				return nil, false
+			}
+			part.key, addr = addr[:end], addr[end:]
+		}
+		parts = append(parts, part)
+		if addr == "" {
+			break
+		}
+		if addr[0] != '.' || len(addr) == 1 {
+			return nil, false
+		}
+		addr = addr[1:]
+	}
+	return parts, true
+}
+
+func identChar(c byte, first bool) bool {
+	switch {
+	case c == '_', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		return true
+	case first:
+		return false
+	}
+	return c == '-' || c >= '0' && c <= '9'
+}
+
+func keyEnd(s string) int {
+	if len(s) < 3 {
+		return -1
+	}
+	if s[1] != '"' {
+		n := 1
+		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+			n++
+		}
+		if n == 1 || n == len(s) || s[n] != ']' {
+			return -1
+		}
+		return n + 1
+	}
+	for i := 2; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			if i+1 < len(s) && s[i+1] == ']' {
+				return i + 2
+			}
+			return -1
+		}
+	}
+	return -1
 }
 
 func stackKeys(tokens []string) []string {
@@ -248,6 +429,11 @@ func runLength(s string, c byte) int {
 	return n
 }
 
+var variantHelp = [][2]string{
+	{Prefix + " plan <stack> " + OptionReplace + " <address>…", "Plan one stack with `-replace` for each resource address, to force their replacement through the apply gate; the next plan of the stack is an ordinary one again"},
+	{Prefix + " plan " + OptionRefreshOnly + " <stack…>", "Plan the named stacks with `-refresh-only`: applying it writes the changes made outside Terraform or OpenTofu into state and changes no infrastructure; refused for a stack whose current plan has changes"},
+}
+
 // HelpText returns the Markdown reply to "stackorder help" in a repository
 // that applies before merge or, when onMerge is true, on merge.
 func HelpText(onMerge, breakGlass bool) string {
@@ -260,6 +446,11 @@ func HelpText(onMerge, breakGlass bool) string {
 	b.WriteString("| Command | What it does |\n| --- | --- |\n")
 	for _, v := range Offered(onMerge, breakGlass) {
 		b.WriteString("| `" + v.Usage() + "` | " + v.Description() + " |\n")
+		if v == Plan {
+			for _, row := range variantHelp {
+				b.WriteString("| `" + row[0] + "` | " + row[1] + " |\n")
+			}
+		}
 	}
 	if onMerge {
 		b.WriteString("\n" + OnMergeNote + "\n")
