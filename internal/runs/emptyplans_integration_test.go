@@ -326,3 +326,30 @@ func TestAnotherPullRequestsApplyMakesAnEmptyPlanStale(t *testing.T) {
 	assert.Contains(t, e.lastComment(7), "applied by #8")
 	assert.Empty(t, e.applyRuns(7))
 }
+
+func TestEmptyPlansPassTheApplyCheckOnlyOnceTheirPlanJobsSucceed(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.openPull(7, headSHA)
+	job, runID, resp := e.startPlan(7, headSHA, vpc+"/main.tf")
+	wr := e.planWorkflowRun(job, gh.RunStatusInProgress)
+	jobs := make([]gh.WorkflowJob, 0, len(resp.Affected))
+	for _, a := range resp.Affected {
+		jobs = append(jobs, gh.WorkflowJob{Name: planJobName(a.Key), RunAttempt: 1, Status: gh.RunStatusInProgress})
+	}
+	e.gh.SetJobs(repoName, wr.ID, jobs)
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 0))
+		require.NoError(t, err)
+	}
+	assert.Empty(t, e.applyChecksAt(headSHA), "a plan job still running may fail after it reported")
+
+	for i := range jobs {
+		jobs[i].Status, jobs[i].Conclusion = gh.RunStatusCompleted, gh.ConclusionSuccess
+	}
+	e.gh.SetJobs(repoName, wr.ID, jobs)
+	e.endPlanJob(wr.ID, 1, planJobName(vpc), gh.ConclusionSuccess)
+	checks := e.applyChecksAt(headSHA)
+	require.NotEmpty(t, checks)
+	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion)
+	assert.Equal(t, "Nothing to apply: every plan is empty", checks[len(checks)-1].Output.Title)
+}

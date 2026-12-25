@@ -866,8 +866,13 @@ func (s *Service) HandleWorkflowJob(ctx context.Context, ev *gh.WorkflowJobEvent
 	if err != nil || !ok {
 		return err
 	}
-	if (job.Status == gh.RunStatusCompleted || ev.Action == "completed") && job.Conclusion != "" && job.Conclusion != gh.ConclusionSuccess && job.Conclusion != gh.ConclusionSkipped {
+	ended := job.Status == gh.RunStatusCompleted || ev.Action == "completed"
+	if ended && job.Conclusion != "" && job.Conclusion != gh.ConclusionSuccess && job.Conclusion != gh.ConclusionSkipped {
 		if err := s.failReportedPlan(ctx, repo, job); err != nil {
+			return err
+		}
+	} else if ended && repoConfig(repo).Apply.SkipEmptyPlans {
+		if err := s.renderPlansOfJob(ctx, repo, job); err != nil {
 			return err
 		}
 	}
