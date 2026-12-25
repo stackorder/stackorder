@@ -295,6 +295,9 @@ func TestCanonicalAddress(t *testing.T) {
 		`module.m["k\u00221"].terraform_data.r`: `module.m["k\"1"].terraform_data.r`,
 		"terraform_data.n[01]":                  "terraform_data.n[1]",
 		"terraform_data.n[1e0]":                 "terraform_data.n[1]",
+		"resource.terraform_data.x[0]":          "terraform_data.x[0]",
+		`module.m["a"].resource.aws_instance.w`: `module.m["a"].aws_instance.w`,
+		"module.resource.aws_instance.w":        "module.resource.aws_instance.w",
 	} {
 		got, ok := CanonicalAddress(addr)
 		assert.True(t, ok, addr)
@@ -306,6 +309,8 @@ func TestCanonicalAddress(t *testing.T) {
 		"aws_instance.web[0]x", "aws_instance[0].web", "module[0].app.aws_instance.web", "1aws.web", "aws_instance.9web", "aws_instance.web;rm",
 		`terraform_data.web["\q"]`, `terraform_data.web["${foo}"]`, `terraform_data.web["%{y}"]`, "terraform_data.n[1.5]",
 		"terraform_data.n[-1]", "terraform_data.n[0x1]", `terraform_data.web["a"].foo`, "terraform_data.n[0][1]",
+		"resource.x", "resource.data.x", "resource.module.x", "resource.resource.x", "resource[0].aws_instance.w", "resource.aws_instance[0].w",
+		"resource.aws_instance.w.x", "module.m.resource", "module.m.resource.x", "module.m.resource.data.x",
 	} {
 		_, ok := CanonicalAddress(addr)
 		assert.False(t, ok, addr)
