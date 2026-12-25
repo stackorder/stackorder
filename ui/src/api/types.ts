@@ -227,6 +227,7 @@ export interface Stack {
   tool?: Tool;
   tool_version?: string;
   tool_version_source?: string;
+  version_file?: string;
   plan_output?: string;
   config?: StackConfig;
   external?: boolean;

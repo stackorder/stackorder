@@ -226,7 +226,8 @@ type scanner struct {
 // required_version attributes of the configuration files the tool loads in
 // its directory, an override file that sets any replacing those before it;
 // ToolVersionSource names the file it comes from, and a version file it
-// comes from that the stack's directory does not own is a watch path. A
+// comes from that the stack's directory does not own is a watch path;
+// VersionFile names the nearest version file, even one naming no version. A
 // non-literal required_version, a version file naming no version and the
 // conflicts ResolveDeclared finds are warnings.
 //
@@ -813,6 +814,7 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 			PlanOutput:  string(eff.PlanOutput),
 
 			ToolVersionSource: eff.ToolVersionSource,
+			VersionFile:       declared.VersionFile,
 		}
 		if ok {
 			st.Config = stackCfg

@@ -218,7 +218,12 @@ type Stack struct {
 	// from: stackorder.yaml, the stack's .stackorder.yaml, a version file or
 	// the file and line of each required_version it is translated from.
 	ToolVersionSource string `json:"tool_version_source,omitempty"`
-	PlanOutput        string `json:"plan_output,omitempty"`
+	// VersionFile is the repository relative path of the nearest version
+	// file of the stack's tool in its directory or a parent, even one that
+	// names no version, such as latest; the graph ignores changes to the
+	// version files above it.
+	VersionFile string `json:"version_file,omitempty"`
+	PlanOutput  string `json:"plan_output,omitempty"`
 	// Config is the raw per-stack .stackorder.yaml, when present.
 	Config *StackConfig `json:"config,omitempty"`
 	// External marks a stack referenced by a cross-repo depends_on edge, or

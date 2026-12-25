@@ -1326,8 +1326,9 @@ func TestResolveWatchPaths(t *testing.T) {
 
 func TestResolveVersionFiles(t *testing.T) {
 	g := newGraph().
-		stack(v1.Stack{Key: "stacks/app", Path: "stacks/app", Tool: v1.ToolTerraform, ToolVersion: "1.9.8", ToolVersionSource: "stacks/.terraform-version"}).
+		stack(v1.Stack{Key: "stacks/app", Path: "stacks/app", Tool: v1.ToolTerraform, ToolVersion: "1.9.8", ToolVersionSource: "stacks/.terraform-version", VersionFile: "stacks/.terraform-version"}).
 		stack(v1.Stack{Key: "stacks/ranged", Path: "stacks/ranged", Tool: v1.ToolTerraform, ToolVersion: ">=1.9.0", ToolVersionSource: "stacks/ranged/versions.tf:2"}).
+		stack(v1.Stack{Key: "stacks/latest", Path: "stacks/latest", Tool: v1.ToolTerraform, ToolVersion: ">=1.9.0", ToolVersionSource: "stacks/latest/versions.tf:2", VersionFile: "stacks/latest/.terraform-version"}).
 		stack(v1.Stack{Key: "stacks/pinned", Path: "stacks/pinned", Tool: v1.ToolTerraform, ToolVersion: "1.10.0", Config: &v1.StackConfig{ToolVersion: "1.10.0"}}).
 		stack(v1.Stack{Key: "stacks/tofu", Path: "stacks/tofu", Tool: v1.ToolTofu}).
 		stack(v1.Stack{Key: "acme/net//stacks/edge", Path: "stacks/edge", Repo: "acme/net", External: true}).

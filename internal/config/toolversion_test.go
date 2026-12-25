@@ -130,7 +130,7 @@ func TestFindVersionFile(t *testing.T) {
 		{
 			name:  "something else is ignored with a warning",
 			files: map[string]string{"stacks/app/.terraform-version": "latest:^1.9\n", ".terraform-version": "1.9.0\n"},
-			want:  VersionFileLookup{Warning: `stacks/app/.terraform-version: "latest:^1.9" is not a version Stackorder can install; the file is ignored`},
+			want:  VersionFileLookup{Source: "stacks/app/.terraform-version", Warning: `stacks/app/.terraform-version: "latest:^1.9" is not a version Stackorder can install; the file is ignored`},
 		},
 		{
 			name:  "an empty file is passed over",
@@ -247,18 +247,18 @@ func TestVersionFileAffects(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		tool    v1.Tool
-		source  string
+		nearest string
 		changed string
 		want    bool
 	}{
 		{name: "a root file", changed: ".terraform-version", want: true},
 		{name: "a parent file", changed: "stacks/.tool-versions", want: true},
-		{name: "the file the version comes from", source: "stacks/.terraform-version", changed: "stacks/.terraform-version", want: true},
-		{name: "a farther file is hidden", source: "stacks/.terraform-version", changed: ".terraform-version"},
-		{name: "a .tool-versions beside the file is hidden", source: "stacks/.terraform-version", changed: "stacks/.tool-versions"},
-		{name: "a .terraform-version beside the .tool-versions is not", source: "stacks/.tool-versions", changed: "stacks/.terraform-version", want: true},
-		{name: "a nearer file than the source", source: ".tool-versions", changed: "stacks/.terraform-version", want: true},
-		{name: "a required_version source hides nothing", source: "stacks/app/versions.tf:2", changed: ".terraform-version", want: true},
+		{name: "the nearest file", nearest: "stacks/.terraform-version", changed: "stacks/.terraform-version", want: true},
+		{name: "a farther file is hidden", nearest: "stacks/.terraform-version", changed: ".terraform-version"},
+		{name: "a .tool-versions beside the file is hidden", nearest: "stacks/.terraform-version", changed: "stacks/.tool-versions"},
+		{name: "a .terraform-version beside the .tool-versions is not", nearest: "stacks/.tool-versions", changed: "stacks/.terraform-version", want: true},
+		{name: "a new file nearer the stack", nearest: ".tool-versions", changed: "stacks/.terraform-version", want: true},
+		{name: "a file in the stack directory hides the parents", nearest: "stacks/app/.terraform-version", changed: ".terraform-version"},
 		{name: "another directory", changed: "other/.terraform-version"},
 		{name: "a sibling with a common prefix", changed: "stacks/ap/.terraform-version"},
 		{name: "the other tool's file", changed: ".opentofu-version"},
@@ -271,7 +271,7 @@ func TestVersionFileAffects(t *testing.T) {
 			if tool == "" {
 				tool = v1.ToolTerraform
 			}
-			assert.Equal(t, tt.want, VersionFileAffects("stacks/app", tool, tt.source, tt.changed))
+			assert.Equal(t, tt.want, VersionFileAffects("stacks/app", tool, tt.nearest, tt.changed))
 		})
 	}
 }

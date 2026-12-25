@@ -233,7 +233,7 @@ func TestDeclaredToolVersionReadsAsTheScanDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := config.DeclaredToolVersion{
-		File: "1.9.8", FileSource: "stacks/.tool-versions",
+		File: "1.9.8", FileSource: "stacks/.tool-versions", VersionFile: "stacks/.tool-versions",
 		Required: []config.RequiredVersion{{Constraint: "~> 1.9.0", Source: "stacks/app/override.tf:2"}},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
@@ -255,6 +255,9 @@ func TestChangedVersionFileAffectsTheStacksReadingIt(t *testing.T) {
 		"stacks/tofu/.stackorder.yaml":           "tool: tofu\n",
 		"stacks/nearer/main.tf":                  s3Block("b", "nearer.tfstate"),
 		"stacks/nearer/.terraform-version":       "1.11.0\n",
+		"stacks/latest/main.tf":                  s3Block("b", "latest.tfstate"),
+		"stacks/latest/versions.tf":              requiredVersionBlock(">= 1.9"),
+		"stacks/latest/.terraform-version":       "latest\n",
 		"stacks/nested/outer/main.tf":            s3Block("b", "outer.tfstate"),
 		"stacks/nested/outer/inner/main.tf":      s3Block("b", "inner.tfstate"),
 		"stacks/nested/outer/.terraform-version": "1.10.1\n",

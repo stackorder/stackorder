@@ -24,7 +24,7 @@ func (s *scanner) declaredToolVersion(dir string, tool v1.Tool, dc dirConfig) co
 }
 
 func declared(lookup config.VersionFileLookup, attrs []*hcl.Attribute, warn func(string, ...any)) config.DeclaredToolVersion {
-	d := config.DeclaredToolVersion{File: lookup.Version}
+	d := config.DeclaredToolVersion{File: lookup.Version, VersionFile: lookup.Source}
 	if lookup.Version != "" {
 		d.FileSource = lookup.Source
 	}
