@@ -681,10 +681,13 @@ and `outputs`.
   reason. `commandPlan` passes the `v1.PlanVariant`, with the commenter as
   `RequestedBy`, through `planPullRequest` into `serverPlan.variant`;
   `startServerPlanOnce` refuses it through `variantRefusal` (a replacement
-  resolving to other than one stack, or a refresh-only stack the pull
-  request affects, by a reason other than `requested`, whose latest plan
-  of the head is not an empty ordinary or refresh-only plan, or that is
-  unplanned), then stores it in `run_stacks.variant` (migration 0028,
+  resolving to other than one stack, or a refresh-only stack whose latest
+  plan of the head that is not refresh-only proposes changes while the
+  pull request affects it, by a reason other than `requested` or by the
+  files it changes, dependents included, or that has no such plan while
+  those files affect it, or that is unplanned), checks it again in the
+  creation transaction (`variantStillAccepted`) against the plans of the
+  head committed by then, then stores it in `run_stacks.variant` (migration 0028,
   jsonb) of every row; `startApply` copies it to the apply row. Pushes,
   re-runs and later comments without the option build rows without it.
   The dispatched plan job reads it in `session.readVariant`, only when

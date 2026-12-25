@@ -412,6 +412,9 @@ func (s *Service) startServerPlanOnce(ctx context.Context, req serverPlan) (stor
 		if err := stillFree(ctx, tx, req, resp.Affected); err != nil {
 			return err
 		}
+		if err := variantStillAccepted(ctx, tx, req, resp.Affected); err != nil {
+			return err
+		}
 		var err error
 		run, err = tx.CreateRun(ctx, store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
@@ -894,6 +897,21 @@ func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
 			"Apply them first and comment `stackorder plan` again, or split the pull request and accept the drift in a pull request of its own."
 	}
 	return ""
+}
+
+func variantStillAccepted(ctx context.Context, tx *store.Store, req serverPlan, affected []v1.AffectedStack) error {
+	if !req.holdsInFlight() || req.variant == nil || !req.variant.RefreshOnly {
+		return nil
+	}
+	view, err := planViewAt(ctx, tx, req.repo.ID, req.pr, req.sha)
+	if err != nil {
+		return err
+	}
+	req.prior, req.ordinary, req.unplanned = view.stored, view.ordinary, view.unplanned()
+	if refusal := variantRefusal(req, affected); refusal != "" {
+		return removalRefused(refusal)
+	}
+	return nil
 }
 
 // planProposesChanges reports whether a plan row proposes changes, or failed to say.
