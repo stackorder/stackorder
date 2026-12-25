@@ -72,6 +72,8 @@ type RepoConfig struct {
 	// StateLock set to false makes plan and drift run without taking the
 	// state lock; an apply always takes it.
 	StateLock *StateLock `json:"state_lock,omitempty" yaml:"state_lock"`
+	// Refresh set to false makes plans skip refreshing state; drift checks always refresh.
+	Refresh *bool `json:"refresh,omitempty" yaml:"refresh"`
 	// Outputs shares the outputs of every stack; the readers of a stack or
 	// an instance that sets its own replace these.
 	Outputs *OutputsConfig `json:"outputs,omitempty" yaml:"outputs,omitempty"`
@@ -173,6 +175,8 @@ type StackConfig struct {
 	// StateLockTimeout and StateLock replace the root's per run mode.
 	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
 	StateLock        *StateLock   `json:"state_lock,omitempty" yaml:"state_lock"`
+	// Refresh replaces the root's.
+	Refresh *bool `json:"refresh,omitempty" yaml:"refresh"`
 	// Outputs shares the outputs of every instance of the stack; its
 	// readers replace the root's, and an instance that sets readers
 	// replaces them.
@@ -203,6 +207,8 @@ type InstanceConfig struct {
 	// root per run mode.
 	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
 	StateLock        *StateLock   `json:"state_lock,omitempty" yaml:"state_lock"`
+	// Refresh replaces those of the stack and the root.
+	Refresh *bool `json:"refresh,omitempty" yaml:"refresh"`
 	// Outputs shares the outputs of the instance; its readers replace
 	// those of the stack and the root.
 	Outputs *OutputsConfig `json:"outputs,omitempty" yaml:"outputs,omitempty"`

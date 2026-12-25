@@ -981,3 +981,50 @@ func TestStateLockForApplyIsAlwaysOn(t *testing.T) {
 	e := Effective{StateLocks: map[v1.RunMode]bool{v1.ModeApply: false}}
 	assert.True(t, e.StateLockFor(v1.ModeApply))
 }
+
+func TestResolveRefresh(t *testing.T) {
+	off, on := false, true
+	tests := []struct {
+		name      string
+		root      *bool
+		stack     *v1.StackConfig
+		wantPlans bool
+	}{
+		{name: "nothing set refreshes", wantPlans: true},
+		{name: "the root turns refresh off", root: &off},
+		{name: "the stack replaces the root", root: &off, stack: &v1.StackConfig{Refresh: &on}, wantPlans: true},
+		{name: "the stack turns refresh off", stack: &v1.StackConfig{Refresh: &off}},
+		{
+			name:  "the instance replaces the stack",
+			stack: &v1.StackConfig{Refresh: &on, Instances: v1.Instances{"prod": {Refresh: &off}}},
+		},
+		{
+			name:      "an instance that sets nothing keeps the stack",
+			root:      &off,
+			stack:     &v1.StackConfig{Refresh: &on, Instances: v1.Instances{"prod": {}}},
+			wantPlans: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := Default()
+			root.Refresh = tt.root
+			instance := ""
+			if tt.stack != nil && len(tt.stack.Instances) > 0 {
+				instance = "prod"
+			}
+			e, err := Resolve(root, "stacks/app", tt.stack, instance)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantPlans, e.RefreshFor(v1.ModePlan), "plan")
+			assert.Equal(t, tt.wantPlans, e.RefreshFor(v1.ModeApply), "apply")
+			assert.True(t, e.RefreshFor(v1.ModeDrift), "a drift check always refreshes")
+		})
+	}
+}
+
+func TestRefreshForZeroEffectiveRefreshes(t *testing.T) {
+	var e Effective
+	for _, mode := range []v1.RunMode{v1.ModePlan, v1.ModeApply, v1.ModeDrift} {
+		assert.True(t, e.RefreshFor(mode), mode)
+	}
+}
