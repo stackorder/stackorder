@@ -620,6 +620,7 @@ type planView struct {
 	runs        []store.Run
 	rows        []v1.RunStack
 	stored      map[string]store.RunStack
+	ordinary    map[string]store.RunStack
 	newestEmpty bool
 	dropped     []string
 	skipEmpty   bool
@@ -634,7 +635,7 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 	if err != nil {
 		return planView{}, storeErr(err, "repository %d", repoID)
 	}
-	v := planView{stored: map[string]store.RunStack{}, skipEmpty: repoConfig(repo).Apply.SkipEmptyPlans}
+	v := planView{stored: map[string]store.RunStack{}, ordinary: map[string]store.RunStack{}, skipEmpty: repoConfig(repo).Apply.SkipEmptyPlans}
 	seen := map[string]bool{}
 	for _, r := range runs {
 		if r.Status == v1.RunSuperseded {
@@ -658,8 +659,14 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 			return planView{}, storeErr(err, "stacks of run %s", r.ID)
 		}
 		for _, rs := range rows {
-			if _, ok := v.stored[rs.Key]; !ok && !neverPlanned(r, rs.Status) {
+			if neverPlanned(r, rs.Status) {
+				continue
+			}
+			if _, ok := v.stored[rs.Key]; !ok {
 				v.stored[rs.Key] = rs
+			}
+			if _, ok := v.ordinary[rs.Key]; !ok && (rs.Variant == nil || !rs.Variant.RefreshOnly) {
+				v.ordinary[rs.Key] = rs
 			}
 		}
 		for _, rs := range detail.Stacks {

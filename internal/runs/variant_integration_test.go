@@ -151,8 +151,19 @@ func TestRefreshOnlyIsAcceptedForAnAffectedStackWithoutChanges(t *testing.T) {
 		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, adds))
 		require.NoError(t, err)
 	}
+	e.gh.SetFiles(repoName, 7, []string{apps + "/main.tf"})
 	d := e.requestPlan(7, "stackorder plan --refresh-only "+apps)
 	assert.True(t, runStackOf(t, e.run(d.Inputs["run_id"]), apps).Variant.RefreshOnly)
+	res := v1.StackResult{
+		Mode: v1.ModePlan, Status: v1.ResultSuccess, HasChanges: true, ExitCode: 2,
+		Summary:  &v1.PlanSummary{Drifts: 1, Drifted: []string{"aws_s3_bucket.old"}},
+		Artifact: v1.PlanArtifactName(apps, headSHA), Variant: &v1.PlanVariant{RefreshOnly: true},
+	}
+	assert.Equal(t, v1.StackPlanned, e.reportPlan(d, apps, res).Status)
+	e.succeedJobs(d)
+
+	d = e.requestPlan(7, "stackorder plan --refresh-only "+apps)
+	assert.True(t, runStackOf(t, e.run(d.Inputs["run_id"]), apps).Variant.RefreshOnly, "a refresh-only plan can be planned again on the ordinary plan without changes")
 }
 
 func TestRefreshOnlyIsRefusedForAChangedStackTheWorkflowLeftOut(t *testing.T) {
@@ -173,9 +184,14 @@ func TestRefreshOnlyIsRefusedForAChangedStackTheWorkflowLeftOut(t *testing.T) {
 
 	e.comment(7, applier, "stackorder plan --refresh-only "+other)
 	refusal := e.lastComment(7)
-	assert.Contains(t, refusal, "This pull request changes `"+other+"`, which has no plan of 3333333 yet")
+	assert.Contains(t, refusal, "This pull request affects `"+other+"`, which has no plan of 3333333 yet")
 	assert.Contains(t, refusal, "Comment `stackorder plan "+other+"` first")
 	assert.Empty(t, e.gh.Dispatches(), "a refresh-only plan of a changed stack without a plan dispatches nothing")
+
+	e.comment(7, applier, "stackorder plan --refresh-only "+eks)
+	assert.Contains(t, e.lastComment(7), "This pull request affects `"+eks+"`, which has no plan of 3333333 yet",
+		"a dependent of a changed stack needs a plan of its own first")
+	assert.Empty(t, e.gh.Dispatches())
 
 	d := e.requestPlan(7, "stackorder plan "+other)
 	assert.Equal(t, v1.StackPlanned, e.reportPlan(d, other, planResult(other, headSHA, 1)).Status)
