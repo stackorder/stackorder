@@ -49,7 +49,7 @@ func TestMetricsAfterTheFlows(t *testing.T) {
 	f.plan(other)
 	f.approve(111, reviewer, other.PullRequest.HeadSHA)
 	f.comment(111, applier, applyCommand)
-	require.Len(t, f.locks(), 5)
+	require.Len(t, f.locks(), 2)
 
 	m := e.metrics()
 	increments := map[string]float64{
