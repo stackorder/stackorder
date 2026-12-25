@@ -95,6 +95,15 @@ func TestParse(t *testing.T) {
 			want: &Command{Verb: Help, Raw: "stackorder help"}},
 		{name: "windows line endings", body: "hi\r\nstackorder apply stacks/a\r\n", wantOK: true,
 			want: &Command{Verb: Apply, Stacks: []string{"stacks/a"}, Raw: "stackorder apply stacks/a"}},
+		{name: "break-glass reads the reason from the lines below", body: "Incident 42.\n\nstackorder Break-Glass stacks/prod/vpc\n\nNAT gateway down in us-east-1;\n  on-call is the only reviewer.\r\n", wantOK: true,
+			want: &Command{Verb: BreakGlass, Stacks: []string{"stacks/prod/vpc"}, Raw: "stackorder Break-Glass stacks/prod/vpc",
+				Reason: "NAT gateway down in us-east-1;\n  on-call is the only reviewer."}},
+		{name: "break-glass without a reason", body: "stackorder break-glass\n  \n", wantOK: true,
+			want: &Command{Verb: BreakGlass, Raw: "stackorder break-glass"}},
+		{name: "text before the command is not a reason", body: "the reason\nstackorder break-glass", wantOK: true,
+			want: &Command{Verb: BreakGlass, Raw: "stackorder break-glass"}},
+		{name: "apply takes no reason", body: "stackorder apply\nbecause", wantOK: true,
+			want: &Command{Verb: Apply, Raw: "stackorder apply"}},
 		{name: "non-breaking space separates tokens", body: "stackorder plan stacks/a", wantOK: true,
 			want: &Command{Verb: Plan, Stacks: []string{"stacks/a"}, Raw: "stackorder plan stacks/a"}},
 	}
@@ -116,6 +125,7 @@ func TestVerbs(t *testing.T) {
 	}{
 		{Plan, true, true, "stackorder plan [stack…]"},
 		{Apply, true, true, "stackorder apply [stack…]"},
+		{BreakGlass, true, true, "stackorder break-glass [stack…]"},
 		{Cancel, true, false, "stackorder cancel"},
 		{Unlock, true, true, "stackorder unlock [stack…]"},
 		{Help, true, false, "stackorder help"},
@@ -134,7 +144,10 @@ func TestVerbs(t *testing.T) {
 			}
 		})
 	}
-	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Verbs())
+	assert.Equal(t, []Verb{Plan, Apply, BreakGlass, Cancel, Unlock, Help}, Verbs())
+	for _, v := range Verbs() {
+		assert.Equal(t, v == BreakGlass, v.TakesReason(), v)
+	}
 }
 
 func TestCommandString(t *testing.T) {
@@ -146,6 +159,7 @@ func TestCommandString(t *testing.T) {
 		{Command{Verb: Apply, Stacks: []string{"stacks/a", "stacks/b:blue"}}, "stackorder apply stacks/a stacks/b:blue"},
 		{Command{Verb: Help}, "stackorder help"},
 		{Command{Verb: Cancel}, "stackorder cancel"},
+		{Command{Verb: BreakGlass, Stacks: []string{"stacks/a"}}, "stackorder break-glass stacks/a"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
@@ -167,30 +181,34 @@ func TestCommandRoundTrips(t *testing.T) {
 }
 
 func TestOffered(t *testing.T) {
-	assert.Equal(t, Verbs(), Offered(false))
-	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(true))
-	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Verbs(), "Offered must not change the verbs")
+	assert.Equal(t, Verbs(), Offered(false, true))
+	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Offered(false, false))
+	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(true, false))
+	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(true, true), "an on_merge repository breaks no glass")
+	assert.Equal(t, []Verb{Plan, Apply, BreakGlass, Cancel, Unlock, Help}, Verbs(), "Offered must not change the verbs")
 }
 
 func TestHelpText(t *testing.T) {
-	help := HelpText(false)
+	help := HelpText(false, true)
 	for _, v := range Verbs() {
 		assert.Contains(t, help, "`"+v.Usage()+"`")
 		assert.Contains(t, help, v.Description())
 	}
 	assert.NotContains(t, help, "on_merge")
+	assert.NotContains(t, HelpText(false, false), BreakGlass.Usage(), "a repository without apply.break_glass does not offer it")
 	_, ok := Parse(help)
 	assert.False(t, ok, "help text must not parse as a command")
 	assert.True(t, strings.HasSuffix(help, "\n"))
 }
 
 func TestHelpTextOnMerge(t *testing.T) {
-	help := HelpText(true)
+	help := HelpText(true, true)
 	for _, v := range []Verb{Plan, Unlock, Help} {
 		assert.Contains(t, help, "| `"+v.Usage()+"` | "+v.Description()+" |")
 	}
 	assert.NotContains(t, help, "`"+Apply.Usage()+"`")
 	assert.NotContains(t, help, Apply.Description())
+	assert.NotContains(t, help, BreakGlass.Usage())
 	assert.Contains(t, help, OnMergeNote)
 	_, ok := Parse(help)
 	assert.False(t, ok, "help text must not parse as a command")

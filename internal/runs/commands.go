@@ -105,7 +105,8 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	var out commandOutcome
 	switch cmd.Verb {
 	case command.Help:
-		s.comment(ctx, repo, pr, command.HelpText(repoConfig(repo).Apply.Mode == v1.ApplyOnMerge))
+		cfg := repoConfig(repo)
+		s.comment(ctx, repo, pr, command.HelpText(cfg.Apply.Mode == v1.ApplyOnMerge, cfg.Apply.BreakGlass != nil))
 		out = commandOutcome{accepted: true}
 	case command.Plan:
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
