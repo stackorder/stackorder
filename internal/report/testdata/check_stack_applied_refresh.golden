@@ -1,0 +1,19 @@
+title: Applied: state updated for 2 objects changed outside Terraform or OpenTofu, 1 output changed (refresh-only)
+status: completed
+conclusion: success
+
+--- summary ---
+**Apply** of `stacks/staging/vpc` · wave 0 of 3 · environment `staging` · [job log](https://github.com/acme/infra/actions/runs/1234567/job/102) · [run details](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70)
+
+**Refresh-only plan (requested by @alice):** applying it writes the changes made outside Terraform or OpenTofu into state and changes no infrastructure. The next plan of the stack, after a push or a `stackorder plan` without the option, is an ordinary one.
+
+| Add | Change | Destroy | Replace | Outputs | Changed outside |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 0 | 1 | 2 |
+
+Plan artifact: `stackorder-plan-stacks-staging-vpc-a46433fc-3f9a2c1d7e8b4a6f0c5d2e1b9a8c7d6e5f4a3b2c`
+
+--- text ---
+```hcl
+No changes. Your infrastructure matches the configuration.
+```

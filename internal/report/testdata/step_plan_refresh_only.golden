@@ -1,0 +1,15 @@
+### Stackorder plan: `stacks/prod/dns`
+
+**Result:** success · **Exit code:** 2
+
+**Refresh-only plan (requested):** applying it writes the changes made outside Terraform or OpenTofu into state and changes no infrastructure. The next plan of the stack, after a push or a `stackorder plan` without the option, is an ordinary one.
+
+1 object changed outside Terraform or OpenTofu.
+
+| Add | Change | Destroy | Replace | Changed outside |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 0 | 1 |
+
+**Changed outside Terraform or OpenTofu (1)**
+
+- `aws_s3_bucket.old`

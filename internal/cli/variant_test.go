@@ -79,8 +79,10 @@ func TestPlanTakesTheVariantOfItsRun(t *testing.T) {
 			assert.Equal(t, tt.wantSum, *got.Summary)
 			if tt.variant == nil {
 				assert.Nil(t, got.Variant)
+				assert.NotContains(t, h.stepSummary(), "(requested)")
 				return
 			}
+			assert.Contains(t, h.stepSummary(), "(requested):**", "the step summary marks the variant")
 			assert.Equal(t, &v1.PlanVariant{Replace: tt.variant.Replace, RefreshOnly: tt.variant.RefreshOnly}, got.Variant, "the result echoes the variant")
 			assert.False(t, got.WithoutRefresh(), "a refresh-only plan refreshes whatever refresh says")
 		})

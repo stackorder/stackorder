@@ -26,6 +26,20 @@ func SummaryLong(s v1.PlanSummary) string { return longForm(s, false) }
 func appliedLong(s v1.PlanSummary) string { return longForm(s, true) }
 
 func longForm(s v1.PlanSummary, past bool) string {
+	if s.Drifts > 0 {
+		drift := plural(s.Drifts, "object") + " changed outside Terraform or OpenTofu"
+		if past {
+			drift = "State updated for " + drift
+		}
+		s.Drifts = 0
+		switch {
+		case s.Total() > 0:
+			return longForm(s, past) + ", " + lowerFirst(drift)
+		case s.OutputChanges > 0:
+			return drift + ", " + strings.TrimPrefix(longForm(s, past), "No resource changes, ")
+		}
+		return drift
+	}
 	if s.Total() == 0 {
 		if s.OutputChanges == 0 {
 			return "No changes"
@@ -52,8 +66,11 @@ func longForm(s v1.PlanSummary, past bool) string {
 }
 
 func lowerFirst(s string) string {
-	if strings.HasPrefix(s, "No ") {
+	switch {
+	case strings.HasPrefix(s, "No "):
 		return "no " + s[3:]
+	case strings.HasPrefix(s, "State "):
+		return "state " + s[6:]
 	}
 	return s
 }
@@ -74,6 +91,7 @@ func sumSummaries(stacks []v1.RunStack) (v1.PlanSummary, int) {
 		sum.Moves += rs.Summary.Moves
 		sum.Forgets += rs.Summary.Forgets
 		sum.OutputChanges += rs.Summary.OutputChanges
+		sum.Drifts += rs.Summary.Drifts
 	}
 	return sum, n
 }
@@ -84,7 +102,7 @@ func countsTable(s v1.PlanSummary) string {
 	for _, extra := range []struct {
 		name string
 		n    int
-	}{{"Import", s.Imports}, {"Move", s.Moves}, {"Forget", s.Forgets}, {"Outputs", s.OutputChanges}} {
+	}{{"Import", s.Imports}, {"Move", s.Moves}, {"Forget", s.Forgets}, {"Outputs", s.OutputChanges}, {"Changed outside", s.Drifts}} {
 		if extra.n > 0 {
 			cols = append(cols, extra.name)
 			vals = append(vals, extra.n)
@@ -104,7 +122,7 @@ func countsTable(s v1.PlanSummary) string {
 }
 
 func hasAddresses(s *v1.PlanSummary) bool {
-	return s != nil && len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced)+len(s.Forgotten) > 0
+	return s != nil && len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced)+len(s.Forgotten)+len(s.Drifted) > 0
 }
 
 func addressLists(s *v1.PlanSummary, past bool) string {
@@ -120,6 +138,7 @@ func addressLists(s *v1.PlanSummary, past bool) string {
 		{"To destroy", "Destroyed", s.Destroyed},
 		{"To replace", "Replaced", s.Replaced},
 		{"To forget", "Forgotten", s.Forgotten},
+		{"Changed outside Terraform or OpenTofu", "Written to state", s.Drifted},
 	}
 	var b strings.Builder
 	for _, g := range groups {

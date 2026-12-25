@@ -64,7 +64,7 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 			return completed(overtakenTitle(x), ConclusionActionRequired)
 		}
 		if p != phaseApply {
-			title := plannedTitle(rs.Summary, p)
+			title := plannedTitle(rs.Summary, p) + variantTitle(rs.Variant)
 			if rs.NoRefresh {
 				title += noRefreshTitle
 			}
@@ -74,7 +74,7 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 		if rs.Summary == nil {
 			return completed("Applied", ConclusionSuccess)
 		}
-		return completed("Applied: "+lowerFirst(appliedLong(*rs.Summary)), ConclusionSuccess)
+		return completed("Applied: "+lowerFirst(appliedLong(*rs.Summary))+variantTitle(rs.Variant), ConclusionSuccess)
 	case v1.StackNoop:
 		return completed("No changes, nothing to apply", ConclusionSuccess)
 	case v1.StackFailed:
@@ -180,6 +180,9 @@ func stackCheckSummary(run v1.Run, rs v1.RunStack, o Options, p phase) string {
 	}
 	if x, ok := o.overtakenFor(rs); ok && p == phasePlan && run.Status != v1.RunSuperseded {
 		b.WriteString(overtakenNote(x, run.Repo, o) + "\n\n")
+	}
+	if note := VariantNote(rs.Variant, rs.Summary); note != "" && p != phaseDrift {
+		b.WriteString(note + "\n\n")
 	}
 	if rs.NoRefresh {
 		b.WriteString(noRefreshNote(p) + "\n\n")

@@ -56,6 +56,9 @@ func summaryLine(s *v1.PlanSummary) string {
 	if s.Forgets > 0 {
 		parts = append(parts, fmt.Sprintf("%d to forget", s.Forgets))
 	}
+	if s.Drifts > 0 {
+		parts = append(parts, fmt.Sprintf("%d changed outside Terraform or OpenTofu", s.Drifts))
+	}
 	if s.OutputChanges > 0 {
 		parts = append(parts, fmt.Sprintf("%d output changes", s.OutputChanges))
 	}
@@ -200,6 +203,9 @@ func stackMarkdown(mode v1.RunMode, key string, res *v1.StackResult, note string
 	if note != "" {
 		b.WriteString("> " + note + "\n\n")
 	}
+	if note := report.VariantNote(res.Variant, res.Summary); note != "" {
+		b.WriteString(note + "\n\n")
+	}
 	if res.WithoutRefresh() {
 		b.WriteString(report.NoRefreshNote(mode) + "\n\n")
 	}
@@ -217,6 +223,7 @@ func stackMarkdown(mode v1.RunMode, key string, res *v1.StackResult, note string
 		writeAddressList(&b, "Destroyed", s.Destroyed)
 		writeAddressList(&b, "Replaced", s.Replaced)
 		writeAddressList(&b, "Forgotten", s.Forgotten)
+		writeAddressList(&b, "Changed outside Terraform or OpenTofu", s.Drifted)
 	}
 	return b.String()
 }

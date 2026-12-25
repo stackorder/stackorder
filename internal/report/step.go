@@ -28,6 +28,9 @@ func StepSummary(res v1.StackResult, key string, o Options) string {
 	if res.Unconfirmed {
 		b.WriteString(UnconfirmedNote("the CLI could not reach the server during this run") + "\n\n")
 	}
+	if note := VariantNote(res.Variant, res.Summary); note != "" && mode != v1.ModeDrift {
+		b.WriteString(note + "\n\n")
+	}
 	if res.WithoutRefresh() {
 		b.WriteString(noRefreshNote(modePhase(mode)) + "\n\n")
 	}
