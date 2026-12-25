@@ -188,6 +188,7 @@ export interface InstanceConfig {
   ignore_inferred?: string[];
   state_lock_timeout?: LockTimeout;
   state_lock?: StateLock;
+  refresh?: boolean;
   outputs?: OutputsConfig;
 }
 
@@ -210,6 +211,7 @@ export interface StackConfig {
   env?: EnvConfig;
   state_lock_timeout?: LockTimeout;
   state_lock?: StateLock;
+  refresh?: boolean;
   outputs?: OutputsConfig;
 }
 

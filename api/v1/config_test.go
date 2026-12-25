@@ -408,3 +408,26 @@ func TestStateLockSettingErrors(t *testing.T) {
 	assert.Error(t, json.Unmarshal([]byte(`{"state_lock_timeout":300}`), &c))
 	assert.Error(t, json.Unmarshal([]byte(`{"state_lock":"false"}`), &c))
 }
+
+func TestRefreshSetting(t *testing.T) {
+	var root v1.RepoConfig
+	require.NoError(t, strictYAML("refresh: false\n", &root))
+	require.NotNil(t, root.Refresh)
+	assert.False(t, *root.Refresh)
+
+	var stack v1.StackConfig
+	require.NoError(t, strictYAML("refresh: true\ninstances:\n  prod:\n    refresh: false\n", &stack))
+	require.NotNil(t, stack.Refresh)
+	assert.True(t, *stack.Refresh)
+	require.NotNil(t, stack.Instances["prod"].Refresh)
+	assert.False(t, *stack.Instances["prod"].Refresh)
+
+	encoded, err := json.Marshal(v1.InstanceConfig{Refresh: stack.Instances["prod"].Refresh})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"refresh":false}`, string(encoded))
+	encoded, err = json.Marshal(v1.InstanceConfig{})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(encoded))
+
+	assert.Error(t, strictYAML("refresh: sometimes\n", &stack))
+}

@@ -61,6 +61,8 @@ type Effective struct {
 	// from the most specific level that sets it; nil when no level does.
 	// StateLockFor applies the default.
 	StateLocks map[v1.RunMode]bool
+	// NoRefresh is set when the most specific level that sets refresh sets it to false.
+	NoRefresh bool
 	// OutputReaders lists the rendered outputs.readers of the most specific
 	// level that sets them, instance over stack over root; nil when none
 	// does. Neither nil nor an empty list lets any stack read the outputs
@@ -103,6 +105,11 @@ func (e Effective) StateLockFor(mode v1.RunMode) bool {
 		return lock
 	}
 	return true
+}
+
+// RefreshFor reports whether a plan of a run of mode refreshes state; a drift check always does.
+func (e Effective) RefreshFor(mode v1.RunMode) bool {
+	return mode == v1.ModeDrift || !e.NoRefresh
 }
 
 // InstanceOf returns the instance of a v1 object that carries an instance
@@ -300,8 +307,8 @@ func Resolve(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig, insta
 // Lists concatenate root, stack, instance (backend_config, var_files) or
 // stack, instance (depends_on, ignore_inferred); env merges per variable,
 // instance over stack over root; workspace, plan_output, tool,
-// tool_version and outputs.sensitive (withhold unless it is share) take
-// the most specific value set, apply.allowed_teams the most specific
+// tool_version, refresh and outputs.sensitive (withhold unless it is share)
+// take the most specific value set, apply.allowed_teams the most specific
 // non-empty list, and outputs.readers the list of the most specific level
 // that sets one, even an empty one. The environment is the first of the
 // instance override, the stack's environment and the environments match
@@ -418,6 +425,9 @@ func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig
 		{r.stackFile, inst + "state_lock_timeout", ov.StateLockTimeout},
 	})
 	e.StateLocks = stateLocks(root.StateLock, stack.StateLock, ov.StateLock)
+	if refresh := cmp.Or(ov.Refresh, stack.Refresh, root.Refresh); refresh != nil {
+		e.NoRefresh = !*refresh
+	}
 
 	switch {
 	case ov.Outputs != nil && ov.Outputs.Readers != nil:
