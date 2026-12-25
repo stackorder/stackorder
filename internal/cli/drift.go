@@ -129,7 +129,7 @@ func (s *session) driftPlan(ctx context.Context, r *tf.Runner, varFiles []string
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	planFile := filepath.Join(tmp, "drift.tfplan")
-	if res.NoRefresh = s.plansWithoutRefresh(); res.NoRefresh {
+	if res.NoRefresh = s.noRefreshMark(); res.WithoutRefresh() {
 		s.a.warn(fmt.Sprintf("TF_CLI_ARGS or TF_CLI_ARGS_plan passes -refresh=false, so the drift check of %s compares the configuration with the stored state only and cannot find changes made outside Terraform or OpenTofu; "+
 			"set refresh: false in stackorder.yaml or .stackorder.yaml instead, which drift checks ignore", s.key))
 	}

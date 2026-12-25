@@ -117,7 +117,7 @@ func TestRefreshOfPlanAndDrift(t *testing.T) {
 					assert.Empty(t, refreshArgs(c.args), "terraform %s", c.args[0])
 				}
 			}
-			assert.Equal(t, tt.wantNoRefresh, fs.lastResult().Result.NoRefresh)
+			assert.Equal(t, tt.wantNoRefresh, fs.lastResult().Result.WithoutRefresh())
 			if tt.wantWarning {
 				assert.Contains(t, r.stderr, driftWarning)
 			} else {
@@ -135,7 +135,7 @@ func TestRefreshOfApply(t *testing.T) {
 		upstream      bool
 		wantPlan      bool
 		wantPlanArgs  []string
-		wantNoRefresh bool
+		wantNoRefresh *bool
 	}{
 		{name: "a saved plan is applied as it is", root: "refresh: false\n", saved: true},
 		{
@@ -144,10 +144,18 @@ func TestRefreshOfApply(t *testing.T) {
 			saved:         true,
 			wantPlan:      true,
 			wantPlanArgs:  []string{"-refresh=false"},
-			wantNoRefresh: true,
+			wantNoRefresh: new(true),
 		},
-		{name: "a new plan of a missing plan file", root: "refresh: false\n", wantPlan: true, wantPlanArgs: []string{"-refresh=false"}, wantNoRefresh: true},
-		{name: "a new plan refreshes by default", root: "apply:\n  from_plan: false\n", saved: true, wantPlan: true, wantPlanArgs: []string{}},
+		{name: "a new plan of a missing plan file", root: "refresh: false\n", wantPlan: true, wantPlanArgs: []string{"-refresh=false"}, wantNoRefresh: new(true)},
+		{name: "a new plan refreshes by default", root: "apply:\n  from_plan: false\n", saved: true, wantPlan: true, wantPlanArgs: []string{}, wantNoRefresh: new(false)},
+		{
+			name:          "a new plan that refreshes although the plan job did not",
+			root:          "env:\n  TF_CLI_ARGS_plan: { plan: \"-refresh=false\" }\napply:\n  from_plan: false\n",
+			saved:         true,
+			wantPlan:      true,
+			wantPlanArgs:  []string{},
+			wantNoRefresh: new(false),
+		},
 		{
 			name:          "a new plan after upstream stacks applied",
 			root:          "refresh: false\n",
@@ -155,7 +163,7 @@ func TestRefreshOfApply(t *testing.T) {
 			upstream:      true,
 			wantPlan:      true,
 			wantPlanArgs:  []string{"-refresh=false"},
-			wantNoRefresh: true,
+			wantNoRefresh: new(true),
 		},
 	}
 	for _, tt := range tests {

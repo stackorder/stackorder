@@ -3574,28 +3574,40 @@ func TestPlansWithoutRefreshAreRecordedAndKeptByTheApply(t *testing.T) {
 	job, planRun, resp := e.startPlan(7, headSHA)
 	for _, a := range resp.Affected {
 		res := planResult(a.Key, headSHA, 1)
-		res.NoRefresh = a.Key == vpc
+		if a.Key != apps {
+			res.NoRefresh = new(true)
+		}
 		_, err := e.svc.RecordResult(e.ctx, job.p, planRun, a.Key, res)
 		require.NoError(t, err)
 	}
 	for _, rs := range e.run(planRun).Stacks {
-		assert.Equal(t, rs.Key == vpc, rs.NoRefresh, rs.Key)
+		assert.Equal(t, rs.Key != apps, rs.NoRefresh, rs.Key)
 	}
 
 	e.comment(7, applier, "stackorder apply")
 	apply := e.applyRun(7)
 	for _, rs := range e.run(apply.ID).Stacks {
-		assert.Equal(t, rs.Key == vpc, rs.NoRefresh, "the apply row keeps the refresh of its plan: %s", rs.Key)
+		assert.Equal(t, rs.Key != apps, rs.NoRefresh, "the apply row keeps the refresh of its plan: %s", rs.Key)
 	}
+	newPlans := map[string]*bool{eks: new(false), apps: new(true)}
 	for seen := 0; seen < len(e.gh.Dispatches()); {
 		wave := e.dispatchesFrom(seen)
 		seen += len(wave)
 		for _, d := range wave {
-			e.reportAll(d, nil)
+			for _, en := range entries(t, d) {
+				res := applyResult(true)
+				res.NoRefresh = newPlans[en.Key]
+				_, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, en.Environment), d.Inputs["run_id"], en.Key, res)
+				require.NoError(t, err, "result of %s", en.Key)
+			}
 		}
 	}
 	require.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
 	for _, rs := range e.run(apply.ID).Stacks {
-		assert.Equal(t, rs.Key == vpc, rs.NoRefresh, "an apply result that made no new plan keeps it: %s", rs.Key)
+		want := rs.Key != apps
+		if p, ok := newPlans[rs.Key]; ok {
+			want = *p
+		}
+		assert.Equal(t, want, rs.NoRefresh, "an apply result keeps the plan's refresh unless it carries a new plan: %s", rs.Key)
 	}
 }

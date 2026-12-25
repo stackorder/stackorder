@@ -103,7 +103,7 @@ func (s *session) plan(ctx context.Context, out string, oc *planOutcome) error {
 	if err := s.init(ctx, r); err != nil {
 		return err
 	}
-	oc.res.NoRefresh = s.plansWithoutRefresh()
+	oc.res.NoRefresh = s.noRefreshMark()
 	pr, err := r.Plan(ctx, s.planOptions(oc.planFile, varFiles))
 	if pr != nil {
 		oc.res.ExitCode, oc.res.HasChanges = pr.ExitCode, pr.HasChanges

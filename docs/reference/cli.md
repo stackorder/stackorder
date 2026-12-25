@@ -535,7 +535,7 @@ The tool reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` or `TF_CLI_ARGS_apply` from 
 
 ## Refresh {#refresh}
 
-`plan` passes `-refresh=false` when the stack's [`refresh`](/configuration/stackorder-yaml#refresh) is `false`, and so does `apply` for each new plan it makes: when `apply.from_plan` is `false`, when the plan file is missing, and after earlier stacks changed outputs. `drift` never passes it. The CLI reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` as for [the state lock](#state-lock): when the last `-refresh` there is `-refresh=false`, the plan skips refresh too, and `drift` warns that it cannot find changes made outside Terraform or OpenTofu. Either way the result reports `no_refresh: true`, and the step summary says the plan was made without refresh.
+`plan` passes `-refresh=false` when the stack's [`refresh`](/configuration/stackorder-yaml#refresh) is `false`, and so does `apply` for each new plan it makes: when `apply.from_plan` is `false`, when the plan file is missing, and after earlier stacks changed outputs. `drift` never passes it. The CLI reads `TF_CLI_ARGS` and `TF_CLI_ARGS_plan` as for [the state lock](#state-lock): when the last `-refresh` there is `-refresh=false`, the plan skips refresh too, and `drift` warns that it cannot find changes made outside Terraform or OpenTofu. Either way the result reports `no_refresh: true`, and the step summary says the plan was made without refresh. `apply` reports `no_refresh` only for a new plan that produced a summary, `false` when that plan refreshed, and leaves it out when it applies the saved plan, so the run keeps the refresh of the plan it applies.
 
 ## Cancelling a job {#cancel}
 
