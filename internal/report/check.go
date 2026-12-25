@@ -72,11 +72,11 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 		}
 	case v1.StackApplied:
 		if rs.Summary == nil {
-			return completed("Applied", ConclusionSuccess)
+			return completed("Applied"+variantTitle(rs.Variant), ConclusionSuccess)
 		}
 		return completed("Applied: "+lowerFirst(appliedLong(*rs.Summary))+variantTitle(rs.Variant), ConclusionSuccess)
 	case v1.StackNoop:
-		return completed("No changes, nothing to apply", ConclusionSuccess)
+		return completed("No changes, nothing to apply"+variantTitle(rs.Variant), ConclusionSuccess)
 	case v1.StackFailed:
 		title := capitalize(p.noun()) + " failed"
 		if rs.ExitCode != nil {
