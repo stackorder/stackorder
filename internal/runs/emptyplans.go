@@ -52,7 +52,7 @@ func (s *Service) renderPlansOfJob(ctx context.Context, repo store.Repo, job gh.
 		return storeErr(err, "plan runs of workflow run %d", job.RunID)
 	}
 	for _, run := range runs {
-		if run.Mode != v1.ModePlan || run.Status != v1.RunPlanned {
+		if run.Mode != v1.ModePlan || run.Status == v1.RunSuperseded {
 			continue
 		}
 		if err := s.render(ctx, run.ID, renderOpts{}); err != nil {
