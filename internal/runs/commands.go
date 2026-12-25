@@ -559,9 +559,8 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	}
 	waves := subsetWaves(g, req.view.keys(), req.keys)
 	var (
-		rows   []store.RunStack
-		locked []uuid.UUID
-		last   int
+		rows []store.RunStack
+		last int
 	)
 	for _, key := range req.view.keys() {
 		src := req.view.stored[key]
@@ -580,7 +579,6 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			row.Wave = waves[key]
 			last = max(last, row.Wave)
 			row.Status = v1.StackPlanned
-			locked = append(locked, src.StackID)
 		}
 		rows = append(rows, row)
 	}
@@ -641,6 +639,12 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 			}
 		}
 		markReplans(req, g, prior, rows)
+		var locked []uuid.UUID
+		for _, rs := range rows {
+			if rs.Status == v1.StackPlanned {
+				locked = append(locked, rs.StackID)
+			}
+		}
 		params := store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
 			Trigger: req.trigger, Mode: v1.ModeApply, Status: v1.RunPending, RequestedBy: req.requester,
