@@ -1521,10 +1521,14 @@ func protectionApproval(run store.Run, env string, stacks []store.RunStack, laye
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Stackorder approved the %s deployment of %s for run %s, requested by %s. Checked:", env, strings.Join(keys, ", "), run.ID, run.RequestedBy)
-	b.WriteString(" layer 1, the requester may apply every stack (apply.allowed_teams or write access)")
+	if run.BreakGlass != nil {
+		b.WriteString(" layer 1, the requester has write access and is an active member of an apply.break_glass team")
+	} else {
+		b.WriteString(" layer 1, the requester may apply every stack (apply.allowed_teams or write access)")
+	}
 	switch {
 	case run.BreakGlass != nil && layers&layerApprovals != 0:
-		fmt.Fprintf(&b, " and is an active member of an apply.break_glass team; layer 2, draft state and mergeability on %s. "+
+		fmt.Fprintf(&b, "; layer 2, draft state and mergeability on %s. "+
 			"This is a break-glass apply, so approvals, four eyes and code owner review were not checked", shortSHA(run.SHA))
 	case layers&layerApprovals != 0:
 		fmt.Fprintf(&b, "; layer 2, draft state, approvals, mergeability, four eyes and code owner review on %s", shortSHA(run.SHA))
