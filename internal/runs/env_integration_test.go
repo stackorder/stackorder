@@ -101,11 +101,12 @@ type recMetrics struct {
 	removed        int
 	freezes        [2]int
 	commands       map[string]int
+	breakGlass     map[string]int
 	artifactWrites map[bool]int
 }
 
 func newRecMetrics() *recMetrics {
-	return &recMetrics{stacks: map[v1.StackStatus]int{}, dispatched: map[bool]int{}, driftSkipped: map[string]int{}, commands: map[string]int{}, artifactWrites: map[bool]int{}}
+	return &recMetrics{stacks: map[v1.StackStatus]int{}, dispatched: map[bool]int{}, driftSkipped: map[string]int{}, commands: map[string]int{}, breakGlass: map[string]int{}, artifactWrites: map[bool]int{}}
 }
 
 func (m *recMetrics) RunStatusChanged(s v1.RunStatus, t v1.Trigger, mode v1.RunMode) {
@@ -208,6 +209,18 @@ func (m *recMetrics) pendingRenders() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.renders
+}
+
+func (m *recMetrics) BreakGlassApplied(repo string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.breakGlass[repo]++
+}
+
+func (m *recMetrics) breakGlassApplies(repo string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.breakGlass[repo]
 }
 
 func (m *recMetrics) CommandReceived(verb string, accepted bool) {

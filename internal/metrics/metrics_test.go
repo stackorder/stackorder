@@ -31,6 +31,7 @@ type runsMetrics interface {
 	SetRemovedWithResources(n int)
 	SetFreezesActive(repository, server int)
 	CommandReceived(verb string, accepted bool)
+	BreakGlassApplied(repo string)
 	ArtifactWrite(ok bool)
 }
 
@@ -52,6 +53,7 @@ func touchAll(r *metrics.Registry) {
 	r.SetRemovedWithResources(2)
 	r.SetFreezesActive(1, 1)
 	r.CommandReceived("apply", true)
+	r.BreakGlassApplied("acme/infra")
 	r.WebhookReceived("push")
 	r.WebhookDuplicate()
 	r.ObserveWebhookLag(150 * time.Millisecond)
@@ -86,6 +88,7 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 	}
 	want := []string{
 		"stackorder_artifact_operations_total",
+		"stackorder_break_glass_applies_total",
 		"stackorder_build_info",
 		"stackorder_commands_total",
 		"stackorder_dispatches_total",
@@ -292,6 +295,16 @@ func TestRecording(t *testing.T) {
 			record: func(r *metrics.Registry) { r.SetFreezesActive(0, 1) },
 			series: `stackorder_freezes_active{scope="server"}`,
 			want:   1,
+		},
+		{
+			name: "break-glass apply",
+			record: func(r *metrics.Registry) {
+				r.BreakGlassApplied("acme/infra")
+				r.BreakGlassApplied("acme/infra")
+				r.BreakGlassApplied("acme/dns")
+			},
+			series: `stackorder_break_glass_applies_total{repo="acme/infra"}`,
+			want:   2,
 		},
 		{
 			name:   "command refused",

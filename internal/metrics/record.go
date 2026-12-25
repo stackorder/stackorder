@@ -125,6 +125,14 @@ func (r *Registry) CommandReceived(verb string, accepted bool) {
 	r.commands.WithLabelValues(verb, strconv.FormatBool(accepted)).Inc()
 }
 
+// BreakGlassApplied counts a break-glass apply of repo.
+func (r *Registry) BreakGlassApplied(repo string) {
+	if r == nil {
+		return
+	}
+	r.breakGlass.WithLabelValues(repo).Inc()
+}
+
 // WebhookReceived counts a delivery of event whose signature verified.
 func (r *Registry) WebhookReceived(event string) {
 	if r == nil {

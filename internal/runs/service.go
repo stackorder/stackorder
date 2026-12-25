@@ -104,6 +104,7 @@ type Metrics interface {
 	SetRemovedWithResources(n int)
 	SetFreezesActive(repository, server int)
 	CommandReceived(verb string, accepted bool)
+	BreakGlassApplied(repo string)
 	ArtifactWrite(ok bool)
 }
 
@@ -145,6 +146,9 @@ func (NopMetrics) SetFreezesActive(int, int) {}
 
 // CommandReceived implements Metrics.
 func (NopMetrics) CommandReceived(string, bool) {}
+
+// BreakGlassApplied implements Metrics.
+func (NopMetrics) BreakGlassApplied(string) {}
 
 // ArtifactWrite implements Metrics.
 func (NopMetrics) ArtifactWrite(bool) {}

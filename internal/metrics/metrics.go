@@ -82,6 +82,7 @@ type Registry struct {
 	removedStacks    prometheus.Gauge
 	freezesActive    *prometheus.GaugeVec
 	commands         *prometheus.CounterVec
+	breakGlass       *prometheus.CounterVec
 
 	webhookReceived   *prometheus.CounterVec
 	webhookDuplicates prometheus.Counter
@@ -162,6 +163,10 @@ func New() *Registry {
 			Namespace: Namespace, Name: "commands_total",
 			Help: "PR comment commands received, by verb and whether they were accepted.",
 		}, []string{"verb", "accepted"}),
+		breakGlass: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: Namespace, Name: "break_glass_applies_total",
+			Help: "Applies started with stackorder break-glass past apply gate failures, by repository.",
+		}, []string{"repo"}),
 		webhookReceived: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "webhook_received_total",
 			Help: "Webhook deliveries with a valid signature, by event.",
@@ -229,7 +234,7 @@ func New() *Registry {
 	r.reg.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.pendingRenders, r.removedStacks, r.freezesActive, r.commands,
+		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.pendingRenders, r.removedStacks, r.freezesActive, r.commands, r.breakGlass,
 		r.webhookReceived, r.webhookDuplicates, r.webhookLag,
 		r.eventsProcessed, r.eventsDead, r.jobsProcessed, r.queueDepth, r.schedulerLeader,
 		r.artifactOps,
