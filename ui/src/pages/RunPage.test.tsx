@@ -208,7 +208,7 @@ describe('RunPage', () => {
     renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(drift) : undefined) });
     fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
     const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
-    expect(within(drawer).getByText(/Checked without refresh/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/Checked without refresh/)).toHaveTextContent(/TF_CLI_ARGS or TF_CLI_ARGS_plan made/);
   });
 
   it('says nothing about refresh for a plan that refreshed', async () => {
