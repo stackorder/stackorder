@@ -271,7 +271,7 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 	}
 	req := serverPlan{
 		repo: repo, pr: pr, sha: pull.HeadSHA, baseSHA: pull.BaseSHA, graph: g, graphID: graphID,
-		keys: keys, prior: view.stored, unplanned: view.unplanned(), variant: variant, trigger: trigger, requester: login,
+		keys: keys, prior: view.stored, ordinary: view.ordinary, unplanned: view.unplanned(), variant: variant, trigger: trigger, requester: login,
 	}
 	if len(req.keys) == 0 {
 		req.keys = append(view.keys(), view.unplanned()...)
@@ -330,6 +330,7 @@ type serverPlan struct {
 	keys      []string
 	changed   []string
 	prior     map[string]store.RunStack
+	ordinary  map[string]store.RunStack
 	trigger   v1.Trigger
 	requester string
 	warnings  []string
@@ -872,11 +873,10 @@ func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
 	for i, a := range affected {
 		keys[i] = a.Key
 	}
-	changed := directlyChanged(req.graph, repoConfig(req.repo), req.pullFiles, keys)
+	changed := affectedByPull(req.graph, repoConfig(req.repo), req.pullFiles, keys)
 	var unplanned, unplannedKeys, changing []string
 	for _, a := range affected {
-		prior, planned := req.prior[a.Key]
-		ordinary := planned && (prior.Variant == nil || !prior.Variant.RefreshOnly)
+		prior, ordinary := req.ordinary[a.Key]
 		byPull := slices.Contains(changed, a.Key)
 		switch {
 		case slices.Contains(req.unplanned, a.Key) || byPull && !ordinary:
@@ -886,7 +886,7 @@ func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
 		}
 	}
 	if len(unplanned) > 0 {
-		return "This pull request changes " + strings.Join(unplanned, ", ") + ", which has no plan of " + shortSHA(req.sha) + " yet, so a refresh-only plan could leave its changes unapplied. " +
+		return "This pull request affects " + strings.Join(unplanned, ", ") + ", which has no plan of " + shortSHA(req.sha) + " yet, so a refresh-only plan could leave its changes unapplied. " +
 			"Comment `" + command.Command{Verb: command.Plan, Stacks: unplannedKeys}.String() + "` first; a refresh-only plan is accepted once the stack's plan has no changes."
 	}
 	if len(changing) > 0 {

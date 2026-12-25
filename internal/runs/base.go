@@ -187,6 +187,27 @@ func directlyChanged(g *v1.Graph, cfg *v1.RepoConfig, paths, keys []string) []st
 	return out
 }
 
+func affectedByPull(g *v1.Graph, cfg *v1.RepoConfig, paths, keys []string) []string {
+	if len(paths) == 0 || len(keys) == 0 {
+		return nil
+	}
+	if cfg == nil {
+		cfg = config.Default()
+	}
+	resp, _ := graph.Resolve(g, graph.Input{ChangedPaths: paths, Config: cfg})
+	if resp == nil {
+		return slices.Clone(keys)
+	}
+	var out []string
+	for _, a := range resp.Affected {
+		if slices.Contains(keys, a.Key) {
+			out = append(out, a.Key)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 func directReason(r v1.Reason) bool {
 	return r == v1.ReasonChanged || r == v1.ReasonWatchPath || r == v1.ReasonModule
 }
