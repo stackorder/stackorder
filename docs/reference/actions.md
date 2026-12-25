@@ -272,7 +272,7 @@ Each element of the `matrix` output, and of the `stacks` dispatch input, has thi
 | `workspace` | The Terraform workspace the CLI selects; empty for none |
 | `environment` | The GitHub environment the job runs under: the stack's own for an apply, `default` for plan and drift dispatches. A stack's own environment is its instance name when nothing maps it, and `default` for an unmapped stack with no instance |
 | `wave` | The wave index |
-| `tool`, `tool_version` | The tool and version for the stack |
+| `tool`, `tool_version` | The tool and version for the stack. `tool_version` is the stack's `tool_version`, else the root's, else the version its nearest version file names, else its `required_version` as a semver range such as `>=1.9.0 <1.10.0`, else empty, which leaves the workflow's `tool-version` input; see [Tool version](/guide/how-it-works#tool-version). An apply dispatch carries the exact version that made the plan |
 | `plan_output` | `full` or `summary` |
 | `sha` | The commit the job checks out |
 | `plan_run_id`, `artifact` | Apply dispatches only: the Actions run that uploaded the plan, and the artifact's name |

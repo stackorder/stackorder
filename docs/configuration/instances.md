@@ -129,7 +129,8 @@ The settings of an instance come from three levels: the root `stackorder.yaml`, 
 | `environment` | The first of the instance's `environment`, the stack's and the best match in the root `environments` map that renders non-empty, else the instance name, else `default` |
 | `workspace` | The instance's, else the stack's, rendered; none when neither is set or it renders empty or `default` |
 | `plan_output` | The instance's, else the stack's, else the root's |
-| `tool`, `tool_version` | The stack's, else the root's |
+| `tool` | The stack's, else the root's |
+| `tool_version` | The stack's, else the root's, else the version the stack [declares](/guide/how-it-works#tool-version) |
 | `apply.allowed_teams` | The most specific non-empty list: the instance's, else the stack's, else the root's |
 | `outputs.readers` | The list of the most specific level that sets one, `[]` included: the instance's, else the stack's, else the root's |
 | `outputs.sensitive` | The instance's, else the stack's, else the root's, else `withhold` |
@@ -292,7 +293,7 @@ Ephemeral input variables need Terraform 1.10 or later, or an OpenTofu release t
 
 A changed file in a stack directory affects every instance of that directory. Instances cannot be told apart by path: `infra/network/main.tf` is code they all run.
 
-A stack also reads files outside its directory: `backend_config` files and var files such as `../common.tfvars`. These are the stack's **watch paths**. A changed path equal to a watch path affects that stack with the reason `watch_path`, so a change to `infra/state.s3.tfbackend` plans every stack that reads it. The API lists them as the stack's `watch_paths`.
+A stack also reads files outside its directory: `backend_config` files, var files such as `../common.tfvars`, and the version file in a parent directory that its [tool version](/guide/how-it-works#tool-version) comes from. These are the stack's **watch paths**. A changed path equal to a watch path affects that stack with the reason `watch_path`, so a change to `infra/state.s3.tfbackend` plans every stack that reads it. The API lists them as the stack's `watch_paths`. A version file a stack does not read yet affects it too, with the same reason, when it could change the stack's version: a `.terraform-version`, `.opentofu-version` or `.tool-versions` in a parent directory, added or changed, plans the stacks under it that set no `tool_version` and have no nearer version file.
 
 ### Symbolic links {#symlinks}
 

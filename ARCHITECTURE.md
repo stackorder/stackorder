@@ -287,7 +287,8 @@ policy from the default branch with the same pure functions.
   `v1.RunStack`, `v1.AffectedStack`, `v1.StackDetail` and `v1.MatrixEntry`
   carry `instance` next to `workspace`. `v1.Stack.WatchPaths` lists
   repository-relative files that the stack reads at `init` or `plan`
-  (backend config files, var files, symbolic links and their targets) and
+  (backend config files, var files, the version file its tool version
+  comes from, symbolic links and their targets) and
   that its own directory does not own under the deepest-directory rule, so
   a file inside a nested stack directory is a watch path of the enclosing
   stack that reads it.
@@ -366,7 +367,19 @@ and `outputs`.
   and refuses a glob whose leading `..` elements leave the repository root.
   `workspace`, `plan_output`, `tool` and `tool_version` take the most
   specific value set; `apply.allowed_teams` takes the most specific
-  non-empty list.
+  non-empty list. With no `tool_version` set, `config.ResolveDeclared`
+  takes the version the stack declares, a `config.DeclaredToolVersion` the
+  scanner (and, through `cli.Deps.DeclaredToolVersion`,
+  `scan.DeclaredToolVersion` for the CLI) reads: the nearest
+  `.terraform-version` / `.opentofu-version` or `.tool-versions` line
+  (`config.FindVersionFile`), else the `required_version` attributes of the
+  stack directory, override files replacing them, turned into an npm
+  semver range by `config.ToolVersionRange` for `setup-terraform` and
+  `setup-opentofu`; `Effective.ToolVersionSource` (and
+  `v1.Stack.ToolVersionSource`) names the file, and
+  `Effective.ToolVersionWarnings` the contradictions. The server's
+  resolution and dispatch read the node's `tool_version`, so they need no
+  file access.
 - `outputs` (`v1.OutputsConfig`) names the stacks that may read the root
   module outputs of a stack, in `stackorder.yaml`, in `.stackorder.yaml`
   and on an instance: `readers` lists them and `sensitive` (`share` or
@@ -530,7 +543,8 @@ and `outputs`.
   symbolic links and their targets that the stack's own directory does not
   own, sorted and unique. `TreeHash` covers `*.tf`, `*.tf.json`, `*.tofu`
   and `*.tofu.json` files whatever the tool, `*.tfvars`, `*.tfvars.json`
-  and `*.tfbackend` files, every backend config file, var file and
+  and `*.tfbackend` files, `.terraform-version`, `.opentofu-version` and
+  `.tool-versions` files, every backend config file, var file and
   `from_var_files` match the scan read, whatever its name, the configuration
   files of a local module in a directory the walk skips or keeps no
   configuration file of, and the
@@ -545,7 +559,10 @@ and `outputs`.
   stack's `.stackorder.yaml`; files the configuration names explicitly
   (`backend_config`, var files, a local module source in an ignored
   directory) are still read, and hashed. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path affects that
-  stack with reason `watch_path`.
+  stack with reason `watch_path`, and so does a changed version file in a
+  parent of a stack directory whose stack sets no `tool_version` and has no
+  nearer version file (`config.VersionFileAffects`), so adding one is
+  caught too.
 - A rendered `depends_on` or `ignore_inferred` entry without a suffix that
   names a directory with instances resolves to the instance of the same
   name when the target has one, else to the target's only stack when it
