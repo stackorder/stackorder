@@ -35,6 +35,12 @@ func TestStackCheckGolden(t *testing.T) {
 		{Name: "policy", Status: v1.CheckPass, Summary: "12 rules passed", DetailsURL: "https://github.com/acme/infra/actions/runs/1/job/9", UpdatedAt: t0},
 		{Name: "cost", Status: v1.CheckWarn, Summary: "+$41.20 per month | over budget", UpdatedAt: t0},
 	}
+	noRefresh := stacks[0]
+	noRefresh.NoRefresh = true
+	driftRun := baseRun(v1.RunPlanned, stacks...)
+	driftRun.Mode = v1.ModeDrift
+	driftNoRefresh := stacks[1]
+	driftNoRefresh.NoRefresh = true
 	approvalOpts := testOpts
 	approvalOpts.PendingApprovals = []Approval{{Environment: "production", URL: "https://github.com/acme/infra/actions/runs/7654321"}}
 	lockOpts := testOpts
@@ -45,19 +51,21 @@ func TestStackCheckGolden(t *testing.T) {
 		rs   v1.RunStack
 		opts Options
 	}{
-		"check_stack_planned":      {baseRun(v1.RunPlanned, stacks...), stacks[0], testOpts},
-		"check_stack_no_changes":   {baseRun(v1.RunPlanned, stacks...), stacks[1], Options{}},
-		"check_stack_summary_mode": {baseRun(v1.RunPlanned, stacks...), stacks[3], testOpts},
-		"check_stack_with_checks":  {baseRun(v1.RunPlanned, stacks...), checked, testOpts},
-		"check_stack_failed":       {baseRun(v1.RunFailed, failed, blocked), failed, testOpts},
-		"check_stack_blocked":      {applyRun(v1.RunFailed, failed, blocked), blocked, testOpts},
-		"check_stack_unconfirmed":  {baseRun(v1.RunUnconfirmed, unconfirmed), unconfirmed, testOpts},
-		"check_stack_awaiting":     {applyRun(v1.RunApplying, applying), applying, approvalOpts},
-		"check_stack_applied":      {applyRun(v1.RunApplied, applied), applied, testOpts},
-		"check_stack_unknown":      {applyRun(v1.RunFailed, unknown), unknown, testOpts},
-		"check_stack_locked":       {baseRun(v1.RunPlanned, stacks...), stacks[0], lockOpts},
-		"check_stack_superseded":   {baseRun(v1.RunSuperseded, stacks[0], planning), planning, testOpts},
-		"check_stack_overtaken":    {baseRun(v1.RunPlanned, stacks...), stacks[0], overtakenOpts()},
+		"check_stack_planned":          {baseRun(v1.RunPlanned, stacks...), stacks[0], testOpts},
+		"check_stack_no_changes":       {baseRun(v1.RunPlanned, stacks...), stacks[1], Options{}},
+		"check_stack_summary_mode":     {baseRun(v1.RunPlanned, stacks...), stacks[3], testOpts},
+		"check_stack_with_checks":      {baseRun(v1.RunPlanned, stacks...), checked, testOpts},
+		"check_stack_failed":           {baseRun(v1.RunFailed, failed, blocked), failed, testOpts},
+		"check_stack_blocked":          {applyRun(v1.RunFailed, failed, blocked), blocked, testOpts},
+		"check_stack_unconfirmed":      {baseRun(v1.RunUnconfirmed, unconfirmed), unconfirmed, testOpts},
+		"check_stack_awaiting":         {applyRun(v1.RunApplying, applying), applying, approvalOpts},
+		"check_stack_applied":          {applyRun(v1.RunApplied, applied), applied, testOpts},
+		"check_stack_unknown":          {applyRun(v1.RunFailed, unknown), unknown, testOpts},
+		"check_stack_locked":           {baseRun(v1.RunPlanned, stacks...), stacks[0], lockOpts},
+		"check_stack_superseded":       {baseRun(v1.RunSuperseded, stacks[0], planning), planning, testOpts},
+		"check_stack_overtaken":        {baseRun(v1.RunPlanned, stacks...), stacks[0], overtakenOpts()},
+		"check_stack_no_refresh":       {baseRun(v1.RunPlanned, stacks...), noRefresh, testOpts},
+		"check_stack_drift_no_refresh": {driftRun, driftNoRefresh, testOpts},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

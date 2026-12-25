@@ -23,6 +23,9 @@ func TestStepSummaryGolden(t *testing.T) {
 		"step_apply_summary_mode": {v1.StackResult{Mode: v1.ModeApply, Status: v1.ResultSuccess, Summary: sum, Truncated: true}, "stacks/prod/secrets"},
 		"step_drift":              {v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, ExitCode: 2, HasChanges: true, Summary: &v1.PlanSummary{Changes: 1}, PlanText: tfPlan("~", "aws_security_group.web"), Truncated: true}, "stacks/prod/vpc"},
 		"step_drift_clean":        {v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}}, "stacks/prod/vpc"},
+		"step_plan_no_refresh": {v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultSuccess, ExitCode: 2, HasChanges: true, Summary: &v1.PlanSummary{Adds: 1, Added: []string{"aws_route53_record.www"}},
+			JobURL: jobBase + "101", NoRefresh: true}, "stacks/prod/dns"},
+		"step_drift_no_refresh": {v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, NoRefresh: true}, "stacks/prod/dns"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

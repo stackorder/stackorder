@@ -1,0 +1,19 @@
+title: No drift (without refresh)
+status: completed
+conclusion: success
+
+--- summary ---
+**Drift check** of `stacks/staging/vpc` · wave 0 of 3 · environment `staging` · [job log](https://github.com/acme/infra/actions/runs/1234567/job/102) · [run details](https://stackorder.example.com/runs/5b0e6c1e-8a51-4c1a-9a3e-2f3c4d5e6f70)
+
+**Checked without refresh:** a `-refresh=false` in `TF_CLI_ARGS` or `TF_CLI_ARGS_plan` made this check compare the configuration with the stored state only, so it cannot find changes made outside Terraform or OpenTofu. Drift checks need refresh; `refresh: false` in `stackorder.yaml` skips it for plans only.
+
+| Add | Change | Destroy | Replace |
+| ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 0 |
+
+Plan artifact: `stackorder-plan-stacks-staging-vpc-a46433fc-3f9a2c1d7e8b4a6f0c5d2e1b9a8c7d6e5f4a3b2c`
+
+--- text ---
+```hcl
+No changes. Your infrastructure matches the configuration.
+```

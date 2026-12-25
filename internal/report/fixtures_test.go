@@ -221,6 +221,9 @@ func stickyCases() map[string]struct {
 	onMerge := testOpts
 	onMerge.ApplyOnMerge = true
 
+	noRefresh := plannedStacks()
+	noRefresh[0].NoRefresh, noRefresh[2].NoRefresh = true, true
+
 	baseMoved := testOpts
 	baseMoved.BaseMoved = &BaseMoved{Branch: "main", Tip: "1111111111111111111111111111111111111111", Commits: 2, Stacks: []string{"stacks/prod/vpc"}}
 
@@ -235,6 +238,7 @@ func stickyCases() map[string]struct {
 		"sticky_pending":          {baseRun(v1.RunPending), testOpts},
 		"sticky_planning":         {baseRun(v1.RunPlanning, planning...), testOpts},
 		"sticky_planned":          {baseRun(v1.RunPlanned, plannedStacks()...), testOpts},
+		"sticky_no_refresh":       {baseRun(v1.RunPlanned, noRefresh...), testOpts},
 		"sticky_planned_on_merge": {baseRun(v1.RunPlanned, plannedStacks()...), onMerge},
 		"sticky_no_stacks":        {baseRun(v1.RunPlanned), Options{}},
 		"sticky_plan_failed":      {baseRun(v1.RunFailed, planFailed...), testOpts},
