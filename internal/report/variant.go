@@ -1,6 +1,7 @@
 package report
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -57,16 +58,26 @@ func variantSection(run v1.Run, stacks []v1.RunStack) string {
 		return ""
 	}
 	var parts []string
+	more := 0
 	for _, rs := range stacks {
-		switch v := rs.Variant; {
-		case v != nil && v.RefreshOnly:
+		if !rs.Variant.Active() {
+			continue
+		}
+		if len(parts) == maxListItems {
+			more++
+			continue
+		}
+		if v := rs.Variant; v.RefreshOnly {
 			parts = append(parts, code(rs.Key)+": refresh-only "+requested(v))
-		case v.Active():
+		} else {
 			parts = append(parts, code(rs.Key)+": replace "+requested(v)+": "+codeList(v.Replace, maxListItems))
 		}
 	}
 	if len(parts) == 0 {
 		return ""
+	}
+	if more > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", more))
 	}
 	return "**Requested plans:** " + strings.Join(parts, "; ") + ". A requested replacement forces those resources to be replaced; " +
 		"applying a refresh-only plan writes the changes made outside Terraform or OpenTofu into state and changes no infrastructure. " +
