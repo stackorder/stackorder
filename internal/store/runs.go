@@ -127,7 +127,8 @@ type Run struct {
 	// run's head commit removes, as its resolution found them. It is nil
 	// until a graph upload resolves the run, and empty but not nil when
 	// that resolution found none.
-	Removed []v1.RemovedStack `db:"removed_stacks"`
+	Removed    []v1.RemovedStack `db:"removed_stacks"`
+	BreakGlass *v1.BreakGlass    `db:"break_glass"`
 }
 
 // ToV1 converts the row without its stacks; see RunDetail for the full
@@ -156,6 +157,7 @@ func (r Run) ToV1() v1.Run {
 	if len(r.Removed) > 0 {
 		out.Removed = r.Removed
 	}
+	out.BreakGlass = r.BreakGlass
 	return out
 }
 
@@ -171,6 +173,7 @@ type CreateRunParams struct {
 	RequestedBy        string
 	WorkflowRunID      int64
 	WorkflowRunAttempt int
+	BreakGlass         *v1.BreakGlass
 }
 
 // RunFilter narrows ListRuns. Zero fields match everything.
@@ -189,7 +192,7 @@ type RunFilter struct {
 const runCols = `r.id, r.repo_id, p.full_name AS repo, r.sha, r.base_sha, r.pr_number, r.trigger,
 	r.mode, r.status, r.requested_by, r.graph_id, r.waves, r.current_wave, r.warnings,
 	r.workflow_run_id, r.workflow_run_attempt, r.check_runs, r.created_at, r.started_at, r.finished_at,
-	r.comment_id, r.render_due_at, r.removed_stacks, r.cancelled_by, r.cancel_settled_at, r.cancel_interrupt`
+	r.comment_id, r.render_due_at, r.removed_stacks, r.cancelled_by, r.cancel_settled_at, r.cancel_interrupt, r.break_glass`
 
 const runSelect = `SELECT ` + runCols + ` FROM runs r JOIN repos p ON p.id = r.repo_id`
 
@@ -208,14 +211,14 @@ func (s *Store) CreateRun(ctx context.Context, p CreateRunParams) (Run, error) {
 	out, err := queryOne[Run](ctx, s.db, `
 		WITH r AS (
 			INSERT INTO runs (repo_id, sha, base_sha, pr_number, trigger, mode, status, requested_by,
-			                  workflow_run_id, workflow_run_attempt, started_at, finished_at)
+			                  workflow_run_id, workflow_run_attempt, started_at, finished_at, break_glass)
 			VALUES ($1, $2, $3, $4, $5, $6, $7::text, $8, $9, $10,
 			        CASE WHEN $7::text = ANY($11::text[]) THEN now() END,
-			        CASE WHEN $7::text = ANY($12::text[]) THEN now() END)
+			        CASE WHEN $7::text = ANY($12::text[]) THEN now() END, $13)
 			RETURNING *
 		)`+runFromCTE,
 		p.RepoID, p.SHA, p.BaseSHA, p.PRNumber, p.Trigger, p.Mode, p.Status, p.RequestedBy,
-		p.WorkflowRunID, p.WorkflowRunAttempt, startedStatuses, finishedRunStatuses)
+		p.WorkflowRunID, p.WorkflowRunAttempt, startedStatuses, finishedRunStatuses, p.BreakGlass)
 	return out, wrap(op, err)
 }
 

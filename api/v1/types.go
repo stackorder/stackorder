@@ -723,7 +723,22 @@ type Run struct {
 	HTMLURL    string       `json:"html_url,omitempty"`
 	// Removed lists the stacks of the default-branch graph that the plan
 	// run's head commit removes.
-	Removed []RemovedStack `json:"removed,omitempty"`
+	Removed    []RemovedStack `json:"removed,omitempty"`
+	BreakGlass *BreakGlass    `json:"break_glass,omitempty"`
+}
+
+// BreakGlass records the reason and the overridden gate failures of a break-glass apply.
+type BreakGlass struct {
+	Reason     string        `json:"reason"`
+	Overridden []GateFailure `json:"overridden,omitempty"`
+}
+
+// GateFailure is one reason the apply gate refused, or would have refused, an apply.
+type GateFailure struct {
+	Layer  int      `json:"layer"`
+	Name   string   `json:"name,omitempty"`
+	Reason string   `json:"reason"`
+	Stacks []string `json:"stacks,omitempty"`
 }
 
 // RunStack is one stack's row inside a run.

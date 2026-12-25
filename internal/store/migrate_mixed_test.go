@@ -74,7 +74,7 @@ func TestMigrate0015OnPopulatedQueue(t *testing.T) {
 
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(25), ver)
+	assert.Equal(t, uint(26), ver)
 	assert.False(t, dirty)
 
 	ev, err := s.GetEvent(ctx, "delivery-1")
@@ -107,5 +107,5 @@ func TestOldServerCannotStartAfter0015(t *testing.T) {
 	err = newMigrator(t, s, migrationsThrough(t, 9)).Up()
 	require.Error(t, err, "a server whose migration source ends at 0009 cannot start once a newer schema is applied")
 	assert.NotErrorIs(t, err, migrate.ErrNoChange)
-	assert.Contains(t, err.Error(), "25")
+	assert.Contains(t, err.Error(), "26")
 }

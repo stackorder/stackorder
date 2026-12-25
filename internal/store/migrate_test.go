@@ -40,11 +40,11 @@ func TestMigrateUpDownUp(t *testing.T) {
 		wantTables int
 		wantVer    uint
 	}{
-		{"up", s.Migrate, 25, 25},
-		{"up again is a no-op", s.Migrate, 25, 25},
+		{"up", s.Migrate, 25, 26},
+		{"up again is a no-op", s.Migrate, 25, 26},
 		{"down", s.MigrateDown, 0, 0},
 		{"down again is a no-op", s.MigrateDown, 0, 0},
-		{"up after down", s.Migrate, 25, 25},
+		{"up after down", s.Migrate, 25, 26},
 	}
 	for _, step := range steps {
 		require.NoError(t, step.apply(ctx), step.name)
@@ -81,6 +81,8 @@ func populateForDowngrade(f *fixture) {
 		{StackID: stackB, Wave: 1, Status: v1.StackApplied, ReplanAfter: []string{"a"}},
 	}))
 
+	f.run(store.CreateRunParams{Mode: v1.ModeApply, Trigger: v1.TriggerComment, SHA: "sha-break", PRNumber: 7, RequestedBy: "alice",
+		BreakGlass: &v1.BreakGlass{Reason: "incident", Overridden: []v1.GateFailure{{Layer: 2, Reason: "0 of 1 required approvals"}}}})
 	cancelled := f.run(store.CreateRunParams{Mode: v1.ModeApply, SHA: "sha-cancel", PRNumber: 8})
 	require.NoError(t, s.UpsertRunStacks(ctx, cancelled.ID, []store.RunStack{{StackID: stackA, Status: v1.StackPlanned}}))
 	_, err = s.CancelRun(ctx, cancelled.ID, "alice", true)
@@ -517,7 +519,7 @@ func TestMigrateWithSingleConnectionPool(t *testing.T) {
 	t.Cleanup(s.Close)
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(25), ver)
+	assert.Equal(t, uint(26), ver)
 	assert.False(t, dirty)
 }
 
