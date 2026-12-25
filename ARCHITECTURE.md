@@ -758,6 +758,19 @@ sanitised to `[\w+=,.@-]` and 64 characters and passed as
 `role-session-name`; empty keeps `GitHubActions`. The key forms and the session name ship in
 `stackorder/actions` v1.0.0.
 
+From `stackorder/actions` v1.5.0 each `run` job ends, whatever its result,
+by uploading its stack's result (key, environment, mode, wave, job status,
+drift, changes, plan summary) as the artifact
+`stackorder-result-<wave>-<job index>`, and a `results` job with
+`needs: run`, `if: always()` and `permissions: {}` merges them, in the order
+of `stacks`, into the workflow outputs `results`, `failed`, `failed-stacks`,
+`drifted`, `drifted-stacks` and `run-url`; a stack with no artifact is
+`unknown`. Callers route these to chat or incident tools from their own
+`stackorder-run.yml`, so the server keeps no outbound destinations. The
+job is named `results ()`, from which `jobStackValue` reads no key, and the
+result steps use `continue-on-error`, so neither can fail a reported plan
+or point a stack at the wrong job.
+
 Job names carry the stack key last: `run.yml` names its jobs
 `<mode> wave <n> <key>` and `plan.yml` its plan jobs `plan <key>`. The
 server reads the key from these names, after the caller's `<job> / `
