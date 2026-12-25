@@ -142,6 +142,8 @@ type scanner struct {
 	links     map[string]string
 	stackDirs map[string]bool
 
+	versionFiles map[string][]byte
+
 	stacks   map[string]*stackInfo
 	external map[string]v1.Stack
 	modules  map[string]*v1.Module
@@ -218,6 +220,16 @@ type scanner struct {
 // is owned by the deepest stack directory enclosing it, the rule the graph
 // uses for changed paths. A var file that does not exist is a warning.
 //
+// Each instance's ToolVersion is config.ResolveDeclared's, from the stack's
+// tool_version, the root's, the nearest version file of the stack's tool in
+// its directory or a parent (config.FindVersionFile) and the literal
+// required_version attributes of the configuration files the tool loads in
+// its directory, an override file that sets any replacing those before it;
+// ToolVersionSource names the file it comes from, and a version file it
+// comes from that the stack's directory does not own is a watch path. A
+// non-literal required_version, a version file naming no version and the
+// conflicts ResolveDeclared finds are warnings.
+//
 // A symbolic link is resolved to its repository-relative target, and one
 // whose target leaves the checkout or is absolute is not followed. The
 // target of a linked backend_config or var file, of a linked configuration
@@ -248,8 +260,9 @@ type scanner struct {
 //
 // TreeHash is the hex SHA-256 over the sorted lines
 // "path\x00hex(sha256(content))\n" of every *.tf, *.tf.json, *.tofu,
-// *.tofu.json, *.tfvars, *.tfvars.json, *.tfbackend, stackorder.yaml and
-// .stackorder.yaml file, whatever the tool,
+// *.tofu.json, *.tfvars, *.tfvars.json, *.tfbackend, stackorder.yaml,
+// .stackorder.yaml, .terraform-version, .opentofu-version and .tool-versions
+// file, whatever the tool,
 // outside .git, .terraform and node_modules and not ignored by git, and of
 // every other file the scan read to build the graph: backend_config files,
 // var files, from_var_files matches of any name and the configuration files
@@ -328,9 +341,10 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		loaded:    map[dirKey]*tfconfig.Module{},
 		hashes:    map[string]string{},
 
-		localCalls:  map[dirKey][]localCall{},
-		moduleReads: map[dirKey][]outputRead{},
-		callArgs:    map[dirKey]map[string]moduleArguments{},
+		versionFiles: map[string][]byte{},
+		localCalls:   map[dirKey][]localCall{},
+		moduleReads:  map[dirKey][]outputRead{},
+		callArgs:     map[dirKey]map[string]moduleArguments{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -450,7 +464,7 @@ func (s *scanner) walk(ctx context.Context) error {
 		}
 		name := d.Name()
 		tf := configExt(name) != ""
-		if !tf && name != config.StackFile && name != config.RootFile && !isInputFile(name) {
+		if !tf && name != config.StackFile && name != config.RootFile && !isInputFile(name) && !config.IsVersionFile(name) {
 			return nil
 		}
 		dir := path.Dir(rel)
@@ -466,6 +480,9 @@ func (s *scanner) walk(ctx context.Context) error {
 			return nil
 		}
 		s.recordInput(rel, content)
+		if config.IsVersionFile(name) {
+			s.versionFiles[rel] = content
+		}
 		if tf {
 			s.dirs[dir] = append(s.dirs[dir], name)
 		}
@@ -767,14 +784,22 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 	for _, w := range config.VarFileWarnings(s.cfg, dir, stackCfg, matched) {
 		s.warn("%s", w)
 	}
+	declared := s.declaredToolVersion(dir, cmp.Or(stackCfg.Tool, s.cfg.Tool), dc)
 	for _, instance := range instances {
-		eff, err := config.ResolveMatched(s.cfg, dir, stackCfg, instance, matched)
+		eff, err := config.ResolveDeclared(s.cfg, dir, stackCfg, instance, matched, declared)
 		if err != nil {
 			return err
+		}
+		for _, w := range eff.ToolVersionWarnings {
+			s.warn("%s", w)
 		}
 		backend, backendFiles, err := s.effectiveBackend(eff.Key, dc.backend, eff.BackendConfig)
 		if err != nil {
 			return err
+		}
+		inputs := s.inputFiles(eff, backendFiles)
+		if eff.ToolVersionSource != "" && eff.ToolVersionSource == declared.FileSource {
+			inputs = append(inputs, declared.FileSource)
 		}
 		st := v1.Stack{
 			Key:         eff.Key,
@@ -786,6 +811,8 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 			Tool:        eff.Tool,
 			ToolVersion: eff.ToolVersion,
 			PlanOutput:  string(eff.PlanOutput),
+
+			ToolVersionSource: eff.ToolVersionSource,
 		}
 		if ok {
 			st.Config = stackCfg
@@ -796,7 +823,7 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 			ignored:      eff.IgnoreInferred,
 			remoteStates: dc.remoteStates,
 			outputReads:  dc.outputReads,
-			inputs:       s.inputFiles(eff, backendFiles),
+			inputs:       inputs,
 		}
 		s.log.Debug("stack discovered", "key", st.Key, "backend", dc.backendType)
 	}

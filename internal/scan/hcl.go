@@ -34,9 +34,10 @@ var (
 		{Type: "data", LabelNames: []string{"type", "name"}},
 		{Type: "ephemeral", LabelNames: []string{"type", "name"}},
 	}}
-	terraformSchema = &hcl.BodySchema{Blocks: []hcl.BlockHeaderSchema{
-		{Type: "backend", LabelNames: []string{"type"}},
-	}}
+	terraformSchema = &hcl.BodySchema{
+		Attributes: []hcl.AttributeSchema{{Name: "required_version"}},
+		Blocks:     []hcl.BlockHeaderSchema{{Type: "backend", LabelNames: []string{"type"}}},
+	}
 	// s3Attributes are read in this order, so that endpoints.s3 wins over
 	// the deprecated endpoint of the same block or file, as in the backend.
 	s3Attributes = []string{"bucket", "key", "region", "dynamodb_table", "use_lockfile", "workspace_key_prefix", "endpoint", "endpoints"}
@@ -53,9 +54,13 @@ var (
 )
 
 type dirConfig struct {
-	backendType  string
-	backendLoc   string
-	backend      *v1.Backend
+	backendType string
+	backendLoc  string
+	backend     *v1.Backend
+	// required lists the required_version attributes Terraform enforces: an
+	// override file that sets any replaces those before it.
+	required     []*hcl.Attribute
+	requiredFile string
 	remoteStates []remoteState
 	outputReads  []outputRead
 }
@@ -351,6 +356,12 @@ func (r *hclReader) diagnostics(diags hcl.Diagnostics) {
 func (r *hclReader) readTerraformBlock(block *hcl.Block, override bool, out *dirConfig) {
 	content, _, diags := block.Body.PartialContent(terraformSchema)
 	r.diagnostics(diags)
+	if attr, ok := content.Attributes["required_version"]; ok {
+		if override && out.requiredFile != attr.Range.Filename {
+			out.required, out.requiredFile = nil, attr.Range.Filename
+		}
+		out.required = append(out.required, attr)
+	}
 	for _, b := range content.Blocks {
 		loc := location(b.DefRange)
 		if out.backendType != "" && !override {
