@@ -312,11 +312,14 @@ func CanonicalAddress(addr string) (canonical string, ok bool) {
 		parts = slices.Delete(parts, i, i+1)
 		keyed[i], keyed[i+1] = keyed[i+1], keyed[i+2]
 	}
-	if len(parts)-i != 2 || keyed[i] || slices.Contains([]string{"data", "module", "resource"}, parts[i]) {
+	if len(parts)-i != 2 || keyed[i] || slices.Contains(reservedRoots, parts[i]) {
 		return "", false
 	}
 	return strings.Join(parts, "."), true
 }
+
+// reservedRoots are the names Terraform refuses as the type of a managed resource.
+var reservedRoots = []string{"arg", "count", "data", "each", "ephemeral", "lazy", "list", "local", "module", "path", "resource", "self", "template", "terraform", "var"}
 
 func instanceKey(key cty.Value) (string, bool) {
 	switch key.Type() {
