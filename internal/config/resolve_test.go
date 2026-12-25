@@ -407,7 +407,7 @@ func TestResolve(t *testing.T) {
 			},
 			want: Effective{
 				Key: "stacks/prod/secrets:blue", Path: "stacks/prod/secrets", Instance: "blue", Workspace: "blue",
-				Tool: v1.ToolTerraform, ToolVersion: "1.14.0", Environment: "vault", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputSummary, OutputSensitive: v1.OutputsWithhold,
+				Tool: v1.ToolTerraform, ToolVersion: "1.14.0", ToolVersionSource: "stacks/prod/secrets/.stackorder.yaml", Environment: "vault", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputSummary, OutputSensitive: v1.OutputsWithhold,
 				AllowedTeams: []string{"platform-prod"}, DependsOn: []string{"stacks/prod/vpc"}, IgnoreInferred: []string{"stacks/legacy"},
 			},
 		},
@@ -449,7 +449,7 @@ func TestResolve(t *testing.T) {
 			matched: []string{"workspaces/dev.tfvars.json", "workspaces/prod.tfvars.json"},
 			want: Effective{
 				Key: "infra/app:prod", Path: "infra/app", Instance: "prod", Workspace: "prod",
-				Tool: v1.ToolTofu, ToolVersion: "1.9.0", Environment: "prod-app", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputFull, OutputSensitive: v1.OutputsWithhold,
+				Tool: v1.ToolTofu, ToolVersion: "1.9.0", ToolVersionSource: "stackorder.yaml", Environment: "prod-app", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputFull, OutputSensitive: v1.OutputsWithhold,
 				AllowedTeams:   []string{"prod-team"},
 				DependsOn:      []string{"infra/vpc:prod", "infra/dns"},
 				IgnoreInferred: []string{"infra/legacy", "infra/old"},
@@ -467,7 +467,7 @@ func TestResolve(t *testing.T) {
 			root: instancesRoot(), path: "infra/app", stack: instancesStack(), instance: "dev",
 			want: Effective{
 				Key: "infra/app:dev", Path: "infra/app", Instance: "dev", Workspace: "dev",
-				Tool: v1.ToolTofu, ToolVersion: "1.9.0", Environment: "infra-dev", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputSummary, OutputSensitive: v1.OutputsWithhold,
+				Tool: v1.ToolTofu, ToolVersion: "1.9.0", ToolVersionSource: "stackorder.yaml", Environment: "infra-dev", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputSummary, OutputSensitive: v1.OutputsWithhold,
 				AllowedTeams:   []string{"stack-team"},
 				DependsOn:      []string{"infra/vpc:dev"},
 				IgnoreInferred: []string{"infra/legacy"},
@@ -485,7 +485,7 @@ func TestResolve(t *testing.T) {
 			root: instancesRoot(), path: "infra/app", stack: instancesStack(), instance: "canary",
 			want: Effective{
 				Key: "infra/app:canary", Path: "infra/app", Instance: "canary",
-				Tool: v1.ToolTofu, ToolVersion: "1.9.0", Environment: "canary", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputSummary, OutputSensitive: v1.OutputsWithhold,
+				Tool: v1.ToolTofu, ToolVersion: "1.9.0", ToolVersionSource: "stackorder.yaml", Environment: "canary", EnvironmentConfigured: true, PlanOutput: v1.PlanOutputSummary, OutputSensitive: v1.OutputsWithhold,
 				AllowedTeams:   []string{"stack-team"},
 				DependsOn:      []string{"infra/vpc:canary"},
 				IgnoreInferred: []string{"infra/legacy"},
