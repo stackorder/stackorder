@@ -316,7 +316,7 @@ func (s *Service) applyOnMerge(ctx context.Context, repo store.Repo, ev *gh.Pull
 	if err != nil {
 		return err
 	}
-	if nothingToApply(res) {
+	if nothingToApply(res) || emptyPlansGate(res) {
 		return nil
 	}
 	cmd := "stackorder apply (on merge)"

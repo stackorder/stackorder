@@ -133,7 +133,7 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 	}
 	if run.Mode != v1.ModeDrift {
 		rollup := rollupName(run.Mode)
-		stackOpts, err := runOvertaken(ctx, tx, run, opts)
+		stackOpts, err := runOvertaken(ctx, tx, run, repoConfig(repo).Apply.SkipEmptyPlans, opts)
 		if err != nil {
 			return w.errs, err
 		}
@@ -191,14 +191,24 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 	opts.Overtaken = overtakenReport(overtaken)
 	rollup := report.RollupCheck(view.v1(), opts)
 	w.write(ctx, &owner, report.CheckPlan, rollup)
-	if view.nothingAffected() && repoConfig(w.repo).Apply.Mode != v1.ApplyOnMerge {
-		if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, view); err != nil {
+	if repoConfig(w.repo).Apply.Mode == v1.ApplyOnMerge {
+		return s.refreshApplyRollup(ctx, w, view, run, opts)
+	}
+	if !view.nothingAffected() {
+		empty, err := emptyPlansOnly(ctx, w.tx, view, run.PRNumber)
+		if err != nil {
 			return err
 		}
-		w.write(ctx, &owner, report.CheckApply, report.AppliedNotPlannedCheck(rollup, opts))
-		return nil
+		if !empty {
+			return s.refreshApplyRollup(ctx, w, view, run, opts)
+		}
+		rollup = report.EmptyPlansCheck(rollup)
 	}
-	return s.refreshApplyRollup(ctx, w, view, run, opts)
+	if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, view); err != nil {
+		return err
+	}
+	w.write(ctx, &owner, report.CheckApply, report.AppliedNotPlannedCheck(rollup, opts))
+	return nil
 }
 
 func (s *Service) refreshApplyRollup(ctx context.Context, w *checkWriter, plan planView, run store.Run, opts report.Options) error {
@@ -424,7 +434,7 @@ func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, p
 	return pv.v1(), pv, overtakenReport(overtaken), nil
 }
 
-func runOvertaken(ctx context.Context, db *store.Store, run store.Run, opts report.Options) (report.Options, error) {
+func runOvertaken(ctx context.Context, db *store.Store, run store.Run, skipEmpty bool, opts report.Options) (report.Options, error) {
 	if run.Mode != v1.ModePlan || run.PRNumber == 0 || run.Status == v1.RunSuperseded {
 		return opts, nil
 	}
@@ -432,7 +442,7 @@ func runOvertaken(ctx context.Context, db *store.Store, run store.Run, opts repo
 	if err != nil {
 		return opts, storeErr(err, "stacks of run %s", run.ID)
 	}
-	overtaken, err := overtakenPlans(ctx, db, run.PRNumber, []store.Run{run}, rows)
+	overtaken, err := overtakenPlans(ctx, db, run.PRNumber, []store.Run{run}, rows, skipEmpty)
 	if err != nil {
 		return opts, err
 	}
@@ -612,6 +622,7 @@ type planView struct {
 	stored      map[string]store.RunStack
 	newestEmpty bool
 	dropped     []string
+	skipEmpty   bool
 }
 
 func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (planView, error) {
@@ -619,7 +630,11 @@ func planViewAt(ctx context.Context, db *store.Store, repoID int64, pr int, sha 
 	if err != nil {
 		return planView{}, storeErr(err, "plan runs of pull request %d", pr)
 	}
-	v := planView{stored: map[string]store.RunStack{}}
+	repo, err := db.GetRepo(ctx, repoID)
+	if err != nil {
+		return planView{}, storeErr(err, "repository %d", repoID)
+	}
+	v := planView{stored: map[string]store.RunStack{}, skipEmpty: repoConfig(repo).Apply.SkipEmptyPlans}
 	seen := map[string]bool{}
 	for _, r := range runs {
 		if r.Status == v1.RunSuperseded {

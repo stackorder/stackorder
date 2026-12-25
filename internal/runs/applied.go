@@ -122,7 +122,7 @@ func staleNoopKeys(ctx context.Context, db *store.Store, view planView, pr int, 
 	var candidates []store.RunStack
 	for _, key := range keys {
 		rs, ok := view.stored[key]
-		if ok && plannedNoop(rs) && slices.Contains(rs.Reasons, v1.ReasonApplied) {
+		if ok && view.plannedNoop(rs) && slices.Contains(rs.Reasons, v1.ReasonApplied) {
 			candidates = append(candidates, rs)
 		}
 	}

@@ -301,23 +301,31 @@ func TestNoopCandidate(t *testing.T) {
 		summary    *v1.PlanSummary
 		hasChanges bool
 		want       bool
+		skipEmpty  bool
 	}{
-		{"propagated with an empty plan", []v1.Reason{v1.ReasonDependent}, empty, false, true},
-		{"read state with an empty plan", []v1.Reason{v1.ReasonReadsState, v1.ReasonDependent}, empty, false, true},
-		{"propagated with changes", []v1.Reason{v1.ReasonDependent}, changes, true, false},
-		{"propagated with output changes", []v1.Reason{v1.ReasonDependent}, outputs, false, false},
-		{"changed directly", []v1.Reason{v1.ReasonChanged, v1.ReasonDependent}, empty, false, false},
-		{"module change", []v1.Reason{v1.ReasonModule}, empty, false, false},
-		{"requested", []v1.Reason{v1.ReasonRequested}, empty, false, false},
-		{"applied earlier with an empty plan", []v1.Reason{v1.ReasonApplied}, empty, false, true},
-		{"applied earlier with changes", []v1.Reason{v1.ReasonApplied}, changes, true, false},
-		{"applied earlier and changed directly", []v1.Reason{v1.ReasonChanged, v1.ReasonApplied}, empty, false, false},
-		{"no reasons", nil, empty, false, false},
-		{"exit code says changes", []v1.Reason{v1.ReasonDependent}, nil, true, false},
+		{"propagated with an empty plan", []v1.Reason{v1.ReasonDependent}, empty, false, true, true},
+		{"read state with an empty plan", []v1.Reason{v1.ReasonReadsState, v1.ReasonDependent}, empty, false, true, true},
+		{"propagated with changes", []v1.Reason{v1.ReasonDependent}, changes, true, false, false},
+		{"propagated with output changes", []v1.Reason{v1.ReasonDependent}, outputs, false, false, false},
+		{"changed directly", []v1.Reason{v1.ReasonChanged, v1.ReasonDependent}, empty, false, false, true},
+		{"module change", []v1.Reason{v1.ReasonModule}, empty, false, false, true},
+		{"watched path", []v1.Reason{v1.ReasonWatchPath}, empty, false, false, true},
+		{"requested", []v1.Reason{v1.ReasonRequested}, empty, false, false, true},
+		{"changed directly with changes", []v1.Reason{v1.ReasonChanged}, changes, true, false, false},
+		{"changed directly with output changes", []v1.Reason{v1.ReasonChanged}, outputs, false, false, false},
+		{"changed directly without a summary", []v1.Reason{v1.ReasonChanged}, nil, false, false, false},
+		{"propagated without a summary", []v1.Reason{v1.ReasonDependent}, nil, false, true, true},
+		{"applied earlier with an empty plan", []v1.Reason{v1.ReasonApplied}, empty, false, true, true},
+		{"applied earlier with changes", []v1.Reason{v1.ReasonApplied}, changes, true, false, false},
+		{"applied earlier and changed directly", []v1.Reason{v1.ReasonChanged, v1.ReasonApplied}, empty, false, false, true},
+		{"no reasons", nil, empty, false, false, false},
+		{"exit code says changes", []v1.Reason{v1.ReasonDependent}, nil, true, false, false},
+		{"exit code says changes of a changed stack", []v1.Reason{v1.ReasonChanged}, empty, true, false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, noopCandidate(tt.reasons, tt.summary, tt.hasChanges))
+			assert.Equal(t, tt.want, noopCandidate(tt.reasons, tt.summary, tt.hasChanges, false), "apply.skip_empty_plans off")
+			assert.Equal(t, tt.skipEmpty, noopCandidate(tt.reasons, tt.summary, tt.hasChanges, true), "apply.skip_empty_plans on")
 		})
 	}
 }

@@ -249,9 +249,12 @@ func replannedReasons(prior, resolved []v1.Reason) []v1.Reason {
 	return prior
 }
 
-func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges bool) bool {
+func noopCandidate(reasons []v1.Reason, summary *v1.PlanSummary, hasChanges, skipEmpty bool) bool {
 	if len(reasons) == 0 || hasChanges || (summary != nil && !summary.Empty()) {
 		return false
+	}
+	if skipEmpty && summary != nil {
+		return true
 	}
 	for _, r := range reasons {
 		if r != v1.ReasonDependent && r != v1.ReasonReadsState && r != v1.ReasonApplied {
