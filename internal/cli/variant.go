@@ -25,14 +25,17 @@ func (f *variantFlags) register(cmd *cobra.Command) {
 
 func (f *variantFlags) set() bool { return len(f.replace) > 0 || f.refreshOnly }
 
+// check refuses invalid flags and rewrites each --replace address as plans write it.
 func (f *variantFlags) check() error {
 	if len(f.replace) > 0 && f.refreshOnly {
 		return failed("--replace and --refresh-only cannot be combined")
 	}
-	for _, a := range f.replace {
-		if !command.ValidAddress(a) {
+	for i, a := range f.replace {
+		addr, ok := command.CanonicalAddress(a)
+		if !ok {
 			return failed("--replace %q: not the address of a managed resource, such as aws_instance.web or module.app.aws_instance.web[0]", a)
 		}
+		f.replace[i] = addr
 	}
 	return nil
 }

@@ -4,9 +4,16 @@
 package command
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/gocty"
 
 	"github.com/stackorder/stackorder/internal/config"
 )
@@ -238,9 +245,10 @@ func options(verb Verb, tokens []string) (keys, replace []string, refreshOnly bo
 				i++
 				value = tokens[i]
 			}
-			addr := strings.Trim(value, "`")
-			if !ValidAddress(addr) {
-				fail("`" + addr + "` is not the address of a managed resource, such as `aws_instance.web` or `module.app.aws_instance.web[0]`.")
+			typed := strings.Trim(value, "`")
+			addr, ok := CanonicalAddress(typed)
+			if !ok {
+				fail("`" + typed + "` is not the address of a managed resource, such as `aws_instance.web` or `module.app.aws_instance.web[0]`.")
 				continue
 			}
 			if !slices.Contains(replace, addr) {
@@ -265,95 +273,96 @@ func (c *Command) checkVariant() string {
 	return ""
 }
 
-// ValidAddress reports whether addr is the syntactically valid address of a
-// managed resource or resource instance, such as aws_instance.web,
-// aws_instance.web[0] or module.app["blue"].aws_instance.web["a"], the
-// addresses -replace accepts. Data sources, wildcards and spaces are not
-// accepted.
-func ValidAddress(addr string) bool {
-	parts, ok := addressParts(addr)
-	if !ok || len(parts) < 2 {
-		return false
+// CanonicalAddress parses addr as Terraform and OpenTofu parse a -replace
+// address, such as aws_instance.web[0] or
+// module.app["blue"].aws_instance.web["a"], and returns it in the form their
+// plans write it, so aws_instance.web["\u0061"] becomes aws_instance.web["a"].
+// ok is false unless addr is the address of a managed resource or resource
+// instance.
+func CanonicalAddress(addr string) (canonical string, ok bool) {
+	traversal, diags := hclsyntax.ParseTraversalAbs([]byte(addr), "", hcl.InitialPos)
+	if diags.HasErrors() {
+		return "", false
 	}
-	for len(parts) > 2 {
-		if parts[0].name != "module" || parts[0].key != "" || parts[1].name == "" {
-			return false
-		}
-		parts = parts[2:]
-	}
-	typ := parts[0]
-	return len(parts) == 2 && typ.key == "" && typ.name != "data" && typ.name != "module"
-}
-
-type addressPart struct{ name, key string }
-
-func addressParts(addr string) ([]addressPart, bool) {
-	var parts []addressPart
-	for addr != "" {
-		n := 0
-		for n < len(addr) && identChar(addr[n], n == 0) {
-			n++
-		}
-		if n == 0 {
-			return nil, false
-		}
-		part := addressPart{name: addr[:n]}
-		addr = addr[n:]
-		if strings.HasPrefix(addr, "[") {
-			end := keyEnd(addr)
-			if end < 0 {
-				return nil, false
+	var parts []string
+	keyed := map[int]bool{}
+	for _, step := range traversal {
+		switch step := step.(type) {
+		case hcl.TraverseRoot:
+			parts = append(parts, step.Name)
+		case hcl.TraverseAttr:
+			parts = append(parts, step.Name)
+		case hcl.TraverseIndex:
+			key, ok := instanceKey(step.Key)
+			if !ok || keyed[len(parts)-1] {
+				return "", false
 			}
-			part.key, addr = addr[:end], addr[end:]
+			keyed[len(parts)-1] = true
+			parts[len(parts)-1] += key
+		default:
+			return "", false
 		}
-		parts = append(parts, part)
-		if addr == "" {
-			break
-		}
-		if addr[0] != '.' || len(addr) == 1 {
-			return nil, false
-		}
-		addr = addr[1:]
 	}
-	return parts, true
+	i := 0
+	for ; len(parts)-i > 2; i += 2 {
+		if parts[i] != "module" {
+			return "", false
+		}
+	}
+	if len(parts)-i != 2 || keyed[i] || parts[i] == "data" || parts[i] == "module" {
+		return "", false
+	}
+	return strings.Join(parts, "."), true
 }
 
-func identChar(c byte, first bool) bool {
-	switch {
-	case c == '_', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
-		return true
-	case first:
-		return false
+func instanceKey(key cty.Value) (string, bool) {
+	switch key.Type() {
+	case cty.String:
+		return "[" + quotedString(key.AsString()) + "]", true
+	case cty.Number:
+		var n int
+		if err := gocty.FromCtyValue(key, &n); err != nil {
+			return "", false
+		}
+		return "[" + strconv.Itoa(n) + "]", true
 	}
-	return c == '-' || c >= '0' && c <= '9'
+	return "", false
 }
 
-func keyEnd(s string) int {
-	if len(s) < 3 {
-		return -1
-	}
-	if s[1] != '"' {
-		n := 1
-		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
-			n++
-		}
-		if n == 1 || n == len(s) || s[n] != ']' {
-			return -1
-		}
-		return n + 1
-	}
-	for i := 2; i < len(s); i++ {
-		switch s[i] {
-		case '\\':
-			i++
+// quotedString quotes s the way Terraform and OpenTofu quote an instance key.
+func quotedString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i, r := range s {
+		switch r {
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
 		case '"':
-			if i+1 < len(s) && s[i+1] == ']' {
-				return i + 2
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '$', '%':
+			b.WriteRune(r)
+			if strings.HasPrefix(s[i+1:], "{") {
+				b.WriteRune(r)
 			}
-			return -1
+		default:
+			switch {
+			case unicode.IsPrint(r):
+				b.WriteRune(r)
+			case r < 0x10000:
+				fmt.Fprintf(&b, `\u%04x`, r)
+			default:
+				fmt.Fprintf(&b, `\U%08x`, r)
+			}
 		}
 	}
-	return -1
+	b.WriteByte('"')
+	return b.String()
 }
 
 func stackKeys(tokens []string) []string {
