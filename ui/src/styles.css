@@ -480,6 +480,31 @@ details.card[open] > summary {
   margin-top: 0.25rem;
 }
 
+.break-glass {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--danger-fg);
+  border-radius: var(--radius);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.break-glass p {
+  margin: 0;
+}
+
+.break-glass__reason {
+  margin: 0.5rem 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid currentColor;
+  white-space: pre-wrap;
+}
+
+.break-glass__list {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
 .freeze-actions {
   margin: 0 0 1rem;
 }

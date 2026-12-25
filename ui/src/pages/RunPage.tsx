@@ -441,6 +441,27 @@ function RunView({ id }: { id: string }) {
         )}
       </div>
 
+      {run.break_glass && (
+        <section class="break-glass" aria-label="Break-glass apply">
+          <p>
+            <strong>Break-glass apply.</strong> {run.requested_by ?? 'Someone'} started this apply with{' '}
+            <code>stackorder break-glass</code> past the apply gate failures below.
+          </p>
+          <blockquote class="break-glass__reason">{run.break_glass.reason}</blockquote>
+          <ul class="break-glass__list">
+            {(run.break_glass.overridden ?? []).map((f, i) => (
+              <li key={i}>
+                <strong>
+                  Layer {f.layer}
+                  {f.name ? `, ${f.name}` : ''}
+                </strong>
+                {f.stacks?.length ? ` (${f.stacks.join(', ')})` : ''}: {f.reason}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {run.warnings?.length ? (
         <ul class="warnings" aria-label="Run warnings">
           {run.warnings.map((w) => (
