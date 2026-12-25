@@ -225,7 +225,7 @@ INC-42: NAT gateway down in us-east-1; the on-call engineer is the only reviewer
 
 `stackorder break-glass [stack…]` takes stack keys as `stackorder apply` does, and checks the same [apply gate](/guide/how-it-works#apply-gate), with these differences:
 
-- **Who.** The requester must also have push permission and be an active member of one of the `break_glass.teams`, written as in `allowed_teams`; otherwise it is refused with a reason naming the teams. They must still pass [layer 1](#layer-1), the `allowed_teams` of every stack the apply covers, so add the break-glass team to those of the stacks it should reach.
+- **Who.** The break-glass teams replace [layer 1](#layer-1): the requester must have push permission and be an active member of one of the `break_glass.teams`, written as in `allowed_teams`; otherwise it is refused with a reason naming the teams. The stacks' `allowed_teams` are not checked, so a break-glass team can apply any stack of the repository.
 - **Why.** A comment without a reason, or with one over 1,000 characters, is refused, and so is the command in a repository whose default branch sets no `apply.break_glass` or that applies on merge.
 - **What it overrides.** The review checks of gate layer 2, `require_approvals`, `four_eyes` and `require_codeowner_review`, and every failed check of gate layer 4, such as a policy check run by a hook.
 - **What it does not.** A merged, closed, draft or unmergeable pull request; a missing, failed, stale or overtaken plan of the head commit, a missing plan artifact with `apply.from_plan`, the dependency order of a subset and `require_current_base`; another pull request's locks, released through the audited `stackorder unlock`; and a [freeze](/operations/freezes). These protect what is applied rather than who reviewed it.
@@ -237,7 +237,7 @@ When the gate finds nothing to override, the command is an ordinary apply. Other
 - says in the apply's comment on the pull request that it bypassed the gate, naming the requester, quoting the reason and listing the overridden failures, and posts that comment again if GitHub refused it, even after the apply finished;
 - counts it in `stackorder_break_glass_applies_total`.
 
-The [deployment protection rule](#layer-4) approves the jobs of a break-glass apply while the requester is still in a `break_glass.teams` team and passes layer 1, and the pull request is still open, ready for review and mergeable; it does not read its reviews, so a failing reviews or code owners call at GitHub does not hold the job. It checks every other apply's reviews as before, whoever requested it.
+The [deployment protection rule](#layer-4) approves the jobs of a break-glass apply while the requester still has push permission and is still in a `break_glass.teams` team, and the pull request is still open, ready for review and mergeable; it does not read its reviews, so a failing reviews or code owners call at GitHub does not hold the job. It checks every other apply's reviews as before, whoever requested it.
 
 The override covers only these server-side checks. Required reviewers on the environment ([layer 3](#layer-3)) and the trust policy ([layer 5](#layer-5)) still hold, and are the hard stop. On an environment with required reviewers, list the break-glass team among them, so that someone in the room can still approve the job.
 
