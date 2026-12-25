@@ -1290,11 +1290,15 @@ protection can pass. With `apply.skip_empty_plans`, `renderRollup` writes
 `report.EmptyPlansCheck`, when `planView.nothingToChange` holds (the head
 commit's plans are `planned`, every row is a planned no-op and no named
 check failed), `staleNoopKeys` finds no stale row (with the setting on it
-checks every planned no-op, not only `applied` ones) and the newest comment
+checks every planned no-op, not only `applied` ones), every plan job
+succeeded (`gatePlanJobs`) and the newest comment
 apply of the head SHA, if any, is `applied`, `failed` or a settled
 `cancelled` and every row's plan run was created after it settled
 (`emptyPlansOnly`, `planView.plannedAfter`; a row's `started_at` is when
-the server heard of its job, so it cannot show when planning began); a failed or out-of-date plan
+the server heard of its job, so it cannot show when planning began). A
+`workflow_job` that ends with `success` or `skipped` renders the plan runs
+its workflow run attempt planned again (`renderPlansOfJob`), and the
+nothing-to-apply answer of `commandApply` renders the newest plan run too; a failed or out-of-date plan
 roll-up keeps its conclusion. Once that no longer holds, as when a plan of
 the same head SHA finds changes, `withdrawPassedApplyChecks` turns each
 `stackorder/apply` a plan run of the head SHA carries, and no newer comment
@@ -1377,12 +1381,15 @@ refreshed on each change and reconcile pass.
    overtaken check: the newest `applied` apply row of the stack by a run
    of another pull request or a manual run (`store.LatestApplies`) must
    not have finished after the plan row started (`started_at`, else the
-   plan run's `created_at`). A row the apply would mark `noop` is exempt,
+   plan run's `created_at`). A row the apply would mark `noop` without
+   `apply.skip_empty_plans` is exempt (`overtakenPlans` keeps an empty plan
+   only that setting skips, since it alone shows nothing needs applying),
    except that `staleAppliedNoops` refuses such a row with the `applied`
-   reason when an apply run of the same pull request not taken from that
+   reason, or with the setting on any planned no-op, when an apply run of the same pull request not taken from that
    plan row (`source_run_id`), whenever it was created, may have deployed
-   the stack (`mayDeploy`) without finishing it before the plan row started,
-   since the empty plan may predate what that apply changed. With
+   the stack (`mayDeploy`) without finishing it before the plan row started
+   (with the setting on, before its plan run was created), since the empty
+   plan may predate what that apply changed. With
    `apply.require_current_base` (default true), `compare/{head}...{tip}`
    against the default branch tip lists no commits the head lacks that
    change an applied stack directly, through a watch path or through a
@@ -1408,8 +1415,8 @@ refreshed on each change and reconcile pass.
    so an apply of such a stack that fails while the comment is gated still
    refuses it.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
-5. No affected stack is locked by another PR, and no other apply of this PR
-   is in flight. `startApply` locks only the rows `markReplans` left
+5. No stack the apply would lock is locked by another PR, and no other
+   apply of this PR is in flight. `startApply` locks only the rows `markReplans` left
    `planned`: a `noop` row is never dispatched, so it takes no lock, and
    `gateLocks` leaves out the planned no-ops that `markReplans` would mark
    `noop` (`Service.lockedAtApply`, through the same `replansAt`), so a
@@ -1599,8 +1606,8 @@ another plan run at the head covers them: `planView.status()` is failed, a
 bare `stackorder plan` requests them, and the gate refuses a bare or
 on-merge apply at layer 3; the CLI
 fails `resolve` the same way on a local resolution. Wave n+1 is dispatched
-when every stack of wave n is terminal and none failed. Locks are taken on every stack the apply dispatches before wave
-0 is dispatched and released on merge (`before_merge`) or run completion
+when every stack of wave n is terminal and none failed. Locks are taken on every stack the apply leaves `planned`, later waves
+included, before wave 0 is dispatched and released on merge (`before_merge`) or run completion
 (`on_merge` and manual runs). A pull request closed without merging stops
 each of its unfinished comment-triggered applies (`runs.stopApply`), a
 `pending` one past the gate's grace included, unless the apply was created
