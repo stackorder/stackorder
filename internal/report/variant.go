@@ -26,7 +26,7 @@ func requested(v *v1.PlanVariant) string {
 
 // VariantNote renders the paragraph that marks a plan made with a variant a
 // person requested, naming the requested replacements the plan does not
-// make; empty for an ordinary plan.
+// replace; empty for an ordinary plan.
 func VariantNote(v *v1.PlanVariant, s *v1.PlanSummary) string {
 	switch {
 	case v != nil && v.RefreshOnly:
@@ -47,7 +47,7 @@ func VariantNote(v *v1.PlanVariant, s *v1.PlanSummary) string {
 		}
 	}
 	if len(missing) > 0 {
-		note += " The plan does not replace " + codeList(missing, maxListItems) + ": the stack's state holds no such resource instance."
+		note += " The plan does not replace " + codeList(missing, maxListItems) + "; Terraform replaces no instance that the configuration destroys or that the state does not hold."
 	}
 	return note
 }

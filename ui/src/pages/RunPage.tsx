@@ -185,7 +185,7 @@ function VariantNote({ variant, summary }: { variant: PlanVariant; summary: Plan
         {replace.map((a) => (
           <li key={a}>
             <code>{a}</code>
-            {missing.includes(a) && ' (not replaced: the state holds no such resource instance)'}
+            {missing.includes(a) && ' (not replaced by this plan)'}
           </li>
         ))}
       </ul>

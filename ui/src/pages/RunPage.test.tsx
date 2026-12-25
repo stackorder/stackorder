@@ -230,7 +230,7 @@ describe('RunPage', () => {
       .getAllByRole('listitem')
       .map((li) => li.textContent);
     expect(items).toContain('aws_instance.web');
-    expect(items).toContain('aws_instance.gone (not replaced: the state holds no such resource instance)');
+    expect(items).toContain('aws_instance.gone (not replaced by this plan)');
   });
 
   it('marks a refresh-only plan and counts what changed outside Terraform', async () => {
