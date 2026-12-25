@@ -261,3 +261,24 @@ func TestAPlanRequestedBeforeAFailedApplyFinishedKeepsTheApplyCheckPending(t *te
 	assert.NotEqual(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion,
 		"a plan run created while the apply ran may have read the state before it failed")
 }
+
+func TestTheGateNamesAnotherPullRequestsLockOnAnEmptyPlanThatIsPlannedAgain(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(8, newHeadSHA, map[string]int{eks: 1})
+	e.comment(8, applier, "stackorder apply")
+	require.Equal(t, map[string]int{eks: 8}, e.locks())
+
+	e.plannedWithVPCOutputs(7, 1, map[string]int{eks: 0, apps: 0})
+	runs, _, err := e.st.ListRuns(e.ctx, store.RunFilter{RepoID: repoID, PRNumber: 7, Mode: v1.ModePlan, Limit: 1})
+	require.NoError(t, err)
+	require.NotEmpty(t, runs)
+	failures, err := e.svc.EvaluateApplyGate(e.ctx, &runs[0], applier, nil)
+	require.NoError(t, err)
+	var locked []string
+	for _, f := range failures {
+		if f.Layer == report.LayerLocks {
+			locked = append(locked, f.Stacks...)
+		}
+	}
+	assert.Equal(t, []string{eks}, locked, "eks plans empty but is planned again after vpc's outputs change, so it takes its lock")
+}
