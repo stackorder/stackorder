@@ -559,7 +559,10 @@ func (s *session) planOptions(out string, varFiles []string) tf.PlanOptions {
 	if s.variant != nil {
 		opts.Replace, opts.RefreshOnly = s.variant.Replace, s.variant.RefreshOnly
 	}
-	if !s.st.eff.RefreshFor(s.mode) && !opts.RefreshOnly {
+	switch {
+	case opts.RefreshOnly && s.envSkipsRefresh():
+		opts.Refresh = tf.Bool(true)
+	case !opts.RefreshOnly && !s.st.eff.RefreshFor(s.mode):
 		opts.Refresh = tf.Bool(false)
 	}
 	return opts
@@ -613,7 +616,7 @@ func (s *session) envSkipsRefresh() bool {
 
 // plansWithoutRefresh reports whether the plans of the session skip refreshing state.
 func (s *session) plansWithoutRefresh() bool {
-	return (!s.st.eff.RefreshFor(s.mode) && !s.refreshOnly()) || s.envSkipsRefresh()
+	return !s.refreshOnly() && (!s.st.eff.RefreshFor(s.mode) || s.envSkipsRefresh())
 }
 
 func (s *session) noRefreshMark() *bool {
