@@ -182,6 +182,13 @@ func TestResolveDeclaredToolVersion(t *testing.T) {
 			`stacks/app: tool_version "1.9.0" in stacks/app/.stackorder.yaml differs from "1.10.2" in stacks/app/.terraform-version; the stack runs with "1.9.0"`,
 		}},
 		{name: "a partial tool_version that matches the version file", root: "1.10", declared: file, want: "1.10", source: "stackorder.yaml"},
+		{name: "a tool_version that differs from a pre-release version file", root: "1.9.0", declared: DeclaredToolVersion{File: "1.10.0-beta1", FileSource: "stacks/app/.terraform-version"}, want: "1.9.0", source: "stackorder.yaml", warnings: []string{
+			`stacks/app: tool_version "1.9.0" in stackorder.yaml differs from "1.10.0-beta1" in stacks/app/.terraform-version; the stack runs with "1.9.0"`,
+		}},
+		{name: "a pre-release tool_version that differs from the version file", stack: "1.10.0-beta1", declared: file, want: "1.10.0-beta1", source: "stacks/app/.stackorder.yaml", warnings: []string{
+			`stacks/app: tool_version "1.10.0-beta1" in stacks/app/.stackorder.yaml differs from "1.10.2" in stacks/app/.terraform-version; the stack runs with "1.10.0-beta1"`,
+		}},
+		{name: "a pre-release tool_version that matches the version file", root: "1.10.0-beta1", declared: DeclaredToolVersion{File: "1.10.0-beta1", FileSource: "stacks/app/.terraform-version"}, want: "1.10.0-beta1", source: "stackorder.yaml"},
 		{name: "latest does not contradict a version file", root: "latest", declared: file, want: "latest", source: "stackorder.yaml"},
 		{name: "a root tool_version that does not satisfy required_version", root: "1.14.0", declared: req, want: "1.14.0", source: "stackorder.yaml", warnings: []string{
 			`stacks/app: tool_version "1.14.0" in stackorder.yaml does not satisfy required_version "~> 1.9.0" in stacks/app/versions.tf:2`,
@@ -227,6 +234,10 @@ func TestVersionMatches(t *testing.T) {
 		{"1.9.8", "1.9.80", false},
 		{"latest", "1.14.0", true},
 		{">=1.9.0 <1.10.0", "1.14.0", true},
+		{"1.10.0-beta1", "1.10.0-beta1", true},
+		{"v1.10.0-beta1", "1.10.0-beta1", true},
+		{"1.10.0-beta1", "1.9.0", false},
+		{"1.10.0-beta1", "1.10.0", false},
 	} {
 		assert.Equal(t, tt.ok, VersionMatches(tt.want, tt.got), "%s %s", tt.want, tt.got)
 	}

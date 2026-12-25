@@ -242,14 +242,18 @@ var plainToolVersion = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
 
 // VersionMatches reports whether the release got matches want, where a plain
 // want such as "1", "1.9" or "1.9.8" matches itself and every release it is
-// a prefix of. Any other want, such as "latest" or a range, matches.
+// a prefix of, and a pre-release such as "1.10.0-beta1" only itself. Any
+// other want, such as "latest" or a range, matches.
 func VersionMatches(want, got string) bool {
 	want = strings.TrimPrefix(strings.TrimSpace(want), "v")
-	if !plainToolVersion.MatchString(want) {
-		return true
-	}
 	got = strings.TrimPrefix(strings.TrimSpace(got), "v")
-	return got == want || strings.HasPrefix(got, want+".")
+	switch {
+	case plainToolVersion.MatchString(want):
+		return got == want || strings.HasPrefix(got, want+".")
+	case exactVersion.MatchString(want):
+		return got == want
+	}
+	return true
 }
 
 func samePin(a, b string) bool {
