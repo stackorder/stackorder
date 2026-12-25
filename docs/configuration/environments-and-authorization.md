@@ -225,9 +225,9 @@ INC-42: NAT gateway down in us-east-1; the on-call engineer is the only reviewer
 
 `stackorder break-glass [stack…]` takes stack keys as `stackorder apply` does, and checks the same [apply gate](/guide/how-it-works#apply-gate), with these differences:
 
-- **Who.** The break-glass teams replace [layer 1](#layer-1): the requester must have push permission and be an active member of one of the `break_glass.teams`, written as in `allowed_teams`; otherwise it is refused with a reason naming the teams. The stacks' `allowed_teams` are not checked, so a break-glass team can apply any stack of the repository.
+- **Who.** The break-glass teams replace [layer 1](#layer-1): the requester must have push permission and be an active member of one of the `break_glass.teams`, written as in `allowed_teams`; otherwise it is refused with a reason naming the teams. A break-glass team can apply any stack of the repository, whatever its `allowed_teams` say.
 - **Why.** A comment without a reason, or with one over 1,000 characters, is refused, and so is the command in a repository whose default branch sets no `apply.break_glass` or that applies on merge.
-- **What it overrides.** The review checks of gate layer 2, `require_approvals`, `four_eyes` and `require_codeowner_review`, and every failed check of gate layer 4, such as a policy check run by a hook.
+- **What it overrides.** The stacks' `allowed_teams` of gate layer 1, the review checks of gate layer 2, `require_approvals`, `four_eyes` and `require_codeowner_review`, and every failed check of gate layer 4, such as a policy check run by a hook.
 - **What it does not.** A merged, closed, draft or unmergeable pull request; a missing, failed, stale or overtaken plan of the head commit, a missing plan artifact with `apply.from_plan`, the dependency order of a subset and `require_current_base`; another pull request's locks, released through the audited `stackorder unlock`; and a [freeze](/operations/freezes). These protect what is applied rather than who reviewed it.
 
 When the gate finds nothing to override, the command is an ordinary apply. Otherwise the apply runs through the normal dispatch, so each job runs under the stack's GitHub environment and assumes its role through OIDC, and the server:
