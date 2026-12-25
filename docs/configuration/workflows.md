@@ -131,6 +131,29 @@ The group does not cover pull request plans: `stackorder-plan.yml` runs them in 
 
 An apply is dispatched once per wave and environment, at most `apply.max_parallel` stacks per dispatch, and a plan or drift dispatch is split the same way to stay within GitHub's limits (see [Large repositories](#large-repositories)). Each job declares `environment: ${{ matrix.environment }}`, so that environment's protection rules gate the job and its OIDC token carries `environment:<name>` in its subject. Plan and drift dispatches run under `default` so that an environment with required reviewers never holds a read-only job, and so that the plan role's trust policy covers them: see [Security hardening](/operations/security-hardening#trust-policies).
 
+### Routing results {#results}
+
+The server reports runs to pull requests, checks, the [drift issues](/configuration/drift#where) when they are on, its UI and API and its [metrics](/reference/metrics). None of these sends a failed apply, or a stack that drifted, to a chat channel or an incident tool, and GitHub's own notice of a failed workflow run goes to the run's actor, which for a dispatch is the App, so it reaches nobody. Drift never fails a job, so a caller job with `if: failure()` does not see it either.
+
+From `stackorder/actions` v1.5.0, `run.yml` has [outputs](/reference/actions#run-yml-outputs) that say what each stack's job did. A job of your own in `stackorder-run.yml` reads them and sends them on, whether or not the run belongs to a pull request and whether or not drift issues are on:
+
+```yaml
+  notify:
+    needs: run
+    if: always() && (needs.run.outputs.failed != 'false' || needs.run.outputs.drifted == 'true')
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          WEBHOOK_URL: ${{ secrets.ACME_ALERTS_WEBHOOK }}
+          TEXT: "stackorder ${{ inputs.mode }} in ${{ github.repository }}: failed ${{ needs.run.outputs.failed-stacks }}, drifted ${{ needs.run.outputs.drifted-stacks }}, ${{ needs.run.outputs.run-url }}"
+        run: jq -n --arg text "$TEXT" '{text: $text}' | curl -fsS -X POST -H 'Content-Type: application/json' -d @- "$WEBHOOK_URL"
+```
+
+Add it under `jobs:`, next to `run`. `always()` makes it run after a failed or cancelled `run` job, and `failed != 'false'` also notifies when the outputs are empty because the `results` job of `run.yml` did not finish, or because `run.yml` is older than v1.5.0. For PagerDuty or Opsgenie, send the same text, or the `results` array, to their events API instead; `fromJSON(needs.run.outputs.results)` reads single entries in an expression. Destinations and their secrets stay in the repository's workflow and secrets: the server makes no outbound call for them (see [Network](/reference/server-configuration#network)).
+
+A stack is `failed` when its job failed or was cancelled, and also when its job left no result, which `results` reports as `outcome: unknown`: a job cancelled while it waited for an environment's reviewers, or one that never started because the `version` job failed. Plan dispatches report too, so the same job hears about a failed `stackorder plan` comment or cross-repository plan; filter on `inputs.mode` to notify only for applies or drift checks.
+
 ## Large repositories {#large-repositories}
 
 GitHub Actions sets two limits that a change to a widely used module can reach in a repository with a few hundred stacks:
@@ -307,8 +330,9 @@ The reusable workflows set `permissions: {}` at the top and the minimum on each 
 | `plan.yml` | `plan` | write | read | write | | read |
 | `plan.yml` | `fork-notice` | | | | | |
 | `run.yml` | `run` | write | read | write | | read |
+| `run.yml` | `results` | | | | | |
 
-`id-token: write` is for OIDC to AWS and to the server, `contents: read` for checkout, `checks: write` for the neutral fallback check when the server is unreachable, `pull-requests: read` for the pull request's base and head, and `actions: read` for downloading the plan artifact from the plan run.
+`id-token: write` is for OIDC to AWS and to the server, `contents: read` for checkout, `checks: write` for the neutral fallback check when the server is unreachable, `pull-requests: read` for the pull request's base and head, and `actions: read` for downloading the plan artifact from the plan run. The `results` job of `run.yml` downloads only the result artifacts of its own workflow run, which needs no token permission.
 
 A called workflow can only keep or narrow the permissions of the `GITHUB_TOKEN` its caller grants. Grant the union on the calling job, as the files above do: all five for `stackorder-plan.yml`, the four of `run` for `stackorder-run.yml`. A called job that asks for more than its caller grants does not start, and `id-token: write` is never part of the default token permissions.
 
