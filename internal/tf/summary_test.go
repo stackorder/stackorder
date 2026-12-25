@@ -386,3 +386,50 @@ func TestIncompletePlansHaveChanges(t *testing.T) {
 	assert.True(t, NoChanges(plan(`{"format_version":"1.2","complete":true,"resource_changes":[`+role+`]}`)))
 	assert.True(t, NoChanges(plan(`{"format_version":"1.1","resource_changes":[`+role+`]}`)), "a plan format without complete counts as complete")
 }
+
+func TestSummarizeRefreshOnly(t *testing.T) {
+	p := loadPlan(t, "refresh_only.json")
+	want := v1.PlanSummary{
+		Drifts:        2,
+		Drifted:       []string{"aws_s3_bucket.old", "aws_security_group.web"},
+		OutputChanges: 1,
+	}
+	got := SummarizeRefreshOnly(p)
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("summary mismatch (-want +got):\n%s", diff)
+	}
+	assert.False(t, got.Empty(), "a refresh-only plan that found drift is not empty")
+	assert.Equal(t, 0, got.Total(), "drift is not a resource action")
+	assert.Equal(t, []string{"aws_s3_bucket.old", "aws_security_group.web"}, RefreshOnlyAddressSet(p))
+	assert.Empty(t, Summarize(p).Drifted, "an ordinary summary never reads resource_drift")
+	assert.Empty(t, AddressSet(p))
+	assert.False(t, SameAddressSet(AddressSet(p), SummaryAddressSet(got)), "an ordinary plan never matches a refresh-only summary that found drift")
+	assert.Equal(t, v1.PlanSummary{}, SummarizeRefreshOnly(nil))
+	assert.False(t, v1.PlanSummary{Drifts: 1, Drifted: []string{"aws_s3_bucket.old"}}.Empty(), "drift alone is not empty")
+}
+
+func TestRefreshOnlyChanges(t *testing.T) {
+	plan := func(js string) *tfjson.Plan {
+		t.Helper()
+		p, err := ParsePlanJSON([]byte(js))
+		require.NoError(t, err)
+		return p
+	}
+	drift := func(description string) *tfjson.Plan {
+		return plan(`{"format_version":"1.2","resource_drift":[
+			{"address":"aws_security_group.web","mode":"managed","type":"aws_security_group","name":"web",
+			 "change":{"actions":["update"],"before":{"description":"web tier"},"after":{"description":"` + description + `"},"after_unknown":{}}}]}`)
+	}
+	none := plan(`{"format_version":"1.2","resource_drift":[
+		{"address":"data.aws_caller_identity.current","mode":"data","type":"aws_caller_identity","name":"current",
+		 "change":{"actions":["update"],"before":{},"after":{}}}]}`)
+
+	assert.True(t, NoChanges(drift("console")), "an ordinary reading ignores drift")
+	assert.False(t, NoRefreshOnlyChanges(drift("console")))
+	assert.True(t, NoRefreshOnlyChanges(none), "a data source read is not drift")
+	assert.True(t, NoRefreshOnlyChanges(nil))
+	assert.True(t, SameChanges(drift("console"), drift("cli")), "an ordinary comparison ignores drift")
+	assert.True(t, SameRefreshOnlyChanges(drift("console"), drift("console")))
+	assert.False(t, SameRefreshOnlyChanges(drift("console"), drift("cli")), "the drift has other values")
+	assert.False(t, SameRefreshOnlyChanges(drift("console"), none), "the drift is gone")
+}

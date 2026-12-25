@@ -152,6 +152,12 @@ func TestPlanArgv(t *testing.T) {
 			opts: PlanOptions{Refresh: Bool(true), RefreshOnly: true, Lock: Bool(true)},
 			want: append(append([]string{}, base...), "-refresh=true", "-refresh-only", "-lock=true"),
 		},
+		{
+			name: "replace in order before var files",
+			opts: PlanOptions{Out: "p.tfplan", Replace: []string{"aws_instance.web", `module.db.aws_db_instance.main["a"]`}, VarFiles: []string{"common.tfvars"}},
+			want: append(append([]string{}, base...),
+				"-out=p.tfplan", "-replace=aws_instance.web", `-replace=module.db.aws_db_instance.main["a"]`, "-var-file=common.tfvars"),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
