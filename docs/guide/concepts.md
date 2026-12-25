@@ -142,7 +142,7 @@ A comment that names a subset, such as `stackorder apply stacks/prod/vpc`, still
 
 A lock is an orchestration lock on one stack, held in Postgres. It is not the S3 state lock; Stackorder never touches that.
 
-- Taken on all affected stacks before the first wave of an apply is dispatched.
+- Taken on every stack the apply dispatches, all or nothing, before its first wave is dispatched. A stack the apply records as `noop` is never dispatched and takes no lock.
 - Released when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).
 - Unique by construction: one lock per stack.
 - An apply is refused while another PR holds a lock on any affected stack. Plans still run, with a warning.
