@@ -1599,7 +1599,7 @@ another plan run at the head covers them: `planView.status()` is failed, a
 bare `stackorder plan` requests them, and the gate refuses a bare or
 on-merge apply at layer 3; the CLI
 fails `resolve` the same way on a local resolution. Wave n+1 is dispatched
-when every stack of wave n is terminal and none failed. Locks are taken on all affected stacks before wave
+when every stack of wave n is terminal and none failed. Locks are taken on every stack the apply dispatches before wave
 0 is dispatched and released on merge (`before_merge`) or run completion
 (`on_merge` and manual runs). A pull request closed without merging stops
 each of its unfinished comment-triggered applies (`runs.stopApply`), a
