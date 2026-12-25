@@ -194,3 +194,26 @@ func TestEmptyPlansAfterAFailedApplyPassTheApplyCheck(t *testing.T) {
 	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion, "fresh empty plans after the failed apply settled leave nothing to apply")
 	assert.Equal(t, "Nothing to apply: every plan is empty", checks[len(checks)-1].Output.Title)
 }
+
+func TestAPlanWithChangesWithdrawsTheApplyCheckOfEmptyPlans(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(7, headSHA, nil)
+	checks := e.applyChecksAt(headSHA)
+	require.Len(t, checks, 1)
+	require.Equal(t, gh.ConclusionSuccess, checks[0].Conclusion)
+
+	e.plannedWith(7, headSHA, map[string]int{eks: 1})
+	checks = e.applyChecksAt(headSHA)
+	require.Len(t, checks, 1)
+	assert.Equal(t, gh.ConclusionActionRequired, checks[0].Conclusion, "a plan of the same head with changes needs an apply again")
+	assert.Equal(t, "Not applied: the plans of the head commit are no longer all empty", checks[0].Output.Title)
+
+	planned := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	ds := e.dispatchesFrom(planned)
+	require.Len(t, ds, 1)
+	e.reportAll(ds[0], nil)
+	checks = e.applyChecksAt(headSHA)
+	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion)
+	assert.Equal(t, gh.ConclusionActionRequired, checks[0].Conclusion, "the apply's own check, created later, carries the result")
+}

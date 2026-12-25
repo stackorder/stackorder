@@ -200,7 +200,10 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 			return err
 		}
 		if !empty {
-			return s.refreshApplyRollup(ctx, w, view, run, opts)
+			if err := s.refreshApplyRollup(ctx, w, view, run, opts); err != nil {
+				return err
+			}
+			return withdrawPassedApplyChecks(ctx, w, view, opts)
 		}
 		rollup = report.EmptyPlansCheck(rollup)
 	}

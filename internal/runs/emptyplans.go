@@ -76,6 +76,34 @@ func (v planView) plannedAfter(apply store.Run) bool {
 	return true
 }
 
+func withdrawPassedApplyChecks(ctx context.Context, w *checkWriter, view planView, opts report.Options) error {
+	if len(view.runs) == 0 {
+		return nil
+	}
+	head := view.runs[0]
+	apply, applied, err := latestCommentApply(ctx, w.tx, head.RepoID, head.PRNumber, head.SHA)
+	if err != nil {
+		return err
+	}
+	var passed []*store.Run
+	for i := range view.runs {
+		r := &view.runs[i]
+		if _, ok := r.CheckRuns[report.CheckApply]; ok && (!applied || !apply.CreatedAt.After(r.CreatedAt)) {
+			passed = append(passed, r)
+		}
+	}
+	if len(passed) == 0 {
+		return nil
+	}
+	if opts.AppliedNotPlanned, err = unplannedDeployed(ctx, w.tx, view); err != nil {
+		return err
+	}
+	for _, r := range passed {
+		w.write(ctx, r, report.CheckApply, report.AppliedNotPlannedCheck(report.ApplyAwaitedCheck(), opts))
+	}
+	return nil
+}
+
 func emptyPlansGate(res gateResult) bool {
 	return res.view.nothingToChange() && !slices.ContainsFunc(res.failures, func(f report.GateFailure) bool {
 		return f.Layer == report.LayerPlans
