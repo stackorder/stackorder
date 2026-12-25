@@ -1398,9 +1398,9 @@ the failing layer and the exact reason. Policy for the gate is read from the
 default branch `stackorder.yaml` (`repos.config`), never from the PR's copy.
 
 `stackorder break-glass` runs the same gate with `gateInput.breakGlass`.
-Layer 1 then also needs push permission and `active` membership of an
-`apply.break_glass.teams` team (`gateBreakGlass`, refused as layer 1
-`break glass`), and `gateResult.overridable` moves the review failures
+`gateBreakGlass` then replaces `gateAuthorization` as layer 1: push
+permission and `active` membership of an `apply.break_glass.teams` team,
+refused as layer 1 `break glass`, with no `allowed_teams` check, and `gateResult.overridable` moves the review failures
 of layer 2 (`gateReviews`: approvals, `four_eyes`, code owner review) and
 every failure of layer 4 to `gateResult.overridden`; the pull request's
 state (`pullStateRefusals`) and layers 3 and 5 still refuse. With
