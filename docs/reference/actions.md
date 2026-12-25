@@ -230,11 +230,11 @@ From v1.5.0, for a job in the caller with `needs: run`; see [Routing results](/c
 | --- | --- |
 | `key`, `environment` | The stack key and the GitHub environment of its job, from its matrix entry |
 | `mode`, `wave` | The dispatch inputs, as passed |
-| `outcome` | `success`, `failure` or `cancelled`: the status of the stack's job once its `plan`, `apply` or `drift` step ended. `unknown` when the job left no result, such as a job cancelled while it waited for an environment's reviewers |
+| `outcome` | `success`, `failure` or `cancelled`: the status of the stack's job once its `plan`, `apply` or `drift` step ended. `unknown` when the job left no result, such as a job cancelled while it waited for an environment's reviewers, and when a re-run failed while every stack still has a successful result: then a result recorded by an earlier attempt may belong to the job that failed |
 | `drifted` | `true` when a drift check found drift. Drift never fails a job, so this is where it shows |
 | `has_changes` | For a plan, the `plan` action's `has-changes`; for a drift check, `drifted`; for an apply, whether its summary counts any change |
 | `unconfirmed` | `true` when the server could not confirm a plan; `false` for applies and drift checks |
-| `summary` | The plan summary the CLI writes as the `summary` output: counts and resource addresses, never attribute values. `null` when the step wrote none. When `results` would exceed the 1 MB a job output holds, the address lists are left out of every summary and the job warns |
+| `summary` | The plan summary the CLI writes as the `summary` output: counts and resource addresses, never attribute values. `null` when the step wrote none. When the outputs would exceed the 1 MB GitHub allows a job's outputs, counted in UTF-16, which is about half a million characters of JSON, the address lists are left out of every summary and the job warns |
 
 ### Hooks {#hooks}
 
