@@ -141,8 +141,9 @@ function NoRefreshNote({ mode }: { mode: RunMode }) {
   if (mode === 'drift') {
     return (
       <p class="text-warning">
-        Checked without refresh: <code>-refresh=false</code> in <code>TF_CLI_ARGS</code> made this check compare the
-        configuration with the stored state only, so it cannot find changes made outside Terraform or OpenTofu.
+        Checked without refresh: <code>-refresh=false</code> in <code>TF_CLI_ARGS</code> or <code>TF_CLI_ARGS_plan</code>{' '}
+        made this check compare the configuration with the stored state only, so it cannot find changes made outside
+        Terraform or OpenTofu.
       </p>
     );
   }
