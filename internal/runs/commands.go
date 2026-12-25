@@ -469,6 +469,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 	if emptyPlansGate(res) {
 		reason := "Every affected stack plans no changes at " + shortSHA(res.pull.HeadSHA) + ", so there is nothing to apply (`apply.skip_empty_plans`)."
 		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
+		s.renderQuiet(ctx, res.view.runs[0].ID, renderOpts{})
 		return commandOutcome{reason: reason}, nil
 	}
 	if len(res.failures) > 0 {

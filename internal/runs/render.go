@@ -195,7 +195,7 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 		return s.refreshApplyRollup(ctx, w, view, run, opts)
 	}
 	if !view.nothingAffected() {
-		empty, err := emptyPlansOnly(ctx, w.tx, view, run.PRNumber)
+		empty, err := emptyPlansOnly(ctx, w, view, run.PRNumber)
 		if err != nil {
 			return err
 		}
@@ -442,7 +442,7 @@ func runOvertaken(ctx context.Context, db *store.Store, run store.Run, opts repo
 	if err != nil {
 		return opts, storeErr(err, "stacks of run %s", run.ID)
 	}
-	overtaken, err := overtakenPlans(ctx, db, run.PRNumber, []store.Run{run}, rows, skipEmpty)
+	overtaken, err := overtakenPlans(ctx, db, run.PRNumber, []store.Run{run}, rows)
 	if err != nil {
 		return opts, err
 	}

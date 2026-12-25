@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
 )
@@ -24,20 +25,41 @@ func (v planView) nothingToChange() bool {
 	return true
 }
 
-func emptyPlansOnly(ctx context.Context, db *store.Store, view planView, pr int) (bool, error) {
-	if !view.nothingToChange() {
+func emptyPlansOnly(ctx context.Context, w *checkWriter, view planView, pr int) (bool, error) {
+	if !view.nothingToChange() || w.c == nil {
 		return false, nil
 	}
-	stale, err := staleNoopKeys(ctx, db, view, pr, view.keys())
+	stale, err := staleNoopKeys(ctx, w.tx, view, pr, view.keys())
 	if err != nil || len(stale) > 0 {
 		return false, err
 	}
 	head := view.runs[0]
-	apply, ok, err := latestCommentApply(ctx, db, head.RepoID, pr, head.SHA)
-	if err != nil || !ok {
-		return err == nil, err
+	apply, ok, err := latestCommentApply(ctx, w.tx, head.RepoID, pr, head.SHA)
+	if err != nil || ok && !view.plannedAfter(apply) {
+		return false, err
 	}
-	return view.plannedAfter(apply), nil
+	unfinished, err := gatePlanJobs(ctx, gateInput{repo: w.repo, client: w.c}, view, view.keys())
+	if err != nil {
+		w.errs = append(w.errs, err)
+		return false, nil
+	}
+	return len(unfinished) == 0, nil
+}
+
+func (s *Service) renderPlansOfJob(ctx context.Context, repo store.Repo, job gh.WorkflowJob) error {
+	runs, err := s.st.ListRunsByPlanRun(ctx, repo.ID, job.RunID, job.RunAttempt)
+	if err != nil {
+		return storeErr(err, "plan runs of workflow run %d", job.RunID)
+	}
+	for _, run := range runs {
+		if run.Mode != v1.ModePlan || run.Status != v1.RunPlanned {
+			continue
+		}
+		if err := s.render(ctx, run.ID, renderOpts{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func latestCommentApply(ctx context.Context, db *store.Store, repoID int64, pr int, sha string) (store.Run, bool, error) {
