@@ -329,7 +329,6 @@ export interface PlanSummary {
   replaced?: string[];
   forgotten?: string[];
   output_changes?: number;
-  /** In a refresh-only plan, the managed resources changed outside Terraform or OpenTofu. */
   drifts?: number;
   drifted?: string[];
 }
