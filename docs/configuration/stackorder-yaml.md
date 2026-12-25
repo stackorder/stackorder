@@ -18,7 +18,7 @@ The server reads the file through the GitHub Contents API when it first sees a r
 | --- | --- |
 | `stacks`, `modules`, `tool`, `tool_version`, `propagate.dependents` | The pull request's copy, for that pull request's plans; when it differs from the default branch's, the stacks the default branch's copy finds affected are planned too, with a warning, so a PR cannot drop stacks from its own plan |
 | `apply`, `environments` for applies, `plan_output: summary`, `propagate.cross_repo`, `drift`, `outputs` | The default branch |
-| `backend_config`, `var_files`, `env`, `state_lock_timeout`, `state_lock` | The commit being planned or applied, read by the CLI from its checkout |
+| `backend_config`, `var_files`, `env`, `state_lock_timeout`, `state_lock`, `refresh` | The commit being planned or applied, read by the CLI from its checkout |
 
 ## Full example
 
@@ -84,6 +84,7 @@ outputs:                          # who may read every stack's outputs through t
 | `plan_output` | `full` or `summary` | `full` | How much of a plan reaches the server and the PR comment. `summary` sends no plan text, only resource counts and the addresses of changes; apply and drift jobs still report the stack's [resource list](/guide/concepts#resources). Overridable per stack. |
 | `state_lock_timeout` | duration or `{plan, apply, drift}` | `5m` | How long `plan`, `apply` and `drift` wait for a state lock another job holds before failing, such as `90s` or `10m`; `0` fails at once. In the object form `drift` falls back to `plan`. Overridable per stack and instance, per mode. See [Waiting for the state lock](./workflows#state-lock). |
 | `state_lock` | `true`, `false` or `{plan, drift}` | `true` | `false` runs plans and drift checks without taking the state lock, so the plan role can be read-only on state. An apply always takes it. Overridable per stack and instance, per mode. See [Waiting for the state lock](./workflows#state-lock). |
+| `refresh` | boolean | `true` | `false` makes plans skip refreshing state: the plans of pull requests and the new plan an apply job makes pass `-refresh=false`. Drift checks always refresh. Overridable per stack and instance. See [Planning without refresh](#refresh). |
 | `outputs` | `readers` and `sensitive` | unset | The stacks that may read the root-module outputs of every stack through the server, and whether sensitive outputs are served. A stack or an instance that sets its own `readers` replaces these. Read from the default branch. See [Shared outputs](./outputs). |
 
 ### `stacks`
@@ -152,6 +153,28 @@ Upgrade the CLI and the server before setting `apply.break_glass` or `apply.skip
 - A stack that matches nothing runs under the environment of its instance name, and a stack with no instance under `default`, which GitHub creates on first use with no protection rules.
 
 The environment is what lets GitHub environment protection rules and the AWS trust policy gate applies per stack. See [Environments and authorization](./environments-and-authorization).
+
+## Planning without refresh {#refresh}
+
+Every plan first refreshes state: it reads each resource back from its provider, so the plan also shows and the apply corrects a change made outside Terraform or OpenTofu. On a stack with thousands of resources, such as a DNS zone with many records, refresh takes most of each plan, and during a regional cloud outage its calls fail or time out, so no plan can be made, including the plan of the change that moves traffic away from the failed region.
+
+`refresh: false` makes these plans pass `-refresh=false`:
+
+- the plan of each pull request, and of a `stackorder plan` comment;
+- the new plan an apply job makes when [`apply.from_plan`](#apply) is `false` or the plan file is missing, and the one it makes after [earlier stacks changed outputs](/guide/how-it-works#waves).
+
+```yaml
+# stacks/prod/dns/.stackorder.yaml
+refresh: false
+```
+
+Set it in `stackorder.yaml` for every stack, in a stack's [`.stackorder.yaml`](./stack-yaml), or for one [instance](./instances#overrides); the most specific level that sets it wins. Like `env` and `var_files`, it is read from the commit being planned, so a pull request can turn refresh off during an outage without first changing the default branch.
+
+A plan without refresh is computed against the stored state. A change made outside Terraform or OpenTofu since the stack's last refresh is neither shown in the plan nor corrected by its apply, and the plan can propose a change the resource already has. Reviewers see which plans these are: the stack's check title ends in "(without refresh)", its check summary, the sticky comment and the job's step summary say "Planned without refresh", the run page marks the stack, and the API returns `no_refresh: true` on its row of the run. The apply gate treats such a plan like any other.
+
+Drift checks ignore `refresh` and always refresh, since a drift check without refresh compares the configuration with the stored state only and finds no change made outside the tool. Scheduled drift checks therefore keep catching what plans without refresh leave out.
+
+`-refresh=false` in `TF_CLI_ARGS` or `TF_CLI_ARGS_plan`, set in the job or through [`env`](./instances#env), also skips refresh, and such plans are marked the same way. A plain `env` value, or a `plan` value with no `drift` value, reaches drift checks too: each such drift check warns in the job log and is marked "Checked without refresh". Use `refresh: false` instead.
 
 ## Layouts {#layouts}
 
@@ -235,6 +258,7 @@ The file is parsed strictly. The CLI and the server reject:
 - a template that does not parse, uses an action or builtin outside the [allowed set](./instances#templates), fails to render for a stack, or renders more than 4096 bytes;
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;
+- a `refresh` that is not `true` or `false`;
 - a `state_lock_timeout` that is not a duration such as `5m`, or is negative, an object with a key other than `plan`, `apply` and `drift`, or one with none of them;
 - a `state_lock` that is not `true`, `false` or an object with `plan`, `apply` and `drift` keys, one with none of them, or `apply: false`;
 - an `env` name that is not a valid variable name or is reserved (`STACKORDER_*`, `GITHUB_*` other than the [GitHub provider's variables](./instances#env), `ACTIONS_*`, `RUNNER_*`, `PATH`, `HOME`, in any letter case), a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
@@ -245,4 +269,4 @@ All problems are reported together, each with the key that caused it.
 
 ## Per-stack overrides
 
-A `.stackorder.yaml` in a stack directory declares dependencies and instances, adds `backend_config`, `var_files`, `env` and the [files the apply needs](./stack-yaml#plan-files) (`apply.plan_files`), and overrides `tool`, `tool_version`, `workspace`, `environment`, `plan_output`, `apply.allowed_teams`, `state_lock_timeout`, `state_lock` and `outputs` for that stack. See [`.stackorder.yaml`](./stack-yaml) and [Stack instances](./instances).
+A `.stackorder.yaml` in a stack directory declares dependencies and instances, adds `backend_config`, `var_files`, `env` and the [files the apply needs](./stack-yaml#plan-files) (`apply.plan_files`), and overrides `tool`, `tool_version`, `workspace`, `environment`, `plan_output`, `apply.allowed_teams`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs` for that stack. See [`.stackorder.yaml`](./stack-yaml) and [Stack instances](./instances).

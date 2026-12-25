@@ -440,7 +440,9 @@ and `outputs`.
   `Env` (rendered, per mode; `EnvFor(mode)`), `LockTimeouts` and
   `StateLocks` (per mode, only the modes some level sets;
   `LockTimeoutFor(mode)` defaults to `DefaultStateLockTimeout`, 5m, and
-  `StateLockFor(mode)` to true, always true for `apply`). It does not need to know
+  `StateLockFor(mode)` to true, always true for `apply`), and `NoRefresh`,
+  the inverse of the most specific `refresh` (`RefreshFor(mode)` is true
+  for `drift` whatever it says). It does not need to know
   where an instance came from: the server calls it with the instance it
   splits off a key. `config.EnvironmentFor` returns the raw, unrendered
   `environments` value and never decides an environment. Environment
@@ -657,6 +659,15 @@ and `outputs`.
   `stackorder-run.yml` queue per stack in `stackorder-stack-<key>`, but
   pull request plans run outside that group, so the wait on the state lock
   is what keeps them from failing on contention.
+- `session.planOptions` passes `-refresh=false` to every plan of `plan`
+  and `apply` when `RefreshFor(mode)` is false, never to `drift`.
+  `plansWithoutRefresh` also counts a last `-refresh=false` in
+  `TF_CLI_ARGS_plan` or `TF_CLI_ARGS` (`envCLIFlags`, read like the lock
+  flags) and sets `StackResult.NoRefresh`; a drift check it reaches warns.
+  `resultPatch` stores it in `run_stacks.no_refresh` for plan and drift
+  results, and for an apply result only when set, `startApply` copies it
+  to the apply row, and `internal/report` marks such plans in the stack
+  check, the sticky comment and the step summary.
 - The tool process and the hooks get the process environment without
   `STACKORDER_GITHUB_TOKEN` (`tf.EnvGitHubToken`, stripped in
   `tf.processEnv`), then `EnvFor(mode)` after the automation
