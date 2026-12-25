@@ -18,6 +18,7 @@ type planOptions struct {
 	runID       string
 	out         string
 	lockTimeout lockTimeoutFlag
+	variant     variantFlags
 }
 
 func (a *app) planCommand() *cobra.Command {
@@ -31,6 +32,9 @@ func (a *app) planCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := o.variant.check(); err != nil {
+				return err
+			}
 			return a.runPlan(cmd.Context(), o, lockTimeout)
 		},
 	}
@@ -39,6 +43,7 @@ func (a *app) planCommand() *cobra.Command {
 	f.StringVar(&o.runID, "run-id", "", "server run id (env "+EnvRunID+")")
 	f.StringVar(&o.out, "out", "", "plan file to write (default <plan dir>/<artifact>.tfplan)")
 	o.lockTimeout.register(cmd)
+	o.variant.register(cmd)
 	_ = cmd.MarkFlagRequired("stack")
 	return cmd
 }
@@ -61,6 +66,7 @@ func (a *app) runPlan(ctx context.Context, o planOptions, lockTimeout *time.Dura
 	}
 	defer s.close()
 	s.lockTimeout = lockTimeout
+	s.variant = o.variant.variant()
 	oc := &planOutcome{res: v1.StackResult{Mode: v1.ModePlan}}
 	oc.err = s.plan(ctx, o.out, oc)
 	if oc.err != nil {
@@ -77,6 +83,10 @@ func (s *session) plan(ctx context.Context, out string, oc *planOutcome) error {
 	if err := s.loadStack(); err != nil {
 		return err
 	}
+	if err := s.readVariant(ctx); err != nil {
+		return err
+	}
+	oc.res.Variant = s.echoedVariant()
 	oc.res.Artifact = s.artifact(s.gh.SHA)
 	dir, err := s.planDir()
 	if err != nil {
@@ -115,7 +125,7 @@ func (s *session) plan(ctx context.Context, out string, oc *planOutcome) error {
 	if err != nil {
 		return err
 	}
-	summary := tf.Summarize(p)
+	summary := s.summarize(p)
 	oc.res.Summary = &summary
 	if oc.res.PlanText, oc.res.Truncated, err = s.planText(ctx, r, oc.planFile); err != nil {
 		return err

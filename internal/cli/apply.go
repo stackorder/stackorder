@@ -24,6 +24,7 @@ type applyOptions struct {
 	planFile    string
 	local       bool
 	lockTimeout lockTimeoutFlag
+	variant     variantFlags
 }
 
 func (a *app) applyCommand() *cobra.Command {
@@ -37,6 +38,9 @@ func (a *app) applyCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := o.variant.check(); err != nil {
+				return err
+			}
 			return a.runApply(cmd.Context(), o, lockTimeout)
 		},
 	}
@@ -46,6 +50,7 @@ func (a *app) applyCommand() *cobra.Command {
 	f.StringVar(&o.planFile, "plan-file", "", "saved plan to apply (default <plan dir>/<artifact>.tfplan)")
 	f.BoolVar(&o.local, "local", false, "apply from outside GitHub Actions through a manual run; needs "+EnvAPIKey)
 	o.lockTimeout.register(cmd)
+	o.variant.register(cmd)
 	_ = cmd.MarkFlagRequired("stack")
 	return cmd
 }
@@ -75,6 +80,8 @@ func (a *app) checkApplyUsage(gh *Context, o applyOptions) error {
 		return nil
 	}
 	switch {
+	case o.variant.set():
+		return failed("--replace and --refresh-only need --local; a dispatched apply takes the variant its plan was made with from the run")
 	case firstNonEmpty(o.runID, os.Getenv(EnvRunID), gh.DispatchRunID) == "":
 		return failed("apply needs --run-id or %s", EnvRunID)
 	case !gh.CI:
@@ -108,6 +115,7 @@ func (a *app) runApply(ctx context.Context, o applyOptions, lockTimeout *time.Du
 	var row *v1.RunStack
 	sha := gh.SHA
 	if o.local {
+		s.variant = o.variant.variant()
 		if err := s.startLocalRun(ctx); err != nil {
 			return err
 		}
@@ -117,8 +125,9 @@ func (a *app) runApply(ctx context.Context, o applyOptions, lockTimeout *time.Du
 			return err
 		}
 		sha = run.SHA
+		s.variant = row.Variant
 	}
-	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}, savedNoRefresh: row != nil && row.NoRefresh}
+	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply, Variant: s.echoedVariant()}, savedNoRefresh: row != nil && row.NoRefresh}
 	oc.err = s.apply(ctx, sha, o.planFile, row, oc)
 	switch {
 	case oc.err != nil:
@@ -293,8 +302,8 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, row *v1.RunSt
 			return err
 		}
 		jsonFile = planJSONPath(oc.planFile)
-		if changes = !tf.NoChanges(p); !changes {
-			summary := tf.Summarize(p)
+		if changes = !s.noChanges(p); !changes {
+			summary := s.summarize(p)
 			oc.res.Summary = &summary
 			s.a.log.Info("the new plan changes nothing, so nothing is applied", "stack", s.key)
 			return nil
@@ -316,7 +325,7 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, row *v1.RunSt
 		}
 		oc.res.NoRefresh = tf.Bool(s.plansWithoutRefresh())
 	}
-	summary := tf.Summarize(p)
+	summary := s.summarize(p)
 	oc.res.Summary, oc.res.HasChanges = &summary, changes || !summary.Empty()
 	if err := s.runHook(ctx, tf.HookPreApply, oc.planFile, jsonFile); err != nil {
 		return err
@@ -362,7 +371,7 @@ func (s *session) replan(ctx context.Context, r *tf.Runner, planFile, jsonFile s
 	if err != nil || fresh {
 		return p, err
 	}
-	got, want := tf.AddressSet(p), tf.SummaryAddressSet(*recorded)
+	got, want := s.addressSet(p), tf.SummaryAddressSet(*recorded)
 	if !tf.SameAddressSet(got, want) {
 		return nil, refused("the new plan of %s does not match the plan recorded in run %s (%s); refusing to apply", s.key, s.runID, addressDiff(want, got))
 	}
@@ -402,11 +411,11 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 		return nil, err
 	}
 	oc.res.NoRefresh = tf.Bool(s.plansWithoutRefresh())
-	if tf.NoChanges(p) || (reviewed != nil && tf.SameChanges(reviewed, p)) {
+	if s.noChanges(p) || (reviewed != nil && s.sameChanges(reviewed, p)) {
 		oc.planFile = newFile
 		return p, nil
 	}
-	summary := tf.Summarize(p)
+	summary := s.summarize(p)
 	oc.res.Summary, oc.res.HasChanges, oc.res.ReplanRefused = &summary, true, true
 	if oc.res.PlanText, oc.res.Truncated, err = s.planText(ctx, r, newFile); err != nil {
 		s.a.warn(fmt.Sprintf("reading the text of the new plan of %s: %v", s.key, err))
