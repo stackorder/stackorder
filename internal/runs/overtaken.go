@@ -27,16 +27,18 @@ type OvertakenPlansJob struct {
 // overtakenPlans returns, by stack key, the newest successful apply by a
 // run outside pull request pr that finished after the plan of a planned
 // stack of rows started: the row's started_at, or its run's creation when
-// it has none. A stack the apply would mark noop is left out, since its
-// saved plan is never applied.
-func overtakenPlans(ctx context.Context, db *store.Store, pr int, runs []store.Run, rows []store.RunStack, skipEmpty bool) (map[string]store.StackApply, error) {
+// it has none. A propagated or applied-only stack with an empty plan is
+// left out, since its saved plan is never applied; an empty plan that only
+// apply.skip_empty_plans skips is kept, since it alone shows that the
+// stack needs no apply.
+func overtakenPlans(ctx context.Context, db *store.Store, pr int, runs []store.Run, rows []store.RunStack) (map[string]store.StackApply, error) {
 	created := make(map[uuid.UUID]time.Time, len(runs))
 	for _, r := range runs {
 		created[r.ID] = r.CreatedAt
 	}
 	var candidates []store.RunStack
 	for _, rs := range rows {
-		if rs.Status == v1.StackPlanned && !noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges, skipEmpty) {
+		if rs.Status == v1.StackPlanned && !noopCandidate(rs.Reasons, rs.Summary, rs.HasChanges, false) {
 			candidates = append(candidates, rs)
 		}
 	}
@@ -73,7 +75,7 @@ func (v planView) overtaken(ctx context.Context, db *store.Store, pr int) (map[s
 	for _, rs := range v.stored {
 		rows = append(rows, rs)
 	}
-	return overtakenPlans(ctx, db, pr, v.runs, rows, v.skipEmpty)
+	return overtakenPlans(ctx, db, pr, v.runs, rows)
 }
 
 func overtakenReport(m map[string]store.StackApply) []report.Overtaken {

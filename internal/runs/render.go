@@ -133,7 +133,7 @@ func (s *Service) renderLocked(ctx context.Context, tx *store.Store, c *gh.Clien
 	}
 	if run.Mode != v1.ModeDrift {
 		rollup := rollupName(run.Mode)
-		stackOpts, err := runOvertaken(ctx, tx, run, repoConfig(repo).Apply.SkipEmptyPlans, opts)
+		stackOpts, err := runOvertaken(ctx, tx, run, opts)
 		if err != nil {
 			return w.errs, err
 		}
@@ -434,7 +434,7 @@ func stickyPlan(ctx context.Context, db *store.Store, plan store.Run) (v1.Run, p
 	return pv.v1(), pv, overtakenReport(overtaken), nil
 }
 
-func runOvertaken(ctx context.Context, db *store.Store, run store.Run, skipEmpty bool, opts report.Options) (report.Options, error) {
+func runOvertaken(ctx context.Context, db *store.Store, run store.Run, opts report.Options) (report.Options, error) {
 	if run.Mode != v1.ModePlan || run.PRNumber == 0 || run.Status == v1.RunSuperseded {
 		return opts, nil
 	}
