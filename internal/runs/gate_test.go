@@ -253,9 +253,11 @@ func TestDependencyOrderFailures(t *testing.T) {
 func TestMembershipRefusal(t *testing.T) {
 	const tail = "; the App needs the Members: Read permission for apply.allowed_teams"
 	assert.Equal(t, `team membership could not be checked (GitHub: "Resource not accessible by integration")`+tail,
-		membershipRefusal(&gh.APIError{Status: 403, Message: "Resource not accessible by integration"}))
+		membershipRefusal(&gh.APIError{Status: 403, Message: "Resource not accessible by integration"}, "apply.allowed_teams"))
 	assert.Equal(t, "team membership could not be checked (GitHub: \"Although you appear to have the correct authorization credentials, the \\`acme\\` organization has enabled OAuth App access restrictions\")"+tail,
-		membershipRefusal(&gh.APIError{Status: 403, Message: "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions"}),
+		membershipRefusal(&gh.APIError{Status: 403, Message: "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions"}, "apply.allowed_teams"),
 		"GitHub's message is escaped for the comment")
-	assert.Equal(t, "team membership could not be checked"+tail, membershipRefusal(&gh.APIError{Status: 403}))
+	assert.Equal(t, "team membership could not be checked"+tail, membershipRefusal(&gh.APIError{Status: 403}, "apply.allowed_teams"))
+	assert.Equal(t, "team membership could not be checked; the App needs the Members: Read permission for apply.break_glass.teams",
+		membershipRefusal(&gh.APIError{Status: 403}, "apply.break_glass.teams"))
 }
