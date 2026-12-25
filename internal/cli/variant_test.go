@@ -116,6 +116,12 @@ func TestPlanVariantFlags(t *testing.T) {
 		require.Equal(t, 0, r.code, r.stdout+r.stderr)
 		assert.Equal(t, []string{"-replace=aws_instance.web", "-replace=module.db.aws_db_instance.main"}, variantArgs(h.tfCall("plan").args))
 	})
+	t.Run("plan locally with a replacement written as plans do not write it", func(t *testing.T) {
+		h := newHarness(t)
+		r := h.run("plan", "--stack", "stacks/app", "--replace", `terraform_data.web["\u0061"]`, "--replace", `terraform_data.web["a"]`, "--replace", "terraform_data.n[01]")
+		require.Equal(t, 0, r.code, r.stdout+r.stderr)
+		assert.Equal(t, []string{`-replace=terraform_data.web["a"]`, "-replace=terraform_data.n[1]"}, variantArgs(h.tfCall("plan").args))
+	})
 	t.Run("plan locally refresh-only", func(t *testing.T) {
 		h := newHarness(t)
 		r := h.run("plan", "--stack", "stacks/app", "--refresh-only")
@@ -136,6 +142,7 @@ func TestPlanVariantFlags(t *testing.T) {
 	}{
 		{name: "both options", args: []string{"--replace", "aws_instance.web", "--refresh-only"}, want: "--replace and --refresh-only cannot be combined"},
 		{name: "a data source", args: []string{"--replace", "data.aws_ami.base"}, want: `--replace "data.aws_ami.base": not the address of a managed resource`},
+		{name: "a template in an instance key", args: []string{"--replace", `terraform_data.web["${foo}"]`}, want: "not the address of a managed resource"},
 		{name: "flags that differ from the run", args: []string{"--replace", "aws_instance.db"}, variant: &v1.PlanVariant{Replace: []string{"aws_instance.web"}},
 			want: "run run-1 requested a plan with -replace=aws_instance.web for stacks/app"},
 	} {

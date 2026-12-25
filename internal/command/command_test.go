@@ -230,6 +230,10 @@ func TestParsePlanVariants(t *testing.T) {
 			stacks: []string{"stacks/prod/app"}, replace: []string{"aws_instance.web[0]"}},
 		{name: "replace several, duplicates removed", body: `stackorder plan stacks/a --replace module.db["blue"].aws_db_instance.main --replace aws_acm_certificate.api --replace aws_acm_certificate.api`,
 			stacks: []string{"stacks/a"}, replace: []string{`module.db["blue"].aws_db_instance.main`, "aws_acm_certificate.api"}},
+		{name: "replace canonicalizes the address", body: `stackorder plan stacks/a --replace terraform_data.web["\u0061"] --replace terraform_data.web["a"]`,
+			stacks: []string{"stacks/a"}, replace: []string{`terraform_data.web["a"]`}},
+		{name: "replace refuses an invalid escape", body: `stackorder plan stacks/a --replace terraform_data.web["\q"]`, stacks: []string{"stacks/a"},
+			invalid: "is not the address of a managed resource"},
 		{name: "an address with a comma is not split", body: `stackorder plan stacks/a --replace aws_iam_user.u["a,b"]`,
 			stacks: []string{"stacks/a"}, replace: []string{`aws_iam_user.u["a,b"]`}},
 		{name: "refresh-only several stacks", body: "stackorder plan --refresh-only stacks/a, stacks/b",
@@ -270,19 +274,41 @@ func TestParsePlanVariants(t *testing.T) {
 	}
 }
 
-func TestValidAddress(t *testing.T) {
-	for _, addr := range []string{
-		"aws_instance.web", "aws_instance.web[0]", `aws_instance.web["a"]`, `aws_iam_user.u["bob \"the\" builder"]`,
-		"module.app.aws_instance.web", `module.app["blue"].module.db[2].aws_db_instance.main`, "_x.y-z", "null_resource.a-1",
+func TestCanonicalAddress(t *testing.T) {
+	for addr, want := range map[string]string{
+		"aws_instance.web":                                     "aws_instance.web",
+		"aws_instance.web[0]":                                  "aws_instance.web[0]",
+		`aws_iam_user.u["bob \"the\" builder"]`:                `aws_iam_user.u["bob \"the\" builder"]`,
+		"module.app.aws_instance.web":                          "module.app.aws_instance.web",
+		`module.app["blue"].module.db[2].aws_db_instance.main`: `module.app["blue"].module.db[2].aws_db_instance.main`,
+		"_x.y-z":                                "_x.y-z",
+		"null_resource.a-1":                     "null_resource.a-1",
+		"terraform_data.café":                   "terraform_data.café",
+		`terraform_data.web["\u0061"]`:          `terraform_data.web["a"]`,
+		`terraform_data.web["\u00e9"]`:          `terraform_data.web["é"]`,
+		`terraform_data.web["\u00a0nb"]`:        `terraform_data.web["\u00a0nb"]`,
+		`terraform_data.web["tab\tz"]`:          `terraform_data.web["tab\tz"]`,
+		`terraform_data.web["b\\s"]`:            `terraform_data.web["b\\s"]`,
+		`terraform_data.web["d$${x}"]`:          `terraform_data.web["d$${x}"]`,
+		`terraform_data.web["p%%{y}"]`:          `terraform_data.web["p%%{y}"]`,
+		`terraform_data.web["$"]`:               `terraform_data.web["$"]`,
+		`module.m["k\u00221"].terraform_data.r`: `module.m["k\"1"].terraform_data.r`,
+		"terraform_data.n[01]":                  "terraform_data.n[1]",
+		"terraform_data.n[1e0]":                 "terraform_data.n[1]",
 	} {
-		assert.True(t, ValidAddress(addr), addr)
+		got, ok := CanonicalAddress(addr)
+		assert.True(t, ok, addr)
+		assert.Equal(t, want, got, addr)
 	}
 	for _, addr := range []string{
 		"", "aws_instance", "aws_instance.", ".web", "aws_instance..web", "aws_instance.web.extra", "data.aws_ami.base", "data.foo",
 		"module.app", "module.app.aws_instance", "aws_instance.web[*]", "aws_instance.web[]", "aws_instance.web[a]", `aws_instance.web["a"`,
 		"aws_instance.web[0]x", "aws_instance[0].web", "module[0].app.aws_instance.web", "1aws.web", "aws_instance.9web", "aws_instance.web;rm",
+		`terraform_data.web["\q"]`, `terraform_data.web["${foo}"]`, `terraform_data.web["%{y}"]`, "terraform_data.n[1.5]",
+		"terraform_data.n[-1]", "terraform_data.n[0x1]", `terraform_data.web["a"].foo`, "terraform_data.n[0][1]",
 	} {
-		assert.False(t, ValidAddress(addr), addr)
+		_, ok := CanonicalAddress(addr)
+		assert.False(t, ok, addr)
 	}
 }
 
