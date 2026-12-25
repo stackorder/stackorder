@@ -52,6 +52,8 @@ apply:
   from_plan: false
   require_current_base: false
   max_parallel: 3
+  break_glass:
+    teams: [acme/sre-oncall]
 propagate:
   dependents: false
   cross_repo: plan
@@ -69,6 +71,9 @@ plan_output: summary
 	}
 	if c.Apply.Mode != v1.ApplyOnMerge || c.Apply.RequireApprovals != 2 || !c.Apply.FourEyes || c.Apply.FromPlanEnabled() || c.Apply.RequireCurrentBaseEnabled() || c.Apply.MaxParallel != 3 {
 		t.Fatalf("apply = %+v", c.Apply)
+	}
+	if c.Apply.BreakGlass == nil || len(c.Apply.BreakGlass.Teams) != 1 || c.Apply.BreakGlass.Teams[0] != "acme/sre-oncall" {
+		t.Fatalf("apply.break_glass = %+v", c.Apply.BreakGlass)
 	}
 	if c.Propagate.DependentsEnabled() || c.Propagate.CrossRepo != v1.CrossRepoPlan {
 		t.Fatalf("propagate = %+v", c.Propagate)
@@ -91,12 +96,16 @@ func TestParseErrors(t *testing.T) {
 		"version: 1\ntool: pulumi\n":         "tool",
 		"version: 1\napply:\n  mode: yolo\n": "apply.mode",
 		"version: 1\nplan_output: none\n":    "plan_output",
-		"version: 1\npropagate:\n  cross_repo: apply\n": "propagate.cross_repo",
-		"version: 1\ndrift:\n  schedule: \"nope\"\n":    "drift.schedule",
-		"version: 1\nunknown_key: true\n":               "unknown_key",
-		"version: 1\napply:\n  max_parallel: -1\n":      "max_parallel",
-		"version: 1\napply:\n  require_approvals: -1\n": "require_approvals",
-		"version: 1\nenvironments:\n  \"\": prod\n":     "empty path prefix",
+		"version: 1\npropagate:\n  cross_repo: apply\n":           "propagate.cross_repo",
+		"version: 1\ndrift:\n  schedule: \"nope\"\n":              "drift.schedule",
+		"version: 1\nunknown_key: true\n":                         "unknown_key",
+		"version: 1\napply:\n  max_parallel: -1\n":                "max_parallel",
+		"version: 1\napply:\n  require_approvals: -1\n":           "require_approvals",
+		"version: 1\nenvironments:\n  \"\": prod\n":               "empty path prefix",
+		"version: 1\napply:\n  break_glass: {}\n":                 "apply.break_glass.teams: name at least one team",
+		"version: 1\napply:\n  break_glass:\n    teams: []\n":     "apply.break_glass.teams: name at least one team",
+		"version: 1\napply:\n  break_glass:\n    teams: [\"\"]\n": "apply.break_glass.teams[0]: empty team",
+		"version: 1\napply:\n  break_glass:\n    users: [a]\n":    "users",
 	}
 	for src, want := range cases {
 		_, err := Parse([]byte(src))

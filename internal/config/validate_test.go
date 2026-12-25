@@ -182,6 +182,7 @@ func TestParseStackValidation(t *testing.T) {
 		{name: "stack state_lock for apply", src: "state_lock: { apply: false }\n", want: []string{"state_lock.apply: an apply always takes the state lock"}},
 		{name: "stack backend_config", src: "backend_config: [\"\"]\n", want: []string{"backend_config[0]: empty entry"}},
 		{name: "stack allowed_teams", src: "apply: { allowed_teams: [\"\"] }\n", want: []string{"apply.allowed_teams[0]: empty team"}},
+		{name: "break_glass is root only", src: "apply: { break_glass: { teams: [sre] } }\n", want: []string{"field break_glass not found"}},
 		{name: "empty plan_files glob", src: "apply: { plan_files: [\" \"] }\n", want: []string{"apply.plan_files[0]: empty glob"}},
 		{name: "absolute plan_files glob", src: "apply: { plan_files: [/tmp/x.zip] }\n", want: []string{`apply.plan_files[0]: "/tmp/x.zip" must be a stack relative glob`}},
 		{name: "invalid plan_files glob", src: "apply: { plan_files: [\"build/[a.zip\"] }\n", want: []string{`apply.plan_files[0]: "build/[a.zip" is not a valid glob`}},

@@ -117,8 +117,14 @@ type ApplyConfig struct {
 	FromPlan               *bool     `json:"from_plan,omitempty" yaml:"from_plan"`
 	// RequireCurrentBase refuses an apply when the default branch has
 	// commits the planned head lacks that change a stack being applied.
-	RequireCurrentBase *bool `json:"require_current_base,omitempty" yaml:"require_current_base"`
-	MaxParallel        int   `json:"max_parallel" yaml:"max_parallel"`
+	RequireCurrentBase *bool             `json:"require_current_base,omitempty" yaml:"require_current_base"`
+	MaxParallel        int               `json:"max_parallel" yaml:"max_parallel"`
+	BreakGlass         *BreakGlassConfig `json:"break_glass,omitempty" yaml:"break_glass"`
+}
+
+// BreakGlassConfig names the teams whose members may comment "stackorder break-glass".
+type BreakGlassConfig struct {
+	Teams []string `json:"teams" yaml:"teams"`
 }
 
 // FromPlanEnabled returns FromPlan with its default of true.
