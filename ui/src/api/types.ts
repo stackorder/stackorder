@@ -329,6 +329,16 @@ export interface PlanSummary {
   replaced?: string[];
   forgotten?: string[];
   output_changes?: number;
+  /** In a refresh-only plan, the managed resources changed outside Terraform or OpenTofu. */
+  drifts?: number;
+  drifted?: string[];
+}
+
+/** A plan a person requested with `stackorder plan --replace` or `--refresh-only`. */
+export interface PlanVariant {
+  replace?: string[];
+  refresh_only?: boolean;
+  requested_by?: string;
 }
 
 /** A stored check verdict. */
@@ -358,6 +368,7 @@ export interface RunStack {
   tool?: Tool;
   tool_version?: string;
   no_refresh?: boolean;
+  variant?: PlanVariant;
   plan_text?: string;
   truncated?: boolean;
   checks?: Check[];

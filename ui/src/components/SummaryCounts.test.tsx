@@ -14,6 +14,7 @@ describe('describeSummary', () => {
     [{ forgets: 3 }, '0 to add, 0 to change, 0 to destroy, 3 to forget'],
     [{ output_changes: 1 }, '0 to add, 0 to change, 0 to destroy, 1 output change'],
     [{ output_changes: 3 }, '0 to add, 0 to change, 0 to destroy, 3 output changes'],
+    [{ drifts: 2 }, '0 to add, 0 to change, 0 to destroy, 2 objects changed outside Terraform or OpenTofu'],
   ])('%j', (s, want) => {
     expect(describeSummary(summary(s))).toBe(want);
   });
@@ -54,6 +55,12 @@ describe('SummaryCounts', () => {
   it('counts output-only plans as changes', () => {
     render(<SummaryCounts summary={summary({ output_changes: 2 })} />);
     expect(screen.getByText('2 outputs')).toBeInTheDocument();
+    expect(screen.queryByText('No changes')).not.toBeInTheDocument();
+  });
+
+  it('counts drift and does not call a refresh-only plan that found drift empty', () => {
+    render(<SummaryCounts summary={summary({ drifts: 2 })} />);
+    expect(screen.getByText('2 changed outside')).toBeInTheDocument();
     expect(screen.queryByText('No changes')).not.toBeInTheDocument();
   });
 

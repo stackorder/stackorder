@@ -211,6 +211,47 @@ describe('RunPage', () => {
     expect(within(drawer).getByText(/Checked without refresh/)).toHaveTextContent(/TF_CLI_ARGS or TF_CLI_ARGS_plan made/);
   });
 
+  it('marks a requested replacement and names what the plan does not replace', async () => {
+    const replaced: Run = clone(run);
+    const eks = replaced.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (!eks) throw new Error('stack not found');
+    eks.variant = { replace: ['aws_instance.web', 'aws_instance.gone'], requested_by: 'alice' };
+    eks.summary = { adds: 0, changes: 0, destroys: 0, replaces: 1, replaced: ['aws_instance.web'] };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(replaced) : undefined) });
+    const card = (await screen.findByRole('heading', { name: 'stacks/prod/eks' })).closest('article');
+    const vpc = screen.getByRole('heading', { name: 'stacks/prod/vpc' }).closest('article');
+    if (!card || !vpc) throw new Error('stack cards not found');
+    expect(within(card).getByText(/replacement requested/)).toBeInTheDocument();
+    expect(within(vpc).queryByText(/replacement requested/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).getByText(/Replacement requested by alice/)).toBeInTheDocument();
+    const items = within(drawer)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent);
+    expect(items).toContain('aws_instance.web');
+    expect(items).toContain('aws_instance.gone (not replaced: the state holds no such resource instance)');
+  });
+
+  it('marks a refresh-only plan and counts what changed outside Terraform', async () => {
+    const refreshed: Run = clone(run);
+    const eks = refreshed.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (!eks) throw new Error('stack not found');
+    eks.variant = { refresh_only: true, requested_by: 'alice' };
+    eks.summary = { adds: 0, changes: 0, destroys: 0, replaces: 0, drifts: 2, drifted: ['aws_s3_bucket.old', 'aws_security_group.web'] };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(refreshed) : undefined) });
+    const card = (await screen.findByRole('heading', { name: 'stacks/prod/eks' })).closest('article');
+    if (!card) throw new Error('stack card not found');
+    expect(within(card).getByText(/refresh-only/)).toBeInTheDocument();
+    expect(within(card).getByText('2 changed outside')).toBeInTheDocument();
+    expect(within(card).queryByText('No changes')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).getByText(/Refresh-only plan requested by alice/)).toBeInTheDocument();
+    expect(within(drawer).getByText('Changed outside Terraform or OpenTofu')).toBeInTheDocument();
+    expect(within(drawer).getByText('aws_s3_bucket.old')).toBeInTheDocument();
+  });
+
   it('says nothing about refresh for a plan that refreshed', async () => {
     renderWithApp(page, { url });
     fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
