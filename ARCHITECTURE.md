@@ -761,7 +761,9 @@ sanitised to `[\w+=,.@-]` and 64 characters and passed as
 From `stackorder/actions` v1.5.0 each `run` job ends, whatever its result,
 by uploading its stack's result (key, environment, mode, wave, job status,
 drift, changes, plan summary, run attempt) as the artifact
-`stackorder-result-<wave>-<job index>`, and a `results` job with
+`stackorder-result-<namespace>-<wave>-<job index>`, where the `version`
+job picks `<namespace>` at random once per call so that two calls in one
+workflow run never mix their results, and a `results` job with
 `needs: [version, run]`, `if: always()` and `permissions: {}` merges them, in the order
 of `stacks`, into the workflow outputs `results`, `failed`, `failed-stacks`,
 `drifted`, `drifted-stacks` and `run-url`; a stack with no artifact is
