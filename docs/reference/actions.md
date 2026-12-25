@@ -181,6 +181,7 @@ Inputs: `server-url` (required), `aws-role-arn`, `aws-role-arn-map`, `aws-role-s
 Called from `stackorder-run.yml`, which the server dispatches once per wave and environment. A `version` job resolves the `stackorder` release once, then one job, `run`, fans out over the `stacks` input with `fail-fast: false` and `max-parallel`, named `<mode> wave <n> <key>`. Each job:
 
 - runs under `environment: ${{ matrix.environment }}` and in the concurrency group `stackorder-stack-<key>`, without cancel-in-progress, and from v1.4.0 with `queue: max`, so up to 100 jobs of a stack wait in the order they were queued instead of a later one replacing the one waiting. The group orders only the jobs the server dispatches; pull request plans from `plan.yml` run outside it and wait for the state lock instead (see [Waiting for the state lock](/configuration/workflows#state-lock));
+- from v1.5.0, in a re-run, first records its stack as `unknown` under the result artifact named below, so a re-run job that dies before it records a result never keeps an earlier attempt's;
 - fails before checkout unless `mode` is `plan`, `apply` or `drift`;
 - checks out `sha`, falling back to the entry's `sha`, then to the dispatched ref;
 - installs the entry's tool and `stackorder`, exports `env`, selects and assumes the AWS role, restores the [plugin cache](/configuration/workflows#plugin-cache) (from v1.3.2, only when the stack has a lock file);
@@ -230,7 +231,7 @@ From v1.5.0, for a job in the caller with `needs: run`; see [Routing results](/c
 | --- | --- |
 | `key`, `environment` | The stack key and the GitHub environment of its job, from its matrix entry |
 | `mode`, `wave` | The dispatch inputs, as passed |
-| `outcome` | `success`, `failure` or `cancelled`: the status of the stack's job once its `plan`, `apply` or `drift` step ended. `unknown` when the job left no result, such as a job cancelled while it waited for an environment's reviewers, when a re-run of all jobs left the stack only a result an earlier attempt recorded, and when a re-run of the failed jobs failed while every stack still has a successful result: then a result recorded by an earlier attempt may belong to the job that failed |
+| `outcome` | `success`, `failure` or `cancelled`: the status of the stack's job once its `plan`, `apply` or `drift` step ended. `unknown` when the job left no result, such as a job cancelled while it waited for an environment's reviewers or a re-run job that died before it recorded one, when a re-run of all jobs left the stack only a result an earlier attempt recorded, and when a re-run of the failed jobs failed while every stack still has a successful result: then a result recorded by an earlier attempt may belong to the job that failed |
 | `drifted` | `true` when a drift check found drift. Drift never fails a job, so this is where it shows |
 | `has_changes` | For a plan, the `plan` action's `has-changes`; for a drift check, `drifted`; for an apply, whether its summary counts any change |
 | `unconfirmed` | `true` when the server could not confirm a plan; `false` for applies and drift checks |
