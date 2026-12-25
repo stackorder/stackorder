@@ -50,7 +50,7 @@ instances:
 | `var_files` | list of paths | `[]` | `-var-file` values for plans, after the root's, relative to the stack directory. See [`var_files`](./instances#var-files). |
 | `env` | map of name to string or `{plan, apply, drift}` | `{}` | Environment variables for the tool and the hooks, over the root's. See [`env`](./instances#env). |
 | `tool` | `terraform` or `tofu` | root `tool` | The binary this stack runs with, and the files the scanner reads in its directory and its local modules: see [`tool`](./stackorder-yaml#top-level). |
-| `tool_version` | string | root `tool_version` | The tool version for this stack's plans and drift checks; an apply installs the [version that made the plan](/guide/how-it-works#tool-version). |
+| `tool_version` | string | root `tool_version`, else the version the stack declares | The tool version for this stack's plans and drift checks. Without it, and without a root `tool_version`, the stack plans with the version its nearest `.terraform-version` (`.opentofu-version`) or `.tool-versions` names, else with its `required_version`, else with the workflow's `tool-version`; see the [order of precedence](/guide/how-it-works#tool-version). An apply installs the [version that made the plan](/guide/how-it-works#tool-version). |
 | `environment` | string | from the root `environments` map | The GitHub environment this stack's applies run under. It may be a template. |
 | `apply.allowed_teams` | list of teams | root `apply.allowed_teams` | Who may request an apply that touches this stack, in the same form as the root key. A non-empty list replaces the root list. The server reads it from the default branch. |
 | `apply.plan_files` | list of globs | `[]` | Files the plan job writes that the apply of the saved plan needs, relative to the stack directory, such as a zip an `archive_file` data source builds into a git-ignored directory. See [`plan_files`](#plan-files). |
@@ -86,7 +86,8 @@ For each stack, and for each instance of a stack with instances, the effective s
 
 | Setting | Effective value |
 | --- | --- |
-| `tool`, `tool_version` | The stack's value if set, otherwise the root value. |
+| `tool` | The stack's value if set, otherwise the root value. |
+| `tool_version` | The stack's value if set, otherwise the root value, otherwise the nearest version file, otherwise the stack's `required_version` as a range; see [Tool version](/guide/how-it-works#tool-version). |
 | `plan_output` | The instance's value, else the stack's, else the root value. |
 | `workspace` | The instance's value, else the stack's; none when neither is set. |
 | `environment` | The instance's `environment`, else the stack's, else the most specific match in the root `environments` map, else the instance name, else `default`. |
