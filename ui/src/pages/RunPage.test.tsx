@@ -185,6 +185,39 @@ describe('RunPage', () => {
     expect(within(drawer).getByText('Planned with').nextElementSibling).toHaveTextContent(/^1\.10\.6$/);
   });
 
+  it('says which plans skipped refresh', async () => {
+    const withoutRefresh: Run = clone(run);
+    const eks = withoutRefresh.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (eks) eks.no_refresh = true;
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(withoutRefresh) : undefined) });
+    const card = (await screen.findByRole('heading', { name: 'stacks/prod/eks' })).closest('article');
+    const vpc = screen.getByRole('heading', { name: 'stacks/prod/vpc' }).closest('article');
+    if (!card || !vpc) throw new Error('stack cards not found');
+    expect(within(card).getByText(/without refresh/)).toBeInTheDocument();
+    expect(within(vpc).queryByText(/without refresh/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).getByText(/Planned without refresh/)).toBeInTheDocument();
+  });
+
+  it('says which drift checks skipped refresh', async () => {
+    const drift: Run = clone(run);
+    drift.mode = 'drift';
+    const eks = drift.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (eks) eks.no_refresh = true;
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(drift) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).getByText(/Checked without refresh/)).toBeInTheDocument();
+  });
+
+  it('says nothing about refresh for a plan that refreshed', async () => {
+    renderWithApp(page, { url });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    expect(within(drawer).queryByText(/without refresh/)).not.toBeInTheDocument();
+  });
+
   it('explains why a stack has no plan text', async () => {
     renderWithApp(page, { url });
     fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/apps' }));

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError } from '../api/client';
 import { useApi } from '../api/context';
-import { runSettled, runTerminal, type PlanSummary, type Run, type RunStack } from '../api/types';
+import { runSettled, runTerminal, type PlanSummary, type Run, type RunMode, type RunStack } from '../api/types';
 import { useResource } from '../api/useResource';
 import { Dialog } from '../components/Dialog';
 import { ErrorState, LOGIN_PATH } from '../components/ErrorState';
@@ -137,7 +137,34 @@ function PlanOutput({ runId, stack, jobUrl }: { runId: string; stack: RunStack; 
   );
 }
 
-function StackDetails({ runId, stack, onClose }: { runId: string; stack: RunStack; onClose: () => void }) {
+function NoRefreshNote({ mode }: { mode: RunMode }) {
+  if (mode === 'drift') {
+    return (
+      <p class="text-warning">
+        Checked without refresh: <code>-refresh=false</code> in <code>TF_CLI_ARGS</code> made this check compare the
+        configuration with the stored state only, so it cannot find changes made outside Terraform or OpenTofu.
+      </p>
+    );
+  }
+  return (
+    <p class="text-warning">
+      Planned without refresh: the plan was computed against the stored state, so changes made outside Terraform or
+      OpenTofu since the last refresh are neither shown nor corrected by the apply.
+    </p>
+  );
+}
+
+function StackDetails({
+  runId,
+  mode,
+  stack,
+  onClose,
+}: {
+  runId: string;
+  mode: RunMode;
+  stack: RunStack;
+  onClose: () => void;
+}) {
   const jobUrl = safeUrl(stack.job_url);
   return (
     <div class="drawer__body">
@@ -150,6 +177,7 @@ function StackDetails({ runId, stack, onClose }: { runId: string; stack: RunStac
       <p>
         <StatusBadge status={stack.status} /> <SummaryCounts summary={stack.summary} />
       </p>
+      {stack.no_refresh && <NoRefreshNote mode={mode} />}
       <dl class="kv">
         <dt>Wave</dt>
         <dd>{stack.wave}</dd>
@@ -255,6 +283,7 @@ function StackCard({ stack, onDetails }: { stack: RunStack; onDetails: () => voi
       <p class="stack-card__meta">
         {stack.environment ?? 'default'}
         {stack.reasons?.length ? ` · ${stack.reasons.map(humanize).join(', ')}` : ''}
+        {stack.no_refresh && <span class="text-warning"> · without refresh</span>}
       </p>
       <div class="stack-card__actions">
         {jobUrl && <a href={jobUrl}>Job log</a>}
@@ -508,6 +537,7 @@ function RunView({ id }: { id: string }) {
         {selectedStack && (
           <StackDetails
             runId={run.id}
+            mode={run.mode}
             stack={selectedStack}
             onClose={() => {
               setSelected(undefined);
