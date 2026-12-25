@@ -255,7 +255,7 @@ func TestOnMergeRepositoryOffersNoApplyCommand(t *testing.T) {
 			assert.Contains(t, sticky, "`"+command.Unlock.Usage()+"`")
 
 			e.comment(7, applier, "stackorder help")
-			assert.Equal(t, command.HelpText(onMerge), e.lastComment(7))
+			assert.Equal(t, command.HelpText(onMerge, false), e.lastComment(7))
 			assert.Equal(t, !onMerge, strings.Contains(e.lastComment(7), applyUsage))
 		})
 	}
@@ -266,7 +266,7 @@ func TestCommentCommands(t *testing.T) {
 	planRun := e.planned(7, headSHA)
 
 	e.comment(7, applier, "stackorder deploy everything")
-	assert.Equal(t, command.HelpText(false), e.lastComment(7), "an unknown verb gets the help")
+	assert.Equal(t, command.HelpText(false, false), e.lastComment(7), "an unknown verb gets the help")
 
 	cm := e.comment(7, applier, "please\nstackorder plan "+eks+" stacks/none")
 	assert.Equal(t, []string{gh.ReactionEyes, gh.ReactionRocket}, e.gh.Reactions(cm.ID))

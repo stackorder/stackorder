@@ -23,6 +23,8 @@ const (
 	Plan Verb = "plan"
 	// Apply applies the planned stacks wave by wave, or the named subset.
 	Apply Verb = "apply"
+	// BreakGlass applies like Apply past the review and check layers of the apply gate.
+	BreakGlass Verb = "break-glass"
 	// Cancel cancels the pull request's newest run still in progress.
 	Cancel Verb = "cancel"
 	// Unlock releases orchestration locks held by the pull request.
@@ -32,7 +34,7 @@ const (
 )
 
 // Verbs returns every verb in the order the help text lists them.
-func Verbs() []Verb { return []Verb{Plan, Apply, Cancel, Unlock, Help} }
+func Verbs() []Verb { return []Verb{Plan, Apply, BreakGlass, Cancel, Unlock, Help} }
 
 // OnMergeNote tells the readers of a repository that applies on merge how
 // its apply starts and that Apply is refused there.
@@ -40,24 +42,26 @@ const OnMergeNote = "This repository applies on merge (`apply.mode: on_merge`): 
 
 // Offered returns the verbs a repository accepts, in the order the help text
 // lists them: every verb, less Apply when the repository applies on merge.
-func Offered(onMerge bool) []Verb {
-	if !onMerge {
-		return Verbs()
-	}
-	return slices.DeleteFunc(Verbs(), func(v Verb) bool { return v == Apply })
+func Offered(onMerge, breakGlass bool) []Verb {
+	return slices.DeleteFunc(Verbs(), func(v Verb) bool {
+		return v == Apply && onMerge || v == BreakGlass && (onMerge || !breakGlass)
+	})
 }
 
 // Valid reports whether v is one of the known verbs.
 func (v Verb) Valid() bool {
 	switch v {
-	case Plan, Apply, Cancel, Unlock, Help:
+	case Plan, Apply, BreakGlass, Cancel, Unlock, Help:
 		return true
 	}
 	return false
 }
 
 // TakesStacks reports whether the verb accepts stack keys.
-func (v Verb) TakesStacks() bool { return v == Plan || v == Apply || v == Unlock }
+func (v Verb) TakesStacks() bool { return v == Plan || v == Apply || v == BreakGlass || v == Unlock }
+
+// TakesReason reports whether the lines after the command are its reason.
+func (v Verb) TakesReason() bool { return v == BreakGlass }
 
 // Usage returns the command synopsis, such as "stackorder apply [stack…]".
 func (v Verb) Usage() string {
@@ -74,6 +78,8 @@ func (v Verb) Description() string {
 		return "Re-plan every affected stack, or only the named ones"
 	case Apply:
 		return "Apply the planned stacks wave by wave; a named subset still honours dependency order"
+	case BreakGlass:
+		return "Apply like `stackorder apply` past missing approvals, four eyes, code owner review and failed checks, with the reason on the lines below the command (members of an `apply.break_glass` team only; audited)"
 	case Cancel:
 		return "Cancel this pull request's newest plan or apply still in progress; stacks already applying finish (write permission required)"
 	case Unlock:
@@ -94,7 +100,8 @@ type Command struct {
 	// the server refuses it rather than widening the command to every stack.
 	Stacks []string
 	// Raw is the matching comment line with surrounding whitespace removed.
-	Raw string
+	Raw    string
+	Reason string
 }
 
 // String renders the command in its canonical form, such as
@@ -122,7 +129,8 @@ func (c Command) RoundTrips() bool {
 // enclosing backticks are dropped. ok is false when no line matches.
 func Parse(body string) (cmd *Command, ok bool) {
 	var fence fenceState
-	for _, line := range strings.Split(body, "\n") {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
 		if fence.open {
 			if fence.closes(line) {
 				fence = fenceState{}
@@ -142,6 +150,9 @@ func Parse(body string) (cmd *Command, ok bool) {
 			continue
 		}
 		if c, matched := parseLine(trimmed); matched {
+			if c.Verb.TakesReason() {
+				c.Reason = strings.TrimSpace(strings.Join(lines[i+1:], "\n"))
+			}
 			return c, true
 		}
 	}
@@ -239,7 +250,7 @@ func runLength(s string, c byte) int {
 
 // HelpText returns the Markdown reply to "stackorder help" in a repository
 // that applies before merge or, when onMerge is true, on merge.
-func HelpText(onMerge bool) string {
+func HelpText(onMerge, breakGlass bool) string {
 	var b strings.Builder
 	b.WriteString("**Stackorder commands**\n\n")
 	b.WriteString("Post a command on a line of its own in a pull request comment. ")
@@ -247,7 +258,7 @@ func HelpText(onMerge bool) string {
 	b.WriteString("with `:instance` appended to name one instance of the directory; ")
 	b.WriteString("without keys a command covers every affected stack.\n\n")
 	b.WriteString("| Command | What it does |\n| --- | --- |\n")
-	for _, v := range Offered(onMerge) {
+	for _, v := range Offered(onMerge, breakGlass) {
 		b.WriteString("| `" + v.Usage() + "` | " + v.Description() + " |\n")
 	}
 	if onMerge {

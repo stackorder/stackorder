@@ -172,7 +172,7 @@ func aggregateLine(run v1.Run, stacks []v1.RunStack, p phase) string {
 }
 
 func stickyFooter(o Options) string {
-	verbs := command.Offered(o.ApplyOnMerge)
+	verbs := command.Offered(o.ApplyOnMerge, false)
 	usages := make([]string, 0, len(verbs))
 	for _, v := range verbs {
 		usages = append(usages, code(v.Usage()))
