@@ -1472,7 +1472,7 @@ func (s *Service) HandleDeploymentProtectionRule(ctx context.Context, ev *gh.Dep
 		layers |= layerApprovals
 	}
 	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: run.PRNumber, requester: run.RequestedBy,
-		layers: layers, reviewSHA: run.SHA, stacks: stacks, breakGlass: run.BreakGlass != nil})
+		layers: layers, reviewSHA: run.SHA, stacks: stacks, breakGlass: run.BreakGlass != nil, recorded: true})
 	if err != nil {
 		return err
 	}

@@ -52,6 +52,7 @@ type gateInput struct {
 	stacks     []store.RunStack
 	unapplied  bool
 	breakGlass bool
+	recorded   bool
 }
 
 type gateResult struct {
@@ -150,11 +151,13 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		for _, reason := range pullStateRefusals(pull) {
 			res.failures = append(res.failures, report.GateFailure{Layer: report.LayerApprovals, Reason: reason})
 		}
-		f, err := s.gateReviews(ctx, in, cfg, pull, res.keys)
-		if err != nil {
-			return res, err
+		if !in.skipsOverridable() {
+			f, err := s.gateReviews(ctx, in, cfg, pull, res.keys)
+			if err != nil {
+				return res, err
+			}
+			res.overridable(in, f)
 		}
-		res.overridable(in, f)
 	}
 	if in.layers&layerPlans != 0 && pull != nil {
 		overtaken, err := res.view.overtaken(ctx, s.st, in.pr)
@@ -203,7 +206,7 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 			res.failures = append(res.failures, f...)
 		}
 	}
-	if in.layers&layerChecks != 0 {
+	if in.layers&layerChecks != 0 && !in.skipsOverridable() {
 		res.overridable(in, gateChecks(res.view, res.keys))
 	}
 	if in.layers&layerLocks != 0 {
@@ -215,6 +218,8 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 	}
 	return res, nil
 }
+
+func (in gateInput) skipsOverridable() bool { return in.breakGlass && in.recorded }
 
 func (r *gateResult) overridable(in gateInput, f []report.GateFailure) {
 	if in.breakGlass {
