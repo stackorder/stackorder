@@ -1292,8 +1292,9 @@ commit's plans are `planned`, every row is a planned no-op and no named
 check failed), `staleNoopKeys` finds no stale row (with the setting on it
 checks every planned no-op, not only `applied` ones) and the newest comment
 apply of the head SHA, if any, is `applied`, `failed` or a settled
-`cancelled` and every row's plan started after it settled
-(`emptyPlansOnly`, `planView.plannedAfter`); a failed or out-of-date plan
+`cancelled` and every row's plan run was created after it settled
+(`emptyPlansOnly`, `planView.plannedAfter`; a row's `started_at` is when
+the server heard of its job, so it cannot show when planning began); a failed or out-of-date plan
 roll-up keeps its conclusion. Once that no longer holds, as when a plan of
 the same head SHA finds changes, `withdrawPassedApplyChecks` turns each
 `stackorder/apply` a plan run of the head SHA carries, and no newer comment

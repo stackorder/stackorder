@@ -63,13 +63,9 @@ func (v planView) plannedAfter(apply store.Run) bool {
 	for _, r := range v.runs {
 		created[r.ID] = r.CreatedAt
 	}
+	// A row's started_at is when the server heard of its job, so only the run's creation bounds when planning began.
 	for _, key := range v.keys() {
-		rs := v.stored[key]
-		started := created[rs.RunID]
-		if rs.StartedAt != nil {
-			started = *rs.StartedAt
-		}
-		if !started.After(*settled) {
+		if !created[v.stored[key].RunID].After(*settled) {
 			return false
 		}
 	}

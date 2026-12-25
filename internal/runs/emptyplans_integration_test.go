@@ -238,3 +238,26 @@ func TestAnEmptyPlanOfAStackAnApplyStillDeploysKeepsTheApplyCheckPending(t *test
 	}
 	assert.Empty(t, e.applyChecksAt(newHeadSHA), "the earlier apply may still deploy vpc, so its empty plan is out of date")
 }
+
+func TestAPlanRequestedBeforeAFailedApplyFinishedKeepsTheApplyCheckPending(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(7, headSHA, map[string]int{eks: 1})
+	planned := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	failed := e.applyRun(7)
+	ds := e.dispatchesFrom(planned)
+	require.Len(t, ds, 1)
+
+	job, runID, resp := e.startPlan(7, headSHA, vpc+"/main.tf")
+	e.reportAll(ds[0], map[string]bool{eks: false})
+	require.Equal(t, v1.RunFailed, e.run(failed.ID).Status)
+	e.clock.Set(time.Now().Add(time.Minute))
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, headSHA, 0))
+		require.NoError(t, err)
+	}
+	checks := e.applyChecksAt(headSHA)
+	require.NotEmpty(t, checks)
+	assert.NotEqual(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion,
+		"a plan run created while the apply ran may have read the state before it failed")
+}
