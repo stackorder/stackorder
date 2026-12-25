@@ -1,0 +1,15 @@
+### Stackorder plan: `stacks/prod/app`
+
+**Result:** success · **Exit code:** 2
+
+**Replace (requested):** `aws_instance.web`. The plan forces these resources to be replaced (`-replace`), whatever the configuration says; the next plan of the stack, after a push or a `stackorder plan` without the option, is an ordinary one.
+
+0 to add, 0 to change, 0 to destroy, 1 to replace.
+
+| Add | Change | Destroy | Replace |
+| ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 1 |
+
+**To replace (1)**
+
+- `aws_instance.web`

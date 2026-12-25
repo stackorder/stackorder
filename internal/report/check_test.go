@@ -37,6 +37,14 @@ func TestStackCheckGolden(t *testing.T) {
 	}
 	noRefresh := stacks[0]
 	noRefresh.NoRefresh = true
+	replace := stacks[0]
+	replace.Variant = &v1.PlanVariant{Replace: []string{"aws_instance.web", "aws_instance.gone"}, RequestedBy: "alice"}
+	replace.Summary = &v1.PlanSummary{Replaces: 1, Replaced: []string{"aws_instance.web"}}
+	refreshOnly := stacks[1]
+	refreshOnly.Variant = &v1.PlanVariant{RefreshOnly: true, RequestedBy: "alice"}
+	refreshOnly.Summary = &v1.PlanSummary{Drifts: 2, Drifted: []string{"aws_s3_bucket.old", "aws_security_group.web"}, OutputChanges: 1}
+	appliedRefresh := refreshOnly
+	appliedRefresh.Status = v1.StackApplied
 	driftRun := baseRun(v1.RunPlanned, stacks...)
 	driftRun.Mode = v1.ModeDrift
 	driftNoRefresh := stacks[1]
@@ -65,6 +73,9 @@ func TestStackCheckGolden(t *testing.T) {
 		"check_stack_superseded":       {baseRun(v1.RunSuperseded, stacks[0], planning), planning, testOpts},
 		"check_stack_overtaken":        {baseRun(v1.RunPlanned, stacks...), stacks[0], overtakenOpts()},
 		"check_stack_no_refresh":       {baseRun(v1.RunPlanned, stacks...), noRefresh, testOpts},
+		"check_stack_replace":          {baseRun(v1.RunPlanned, stacks...), replace, testOpts},
+		"check_stack_refresh_only":     {baseRun(v1.RunPlanned, stacks...), refreshOnly, testOpts},
+		"check_stack_applied_refresh":  {applyRun(v1.RunApplied, appliedRefresh), appliedRefresh, testOpts},
 		"check_stack_drift_no_refresh": {driftRun, driftNoRefresh, testOpts},
 	}
 	for name, tc := range tests {

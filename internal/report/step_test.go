@@ -25,6 +25,10 @@ func TestStepSummaryGolden(t *testing.T) {
 		"step_drift_clean":        {v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}}, "stacks/prod/vpc"},
 		"step_plan_no_refresh": {v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultSuccess, ExitCode: 2, HasChanges: true, Summary: &v1.PlanSummary{Adds: 1, Added: []string{"aws_route53_record.www"}},
 			JobURL: jobBase + "101", NoRefresh: new(true)}, "stacks/prod/dns"},
+		"step_plan_refresh_only": {v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultSuccess, ExitCode: 2, HasChanges: true,
+			Summary: &v1.PlanSummary{Drifts: 1, Drifted: []string{"aws_s3_bucket.old"}}, Variant: &v1.PlanVariant{RefreshOnly: true}}, "stacks/prod/dns"},
+		"step_plan_replace": {v1.StackResult{Mode: v1.ModePlan, Status: v1.ResultSuccess, ExitCode: 2, HasChanges: true,
+			Summary: &v1.PlanSummary{Replaces: 1, Replaced: []string{"aws_instance.web"}}, Variant: &v1.PlanVariant{Replace: []string{"aws_instance.web"}}}, "stacks/prod/app"},
 		"step_drift_no_refresh": {v1.StackResult{Mode: v1.ModeDrift, Status: v1.ResultSuccess, Summary: &v1.PlanSummary{}, NoRefresh: new(true)}, "stacks/prod/dns"},
 	}
 	for name, tc := range tests {
