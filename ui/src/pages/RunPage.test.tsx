@@ -42,6 +42,32 @@ describe('RunPage', () => {
     expect(screen.queryByText(/Refreshing every/)).not.toBeInTheDocument();
   });
 
+  it('says when an apply broke glass, with its reason and the gate failures it overrode', async () => {
+    const broke = clone(run);
+    broke.requested_by = 'alice';
+    broke.break_glass = {
+      reason: 'INC-42: NAT gateway down.\nThe on-call engineer is the only reviewer.',
+      overridden: [
+        { layer: 2, name: 'four eyes', reason: 'alice opened this pull request' },
+        { layer: 4, stacks: ['stacks/prod/vpc'], reason: 'check `policy` failed' },
+      ],
+    };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(broke) : undefined) });
+    const section = await screen.findByRole('region', { name: 'Break-glass apply' });
+    expect(section).toHaveTextContent('alice started this apply with stackorder break-glass past the apply gate failures below.');
+    expect(section.querySelector('blockquote')?.textContent).toBe('INC-42: NAT gateway down.\nThe on-call engineer is the only reviewer.');
+    expect(within(section).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Layer 2, four eyes: alice opened this pull request',
+      'Layer 4 (stacks/prod/vpc): check `policy` failed',
+    ]);
+  });
+
+  it('shows no break-glass section on an ordinary run', async () => {
+    renderWithApp(page, { url });
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('region', { name: 'Break-glass apply' })).not.toBeInTheDocument();
+  });
+
   it('links the PR and commit on the GitHub host of the job logs, not the run page URL', async () => {
     const ghes = clone(run);
     for (const s of ghes.stacks ?? []) if (s.job_url) s.job_url = s.job_url.replace('https://github.com', 'https://ghe.acme.dev');
