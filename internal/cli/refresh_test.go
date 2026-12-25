@@ -118,6 +118,7 @@ func TestRefreshOfPlanAndDrift(t *testing.T) {
 				}
 			}
 			assert.Equal(t, tt.wantNoRefresh, fs.lastResult().Result.WithoutRefresh())
+			assert.Equal(t, tt.wantNoRefresh, strings.Contains(h.stepSummary(), " without refresh:**"), h.stepSummary())
 			if tt.wantWarning {
 				assert.Contains(t, r.stderr, driftWarning)
 			} else {
@@ -187,6 +188,7 @@ func TestRefreshOfApply(t *testing.T) {
 				assert.NotContains(t, h.tfCommands(), "plan")
 			}
 			assert.Equal(t, tt.wantNoRefresh, fs.lastResult().Result.NoRefresh)
+			assert.Equal(t, fs.lastResult().Result.WithoutRefresh(), strings.Contains(h.stepSummary(), "**Planned without refresh:**"), h.stepSummary())
 		})
 	}
 }

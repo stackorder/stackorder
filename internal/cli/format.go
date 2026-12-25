@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/report"
 )
 
 const maxSummaryAddresses = 50
@@ -198,6 +199,9 @@ func stackMarkdown(mode v1.RunMode, key string, res *v1.StackResult, note string
 	fmt.Fprintf(&b, "### stackorder %s: `%s`\n\n", mode, key)
 	if note != "" {
 		b.WriteString("> " + note + "\n\n")
+	}
+	if res.WithoutRefresh() {
+		b.WriteString(report.NoRefreshNote(mode) + "\n\n")
 	}
 	if res.Status != v1.ResultSuccess {
 		fmt.Fprintf(&b, "**%s** (exit code %d)\n", res.Status, res.ExitCode)
