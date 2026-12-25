@@ -474,7 +474,7 @@ func (f *lockTimeoutFlag) parse(cmd *cobra.Command) (*time.Duration, error) {
 // again, except a --lock-timeout given on the command line, which is passed
 // even when it is 0. A -lock they carry decides whether the command locks.
 func (s *session) lockOptions(command string) (*bool, *time.Duration) {
-	flags := cliFlags(append(shellFields(s.toolEnv(envCLIArgs+"_"+command)), shellFields(s.toolEnv(envCLIArgs))...))
+	flags := s.envCLIFlags(command)
 	envLock, envSetsLock := cliBool(flags, "lock")
 	switch {
 	case !envSetsLock && !s.st.eff.StateLockFor(s.mode):
@@ -490,6 +490,11 @@ func (s *session) lockOptions(command string) (*bool, *time.Duration) {
 		return nil, &d
 	}
 	return nil, nil
+}
+
+// envCLIFlags returns the flags TF_CLI_ARGS_<command> and TF_CLI_ARGS pass, in the order the tool reads them.
+func (s *session) envCLIFlags(command string) []string {
+	return cliFlags(append(shellFields(s.toolEnv(envCLIArgs+"_"+command)), shellFields(s.toolEnv(envCLIArgs))...))
 }
 
 var cliValueFlags = map[string]bool{
@@ -548,7 +553,22 @@ func shellFields(s string) []string {
 
 func (s *session) planOptions(out string, varFiles []string) tf.PlanOptions {
 	lock, timeout := s.lockOptions("plan")
-	return tf.PlanOptions{Out: out, DetailedExitCode: true, VarFiles: varFiles, Lock: lock, LockTimeout: timeout}
+	opts := tf.PlanOptions{Out: out, DetailedExitCode: true, VarFiles: varFiles, Lock: lock, LockTimeout: timeout}
+	if !s.st.eff.RefreshFor(s.mode) {
+		opts.Refresh = tf.Bool(false)
+	}
+	return opts
+}
+
+// envSkipsRefresh reports whether TF_CLI_ARGS or TF_CLI_ARGS_plan pass -refresh=false.
+func (s *session) envSkipsRefresh() bool {
+	refresh, set := cliBool(s.envCLIFlags("plan"), "refresh")
+	return set && !refresh
+}
+
+// plansWithoutRefresh reports whether the plans of the session skip refreshing state.
+func (s *session) plansWithoutRefresh() bool {
+	return !s.st.eff.RefreshFor(s.mode) || s.envSkipsRefresh()
 }
 
 func (s *session) init(ctx context.Context, r *tf.Runner) error {

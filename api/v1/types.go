@@ -556,6 +556,8 @@ type StackResult struct {
 	// ReplanRefused is set when the CLI refused to apply the new plan it made
 	// after the stacks in replan_after applied; Summary and PlanText are that plan's.
 	ReplanRefused bool `json:"replan_refused,omitempty"`
+	// NoRefresh is set when the plan the job made skipped refreshing state.
+	NoRefresh bool `json:"no_refresh,omitempty"`
 }
 
 // MaxResultBytes is the largest StackResult body the server accepts.

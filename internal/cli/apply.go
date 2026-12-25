@@ -304,11 +304,13 @@ func (s *session) apply(ctx context.Context, sha, planFlag string, row *v1.RunSt
 		}
 	case saved:
 		why := fmt.Sprintf("apply.from_plan is false, so %s is planned again instead of applying %s; the new plan must match the recorded one", s.key, oc.planFile)
+		oc.res.NoRefresh = s.plansWithoutRefresh()
 		if p, err = s.replan(ctx, r, oc.planFile, jsonFile, fresh, recorded, why); err != nil {
 			return err
 		}
 	default:
 		why := fmt.Sprintf("the plan file for %s is not available; planning again and comparing with the recorded plan", s.key)
+		oc.res.NoRefresh = s.plansWithoutRefresh()
 		if p, err = s.replan(ctx, r, oc.planFile, jsonFile, fresh, recorded, why); err != nil {
 			return err
 		}
@@ -391,6 +393,7 @@ func (s *session) replanAfterUpstream(ctx context.Context, r *tf.Runner, oc *app
 		name := v1.PlanArtifactNameWithin(s.key, cmp.Or(sha, "local"), maxFileNameLength-len(".replanned.tfplan"))
 		newFile = filepath.Join(dir, name+".replanned.tfplan")
 	}
+	oc.res.NoRefresh = s.plansWithoutRefresh()
 	if _, err := r.Plan(ctx, s.planOptions(newFile, varFiles)); err != nil {
 		return nil, err
 	}
