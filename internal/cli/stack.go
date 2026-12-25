@@ -237,6 +237,8 @@ type session struct {
 	unwatch  func()
 	// lockTimeout is the --lock-timeout flag; nil when it was not given.
 	lockTimeout *time.Duration
+	// variant is the plan variant the session plans with; nil for an ordinary plan.
+	variant *v1.PlanVariant
 
 	tool        v1.Tool
 	bin         string
@@ -554,10 +556,53 @@ func shellFields(s string) []string {
 func (s *session) planOptions(out string, varFiles []string) tf.PlanOptions {
 	lock, timeout := s.lockOptions("plan")
 	opts := tf.PlanOptions{Out: out, DetailedExitCode: true, VarFiles: varFiles, Lock: lock, LockTimeout: timeout}
-	if !s.st.eff.RefreshFor(s.mode) {
+	if s.variant != nil {
+		opts.Replace, opts.RefreshOnly = s.variant.Replace, s.variant.RefreshOnly
+	}
+	if !s.st.eff.RefreshFor(s.mode) && !opts.RefreshOnly {
 		opts.Refresh = tf.Bool(false)
 	}
 	return opts
+}
+
+func (s *session) refreshOnly() bool { return s.variant != nil && s.variant.RefreshOnly }
+
+// summarize digests a plan the session made or is applying, reading its
+// drift when it is a refresh-only plan.
+func (s *session) summarize(p *tfjson.Plan) v1.PlanSummary {
+	if s.refreshOnly() {
+		return tf.SummarizeRefreshOnly(p)
+	}
+	return tf.Summarize(p)
+}
+
+func (s *session) addressSet(p *tfjson.Plan) []string {
+	if s.refreshOnly() {
+		return tf.RefreshOnlyAddressSet(p)
+	}
+	return tf.AddressSet(p)
+}
+
+func (s *session) noChanges(p *tfjson.Plan) bool {
+	if s.refreshOnly() {
+		return tf.NoRefreshOnlyChanges(p)
+	}
+	return tf.NoChanges(p)
+}
+
+func (s *session) sameChanges(a, b *tfjson.Plan) bool {
+	if s.refreshOnly() {
+		return tf.SameRefreshOnlyChanges(a, b)
+	}
+	return tf.SameChanges(a, b)
+}
+
+// echoedVariant is the variant a result reports its job planned with.
+func (s *session) echoedVariant() *v1.PlanVariant {
+	if !s.variant.Active() {
+		return nil
+	}
+	return &v1.PlanVariant{Replace: s.variant.Replace, RefreshOnly: s.variant.RefreshOnly}
 }
 
 // envSkipsRefresh reports whether TF_CLI_ARGS or TF_CLI_ARGS_plan pass -refresh=false.
@@ -568,7 +613,7 @@ func (s *session) envSkipsRefresh() bool {
 
 // plansWithoutRefresh reports whether the plans of the session skip refreshing state.
 func (s *session) plansWithoutRefresh() bool {
-	return !s.st.eff.RefreshFor(s.mode) || s.envSkipsRefresh()
+	return (!s.st.eff.RefreshFor(s.mode) && !s.refreshOnly()) || s.envSkipsRefresh()
 }
 
 func (s *session) noRefreshMark() *bool {
