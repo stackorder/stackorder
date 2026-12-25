@@ -155,6 +155,49 @@ func TestRefreshOnlyIsAcceptedForAnAffectedStackWithoutChanges(t *testing.T) {
 	assert.True(t, runStackOf(t, e.run(d.Inputs["run_id"]), apps).Variant.RefreshOnly)
 }
 
+func TestRefreshOnlyIsRefusedForAChangedStackTheWorkflowLeftOut(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	changed := []string{"modules/vpc/main.tf", other + "/main.tf"}
+	e.gh.SetFiles(repoName, 7, changed)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: testGraph(headSHA), ChangedPaths: changed, Stacks: []string{vpc}})
+	require.NoError(t, err)
+	for _, a := range resp.Affected {
+		require.NotEqual(t, other, a.Key, "the workflow resolved a subset without the changed stack")
+		_, err := e.svc.RecordResult(e.ctx, job.p, created.RunID, a.Key, planResult(a.Key, headSHA, 1))
+		require.NoError(t, err)
+	}
+
+	e.comment(7, applier, "stackorder plan --refresh-only "+other)
+	refusal := e.lastComment(7)
+	assert.Contains(t, refusal, "This pull request changes `"+other+"`, which has no plan of 3333333 yet")
+	assert.Contains(t, refusal, "Comment `stackorder plan "+other+"` first")
+	assert.Empty(t, e.gh.Dispatches(), "a refresh-only plan of a changed stack without a plan dispatches nothing")
+
+	d := e.requestPlan(7, "stackorder plan "+other)
+	assert.Equal(t, v1.StackPlanned, e.reportPlan(d, other, planResult(other, headSHA, 1)).Status)
+	e.succeedJobs(d)
+	e.comment(7, applier, "stackorder plan --refresh-only "+other)
+	assert.Contains(t, e.lastComment(7), "The current plan of `"+other+"` at 3333333 proposes resource changes",
+		"a plan requested by name of a stack the pull request changes still holds its changes")
+	assert.Len(t, e.gh.Dispatches(), 1)
+}
+
+func TestRefreshOnlyIsRefusedWhenThePullRequestFilesAreTruncated(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, headSHA)
+	e.gh.SetPull(repoName, gh.PullRequest{
+		Number: 7, Title: "change", State: gh.IssueOpen, HeadSHA: headSHA, HeadRef: "feature", BaseSHA: baseSHA,
+		User: gh.User{Login: author}, Mergeable: ptr(true), MergeableState: "clean", ChangedFiles: 3001,
+	})
+	e.comment(7, applier, "stackorder plan --refresh-only "+other)
+	assert.Contains(t, e.lastComment(7), "the server cannot tell whether it changes the named stacks")
+	assert.Empty(t, e.gh.Dispatches())
+}
+
 func TestInvalidPlanOptionsAreRefused(t *testing.T) {
 	for _, tt := range []struct {
 		body, refusal string
