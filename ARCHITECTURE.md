@@ -199,7 +199,8 @@ dependencies.
   after the App of a deployment is replaced — the server creates a fresh one
   rather than give up; a rate limit or a 5xx is transient and never does. A
   `comment_id` of 0 marks a terminal run that has no comment and gets none,
-  not a live run whose comment is suppressed.
+  not a live run whose comment is suppressed; a break-glass run is never
+  marked so, as its comment carries the announcement.
 - Plan artifact name: `v1.PlanArtifactName(key, sha)`, i.e.
   `stackorder-plan-<slug>-<sha>`, where `v1.StackKeySlug(key)` is the key
   with `/` and `:` replaced by `-`, then `-` and the first 8 hex characters
@@ -1406,12 +1407,16 @@ state (`pullStateRefusals`) and layers 3 and 5 still refuse. With
 something overridden, `startApply` stores `runs.break_glass` (migration
 0026: the reason and the overridden failures) with the run and writes the
 `break_glass_apply` audit entry in the transaction that creates it, then
-counts `stackorder_break_glass_applies_total` and posts
-`report.BreakGlassComment` before it dispatches wave 0; with nothing
-overridden the command is an ordinary apply and records none of these.
-`HandleDeploymentProtectionRule` gates a run with `break_glass` set the
-same way and ignores what it overrides, so layers 1 and 2 as rechecked
-there need the break-glass team and the pull request's state only.
+counts `stackorder_break_glass_applies_total` before it dispatches wave
+0; with nothing overridden the command is an ordinary apply and records
+none of these. `report.RunComment` renders `runs.break_glass` as the
+announcement in the run's comment, so the render retries of the run
+deliver it, and `checkWriter.runComment` creates that comment for a
+break-glass run even once it is terminal.
+`HandleDeploymentProtectionRule` gates a run with `break_glass` set with
+`gateInput.recorded`, which skips `gateReviews` and layer 4, so layers 1
+and 2 as rechecked there need the break-glass team and the pull
+request's state only, and read no reviews.
 In `on_merge` repositories `stackorder apply` comments are refused; the
 merge evaluates layers 1 (with the merger), 3, 4 and 5, applies the merge
 commit with the head commit's plans, and releases the locks on completion.

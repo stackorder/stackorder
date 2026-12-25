@@ -234,10 +234,10 @@ When the gate finds nothing to override, the command is an ordinary apply. Other
 
 - records the reason and the overridden failures on the run, shown on its page in the web UI and as `break_glass` on the [run](/reference/api#runs) in the API;
 - writes a `break_glass_apply` [audit](/reference/api#audit) entry with the repository, pull request, head commit, stacks, run, reason and overridden failures;
-- posts a comment on the pull request that names the requester, quotes the reason and lists the overridden failures;
+- says in the apply's comment on the pull request that it bypassed the gate, naming the requester, quoting the reason and listing the overridden failures, and posts that comment again if GitHub refused it, even after the apply finished;
 - counts it in `stackorder_break_glass_applies_total`.
 
-The [deployment protection rule](#layer-4) approves the jobs of a break-glass apply while the requester is still in a `break_glass.teams` team and passes layer 1, and the pull request is still open, ready for review and mergeable; it does not check its reviews. It checks every other apply's reviews as before, whoever requested it.
+The [deployment protection rule](#layer-4) approves the jobs of a break-glass apply while the requester is still in a `break_glass.teams` team and passes layer 1, and the pull request is still open, ready for review and mergeable; it does not read its reviews, so a failing reviews or code owners call at GitHub does not hold the job. It checks every other apply's reviews as before, whoever requested it.
 
 The override covers only these server-side checks. Required reviewers on the environment ([layer 3](#layer-3)) and the trust policy ([layer 5](#layer-5)) still hold, and are the hard stop. On an environment with required reviewers, list the break-glass team among them, so that someone in the room can still approve the job.
 
