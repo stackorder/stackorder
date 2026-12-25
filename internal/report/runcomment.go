@@ -13,11 +13,12 @@ func RunMarker(runID string) string { return "<!-- stackorder:run:" + runID + " 
 // RunComment renders the pull request comment that tracks one apply run,
 // posted when its first wave is dispatched and edited as it progresses.
 // Its first line is RunMarker(run.ID). It shows the run's status, pending
-// environment approvals, a row per stack and the warnings; plan output
+// environment approvals, a row per stack, the warnings and, for a
+// break-glass apply, its reason and overridden failures; plan output
 // stays in the sticky comment. The comment stays under MaxComment bytes.
 func RunComment(run v1.Run, o Options) string {
 	stacks := sortedStacks(run.Stacks)
-	head := RunMarker(run.ID) + "\n" + runHead(Escape(o.name())+" apply", run, stacks, o) + originLine(run)
+	head := RunMarker(run.ID) + "\n" + runHead(Escape(o.name())+" apply", run, stacks, o) + originLine(run) + breakGlassSection(run)
 	approvals := approvalsSection(o)
 	warnings := warningsSection(run.Warnings)
 	table := ""

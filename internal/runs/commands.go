@@ -475,7 +475,7 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 		keys: res.keys, trigger: v1.TriggerComment, requester: login,
 	}
 	if len(res.overridden) > 0 {
-		req.breakGlass = &breakGlassApply{command: cmd.String(), record: v1.BreakGlass{Reason: cmd.Reason, Overridden: v1Failures(res.overridden)}, failures: res.overridden}
+		req.breakGlass = &v1.BreakGlass{Reason: cmd.Reason, Overridden: v1Failures(res.overridden)}
 	}
 	run, failures, err := s.startApply(ctx, req)
 	var frozen *frozenError
@@ -521,7 +521,7 @@ type applyRequest struct {
 	keys       []string
 	trigger    v1.Trigger
 	requester  string
-	breakGlass *breakGlassApply
+	breakGlass *v1.BreakGlass
 }
 
 func markReplans(req applyRequest, g *v1.Graph, prior applyView, rows []store.RunStack) {
@@ -644,9 +644,7 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 		params := store.CreateRunParams{
 			RepoID: req.repo.ID, SHA: req.sha, BaseSHA: req.baseSHA, PRNumber: req.pr,
 			Trigger: req.trigger, Mode: v1.ModeApply, Status: v1.RunPending, RequestedBy: req.requester,
-		}
-		if req.breakGlass != nil {
-			params.BreakGlass = &req.breakGlass.record
+			BreakGlass: req.breakGlass,
 		}
 		run, err = tx.CreateRun(ctx, params)
 		if err != nil {
@@ -702,7 +700,9 @@ func (s *Service) startApply(ctx context.Context, req applyRequest) (store.Run, 
 	s.m.RunCreated(run.Trigger, run.Mode)
 	s.m.RunStatusChanged(run.Status, run.Trigger, run.Mode)
 	s.refreshLocksGauge(ctx)
-	s.announceBreakGlass(ctx, req, run)
+	if req.breakGlass != nil {
+		s.m.BreakGlassApplied(req.repo.FullName)
+	}
 	if err := s.dispatchWave(ctx, run.ID, 0); err != nil {
 		return store.Run{}, nil, err
 	}
