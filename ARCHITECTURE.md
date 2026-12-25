@@ -1293,7 +1293,10 @@ check failed), `staleNoopKeys` finds no stale row and the newest comment
 apply of the head SHA, if any, is `applied`, `failed` or a settled
 `cancelled` and every row's plan started after it settled
 (`emptyPlansOnly`, `planView.plannedAfter`); a failed or out-of-date plan
-roll-up keeps its conclusion. `commandApply` answers such a PR with a
+roll-up keeps its conclusion. Once that no longer holds, as when a plan of
+the same head SHA finds changes, `withdrawPassedApplyChecks` turns each
+`stackorder/apply` a plan run of the head SHA carries, and no newer comment
+apply of it replaced, into `action_required` (`report.ApplyAwaitedCheck`). `commandApply` answers such a PR with a
 comment and `applyOnMerge` returns without an apply run (`emptyPlansGate`:
 `nothingToChange` and no layer 3 failure).
 

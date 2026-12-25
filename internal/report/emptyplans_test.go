@@ -33,3 +33,10 @@ func TestEmptyPlansCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyAwaitedCheck(t *testing.T) {
+	out := ApplyAwaitedCheck()
+	assert.Equal(t, StatusCompleted, out.Status)
+	assert.Equal(t, ConclusionActionRequired, out.Conclusion, "branch protection does not accept it")
+	assert.Contains(t, out.Summary, "`stackorder apply`")
+}
