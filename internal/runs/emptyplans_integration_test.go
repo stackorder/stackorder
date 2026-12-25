@@ -173,3 +173,24 @@ func TestAnotherPullRequestsLockOnAnEmptyPlanDoesNotRefuseTheApply(t *testing.T)
 	assert.Equal(t, v1.StackPlanned, statuses[eks])
 	assert.Equal(t, map[string]int{vpc: 8, eks: 7}, e.locks())
 }
+
+func TestEmptyPlansAfterAFailedApplyPassTheApplyCheck(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(7, headSHA, map[string]int{eks: 1})
+	planned := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	failed := e.applyRun(7)
+	ds := e.dispatchesFrom(planned)
+	require.Len(t, ds, 1)
+	e.reportAll(ds[0], map[string]bool{eks: false})
+	require.Equal(t, v1.RunFailed, e.run(failed.ID).Status)
+	checks := e.applyChecksAt(headSHA)
+	require.NotEmpty(t, checks)
+	require.Equal(t, gh.ConclusionFailure, checks[len(checks)-1].Conclusion)
+
+	e.clock.Set(time.Now().Add(time.Minute))
+	e.plannedWith(7, headSHA, nil)
+	checks = e.applyChecksAt(headSHA)
+	assert.Equal(t, gh.ConclusionSuccess, checks[len(checks)-1].Conclusion, "fresh empty plans after the failed apply settled leave nothing to apply")
+	assert.Equal(t, "Nothing to apply: every plan is empty", checks[len(checks)-1].Output.Title)
+}

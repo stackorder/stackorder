@@ -212,18 +212,15 @@ func (s *Service) renderRollup(ctx context.Context, w *checkWriter, run store.Ru
 }
 
 func (s *Service) refreshApplyRollup(ctx context.Context, w *checkWriter, plan planView, run store.Run, opts report.Options) error {
-	applies, _, err := w.tx.ListRuns(ctx, store.RunFilter{RepoID: run.RepoID, PRNumber: run.PRNumber, SHA: run.SHA, Mode: v1.ModeApply, Limit: 1})
+	apply, ok, err := latestCommentApply(ctx, w.tx, run.RepoID, run.PRNumber, run.SHA)
+	if err != nil || !ok {
+		return err
+	}
+	detail, err := w.tx.RunDetail(ctx, apply.ID)
 	if err != nil {
-		return storeErr(err, "apply runs of pull request %d", run.PRNumber)
+		return storeErr(err, "run %s", apply.ID)
 	}
-	if len(applies) == 0 || applies[0].Trigger != v1.TriggerComment || applies[0].Status == v1.RunSuperseded {
-		return nil
-	}
-	detail, err := w.tx.RunDetail(ctx, applies[0].ID)
-	if err != nil {
-		return storeErr(err, "run %s", applies[0].ID)
-	}
-	return s.renderApplyRollup(ctx, w, plan, applies[0], detail, opts)
+	return s.renderApplyRollup(ctx, w, plan, apply, detail, opts)
 }
 
 func (s *Service) renderApplyRollup(ctx context.Context, w *checkWriter, plan planView, run store.Run, detail v1.Run, opts report.Options) error {
