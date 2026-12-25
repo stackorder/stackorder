@@ -63,12 +63,25 @@ func TestCommentsGolden(t *testing.T) {
 		"closed_apply_unreached": ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks, Reached: []string{"stacks/prod/vpc"}}, testOpts),
 		"unlocked":               UnlockedComment(locks, "alice"),
 		"unlocked_none":          UnlockedComment(nil, "alice"),
+		"break_glass":            BreakGlassComment(breakGlass, testOpts),
 	}
 	for name, got := range tests {
 		t.Run(name, func(t *testing.T) {
 			golden(t, name, got)
 		})
 	}
+}
+
+var breakGlass = BreakGlassApply{
+	Command:   "stackorder break-glass stacks/prod/vpc",
+	Requester: "alice",
+	Reason:    "INC-42: NAT gateway down in us-east-1.\nstackorder apply was refused; @acme/platform-prod are asleep.",
+	Overridden: []GateFailure{
+		{Layer: LayerChecks, Stacks: []string{"stacks/prod/vpc"}, Reason: "check `policy` failed: public bucket"},
+		{Layer: LayerApprovals, Reason: "0 of 1 required approvals on the head commit 3f9a2c1"},
+		{Layer: LayerApprovals, Name: "four eyes", Reason: "alice opened this pull request, and apply.four_eyes requires someone else to apply it"},
+	},
+	Run: v1.Run{ID: runID},
 }
 
 func TestRenderedCommentsNeverParseAsCommands(t *testing.T) {
@@ -88,6 +101,7 @@ func TestRenderedCommentsNeverParseAsCommands(t *testing.T) {
 		ClosedApplyComment(ClosedApply{Run: applyRun(v1.RunFailed, plannedStacks()...), Locks: locks}, testOpts),
 		UnlockedComment(locks, "someone[bot]"),
 		UnconfirmedNote(""),
+		BreakGlassComment(breakGlass, testOpts),
 		AppliedComment(ApplyRef{Run: applyRun(v1.RunApplied, plannedStacks()...), CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
 	)
 	for i, body := range bodies {
@@ -121,6 +135,18 @@ func TestLayerName(t *testing.T) {
 		assert.NotEmpty(t, LayerName(layer))
 	}
 	assert.Empty(t, LayerName(0))
+}
+
+func TestBreakGlassCommentLimitsItsFailures(t *testing.T) {
+	a := breakGlass
+	a.Overridden = make([]GateFailure, 23)
+	for i := range a.Overridden {
+		a.Overridden[i] = GateFailure{Layer: LayerChecks, Reason: fmt.Sprintf("check `c%d` failed", i)}
+	}
+	out := BreakGlassComment(a, Options{})
+	assert.Contains(t, out, "- … and 3 more failures\n")
+	assert.Contains(t, out, " started this apply with ")
+	assert.NotContains(t, out, "@acme", "the reason mentions nobody")
 }
 
 func TestGateFailureLimits(t *testing.T) {
