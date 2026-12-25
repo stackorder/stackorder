@@ -142,10 +142,10 @@ A comment that names a subset, such as `stackorder apply stacks/prod/vpc`, still
 
 A lock is an orchestration lock on one stack, held in Postgres. It is not the S3 state lock; Stackorder never touches that.
 
-- Taken on every stack the apply dispatches, all or nothing, before its first wave is dispatched. A stack the apply records as `noop` when it starts is never dispatched and takes no lock; one it dispatches to [plan again](#waves) keeps its lock even when the new plan is empty.
+- Taken on every stack the apply leaves `planned`, later waves included, all or nothing, before its first wave is dispatched. A stack the apply records as `noop` when it starts is never dispatched and takes no lock; one it dispatches to [plan again](#waves) keeps its lock even when the new plan is empty.
 - Released when the PR merges (`before_merge`) or when the run completes (`on_merge` and manual runs).
 - Unique by construction: one lock per stack.
-- An apply is refused while another PR holds a lock on any stack it dispatches. Plans still run, with a warning.
+- An apply is refused while another PR holds a lock on any stack it would lock. Plans still run, with a warning.
 - A locked stack is not [drift-checked](/configuration/drift#applied), since what is deployed may not be on the default branch yet. Checks resume on the first schedule after the lock is released that falls in a later clock hour than the one that scheduled the skipped check.
 - Released explicitly with a `stackorder unlock` comment, the UI, the API, or the `stackorder unlock` command with an API key. Every release is audited.
 
