@@ -249,6 +249,9 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 	if res.JobURL != "" {
 		p.JobURL = &res.JobURL
 	}
+	if run.Mode != v1.ModeApply || res.NoRefresh {
+		p.NoRefresh = &res.NoRefresh
+	}
 	if run.Mode != v1.ModeApply {
 		if res.Artifact != "" {
 			tool, version := plannedTool(res)

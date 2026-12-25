@@ -3567,3 +3567,35 @@ func TestApplyDoesNotLockANoopStack(t *testing.T) {
 	assert.Equal(t, map[string]v1.StackStatus{apps: v1.StackPlanned}, stackStatuses(e.applyRun(8)), "another pull request can apply the stack meanwhile")
 	assert.Equal(t, 8, e.locks()[apps])
 }
+
+func TestPlansWithoutRefreshAreRecordedAndKeptByTheApply(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.openPull(7, headSHA)
+	job, planRun, resp := e.startPlan(7, headSHA)
+	for _, a := range resp.Affected {
+		res := planResult(a.Key, headSHA, 1)
+		res.NoRefresh = a.Key == vpc
+		_, err := e.svc.RecordResult(e.ctx, job.p, planRun, a.Key, res)
+		require.NoError(t, err)
+	}
+	for _, rs := range e.run(planRun).Stacks {
+		assert.Equal(t, rs.Key == vpc, rs.NoRefresh, rs.Key)
+	}
+
+	e.comment(7, applier, "stackorder apply")
+	apply := e.applyRun(7)
+	for _, rs := range e.run(apply.ID).Stacks {
+		assert.Equal(t, rs.Key == vpc, rs.NoRefresh, "the apply row keeps the refresh of its plan: %s", rs.Key)
+	}
+	for seen := 0; seen < len(e.gh.Dispatches()); {
+		wave := e.dispatchesFrom(seen)
+		seen += len(wave)
+		for _, d := range wave {
+			e.reportAll(d, nil)
+		}
+	}
+	require.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+	for _, rs := range e.run(apply.ID).Stacks {
+		assert.Equal(t, rs.Key == vpc, rs.NoRefresh, "an apply result that made no new plan keeps it: %s", rs.Key)
+	}
+}
