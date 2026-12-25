@@ -684,7 +684,8 @@ and `outputs`.
   resolving to other than one stack, or a refresh-only stack whose latest
   plan of the head that is not refresh-only proposes changes while the
   pull request affects it, by a reason other than `requested` or by the
-  files it changes, dependents included, or that has no such plan while
+  files it changes, dependents included whatever `propagate.dependents`
+  says, or that has no such plan while
   those files affect it, or that is unplanned), checks it again in the
   creation transaction (`variantStillAccepted`) against the plans of the
   head committed by then, then stores it in `run_stacks.variant` (migration 0028,

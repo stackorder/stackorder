@@ -191,10 +191,14 @@ func affectedByPull(g *v1.Graph, cfg *v1.RepoConfig, paths, keys []string) []str
 	if len(paths) == 0 || len(keys) == 0 {
 		return nil
 	}
-	if cfg == nil {
-		cfg = config.Default()
+	c := config.Default()
+	if cfg != nil {
+		cp := *cfg
+		c = &cp
 	}
-	resp, _ := graph.Resolve(g, graph.Input{ChangedPaths: paths, Config: cfg})
+	on := true
+	c.Propagate.Dependents = &on
+	resp, _ := graph.Resolve(g, graph.Input{ChangedPaths: paths, Config: c})
 	if resp == nil {
 		return slices.Clone(keys)
 	}
