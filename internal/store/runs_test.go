@@ -51,6 +51,24 @@ func TestCreateAndFindRuns(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
+func TestCreateRunRecordsABreakGlassApply(t *testing.T) {
+	f := newFixture(t)
+	bg := &v1.BreakGlass{Reason: "NAT gateway down", Overridden: []v1.GateFailure{
+		{Layer: 2, Name: "four eyes", Reason: "octocat opened this pull request"},
+		{Layer: 4, Stacks: []string{"stacks/prod/vpc"}, Reason: "check `policy` failed"},
+	}}
+	r := f.run(store.CreateRunParams{Mode: v1.ModeApply, Trigger: v1.TriggerComment, PRNumber: 7, RequestedBy: "octocat", BreakGlass: bg})
+	assert.Equal(t, bg, r.BreakGlass)
+	got, err := f.s.GetRun(f.ctx, r.ID)
+	require.NoError(t, err)
+	assert.Equal(t, bg, got.BreakGlass)
+	assert.Equal(t, bg, got.ToV1().BreakGlass)
+
+	plain := f.run(store.CreateRunParams{Mode: v1.ModeApply, Trigger: v1.TriggerComment, PRNumber: 7, SHA: "s2"})
+	assert.Nil(t, plain.BreakGlass)
+	assert.Nil(t, plain.ToV1().BreakGlass)
+}
+
 func TestFindOrCreateRunConcurrent(t *testing.T) {
 	f := newFixture(t)
 	p := store.CreateRunParams{RepoID: f.repo.ID, SHA: "s1", PRNumber: 3, Trigger: v1.TriggerPullRequest, Mode: v1.ModePlan}

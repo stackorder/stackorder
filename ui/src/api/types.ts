@@ -391,6 +391,21 @@ export interface Run {
   warnings?: string[];
   html_url?: string;
   removed?: RemovedStack[];
+  break_glass?: BreakGlass;
+}
+
+/** One reason the apply gate refused, or would have refused, an apply. */
+export interface GateFailure {
+  layer: number;
+  name?: string;
+  reason: string;
+  stacks?: string[];
+}
+
+/** An apply started with `stackorder break-glass` past the gate failures it lists. */
+export interface BreakGlass {
+  reason: string;
+  overridden?: GateFailure[];
 }
 
 /** Where a stack keeps its state. */

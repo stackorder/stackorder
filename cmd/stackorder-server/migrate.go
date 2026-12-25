@@ -331,6 +331,8 @@ func migrationLoss(version uint) string {
 		return "drops runs.cancelled_by, runs.cancel_settled_at and runs.cancel_interrupt and turns every cancelled run into a failed one and every cancelled stack into a skipped one, since the older release knows neither status"
 	case 25:
 		return "drops freezes and every freeze in it, active or lifted; the older release enforces no freeze, so applies and drift checks of every frozen repository start again at once"
+	case 26:
+		return "drops runs.break_glass; the run page and API no longer say which applies went past the gate with stackorder break-glass (their break_glass_apply audit entries stay), and the deployment protection rule of the older release rejects the jobs of a break-glass apply still in flight"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}
