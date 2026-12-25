@@ -134,18 +134,15 @@ func (s *Service) gate(ctx context.Context, in gateInput) (gateResult, error) {
 		return res, err
 	}
 	if in.layers&layerAuthorization != 0 {
-		f, err := s.gateAuthorization(ctx, in, cfg, defaults, res.keys)
+		authorize := s.gateAuthorization
+		if in.breakGlass {
+			authorize = s.gateBreakGlass
+		}
+		f, err := authorize(ctx, in, cfg, defaults, res.keys)
 		if err != nil {
 			return res, err
 		}
 		res.failures = append(res.failures, f...)
-		if in.breakGlass {
-			f, err := s.gateBreakGlass(ctx, in, cfg)
-			if err != nil {
-				return res, err
-			}
-			res.failures = append(res.failures, f...)
-		}
 	}
 	if in.layers&layerApprovals != 0 && pull != nil {
 		for _, reason := range pullStateRefusals(pull) {
@@ -427,7 +424,7 @@ func teamNames(owner string, teams []string) string {
 	return strings.Join(names, " or ")
 }
 
-func (s *Service) gateBreakGlass(ctx context.Context, in gateInput, cfg *v1.RepoConfig) ([]report.GateFailure, error) {
+func (s *Service) gateBreakGlass(ctx context.Context, in gateInput, cfg *v1.RepoConfig, _ map[string]*v1.StackConfig, _ []string) ([]report.GateFailure, error) {
 	refuse := func(reason string) []report.GateFailure {
 		return []report.GateFailure{{Layer: report.LayerAuthorization, Name: "break glass", Reason: reason}}
 	}

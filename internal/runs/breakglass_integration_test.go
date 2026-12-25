@@ -147,6 +147,36 @@ func TestBreakGlassApply(t *testing.T) {
 	assert.NotContains(t, decisions[1].Comment, "four eyes", "the protection rule still skips the review checks of a break-glass apply")
 }
 
+func TestBreakGlassReplacesAllowedTeams(t *testing.T) {
+	cfg := breakGlassConfig()
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
+	e.gh.SetTeamMembership("acme", breakGlassTeam, author, gh.MembershipActive)
+
+	e.comment(7, author, "stackorder apply")
+	refused := e.lastComment(7)
+	assert.Contains(t, refused, "**`stackorder apply` was refused.**")
+	assert.Contains(t, refused, "which apply.allowed_teams requires")
+
+	e.comment(7, author, "stackorder break-glass\n\nINC-43: the platform team is asleep")
+	ds := e.gh.Dispatches()
+	require.Len(t, ds, 2, "a break-glass team reaches stacks outside its allowed_teams")
+	apply := e.applyRun(7)
+	require.NotNil(t, apply.BreakGlass)
+	for _, f := range apply.BreakGlass.Overridden {
+		assert.NotEqual(t, report.LayerAuthorization, f.Layer, "layer 1 is replaced, not overridden")
+	}
+
+	e.gh.SetJobs(repoName, ds[0].RunID, nil)
+	env := entries(t, ds[0])[0].Environment
+	require.NoError(t, e.svc.HandleDeploymentProtectionRule(e.ctx, e.gh.DeploymentProtectionRuleEvent(repoName, ds[0].RunID, env, mainSHA)))
+	decisions := e.gh.ProtectionRuleDecisions()
+	require.Len(t, decisions, 1)
+	assert.Equal(t, gh.DeploymentApproved, decisions[0].State, decisions[0].Comment)
+	assert.Contains(t, decisions[0].Comment, "layer 1, the requester has write access and is an active member of an apply.break_glass team")
+}
+
 func TestBreakGlassAnnouncementSurvivesAFailedComment(t *testing.T) {
 	e := newEnv(t, breakGlassConfig())
 	e.planned(7, headSHA)
@@ -279,12 +309,6 @@ func TestBreakGlassRefusals(t *testing.T) {
 			},
 			body: "stackorder break-glass\nincident",
 			want: []string{"**Layer 5, locks** (`stacks/prod/vpc`)", "locked by #8"},
-		},
-		{
-			name: "a stack whose allowed_teams the requester is not in",
-			cfg:  func(c *v1.RepoConfig) { c.Apply.AllowedTeams = []string{"platform"} },
-			body: "stackorder break-glass\nincident",
-			want: []string{"**Layer 1, authorization**", "which apply.allowed_teams requires"},
 		},
 		{
 			name: "a frozen repository",
