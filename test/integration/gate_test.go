@@ -84,7 +84,7 @@ func TestApplyGateRefusals(t *testing.T) {
 				f.approve(other.Number, reviewer, other.PullRequest.HeadSHA)
 				cmd := f.comment(other.Number, applier, applyCommand)
 				require.Equal(t, []string{gh.ReactionEyes, gh.ReactionRocket}, f.e.GH.Reactions(cmd.ID))
-				require.Len(t, f.locks(), 5, "the other pull request holds every affected stack")
+				require.ElementsMatch(t, []string{prodVPC, stagingVPC}, keysOf(f.locks()), "the other pull request holds every stack it applies")
 				f.approve(ev.Number, reviewer, ev.PullRequest.HeadSHA)
 			},
 			want: []string{"**Layer 5, locks** (`stacks/prod/vpc`): locked by #21 since "},

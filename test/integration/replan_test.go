@@ -92,7 +92,7 @@ func TestApplyRefusesAChangedDependentWhoseNewPlanDiffers(t *testing.T) {
 	require.NotNil(t, stacks[prodEKS].ExitCode)
 	assert.Equal(t, 3, *stacks[prodEKS].ExitCode)
 	assert.Equal(t, v1.StackNoop, stacks[prodApps].Status, "a sibling whose new plan is empty is noop")
-	assert.Len(t, f.locks(), 5, "the pull request keeps its locks for the review")
+	assert.Len(t, f.locks(), 4, "the pull request keeps the locks of the stacks it dispatched for the review")
 	check := f.check(head, report.StackCheckName(report.CheckApply, prodEKS))
 	assert.Equal(t, report.ConclusionFailure, check.Conclusion)
 	assert.Contains(t, check.Output.Text, "module.eks.terraform_data.cluster will be updated in-place", "the stack's check shows the new plan")

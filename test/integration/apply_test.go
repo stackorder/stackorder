@@ -85,7 +85,7 @@ func TestApplyAcrossWaves(t *testing.T) {
 		assert.Equal(t, v1.PlanArtifactName(entry.Key, head), entry.Artifact)
 	}
 	locks := f.locks()
-	assert.ElementsMatch(t, []string{prodVPC, stagingVPC, prodEKS, prodApps, stagingApps}, keysOf(locks))
+	assert.ElementsMatch(t, []string{prodVPC, stagingVPC, prodEKS}, keysOf(locks), "the no-op stacks are not locked")
 	for key, l := range locks {
 		assert.Equal(t, a.runID, l.RunID.String(), key)
 		assert.Equal(t, 10, l.PRNumber, key)
@@ -142,20 +142,20 @@ func TestApplyAcrossWaves(t *testing.T) {
 	assert.Contains(t, sticky.Body, "### Stackorder: planned")
 	assert.Contains(t, sticky.Body, "**Applies**")
 	assert.Contains(t, sticky.Body, "): applied, requested by "+applier+". [Apply comment]("+applyComment.HTMLURL+")")
-	assert.Len(t, f.locks(), 5, "before_merge keeps the locks until the pull request merges")
+	assert.Len(t, f.locks(), 3, "before_merge keeps the locks until the pull request merges")
 
 	merged := f.co.merge(head, "Merge pull request #10 from acme/feature/vpc-subnet")
 	f.merge(a.ev, merged, applier)
 	assert.Empty(t, f.locks(), "the merge releases the locks")
 	replies := f.botComments(10, a.cmd.ID)
 	require.NotEmpty(t, replies)
-	assert.Contains(t, replies[len(replies)-1].Body, "Released 5 orchestration locks at the request of @"+applier)
+	assert.Contains(t, replies[len(replies)-1].Body, "Released 3 orchestration locks at the request of @"+applier)
 	var view v1.GraphView
 	e.getJSON("/v1/repos/"+f.name+"/graph", &view)
 	assert.Equal(t, head, view.SHA, "the merged pull request's graph is the default-branch graph")
 	assert.ElementsMatch(t, exampleStackKeys, keysOf(view.StackIDs))
 	unlocks := f.audit("unlock")
-	assert.Len(t, unlocks, 5)
+	assert.Len(t, unlocks, 3)
 	for _, u := range unlocks {
 		assert.Equal(t, "merge", u.Details["via"])
 	}
@@ -185,7 +185,7 @@ func TestApplyFailureBlocksDependents(t *testing.T) {
 	assert.Equal(t, []string{prodVPC}, stacks[prodEKS].BlockedBy)
 	assert.Equal(t, v1.StackNoop, stacks[prodApps].Status)
 	assert.Len(t, f.dispatches(a.runID), 2, "later waves are not dispatched")
-	assert.Len(t, f.locks(), 5, "a failed before_merge apply keeps its locks")
+	assert.Len(t, f.locks(), 3, "a failed before_merge apply keeps its locks")
 
 	assert.Equal(t, report.ConclusionFailure, f.check(head, report.CheckApply).Conclusion)
 	assert.Equal(t, "1 failed, 1 blocked", f.check(head, report.CheckApply).Output.Title)
@@ -207,12 +207,12 @@ func TestApplyFailureBlocksDependents(t *testing.T) {
 	replies = f.botComments(11, cmd.ID)
 	require.Len(t, replies, 1)
 	assert.Contains(t, replies[0].Body, "Released 2 orchestration locks at the request of @"+applier)
-	assert.ElementsMatch(t, []string{stagingVPC, prodApps, stagingApps}, keysOf(f.locks()))
+	assert.ElementsMatch(t, []string{stagingVPC}, keysOf(f.locks()))
 
 	status, body := e.call(http.MethodPost, "/v1/unlock", v1.UnlockRequest{Repo: f.name, StackKey: stagingVPC, Reason: "applied by hand"}, withAPIKey)
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Contains(t, body, `"stack_key":"stacks/staging/vpc"`)
-	assert.ElementsMatch(t, []string{prodApps, stagingApps}, keysOf(f.locks()))
+	assert.Empty(t, f.locks())
 	var viaAPI []v1.AuditEntry
 	for _, u := range f.audit("unlock") {
 		if u.Details["stack"] == stagingVPC {
@@ -256,7 +256,7 @@ func TestPostApplyHookFailureBlocksDependents(t *testing.T) {
 	assert.Equal(t, v1.StackBlocked, stacks[prodEKS].Status)
 	assert.Equal(t, []string{prodVPC}, stacks[prodEKS].BlockedBy)
 	assert.Len(t, f.dispatches(a.runID), 2, "a failing post-apply hook does not dispatch later waves")
-	assert.Len(t, f.locks(), 5, "a failed before_merge apply keeps its locks")
+	assert.Len(t, f.locks(), 3, "a failed before_merge apply keeps its locks")
 
 	assert.Equal(t, report.ConclusionFailure, f.check(head, report.CheckApply).Conclusion)
 	assert.Equal(t, "1 failed, 1 blocked", f.check(head, report.CheckApply).Output.Title)
@@ -394,7 +394,7 @@ func TestApplyOnMerge(t *testing.T) {
 	assert.Equal(t, v1.TriggerPullRequest, run.Trigger)
 	assert.Equal(t, merged, run.SHA)
 	assert.Equal(t, applier, run.RequestedBy)
-	assert.Len(t, f.locks(), 5)
+	assert.ElementsMatch(t, []string{prodVPC, stagingVPC}, keysOf(f.locks()), "the no-op stacks are not locked")
 
 	for _, d := range wave0 {
 		for _, res := range f.apply(d, nil) {

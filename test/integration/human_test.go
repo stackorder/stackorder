@@ -124,7 +124,7 @@ func TestHumanAPI(t *testing.T) {
 	f.approve(100, reviewer, f.co.head)
 	cmd := f.comment(100, applier, applyCommand)
 	require.Equal(t, []string{gh.ReactionEyes, gh.ReactionRocket}, e.GH.Reactions(cmd.ID))
-	require.Len(t, f.locks(), 5)
+	require.Len(t, f.locks(), 2)
 
 	b := newBrowser(t, e)
 	resp, body := b.signIn(user)
@@ -158,14 +158,14 @@ func TestHumanAPI(t *testing.T) {
 	for _, r := range repos.Items {
 		if r.FullName == f.name {
 			assert.Equal(t, len(exampleStackKeys), r.Stacks)
-			assert.Equal(t, 5, r.LocksHeld)
+			assert.Equal(t, 2, r.LocksHeld)
 		}
 	}
 	var overview v1.Overview
 	b.get("/v1/overview", &overview)
 	assert.Equal(t, 2, overview.Repos)
 	assert.Equal(t, len(exampleStackKeys), overview.Stacks)
-	assert.Equal(t, 5, overview.LocksHeld)
+	assert.Equal(t, 2, overview.LocksHeld)
 	assert.Equal(t, 1, overview.RunsByStatus[v1.RunPlanned])
 	assert.Equal(t, 1, overview.RunsByStatus[v1.RunApplying])
 	resp, _ = b.do(http.MethodGet, "/v1/repos/"+hidden.name+"/runs", nil, nil)
