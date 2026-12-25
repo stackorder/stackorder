@@ -381,7 +381,7 @@ data "stackorder_outputs" "new" {
 				syntax = append(syntax, e.Error())
 			}}
 			got := r.readDir("stack", names)
-			opts := cmp.Options{cmp.AllowUnexported(dirConfig{}, remoteState{}, outputRead{}), cmpopts.IgnoreFields(outputRead{}, "expr")}
+			opts := cmp.Options{cmp.AllowUnexported(dirConfig{}, remoteState{}, outputRead{}), cmpopts.IgnoreFields(outputRead{}, "expr"), cmpopts.IgnoreFields(dirConfig{}, "required", "requiredFile")}
 			if diff := cmp.Diff(tt.want, got, opts); diff != "" {
 				t.Errorf("readDir mismatch (-want +got):\n%s", diff)
 			}

@@ -28,7 +28,7 @@ func fixtureStack(key, env string, backend *v1.Backend, cfg *v1.StackConfig) v1.
 	return v1.Stack{
 		Key: key, Path: p, Instance: instance, Workspace: instance, Backend: backend,
 		Environment: fallbackEnvironment(env, instance),
-		Tool:        v1.ToolTofu, ToolVersion: "1.9.0", PlanOutput: "full", Config: cfg,
+		Tool:        v1.ToolTofu, ToolVersion: "1.9.0", ToolVersionSource: "stackorder.yaml", PlanOutput: "full", Config: cfg,
 	}
 }
 
@@ -42,7 +42,7 @@ func monorepoGraph() *v1.Graph {
 	eks := fixtureStack("stacks/prod/eks", "production", acmeState("prod/eks.tfstate"), &v1.StackConfig{
 		DependsOn: []string{"stacks/prod/vpc"}, Tool: v1.ToolTerraform, ToolVersion: "1.14.0",
 	})
-	eks.Tool, eks.ToolVersion = v1.ToolTerraform, "1.14.0"
+	eks.Tool, eks.ToolVersion, eks.ToolVersionSource = v1.ToolTerraform, "1.14.0", "stacks/prod/eks/.stackorder.yaml"
 	network := acmeState("prod/network.tfstate")
 	network.WorkspaceKeyPrefix = "ws"
 
