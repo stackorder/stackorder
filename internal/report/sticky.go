@@ -134,7 +134,11 @@ func replannedSection(o Options, room int) string {
 }
 
 func replannedDetail(rs v1.RunStack) block {
-	headline := "planned again after " + strings.Join(rs.ReplanAfter, ", ") + " applied"
+	headline := "planned again after "
+	if rs.NoRefresh {
+		headline = "planned again without refresh after "
+	}
+	headline += strings.Join(rs.ReplanAfter, ", ") + " applied"
 	switch {
 	case rs.Summary == nil:
 	case rs.Summary.Empty():

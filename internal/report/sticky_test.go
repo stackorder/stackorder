@@ -191,6 +191,12 @@ func TestStickyShowsStacksPlannedAgain(t *testing.T) {
 
 	assert.NotContains(t, StickyComment(baseRun(v1.RunPlanned, reviewed), Options{}), "Planned again")
 
+	unrefreshed := replanned
+	unrefreshed.NoRefresh = true
+	out = StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{unrefreshed}})
+	assert.Contains(t, out, "<code>stacks/prod/eks</code>: planned again without refresh after stacks/prod/vpc applied, 0 to add, 1 to change, 0 to destroy</summary>")
+	assert.NotContains(t, out, "**Planned without refresh:**", "the reviewed plan refreshed, so only the new plan is marked")
+
 	replanned.PlanOutput = string(v1.PlanOutputSummary)
 	replanned.Summary.Changed = []string{"aws_eks_node_group.main"}
 	out = StickyComment(baseRun(v1.RunPlanned, reviewed), Options{Replanned: []v1.RunStack{replanned}})
