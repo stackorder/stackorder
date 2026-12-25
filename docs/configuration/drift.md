@@ -95,6 +95,8 @@ The stack is planned with `-refresh-only`: the plan, its check run and the stick
 
 After the apply, the job's resource list and state location are recorded as for any apply, so shared outputs serve the refreshed values, and the next drift check closes the stack's `stackorder-drift` issue if no drift remains. See [Plan variants](/reference/github-app#plan-variants) for the rules both variants follow, and `stackorder plan <key> --replace <address>` for the other one, forcing a replacement. Running `terraform apply -refresh-only` from a laptop instead bypasses the orchestration lock, the apply gate and the run history.
 
+A refresh-only apply changes state only, never the configuration. For a resource deleted outside Terraform or OpenTofu that should not come back, also remove its declaration from the code: while the code still declares it, the next drift check reports it as drift again and the next ordinary apply creates it again.
+
 ## Drift from upstream changes {#cross-repo}
 
 A stack can drift because a stack it depends on in another repository changed. With `propagate.cross_repo: plan`, the server dispatches a plan-only run on each external dependent right after an upstream apply that changed resources or outputs, or reported no plan summary, so this kind of drift shows up within minutes. See [Cross-repo dependencies](./cross-repo).
