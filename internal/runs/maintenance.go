@@ -187,15 +187,15 @@ func (s *Service) dispatchReadyWave(ctx context.Context, run store.Run) error {
 	if repo.Suspended {
 		return nil
 	}
-	if f, err := s.activeFreeze(ctx, s.st, repo.ID); err != nil || f != nil {
-		return err
-	}
 	handCancelled, err := s.cancelledInGitHub(ctx, run, rows)
 	if err != nil {
 		return err
 	}
 	if handCancelled {
 		return s.cancelledByHand(ctx, repo, run)
+	}
+	if f, err := s.activeFreeze(ctx, s.st, repo.ID); err != nil || f != nil {
+		return err
 	}
 	wave := run.CurrentWave
 	if !waiting(wave) {
