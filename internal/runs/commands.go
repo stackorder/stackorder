@@ -276,6 +276,16 @@ func (s *Service) planPullRequest(ctx context.Context, repo store.Repo, c *gh.Cl
 	if len(req.keys) == 0 {
 		req.keys = append(view.keys(), view.unplanned()...)
 	}
+	if variant != nil && variant.RefreshOnly {
+		var listed int
+		if req.pullFiles, listed, err = c.ListPullFiles(ctx, repo.FullName, pr); err != nil {
+			return store.Run{}, "", fmt.Errorf("runs: files of %s#%d: %w", repo.FullName, pr, err)
+		}
+		if listed < pull.ChangedFiles {
+			return store.Run{}, fmt.Sprintf("This pull request changes %d files, but GitHub's API lists only %d of them, so the server cannot tell whether it changes the named stacks. "+
+				"Accept the drift in a pull request of its own.", pull.ChangedFiles, listed), nil
+		}
+	}
 	if len(req.keys) == 0 {
 		var listed int
 		if req.changed, listed, err = c.ListPullFiles(ctx, repo.FullName, pr); err != nil {
@@ -328,6 +338,9 @@ type serverPlan struct {
 	variant *v1.PlanVariant
 	// unplanned lists the affected stacks no plan of the head commit planned.
 	unplanned []string
+	// pullFiles lists the files the pull request changes, read for a
+	// refresh-only plan only.
+	pullFiles []string
 }
 
 var errPlanClaimed = errors.New("runs: plan already started")
@@ -855,19 +868,26 @@ func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
 	case !req.variant.RefreshOnly:
 		return ""
 	}
-	var unplanned, changing []string
+	keys := make([]string, len(affected))
+	for i, a := range affected {
+		keys[i] = a.Key
+	}
+	changed := directlyChanged(req.graph, repoConfig(req.repo), req.pullFiles, keys)
+	var unplanned, unplannedKeys, changing []string
 	for _, a := range affected {
-		if slices.Contains(req.unplanned, a.Key) {
-			unplanned = append(unplanned, "`"+a.Key+"`")
-			continue
-		}
-		if prior, ok := req.prior[a.Key]; ok && planProposesChanges(prior) {
+		prior, planned := req.prior[a.Key]
+		ordinary := planned && (prior.Variant == nil || !prior.Variant.RefreshOnly)
+		byPull := slices.Contains(changed, a.Key)
+		switch {
+		case slices.Contains(req.unplanned, a.Key) || byPull && !ordinary:
+			unplanned, unplannedKeys = append(unplanned, "`"+a.Key+"`"), append(unplannedKeys, a.Key)
+		case ordinary && (byPull || slices.ContainsFunc(prior.Reasons, func(r v1.Reason) bool { return r != v1.ReasonRequested })) && planProposesChanges(prior):
 			changing = append(changing, "`"+a.Key+"`")
 		}
 	}
 	if len(unplanned) > 0 {
 		return "This pull request changes " + strings.Join(unplanned, ", ") + ", which has no plan of " + shortSHA(req.sha) + " yet, so a refresh-only plan could leave its changes unapplied. " +
-			"Comment `stackorder plan` first; a refresh-only plan is accepted once the stack's plan has no changes."
+			"Comment `" + command.Command{Verb: command.Plan, Stacks: unplannedKeys}.String() + "` first; a refresh-only plan is accepted once the stack's plan has no changes."
 	}
 	if len(changing) > 0 {
 		return "The current plan of " + strings.Join(changing, ", ") + " at " + shortSHA(req.sha) + " proposes resource changes that this pull request makes, and one apply never mixes them with a refresh-only plan. " +
@@ -876,14 +896,7 @@ func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
 	return ""
 }
 
-// planProposesChanges reports whether a plan row of a stack the pull request
-// affects proposes changes, or failed to say, other than a refresh-only plan.
+// planProposesChanges reports whether a plan row proposes changes, or failed to say.
 func planProposesChanges(rs store.RunStack) bool {
-	if rs.Variant != nil && rs.Variant.RefreshOnly {
-		return false
-	}
-	if !slices.ContainsFunc(rs.Reasons, func(r v1.Reason) bool { return r != v1.ReasonRequested }) {
-		return false
-	}
 	return rs.Status != v1.StackPlanned || rs.HasChanges || rs.Summary == nil || !rs.Summary.Empty()
 }
