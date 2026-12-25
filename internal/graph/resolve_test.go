@@ -1323,3 +1323,66 @@ func TestResolveWatchPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveVersionFiles(t *testing.T) {
+	g := newGraph().
+		stack(v1.Stack{Key: "stacks/app", Path: "stacks/app", Tool: v1.ToolTerraform, ToolVersion: "1.9.8", ToolVersionSource: "stacks/.terraform-version"}).
+		stack(v1.Stack{Key: "stacks/ranged", Path: "stacks/ranged", Tool: v1.ToolTerraform, ToolVersion: ">=1.9.0", ToolVersionSource: "stacks/ranged/versions.tf:2"}).
+		stack(v1.Stack{Key: "stacks/pinned", Path: "stacks/pinned", Tool: v1.ToolTerraform, ToolVersion: "1.10.0", Config: &v1.StackConfig{ToolVersion: "1.10.0"}}).
+		stack(v1.Stack{Key: "stacks/tofu", Path: "stacks/tofu", Tool: v1.ToolTofu}).
+		stack(v1.Stack{Key: "acme/net//stacks/edge", Path: "stacks/edge", Repo: "acme/net", External: true}).
+		build()
+	tests := []struct {
+		name         string
+		cfg          func(*v1.RepoConfig)
+		paths        []string
+		wantReasons  map[string][]v1.Reason
+		wantWarnings []string
+	}{
+		{
+			name:  "a root version file affects the stacks it can give a version",
+			paths: []string{".terraform-version"},
+			wantReasons: map[string][]v1.Reason{
+				"stacks/ranged": reasons(v1.ReasonWatchPath),
+			},
+		},
+		{
+			name:  "the file a stack's version comes from",
+			paths: []string{"stacks/.terraform-version"},
+			wantReasons: map[string][]v1.Reason{
+				"stacks/app":    reasons(v1.ReasonWatchPath),
+				"stacks/ranged": reasons(v1.ReasonWatchPath),
+			},
+		},
+		{
+			name:  "a .tool-versions serves both tools",
+			paths: []string{"stacks/.tool-versions"},
+			wantReasons: map[string][]v1.Reason{
+				"stacks/ranged": reasons(v1.ReasonWatchPath),
+				"stacks/tofu":   reasons(v1.ReasonWatchPath),
+			},
+		},
+		{
+			name:        "a root tool_version leaves version files alone",
+			cfg:         func(c *v1.RepoConfig) { c.ToolVersion = "1.14.0" },
+			paths:       []string{".tool-versions"},
+			wantReasons: map[string][]v1.Reason{},
+			wantWarnings: []string{
+				"changed path .tool-versions is inside no stack or module",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.Environments = map[string]string{"stacks/": "production"}
+			if tt.cfg != nil {
+				tt.cfg(cfg)
+			}
+			resp, err := Resolve(g, Input{Config: cfg, ChangedPaths: tt.paths})
+			require.NoError(t, err)
+			require.Empty(t, cmp.Diff(tt.wantReasons, reasonsByKey(resp)))
+			require.Empty(t, cmp.Diff(tt.wantWarnings, resp.Warnings))
+		})
+	}
+}

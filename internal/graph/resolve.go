@@ -3,6 +3,7 @@ package graph
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -201,7 +202,7 @@ func (r *resolver) classifyPaths() []string {
 		}
 		stacks := deepest(stackDirs, p)
 		modules := deepest(moduleDirs, p)
-		watching := watchers[p]
+		watching := append(slices.Clone(watchers[p]), r.versionFileReaders(p)...)
 		if len(stacks) == 0 && len(modules) == 0 && len(watching) == 0 {
 			r.warn("changed path %s is inside no stack or module", p)
 			continue
@@ -215,6 +216,33 @@ func (r *resolver) classifyPaths() []string {
 		changedModules = append(changedModules, modules...)
 	}
 	return uniqueSorted(changedModules)
+}
+
+// versionFileReaders lists the stacks that configure no tool_version and
+// whose version a change to the version file p can change.
+func (r *resolver) versionFileReaders(p string) []string {
+	if !config.IsVersionFile(path.Base(p)) {
+		return nil
+	}
+	var out []string
+	for key, s := range r.ix.stacks {
+		if !schedulable(s) {
+			continue
+		}
+		sc := s.Config
+		if sc == nil {
+			sc = &v1.StackConfig{}
+		}
+		if sc.ToolVersion != "" || r.cfg.ToolVersion != "" {
+			continue
+		}
+		tool := v1.Tool(firstNonEmpty(string(s.Tool), string(sc.Tool), string(r.cfg.Tool)))
+		if dir := stackDir(s); dir != path.Dir(p) && config.VersionFileAffects(dir, tool, s.ToolVersionSource, p) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (r *resolver) moduleConsumers(changed []string) {
