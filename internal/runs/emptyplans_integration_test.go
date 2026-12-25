@@ -283,6 +283,27 @@ func TestTheGateNamesAnotherPullRequestsLockOnAnEmptyPlanThatIsPlannedAgain(t *t
 	assert.Equal(t, []string{eks}, locked, "eks plans empty but is planned again after vpc's outputs change, so it takes its lock")
 }
 
+func TestAnEmptyPlanReportedAfterAnEarlierApplyFinishedIsStaleWhenItsRunStartedDuringIt(t *testing.T) {
+	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
+	e.plannedWith(7, headSHA, map[string]int{vpc: 1})
+	planned := len(e.gh.Dispatches())
+	e.comment(7, applier, "stackorder apply")
+	inFlight := e.applyRun(7)
+	ds := e.dispatchesFrom(planned)
+	require.Len(t, ds, 1)
+
+	e.openPull(7, newHeadSHA)
+	job, runID, resp := e.startPlan(7, newHeadSHA, vpc+"/main.tf")
+	e.reportAll(ds[0], nil)
+	require.Equal(t, v1.RunApplied, e.run(inFlight.ID).Status)
+	e.clock.Set(time.Now().Add(time.Minute))
+	for _, a := range resp.Affected {
+		_, err := e.svc.RecordResult(e.ctx, job.p, runID, a.Key, planResult(a.Key, newHeadSHA, 0))
+		require.NoError(t, err)
+	}
+	assert.Empty(t, e.applyChecksAt(newHeadSHA), "the plan run was created before the apply finished, whenever its job was heard of")
+}
+
 func TestAnotherPullRequestsApplyMakesAnEmptyPlanStale(t *testing.T) {
 	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
 	e.plannedWith(7, headSHA, nil)
