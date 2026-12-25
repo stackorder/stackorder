@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -566,7 +567,42 @@ type StackResult struct {
 	// state. Plan and drift jobs set it only when true. An apply job sets it
 	// when it made a new plan and leaves it nil when it applied the saved plan.
 	NoRefresh *bool `json:"no_refresh,omitempty"`
+	// Variant is the plan variant the job planned with: the variant of its
+	// stack's row, which a plan job reads from GET /v1/runs/{id}. A plan
+	// result whose variant differs from the row's is recorded as failed.
+	// RequestedBy is ignored.
+	Variant *PlanVariant `json:"variant,omitempty"`
 }
+
+// PlanVariant is a plan a person requested with an option of the
+// stackorder plan comment command, made with -replace or -refresh-only.
+// It always covers the whole stack.
+type PlanVariant struct {
+	// Replace lists the resource addresses the plan forces to be replaced,
+	// each passed as -replace=<address>.
+	Replace []string `json:"replace,omitempty"`
+	// RefreshOnly says the plan was made with -refresh-only.
+	RefreshOnly bool `json:"refresh_only,omitempty"`
+	// RequestedBy is the GitHub login that requested the variant.
+	RequestedBy string `json:"requested_by,omitempty"`
+}
+
+// SamePlan reports whether a and b, either of which may be nil for an
+// ordinary plan, make the same plan, whoever requested them.
+func (a *PlanVariant) SamePlan(b *PlanVariant) bool {
+	var ar, br []string
+	var ao, bo bool
+	if a != nil {
+		ar, ao = a.Replace, a.RefreshOnly
+	}
+	if b != nil {
+		br, bo = b.Replace, b.RefreshOnly
+	}
+	return ao == bo && slices.Equal(ar, br)
+}
+
+// Active reports whether v requests anything other than an ordinary plan.
+func (v *PlanVariant) Active() bool { return v != nil && (len(v.Replace) > 0 || v.RefreshOnly) }
 
 // WithoutRefresh reports whether the plan the result carries skipped refreshing state.
 func (r StackResult) WithoutRefresh() bool { return r.NoRefresh != nil && *r.NoRefresh }
@@ -790,6 +826,9 @@ type RunStack struct {
 	PlanURL string `json:"plan_url,omitempty"`
 	// NoRefresh is set when the stack's plan skipped refreshing state.
 	NoRefresh bool `json:"no_refresh,omitempty"`
+	// Variant is the plan variant a person requested for the stack's plan;
+	// nil for an ordinary plan. An apply row copies it from its plan.
+	Variant *PlanVariant `json:"variant,omitempty"`
 	// Lock is the orchestration lock on the stack now, whichever run holds
 	// it; an apply job applies only while its own run holds it.
 	Lock *LockInfo `json:"lock,omitempty"`

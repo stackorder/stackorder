@@ -409,7 +409,7 @@ func TestRunStacks(t *testing.T) {
 	source := f.run(store.CreateRunParams{Mode: v1.ModePlan}).ID
 	rows := []store.RunStack{
 		{StackID: ids["stacks/b"], Wave: 1, Reasons: []v1.Reason{v1.ReasonDependent}, Environment: "production", ReplanAfter: []string{"stacks/a"}, SourceRunID: &source,
-			Tool: v1.ToolTofu, ToolVersion: "1.10.6", NoRefresh: true},
+			Tool: v1.ToolTofu, ToolVersion: "1.10.6", NoRefresh: true, Variant: &v1.PlanVariant{Replace: []string{`aws_instance.web["a"]`}, RequestedBy: "alice"}},
 		{StackID: ids["stacks/a"], Wave: 0, Reasons: []v1.Reason{v1.ReasonChanged, v1.ReasonModule}, Environment: "production"},
 		{StackID: ids["stacks/c"], Wave: 0, Status: v1.StackSkipped, Mode: v1.ModePlan},
 	}
@@ -443,6 +443,10 @@ func TestRunStacks(t *testing.T) {
 	assert.True(t, got[2].NoRefresh)
 	assert.True(t, got[2].ToV1().NoRefresh)
 	assert.False(t, got[0].NoRefresh)
+	assert.Equal(t, &v1.PlanVariant{Replace: []string{`aws_instance.web["a"]`}, RequestedBy: "alice"}, got[2].Variant)
+	assert.Equal(t, got[2].Variant, got[2].ToV1().Variant)
+	assert.Nil(t, got[0].Variant)
+	assert.Nil(t, got[0].ToV1().Variant)
 
 	a := ids["stacks/a"]
 	planned := v1.StackPlanned
@@ -461,6 +465,7 @@ func TestRunStacks(t *testing.T) {
 		Tool:           ptr(v1.ToolTerraform),
 		ToolVersion:    ptr("1.14.4"),
 		NoRefresh:      ptr(true),
+		Variant:        &v1.PlanVariant{RefreshOnly: true},
 		PlanText:       &text,
 	})
 	require.NoError(t, err)
@@ -478,6 +483,7 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, v1.ToolTerraform, updated.Tool)
 	assert.Equal(t, "1.14.4", updated.ToolVersion)
 	assert.True(t, updated.NoRefresh)
+	assert.Equal(t, &v1.PlanVariant{RefreshOnly: true}, updated.Variant)
 	assert.Equal(t, summary, updated.Summary)
 	assert.True(t, updated.PlanTextTruncated)
 	assert.LessOrEqual(t, len(updated.PlanText), store.MaxPlanTextBytes)
@@ -501,6 +507,7 @@ func TestRunStacks(t *testing.T) {
 	assert.Equal(t, v1.StackPlanned, one.Status, "re-upserting keeps reported results")
 	assert.Equal(t, "1.14.4", one.ToolVersion, "re-upserting keeps the plan's tool version")
 	assert.True(t, one.NoRefresh, "re-upserting keeps the plan's refresh")
+	assert.Equal(t, &v1.PlanVariant{RefreshOnly: true}, one.Variant, "re-upserting keeps the plan's variant")
 
 	applying := v1.StackApplying
 	mode := v1.ModeApply
