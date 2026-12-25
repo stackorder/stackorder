@@ -51,10 +51,11 @@ func (a *app) applyCommand() *cobra.Command {
 }
 
 type applyOutcome struct {
-	res      v1.StackResult
-	planFile string
-	err      error
-	hookErr  error
+	res            v1.StackResult
+	planFile       string
+	err            error
+	hookErr        error
+	savedNoRefresh bool
 }
 
 func (a *app) checkApplyUsage(gh *Context, o applyOptions) error {
@@ -117,7 +118,7 @@ func (a *app) runApply(ctx context.Context, o applyOptions, lockTimeout *time.Du
 		}
 		sha = run.SHA
 	}
-	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}}
+	oc := &applyOutcome{res: v1.StackResult{Mode: v1.ModeApply}, savedNoRefresh: row != nil && row.NoRefresh}
 	oc.err = s.apply(ctx, sha, o.planFile, row, oc)
 	switch {
 	case oc.err != nil:
@@ -445,7 +446,11 @@ func (s *session) finishApply(ctx context.Context, oc *applyOutcome) error {
 		summary = jsonLine(oc.res.Summary)
 	}
 	outErr := s.a.setOutputs(output{"summary", summary})
-	s.a.stepSummary(stackMarkdown(v1.ModeApply, s.key, &oc.res, ""))
+	shown := oc.res
+	if shown.NoRefresh == nil && oc.savedNoRefresh {
+		shown.NoRefresh = tf.Bool(true)
+	}
+	s.a.stepSummary(stackMarkdown(v1.ModeApply, s.key, &shown, ""))
 	line := "applied: " + summaryLine(oc.res.Summary)
 	if oc.res.Status != v1.ResultSuccess {
 		line = "apply " + string(oc.res.Status)
