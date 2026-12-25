@@ -28,9 +28,10 @@
 //     does not own, such as one outside it or inside a nested stack)
 //     affects that stack too, and so does a changed version file
 //     (.terraform-version, .opentofu-version or .tool-versions) in a parent
-//     of a stack directory whose stack configures no tool_version, unless a
-//     version file nearer the stack gives its version
-//     (config.VersionFileAffects); both carry the reason watch_path. Paths
+//     of a stack directory whose stack configures no tool_version, unless
+//     the stack's VersionFile, its nearest version file even when that names
+//     no version, is nearer (config.VersionFileAffects); both carry the
+//     reason watch_path. Paths
 //     with a ".terraform" segment are ignored.
 //  2. Module-affected stacks. Each changed path also belongs to the deepest
 //     local module directory enclosing it; every stack that reaches such a

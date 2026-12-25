@@ -237,7 +237,7 @@ func (r *resolver) versionFileReaders(p string) []string {
 			continue
 		}
 		tool := v1.Tool(firstNonEmpty(string(s.Tool), string(sc.Tool), string(r.cfg.Tool)))
-		if dir := stackDir(s); dir != path.Dir(p) && config.VersionFileAffects(dir, tool, s.ToolVersionSource, p) {
+		if dir := stackDir(s); dir != path.Dir(p) && config.VersionFileAffects(dir, tool, s.VersionFile, p) {
 			out = append(out, key)
 		}
 	}

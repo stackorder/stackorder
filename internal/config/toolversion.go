@@ -43,6 +43,10 @@ type DeclaredToolVersion struct {
 	File string
 	// FileSource is the repository relative path of the file File comes from.
 	FileSource string
+	// VersionFile is the repository relative path of the nearest version
+	// file, even one that names no version, which hides the version files
+	// of the directories above it.
+	VersionFile string
 	// Required lists the required_version constraints Terraform and OpenTofu
 	// enforce, after override files replaced them.
 	Required []RequiredVersion
@@ -66,7 +70,9 @@ func versionFileOf(tool v1.Tool) (file, asdfName string) {
 
 var installableVersion = regexp.MustCompile(`^(\d+(\.\d+){0,2}|\d+\.\d+\.\d+-[0-9A-Za-z.-]+)$`)
 
-// VersionFileLookup is the result of FindVersionFile.
+// VersionFileLookup is the result of FindVersionFile: the version the
+// nearest version file Source names, if any, and the warning about a value
+// that is not a version.
 type VersionFileLookup struct {
 	Version string
 	Source  string
@@ -103,7 +109,6 @@ func FindVersionFile(stackPath string, tool v1.Tool, read func(rel string) ([]by
 			case value == "latest" || value == "latest-allowed":
 			default:
 				out.Warning = fmt.Sprintf("%s: %q is not a version Stackorder can install; the file is ignored", rel, value)
-				out.Source = ""
 			}
 			return out
 		}
@@ -305,10 +310,10 @@ func resolveToolVersion(root *v1.RepoConfig, stack *v1.StackConfig, stackPath st
 
 // VersionFileAffects reports whether a change to the repository relative
 // file changed can change the version FindVersionFile finds for the stack
-// directory stackPath of tool, whose tool version now comes from source:
-// changed is a version file tool reads, in stackPath or a parent, and no
-// nearer version file, source, takes precedence over it.
-func VersionFileAffects(stackPath string, tool v1.Tool, source, changed string) bool {
+// directory stackPath of tool, whose nearest version file is now nearest,
+// empty for none: changed is a version file tool reads, in stackPath or a
+// parent, and nearest is not nearer than it or beside it and ahead of it.
+func VersionFileAffects(stackPath string, tool v1.Tool, nearest, changed string) bool {
 	file, _ := versionFileOf(tool)
 	base, dir := path.Base(changed), parentDir(changed)
 	if base != file && base != ToolVersionsFile {
@@ -317,14 +322,14 @@ func VersionFileAffects(stackPath string, tool v1.Tool, source, changed string) 
 	if stackPath = NormalizePath(stackPath); !within(stackPath, dir) {
 		return false
 	}
-	if !IsVersionFile(path.Base(source)) {
+	if nearest == "" {
 		return true
 	}
-	srcDir := parentDir(source)
-	if srcDir == dir {
-		return path.Base(source) != file || base != ToolVersionsFile
+	nearDir := parentDir(nearest)
+	if nearDir == dir {
+		return path.Base(nearest) != file || base != ToolVersionsFile
 	}
-	return !within(srcDir, dir)
+	return !within(nearDir, dir)
 }
 
 func parentDir(p string) string {
