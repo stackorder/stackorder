@@ -562,7 +562,8 @@ and `outputs`.
   stack with reason `watch_path`, and so does a changed version file in a
   parent of a stack directory whose stack sets no `tool_version` and has no
   nearer version file (`config.VersionFileAffects`), so adding one is
-  caught too.
+  caught too; `v1.Stack.VersionFile` names the nearest one, even when it
+  names no version, such as `latest`, since it still hides those above it.
 - A rendered `depends_on` or `ignore_inferred` entry without a suffix that
   names a directory with instances resolves to the instance of the same
   name when the target has one, else to the target's only stack when it
