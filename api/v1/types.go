@@ -517,6 +517,12 @@ type PlanSummary struct {
 	Forgotten []string `json:"forgotten,omitempty"`
 	// OutputChanges counts changed outputs.
 	OutputChanges int `json:"output_changes,omitempty"`
+	// Drifts counts, in a refresh-only plan, the managed resources changed
+	// or deleted outside Terraform or OpenTofu, which applying the plan
+	// writes into state; Drifted lists their addresses. Other plans leave
+	// both empty.
+	Drifts  int      `json:"drifts,omitempty"`
+	Drifted []string `json:"drifted,omitempty"`
 }
 
 // Total returns the number of resource actions in the summary.
@@ -525,7 +531,7 @@ func (s PlanSummary) Total() int {
 }
 
 // Empty reports whether the plan is a no-op.
-func (s PlanSummary) Empty() bool { return s.Total() == 0 && s.OutputChanges == 0 }
+func (s PlanSummary) Empty() bool { return s.Total() == 0 && s.OutputChanges == 0 && s.Drifts == 0 }
 
 // StackResult is the body of POST /v1/runs/{id}/stacks/{key}/result.
 type StackResult struct {

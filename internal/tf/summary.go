@@ -88,6 +88,29 @@ func Summarize(p *tfjson.Plan) v1.PlanSummary {
 	return s
 }
 
+// SummarizeRefreshOnly digests a refresh-only plan: Summarize, plus Drifts
+// and Drifted for the managed resources its resource_drift changes or
+// deletes, the objects changed outside Terraform or OpenTofu whose new values
+// applying the plan writes into state.
+func SummarizeRefreshOnly(p *tfjson.Plan) v1.PlanSummary {
+	s := Summarize(p)
+	if p == nil {
+		return s
+	}
+	for _, rc := range p.ResourceDrift {
+		if drifted(rc) {
+			s.Drifts++
+			s.Drifted = append(s.Drifted, rc.Address)
+		}
+	}
+	s.Drifted = sortedUnique(s.Drifted)
+	return s
+}
+
+func drifted(rc *tfjson.ResourceChange) bool {
+	return rc != nil && rc.Change != nil && rc.Mode != tfjson.DataResourceMode && len(rc.Change.Actions) > 0 && !rc.Change.Actions.NoOp()
+}
+
 func forgetReplace(a tfjson.Actions) bool {
 	return slices.Equal(a, tfjson.Actions{tfjson.ActionForget, tfjson.ActionCreate}) ||
 		slices.Equal(a, tfjson.Actions{tfjson.ActionCreate, tfjson.ActionForget})
@@ -101,15 +124,25 @@ func AddressSet(p *tfjson.Plan) []string {
 	return SummaryAddressSet(Summarize(p))
 }
 
+// RefreshOnlyAddressSet is AddressSet for a refresh-only plan, which also
+// holds the addresses its resource_drift changes or deletes; it equals
+// SummaryAddressSet(SummarizeRefreshOnly(p)).
+func RefreshOnlyAddressSet(p *tfjson.Plan) []string {
+	return SummaryAddressSet(SummarizeRefreshOnly(p))
+}
+
 // SummaryAddressSet returns the sorted, de-duplicated union of a summary's
-// Added, Changed, Destroyed, Replaced and Forgotten lists.
+// Added, Changed, Destroyed, Replaced, Forgotten and Drifted lists, so an
+// ordinary plan never matches the summary of a refresh-only plan that found
+// drift.
 func SummaryAddressSet(s v1.PlanSummary) []string {
-	all := make([]string, 0, len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced)+len(s.Forgotten))
+	all := make([]string, 0, len(s.Added)+len(s.Changed)+len(s.Destroyed)+len(s.Replaced)+len(s.Forgotten)+len(s.Drifted))
 	all = append(all, s.Added...)
 	all = append(all, s.Changed...)
 	all = append(all, s.Destroyed...)
 	all = append(all, s.Replaced...)
 	all = append(all, s.Forgotten...)
+	all = append(all, s.Drifted...)
 	return sortedUnique(all)
 }
 
@@ -136,6 +169,33 @@ func SameChanges(a, b *tfjson.Plan) bool {
 // NoChanges reports whether a complete plan changes no managed resource and no output and invokes no action, counting forgets, moves and imports.
 func NoChanges(p *tfjson.Plan) bool {
 	return complete(p) && len(plannedChanges(p, false)) == 0
+}
+
+// SameRefreshOnlyChanges is SameChanges for two refresh-only plans, which
+// must also find the same managed resources changed or deleted outside
+// Terraform or OpenTofu, with the same values.
+func SameRefreshOnlyChanges(a, b *tfjson.Plan) bool {
+	return SameChanges(a, b) && reflect.DeepEqual(driftChanges(a), driftChanges(b))
+}
+
+// NoRefreshOnlyChanges is NoChanges for a refresh-only plan, which must also
+// find no managed resource changed or deleted outside Terraform or OpenTofu.
+func NoRefreshOnlyChanges(p *tfjson.Plan) bool {
+	return NoChanges(p) && len(driftChanges(p)) == 0
+}
+
+func driftChanges(p *tfjson.Plan) map[string]plannedChange {
+	out := map[string]plannedChange{}
+	if p == nil {
+		return out
+	}
+	for _, rc := range p.ResourceDrift {
+		if drifted(rc) {
+			c := rc.Change
+			out[rc.Address+" "+rc.DeposedKey] = plannedChange{actions: c.Actions, before: c.Before, after: c.After, afterSensitive: c.AfterSensitive}
+		}
+	}
+	return out
 }
 
 func complete(p *tfjson.Plan) bool {

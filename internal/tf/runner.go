@@ -89,6 +89,8 @@ type PlanOptions struct {
 	Refresh *bool
 	// RefreshOnly passes -refresh-only.
 	RefreshOnly bool
+	// Replace is passed as -replace=<address> each, in order.
+	Replace []string
 	// VarFiles are passed as -var-file=<path> each, in order; a relative
 	// path is relative to Runner.Dir.
 	VarFiles []string
@@ -207,6 +209,9 @@ func (r *Runner) Plan(ctx context.Context, opts PlanOptions) (*PlanResult, error
 	}
 	if opts.RefreshOnly {
 		args = append(args, "-refresh-only")
+	}
+	for _, a := range opts.Replace {
+		args = append(args, "-replace="+a)
 	}
 	for _, f := range opts.VarFiles {
 		args = append(args, "-var-file="+f)
