@@ -247,6 +247,8 @@ func TestParsePlanVariants(t *testing.T) {
 			invalid: "`--replace` needs a resource address"},
 		{name: "replace refuses a data source", body: "stackorder plan stacks/a --replace data.aws_ami.base", stacks: []string{"stacks/a"},
 			invalid: "`data.aws_ami.base` is not the address of a managed resource"},
+		{name: "replace refuses a reserved root", body: "stackorder plan stacks/a --replace var.region", stacks: []string{"stacks/a"},
+			invalid: "`var.region` is not the address of a managed resource"},
 		{name: "refresh-only needs a stack", body: "stackorder plan --refresh-only", refresh: true, invalid: "`--refresh-only` needs the stacks to plan"},
 		{name: "replace and refresh-only are exclusive", body: "stackorder plan stacks/a --refresh-only --replace aws_instance.web",
 			stacks: []string{"stacks/a"}, replace: []string{"aws_instance.web"}, refresh: true, invalid: "cannot be combined"},
@@ -311,6 +313,8 @@ func TestCanonicalAddress(t *testing.T) {
 		"terraform_data.n[-1]", "terraform_data.n[0x1]", `terraform_data.web["a"].foo`, "terraform_data.n[0][1]",
 		"resource.x", "resource.data.x", "resource.module.x", "resource.resource.x", "resource[0].aws_instance.w", "resource.aws_instance[0].w",
 		"resource.aws_instance.w.x", "module.m.resource", "module.m.resource.x", "module.m.resource.data.x",
+		"var.foo", "local.foo", "path.module", "terraform.workspace", "count.index", "each.key", "self.id", "template.x", "arg.x",
+		"lazy.x", "ephemeral.x", "list.x", "var.foo[0]", "module.m.var.foo", "resource.var.foo",
 	} {
 		_, ok := CanonicalAddress(addr)
 		assert.False(t, ok, addr)
