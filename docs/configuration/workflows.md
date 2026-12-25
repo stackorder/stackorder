@@ -147,7 +147,8 @@ From `stackorder/actions` v1.5.0, `run.yml` has [outputs](/reference/actions#run
       - env:
           WEBHOOK_URL: ${{ secrets.ACME_ALERTS_WEBHOOK }}
           TEXT: "stackorder ${{ inputs.mode }} in ${{ github.repository }}: failed ${{ needs.run.outputs.failed-stacks }}, drifted ${{ needs.run.outputs.drifted-stacks }}, ${{ needs.run.outputs.run-url }}"
-        run: jq -n --arg text "$TEXT" '{text: $text}' | curl -fsS -X POST -H 'Content-Type: application/json' -d @- "$WEBHOOK_URL"
+        run: |
+          jq -n --arg text "$TEXT" '{text: $text}' | curl -fsS -X POST -H 'Content-Type: application/json' -d @- "$WEBHOOK_URL"
 ```
 
 Add it under `jobs:`, next to `run`. `always()` makes it run after a failed or cancelled `run` job, and `failed != 'false'` also notifies when the outputs are empty because the `results` job of `run.yml` did not finish, or because `run.yml` is older than v1.5.0. For PagerDuty or Opsgenie, send the same text, or the `results` array, to their events API instead; `fromJSON(needs.run.outputs.results)` reads single entries in an expression. Destinations and their secrets stay in the repository's workflow and secrets: the server makes no outbound call for them (see [Network](/reference/server-configuration#network)).
