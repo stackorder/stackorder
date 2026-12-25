@@ -130,7 +130,7 @@ Given a graph at a commit and the list of changed paths, the server resolves the
 4. **Ordering.** A topological sort of the affected set over `depends_on` and `reads_state`. Every edge points from the dependent to what it depends on, so for an edge from A to B, B applies first: `wave(B) < wave(A)`. Edges to unaffected or external stacks are dropped. Waves are assigned by longest path from a root. A cycle fails the resolve check with the cycle spelled out, as `a -> b -> a`.
 5. **Cross-repo.** `depends_on` edges to stacks in other repositories are stored but cannot order a single-repository run. See [Cross-repo dependencies](/configuration/cross-repo).
 
-Each affected stack carries its reasons, in this order: `changed`, `watch_path`, `module`, `reads_state`, `dependent`, `requested` and `applied`, and the node keys the change travelled through. An `applied` stack whose plan is a no-op is recorded as `noop` and skipped at apply, as a propagated one is.
+Each affected stack carries its reasons, in this order: `changed`, `watch_path`, `module`, `reads_state`, `dependent`, `requested` and `applied`, and the node keys the change travelled through. An `applied` stack whose plan is a no-op is recorded as `noop` and skipped at apply, as a propagated one is. With [`apply.skip_empty_plans`](/configuration/stackorder-yaml#apply), so is a stack of any reason, so a pull request that changes a stack's code without changing what it deploys needs no apply.
 
 ## Waves {#waves}
 

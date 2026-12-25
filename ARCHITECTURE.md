@@ -1094,6 +1094,9 @@ Stack status within a run: `pending -> planning -> planned -> applying -> applie
 `depends_on` or `reads_state` predecessor failed (`v1.RunStack.BlockedBy`
 names them); `noop` when a propagated or `applied`-only stack's plan is empty and no stack in its
 `replan_after` changes outputs, or, for any stack, its re-plan after them is empty;
+with `apply.skip_empty_plans` (`planView.skipEmpty`, read by `planViewAt` from
+`repos.config`), `noopCandidate` takes any stack whose plan reports no changes
+and has an empty summary, whatever its reasons;
 `unconfirmed` when the CLI reported without a confirmed server round trip;
 `unknown` when the job vanished; `skipped` when the requester named a subset
 that excludes the stack; `cancelled` when its run was cancelled before its
@@ -1282,7 +1285,15 @@ not use the reserved names `resolve`, `plan` or `apply`. A pull request has
 at most one apply in flight. An apply of a PR that affects nothing is
 answered with a comment, while a `before_merge` PR whose head affects
 nothing still gets a successful `stackorder/apply` check so branch
-protection can pass.
+protection can pass. With `apply.skip_empty_plans`, `renderRollup` writes
+`stackorder/apply` from the plan roll-up the same way, through
+`report.EmptyPlansCheck`, when `planView.nothingToChange` holds (the head
+commit's plans are `planned`, every row is a planned no-op and no named
+check failed), `staleNoopKeys` finds no stale row and no comment apply of
+the head SHA exists (`emptyPlansOnly`); a failed or out-of-date plan
+roll-up keeps its conclusion. `commandApply` answers such a PR with a
+comment and `applyOnMerge` returns without an apply run (`emptyPlansGate`:
+`nothingToChange` and no layer 3 failure).
 
 ## Freezes
 
@@ -1391,7 +1402,8 @@ refreshed on each change and reconcile pass.
    refuses it.
 4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
 5. No affected stack is locked by another PR, and no other apply of this PR
-   is in flight.
+   is in flight. `startApply` locks only the rows `markReplans` left
+   `planned`: a `noop` row is never dispatched, so it takes no lock.
 
 All failures are collected and reported together in one PR comment naming
 the failing layer and the exact reason. Policy for the gate is read from the
