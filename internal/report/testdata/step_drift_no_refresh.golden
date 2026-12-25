@@ -1,0 +1,8 @@
+### Stackorder drift: `stacks/prod/dns`
+
+**Result:** success · **Exit code:** 0
+
+**Checked without refresh:** a `-refresh=false` in `TF_CLI_ARGS` or `TF_CLI_ARGS_plan` made this check compare the configuration with the stored state only, so it cannot find changes made outside Terraform or OpenTofu. Drift checks need refresh; `refresh: false` in `stackorder.yaml` skips it for plans only.
+
+No drift: the stack matches its configuration.
+

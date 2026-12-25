@@ -64,7 +64,11 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 			return completed(overtakenTitle(x), ConclusionActionRequired)
 		}
 		if p != phaseApply {
-			return completed(plannedTitle(rs.Summary, p), ConclusionSuccess)
+			title := plannedTitle(rs.Summary, p)
+			if rs.NoRefresh {
+				title += noRefreshTitle
+			}
+			return completed(title, ConclusionSuccess)
 		}
 	case v1.StackApplied:
 		if rs.Summary == nil {
@@ -176,6 +180,9 @@ func stackCheckSummary(run v1.Run, rs v1.RunStack, o Options, p phase) string {
 	}
 	if x, ok := o.overtakenFor(rs); ok && p == phasePlan && run.Status != v1.RunSuperseded {
 		b.WriteString(overtakenNote(x, run.Repo, o) + "\n\n")
+	}
+	if rs.NoRefresh {
+		b.WriteString(noRefreshNote(p) + "\n\n")
 	}
 	if l, ok := lockFor(rs, otherLocks(run, o)); ok {
 		b.WriteString("**Locked:** " + lockLine(l, run.Repo, o) + ". Plans still run, but apply is refused until the lock is released.\n\n")

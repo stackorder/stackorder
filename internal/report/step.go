@@ -28,6 +28,9 @@ func StepSummary(res v1.StackResult, key string, o Options) string {
 	if res.Unconfirmed {
 		b.WriteString(UnconfirmedNote("the CLI could not reach the server during this run") + "\n\n")
 	}
+	if res.NoRefresh {
+		b.WriteString(noRefreshNote(modePhase(mode)) + "\n\n")
+	}
 	b.WriteString(stepHeadline(res, mode) + "\n\n")
 	if res.Summary != nil && !res.Summary.Empty() {
 		b.WriteString(countsTable(*res.Summary) + "\n")

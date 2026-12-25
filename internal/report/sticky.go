@@ -17,7 +17,7 @@ const minDetailBody = 1024
 // under MaxComment bytes.
 func StickyComment(run v1.Run, o Options) string {
 	stacks := sortedStacks(run.Stacks)
-	head := stickyHead(run, stacks, o) + overtakenSection(run, o)
+	head := stickyHead(run, stacks, o) + overtakenSection(run, o) + noRefreshSection(run, stacks)
 	if run.Status != v1.RunSuperseded {
 		head += removedSection(o.Removed)
 	}

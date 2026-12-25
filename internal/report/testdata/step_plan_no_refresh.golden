@@ -1,0 +1,15 @@
+### Stackorder plan: `stacks/prod/dns`
+
+**Result:** success · **Exit code:** 2 · [Job](https://github.com/acme/infra/actions/runs/1234567/job/101)
+
+**Planned without refresh:** the plan was computed against the stored state (`refresh: false`, or `-refresh=false` in `TF_CLI_ARGS`), so changes made outside Terraform or OpenTofu since the last refresh are neither shown nor corrected by the apply.
+
+1 to add, 0 to change, 0 to destroy.
+
+| Add | Change | Destroy | Replace |
+| ---: | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 |
+
+**To add (1)**
+
+- `aws_route53_record.www`
