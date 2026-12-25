@@ -27,9 +27,23 @@ type Effective struct {
 	// Instance is the instance name; empty for an unnamed instance.
 	Instance string
 	// Workspace is the Terraform workspace to select; empty means none.
-	Workspace   string
-	Tool        v1.Tool
+	Workspace string
+	Tool      v1.Tool
+	// ToolVersion is the version the stack runs with, in the order of
+	// precedence ResolveDeclared applies; empty leaves the workflow's
+	// tool-version input.
 	ToolVersion string
+	// ToolVersionSource is the file ToolVersion comes from, such as
+	// "stackorder.yaml" or "stacks/app/versions.tf:2"; empty when
+	// ToolVersion is.
+	ToolVersionSource string
+	// ToolVersionWarnings say where a configured tool_version or a version
+	// file contradicts what the stack declares, or why its required_version
+	// is not used.
+	ToolVersionWarnings []string
+	// RequiredVersions are the required_version constraints of the stack's
+	// root module.
+	RequiredVersions []RequiredVersion
 	// Environment is the GitHub environment; never empty.
 	Environment string
 	// EnvironmentConfigured reports that an instance override, the stack's
@@ -317,6 +331,17 @@ func Resolve(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig, insta
 // workspace is never derived from the instance. Rendering errors name the
 // file and key that hold the template and are all reported together.
 func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig, instance string, matchedVarFiles []string) (Effective, error) {
+	return ResolveDeclared(root, stackPath, stack, instance, matchedVarFiles, DeclaredToolVersion{})
+}
+
+// ResolveDeclared is ResolveMatched for a stack whose own files declare the
+// tool version d. ToolVersion is the first of the stack's tool_version, the
+// root's, d.File and the npm range of d.Required (ToolVersionRange) that is
+// set, and ToolVersionSource names its file. ToolVersionWarnings lists a
+// configured tool_version that differs from d.File, a configured exact
+// release or d.File that does not satisfy d.Required, and a d.Required that
+// would be used but cannot be turned into a range, which is then not used.
+func ResolveDeclared(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig, instance string, matchedVarFiles []string, d DeclaredToolVersion) (Effective, error) {
 	if root == nil {
 		root = Default()
 	}
@@ -335,19 +360,17 @@ func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig
 	inst := "instances." + instance + "."
 
 	e := Effective{
-		Key:         v1.StackKey(stackPath, instance),
-		Path:        stackPath,
-		Instance:    instance,
-		Tool:        root.Tool,
-		ToolVersion: root.ToolVersion,
-		PlanOutput:  root.PlanOutput,
+		Key:        v1.StackKey(stackPath, instance),
+		Path:       stackPath,
+		Instance:   instance,
+		Tool:       root.Tool,
+		PlanOutput: root.PlanOutput,
 	}
 	if stack.Tool != "" {
 		e.Tool = stack.Tool
 	}
-	if stack.ToolVersion != "" {
-		e.ToolVersion = stack.ToolVersion
-	}
+	e.ToolVersion, e.ToolVersionSource, e.ToolVersionWarnings = resolveToolVersion(root, stack, stackPath, d)
+	e.RequiredVersions = d.Required
 	e.PlanOutput = firstSet(ov.PlanOutput, stack.PlanOutput, e.PlanOutput)
 
 	e.AllowedTeams = append([]string(nil), root.Apply.AllowedTeams...)
