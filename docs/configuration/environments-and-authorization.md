@@ -203,6 +203,44 @@ The customization applies to every workflow in the repository, so update the pla
 
 Now the only path to production credentials runs through the environment gate, whatever the server or the PR's workflow file says. Pair it with `STACKORDER_REQUIRED_WORKFLOW_REF` on the server, so results are accepted only from the canonical workflows. See [Server configuration](/reference/server-configuration).
 
+## Break-glass applies {#break-glass}
+
+During an incident the people at hand may not meet the review rules: the on-call engineer at acme who opened the fix is its only reviewer, or the code owners of the stack it touches are asleep. Name the teams that may then apply past those rules in the root `stackorder.yaml` of the default branch:
+
+```yaml
+apply:
+  require_approvals: 1
+  require_codeowner_review: true
+  four_eyes: true
+  break_glass:
+    teams: [acme/sre-oncall]
+```
+
+A member comments the command with the reason on the lines below it:
+
+```text
+stackorder break-glass stacks/prod/vpc
+INC-42: NAT gateway down in us-east-1; the on-call engineer is the only reviewer.
+```
+
+`stackorder break-glass [stack…]` takes stack keys as `stackorder apply` does, and checks the same [apply gate](/guide/how-it-works#apply-gate), with these differences:
+
+- **Who.** The requester must also have push permission and be an active member of one of the `break_glass.teams`, written as in `allowed_teams`; otherwise it is refused with a reason naming the teams. They must still pass [layer 1](#layer-1), the `allowed_teams` of every stack the apply covers, so add the break-glass team to those of the stacks it should reach.
+- **Why.** A comment without a reason, or with one over 1,000 characters, is refused, and so is the command in a repository whose default branch sets no `apply.break_glass` or that applies on merge.
+- **What it overrides.** The review checks of gate layer 2, `require_approvals`, `four_eyes` and `require_codeowner_review`, and every failed check of gate layer 4, such as a policy check run by a hook.
+- **What it does not.** A merged, closed, draft or unmergeable pull request; a missing, failed, stale or overtaken plan of the head commit, a missing plan artifact with `apply.from_plan`, the dependency order of a subset and `require_current_base`; another pull request's locks, released through the audited `stackorder unlock`; and a [freeze](/operations/freezes). These protect what is applied rather than who reviewed it.
+
+When the gate finds nothing to override, the command is an ordinary apply. Otherwise the apply runs through the normal dispatch, so each job runs under the stack's GitHub environment and assumes its role through OIDC, and the server:
+
+- records the reason and the overridden failures on the run, shown on its page in the web UI and as `break_glass` on the [run](/reference/api#runs) in the API;
+- writes a `break_glass_apply` [audit](/reference/api#audit) entry with the repository, pull request, head commit, stacks, run, reason and overridden failures;
+- posts a comment on the pull request that names the requester, quotes the reason and lists the overridden failures;
+- counts it in `stackorder_break_glass_applies_total`.
+
+The [deployment protection rule](#layer-4) approves the jobs of a break-glass apply while the requester is still in a `break_glass.teams` team and passes layer 1, and the pull request is still open, ready for review and mergeable; it does not check its reviews. It checks every other apply's reviews as before, whoever requested it.
+
+The override covers only these server-side checks. Required reviewers on the environment ([layer 3](#layer-3)) and the trust policy ([layer 5](#layer-5)) still hold, and are the hard stop. On an environment with required reviewers, list the break-glass team among them, so that someone in the room can still approve the job.
+
 ## Personal accounts and GitHub Free {#free-plan}
 
 Two things take layers away: an account with one person, which has nobody else to approve, and a plan that does not offer GitHub's protection features on private repositories.

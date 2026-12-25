@@ -1395,6 +1395,23 @@ refreshed on each change and reconcile pass.
 All failures are collected and reported together in one PR comment naming
 the failing layer and the exact reason. Policy for the gate is read from the
 default branch `stackorder.yaml` (`repos.config`), never from the PR's copy.
+
+`stackorder break-glass` runs the same gate with `gateInput.breakGlass`.
+Layer 1 then also needs push permission and `active` membership of an
+`apply.break_glass.teams` team (`gateBreakGlass`, refused as layer 1
+`break glass`), and `gateResult.overridable` moves the review failures
+of layer 2 (`gateReviews`: approvals, `four_eyes`, code owner review) and
+every failure of layer 4 to `gateResult.overridden`; the pull request's
+state (`pullStateRefusals`) and layers 3 and 5 still refuse. With
+something overridden, `startApply` stores `runs.break_glass` (migration
+0026: the reason and the overridden failures) with the run and writes the
+`break_glass_apply` audit entry in the transaction that creates it, then
+counts `stackorder_break_glass_applies_total` and posts
+`report.BreakGlassComment` before it dispatches wave 0; with nothing
+overridden the command is an ordinary apply and records none of these.
+`HandleDeploymentProtectionRule` gates a run with `break_glass` set the
+same way and ignores what it overrides, so layers 1 and 2 as rechecked
+there need the break-glass team and the pull request's state only.
 In `on_merge` repositories `stackorder apply` comments are refused; the
 merge evaluates layers 1 (with the merger), 3, 4 and 5, applies the merge
 commit with the head commit's plans, and releases the locks on completion.
