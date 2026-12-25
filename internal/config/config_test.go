@@ -54,6 +54,7 @@ apply:
   max_parallel: 3
   break_glass:
     teams: [acme/sre-oncall]
+  skip_empty_plans: true
 propagate:
   dependents: false
   cross_repo: plan
@@ -69,7 +70,7 @@ plan_output: summary
 	if c.Tool != v1.ToolTofu || c.ToolVersion != "1.9.0" {
 		t.Fatalf("tool = %s %s", c.Tool, c.ToolVersion)
 	}
-	if c.Apply.Mode != v1.ApplyOnMerge || c.Apply.RequireApprovals != 2 || !c.Apply.FourEyes || c.Apply.FromPlanEnabled() || c.Apply.RequireCurrentBaseEnabled() || c.Apply.MaxParallel != 3 {
+	if c.Apply.Mode != v1.ApplyOnMerge || c.Apply.RequireApprovals != 2 || !c.Apply.FourEyes || c.Apply.FromPlanEnabled() || c.Apply.RequireCurrentBaseEnabled() || c.Apply.MaxParallel != 3 || !c.Apply.SkipEmptyPlans {
 		t.Fatalf("apply = %+v", c.Apply)
 	}
 	if c.Apply.BreakGlass == nil || len(c.Apply.BreakGlass.Teams) != 1 || c.Apply.BreakGlass.Teams[0] != "acme/sre-oncall" {

@@ -120,6 +120,7 @@ type ApplyConfig struct {
 	RequireCurrentBase *bool             `json:"require_current_base,omitempty" yaml:"require_current_base"`
 	MaxParallel        int               `json:"max_parallel" yaml:"max_parallel"`
 	BreakGlass         *BreakGlassConfig `json:"break_glass,omitempty" yaml:"break_glass"`
+	SkipEmptyPlans     bool              `json:"skip_empty_plans,omitempty" yaml:"skip_empty_plans"`
 }
 
 // BreakGlassConfig names the teams whose members may comment "stackorder break-glass".
