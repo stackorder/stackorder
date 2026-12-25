@@ -317,12 +317,26 @@ func runCommentCases() map[string]struct {
 		run  v1.Run
 		opts Options
 	}{
-		"run_pending":  {applyRun(v1.RunPending, plannedStacks()...), testOpts},
-		"run_applying": {applyingRun, applyingOpts},
-		"run_applied":  {applyRun(v1.RunApplied, applied...), testOpts},
-		"run_failed":   {failedRun, testOpts},
-		"run_subset":   {applyRun(v1.RunApplied, subset...), testOpts},
-		"run_on_merge": {onMerge, testOpts},
-		"run_warned":   {warnedRun, warnedOpts},
+		"run_pending":     {applyRun(v1.RunPending, plannedStacks()...), testOpts},
+		"run_applying":    {applyingRun, applyingOpts},
+		"run_applied":     {applyRun(v1.RunApplied, applied...), testOpts},
+		"run_failed":      {failedRun, testOpts},
+		"run_subset":      {applyRun(v1.RunApplied, subset...), testOpts},
+		"run_on_merge":    {onMerge, testOpts},
+		"run_warned":      {warnedRun, warnedOpts},
+		"run_break_glass": {breakGlassRun(), testOpts},
 	}
+}
+
+func breakGlassRun() v1.Run {
+	run := applyRun(v1.RunApplying, plannedStacks()...)
+	run.BreakGlass = &v1.BreakGlass{
+		Reason: "INC-42: NAT gateway down in us-east-1.\nstackorder apply was refused; @acme/platform-prod are asleep.",
+		Overridden: []v1.GateFailure{
+			{Layer: LayerChecks, Stacks: []string{"stacks/prod/vpc"}, Reason: "check `policy` failed: public bucket"},
+			{Layer: LayerApprovals, Reason: "0 of 1 required approvals on the head commit 3f9a2c1"},
+			{Layer: LayerApprovals, Name: "four eyes", Reason: "alice opened this pull request, and apply.four_eyes requires someone else to apply it"},
+		},
+	}
+	return run
 }

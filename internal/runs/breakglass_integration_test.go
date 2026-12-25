@@ -101,14 +101,8 @@ func TestBreakGlassApply(t *testing.T) {
 	assert.Len(t, rows[0].Details["overridden"], 3)
 	assert.ElementsMatch(t, []any{vpc, eks, apps, staging}, rows[0].Details["stacks"])
 
-	var announced string
-	for _, c := range e.comments(7) {
-		if strings.HasPrefix(c, "**Break-glass apply.**") {
-			announced = c
-		}
-	}
-	require.NotEmpty(t, announced, "the pull request says the apply bypassed the gate")
-	assert.Contains(t, announced, "@author started [this apply](https://stackorder.test/runs/"+apply.ID+") with `stackorder break-glass`")
+	announced := e.runComment(7, apply.ID).Body
+	assert.Contains(t, announced, "**Break-glass apply.** @author started this apply with `stackorder break-glass`", "the pull request says the apply bypassed the gate")
 	assert.Contains(t, announced, "> INC-42: NAT gateway down in us-east-1. The on-call engineer is the only reviewer.")
 	assert.Contains(t, announced, "**Layer 2, four eyes**")
 	assert.Contains(t, announced, "**Layer 4, policy checks** (`stacks/prod/vpc`)")
@@ -153,6 +147,32 @@ func TestBreakGlassApply(t *testing.T) {
 	assert.NotContains(t, decisions[1].Comment, "four eyes", "the protection rule still skips the review checks of a break-glass apply")
 }
 
+func TestBreakGlassAnnouncementSurvivesAFailedComment(t *testing.T) {
+	e := newEnv(t, breakGlassConfig())
+	e.planned(7, headSHA)
+	e.gh.SetTeamMembership("acme", breakGlassTeam, applier, gh.MembershipActive)
+	e.gh.FailNext("POST /repos/{owner}/{repo}/issues/{issue_number}/comments", http.StatusBadGateway, 1000)
+	e.comment(7, applier, "stackorder break-glass\n\nINC-7: database failover")
+	apply := e.applyRun(7)
+	require.NotNil(t, apply.BreakGlass)
+	for i := 0; i < len(e.gh.Dispatches()); i++ {
+		e.reportAll(e.gh.Dispatches()[i], nil)
+	}
+	require.Equal(t, v1.RunApplied, e.run(apply.ID).Status)
+	require.Empty(t, e.runComments(7), "GitHub refused every comment")
+	require.NotNil(t, e.storedRun(apply.ID).RenderDueAt)
+
+	e.gh.ClearFailures()
+	e.clock.Advance(2 * time.Minute)
+	require.NoError(t, e.svc.Reconcile(e.ctx))
+	body := e.runComment(7, apply.ID).Body
+	assert.Contains(t, body, "### Stackorder apply: applied")
+	assert.Contains(t, body, "**Break-glass apply.** @"+applier+" started this apply with `stackorder break-glass`",
+		"the finished run's comment still announces the break-glass apply")
+	assert.Contains(t, body, "> INC-7: database failover")
+	assert.Contains(t, body, "0 of 1 required approvals")
+}
+
 func TestDeploymentProtectionRuleChecksTheReviewsOfAnApplyThatBrokeNoGlass(t *testing.T) {
 	cfg := breakGlassConfig()
 	cfg.Apply.FourEyes = false
@@ -188,7 +208,7 @@ func TestBreakGlassThatOverridesNothingIsAnOrdinaryApply(t *testing.T) {
 	assert.Empty(t, e.audit("break_glass_apply"))
 	assert.Equal(t, 0, e.m.breakGlassApplies(repoName))
 	for _, c := range e.comments(7) {
-		assert.False(t, strings.HasPrefix(c, "**Break-glass apply.**"), "nothing was overridden, so nothing is announced")
+		assert.NotContains(t, c, "**Break-glass apply.**", "nothing was overridden, so nothing is announced")
 	}
 }
 

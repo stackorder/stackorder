@@ -559,7 +559,7 @@ func (w *checkWriter) runComment(ctx context.Context, run *store.Run, body strin
 				return err
 			}
 		}
-	case !run.Status.Terminal():
+	case !run.Status.Terminal() || run.BreakGlass != nil:
 		created, err := w.c.CreateIssueComment(ctx, w.repo.FullName, run.PRNumber, body)
 		if err != nil {
 			return err
