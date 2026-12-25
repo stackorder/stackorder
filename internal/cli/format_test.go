@@ -48,7 +48,7 @@ func TestStackMarkdown(t *testing.T) {
 		many[i] = fmt.Sprintf("null_resource.r[%d]", i)
 	}
 	t.Run("success lists addresses", func(t *testing.T) {
-		md := stackMarkdown(v1.ModePlan, "stacks/app", &v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Adds: 60, Added: many, Destroys: 1, Destroyed: []string{"aws_s3_bucket.old"}}}, "a note")
+		md := stackMarkdown(v1.ModePlan, "stacks/app", &v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Adds: 60, Added: many, Destroys: 1, Destroyed: []string{"aws_s3_bucket.old"}}}, "a note", "")
 		assert.True(t, strings.HasPrefix(md, "### stackorder plan: `stacks/app`\n\n> a note\n\n**60 to add, 0 to change, 1 to destroy, 0 to replace**\n"))
 		assert.Contains(t, md, "<details><summary>Added (60)</summary>")
 		assert.Contains(t, md, "- `null_resource.r[49]`\n- and 10 more\n")
@@ -57,16 +57,16 @@ func TestStackMarkdown(t *testing.T) {
 		assert.NotContains(t, md, "Changed")
 	})
 	t.Run("success lists forgotten addresses", func(t *testing.T) {
-		md := stackMarkdown(v1.ModePlan, "stacks/app", &v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Forgets: 1, Forgotten: []string{"aws_cloudwatch_log_group.old"}}}, "")
+		md := stackMarkdown(v1.ModePlan, "stacks/app", &v1.StackResult{Status: v1.ResultSuccess, Summary: &v1.PlanSummary{Forgets: 1, Forgotten: []string{"aws_cloudwatch_log_group.old"}}}, "", "")
 		assert.Contains(t, md, "**0 to add, 0 to change, 0 to destroy, 0 to replace, 1 to forget**\n")
 		assert.Contains(t, md, "<details><summary>Forgotten (1)</summary>\n\n- `aws_cloudwatch_log_group.old`\n")
 	})
 	t.Run("failure quotes the error", func(t *testing.T) {
-		md := stackMarkdown(v1.ModeApply, "stacks/app", &v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, ErrorText: "Error: ```boom```"}, "")
+		md := stackMarkdown(v1.ModeApply, "stacks/app", &v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, ErrorText: "Error: ```boom```"}, "", "")
 		assert.Equal(t, "### stackorder apply: `stacks/app`\n\n**failure** (exit code 1)\n\n```\nError: '''boom'''\n```\n", md)
 	})
 	t.Run("error without text", func(t *testing.T) {
-		md := stackMarkdown(v1.ModeDrift, "stacks/app", &v1.StackResult{Status: v1.ResultError, ExitCode: 1}, "")
+		md := stackMarkdown(v1.ModeDrift, "stacks/app", &v1.StackResult{Status: v1.ResultError, ExitCode: 1}, "", "")
 		assert.Equal(t, "### stackorder drift: `stacks/app`\n\n**error** (exit code 1)\n", md)
 	})
 }

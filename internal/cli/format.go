@@ -197,11 +197,18 @@ func writeAddressList(b *strings.Builder, title string, addrs []string) {
 	b.WriteString("\n</details>\n")
 }
 
-func stackMarkdown(mode v1.RunMode, key string, res *v1.StackResult, note string) string {
+func stackMarkdown(mode v1.RunMode, key string, res *v1.StackResult, note, versionSource string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### stackorder %s: `%s`\n\n", mode, key)
 	if note != "" {
 		b.WriteString("> " + note + "\n\n")
+	}
+	if res.Tool != "" {
+		b.WriteString("**Tool:** " + strings.TrimSpace(string(res.Tool)+" "+report.Escape(res.ToolVersion)))
+		if versionSource != "" {
+			b.WriteString(" (version from `" + strings.ReplaceAll(versionSource, "`", "'") + "`)")
+		}
+		b.WriteString("\n\n")
 	}
 	if note := report.VariantNote(res.Variant, res.Summary); note != "" {
 		b.WriteString(note + "\n\n")

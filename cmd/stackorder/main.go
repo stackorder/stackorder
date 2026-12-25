@@ -26,6 +26,7 @@ func main() {
 		Validate: func(ctx context.Context, root, repo, sha string) (*v1.ValidationReport, error) {
 			return validate.Run(ctx, root, validate.Options{Repo: repo, SHA: sha, GitHubURL: os.Getenv("GITHUB_SERVER_URL")})
 		},
+		DeclaredToolVersion: scan.DeclaredToolVersion,
 	})
 	os.Exit(cli.ExitCode(cli.Execute()))
 }
