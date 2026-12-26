@@ -93,7 +93,8 @@ type recMetrics struct {
 	created        []string
 	stacks         map[v1.StackStatus]int
 	dispatched     map[bool]int
-	drifted        int
+	drifted        map[string]int
+	repos          map[string]int
 	driftSkipped   map[string]int
 	locks          int
 	pending        int
@@ -106,18 +107,20 @@ type recMetrics struct {
 }
 
 func newRecMetrics() *recMetrics {
-	return &recMetrics{stacks: map[v1.StackStatus]int{}, dispatched: map[bool]int{}, driftSkipped: map[string]int{}, commands: map[string]int{}, breakGlass: map[string]int{}, artifactWrites: map[bool]int{}}
+	return &recMetrics{stacks: map[v1.StackStatus]int{}, dispatched: map[bool]int{}, drifted: map[string]int{}, repos: map[string]int{}, driftSkipped: map[string]int{}, commands: map[string]int{}, breakGlass: map[string]int{}, artifactWrites: map[bool]int{}}
 }
 
-func (m *recMetrics) RunStatusChanged(s v1.RunStatus, t v1.Trigger, mode v1.RunMode) {
+func (m *recMetrics) RunStatusChanged(repo string, s v1.RunStatus, t v1.Trigger, mode v1.RunMode) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.repos[repo]++
 	m.runs = append(m.runs, fmt.Sprintf("%s/%s/%s", mode, t, s))
 }
 
-func (m *recMetrics) RunCreated(t v1.Trigger, mode v1.RunMode) {
+func (m *recMetrics) RunCreated(repo string, t v1.Trigger, mode v1.RunMode) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.repos[repo]++
 	m.created = append(m.created, fmt.Sprintf("%s/%s", mode, t))
 }
 
@@ -127,22 +130,36 @@ func (m *recMetrics) createdRuns() []string {
 	return slices.Clone(m.created)
 }
 
-func (m *recMetrics) StackFinished(_ v1.RunMode, s v1.StackStatus, _ time.Duration) {
+func (m *recMetrics) StackFinished(repo string, _ v1.RunMode, s v1.StackStatus, _ time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.repos[repo]++
 	m.stacks[s]++
 }
 
-func (m *recMetrics) Dispatched(_ v1.RunMode, ok bool) {
+func (m *recMetrics) Dispatched(repo string, _ v1.RunMode, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.repos[repo]++
 	m.dispatched[ok]++
 }
 
-func (m *recMetrics) SetDriftedStacks(n int) {
+func (m *recMetrics) SetDriftedStacks(byRepo map[string]int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.drifted = n
+	m.drifted = maps.Clone(byRepo)
+}
+
+func (m *recMetrics) driftedByRepo() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.drifted)
+}
+
+func (m *recMetrics) recordedRepos() map[string]int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return maps.Clone(m.repos)
 }
 
 func (m *recMetrics) DriftCheckSkipped(reason string) {
@@ -248,7 +265,10 @@ func (m *recMetrics) snapshot() (locks, drifted int, commands map[string]int) {
 	for k, v := range m.commands {
 		cp[k] = v
 	}
-	return m.locks, m.drifted, cp
+	for _, n := range m.drifted {
+		drifted += n
+	}
+	return m.locks, drifted, cp
 }
 
 type queuedJob struct {

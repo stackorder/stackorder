@@ -2,6 +2,7 @@ package metrics_test
 
 import (
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,11 +20,11 @@ import (
 )
 
 type runsMetrics interface {
-	RunStatusChanged(status v1.RunStatus, trigger v1.Trigger, mode v1.RunMode)
-	RunCreated(trigger v1.Trigger, mode v1.RunMode)
-	StackFinished(mode v1.RunMode, status v1.StackStatus, d time.Duration)
-	Dispatched(mode v1.RunMode, ok bool)
-	SetDriftedStacks(n int)
+	RunStatusChanged(repo string, status v1.RunStatus, trigger v1.Trigger, mode v1.RunMode)
+	RunCreated(repo string, trigger v1.Trigger, mode v1.RunMode)
+	StackFinished(repo string, mode v1.RunMode, status v1.StackStatus, d time.Duration)
+	Dispatched(repo string, mode v1.RunMode, ok bool)
+	SetDriftedStacks(byRepo map[string]int)
 	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
@@ -41,11 +42,12 @@ var (
 )
 
 func touchAll(r *metrics.Registry) {
-	r.RunStatusChanged(v1.RunPlanning, v1.TriggerPullRequest, v1.ModePlan)
-	r.RunCreated(v1.TriggerPullRequest, v1.ModePlan)
-	r.StackFinished(v1.ModeApply, v1.StackApplied, 42*time.Second)
-	r.Dispatched(v1.ModeApply, true)
-	r.SetDriftedStacks(3)
+	r.RunStatusChanged("acme/infra", v1.RunPlanning, v1.TriggerPullRequest, v1.ModePlan)
+	r.RunCreated("acme/infra", v1.TriggerPullRequest, v1.ModePlan)
+	r.StackFinished("acme/infra", v1.ModeApply, v1.StackApplied, 42*time.Second)
+	r.Dispatched("acme/infra", v1.ModeApply, true)
+	r.SetDriftedStacks(map[string]int{"acme/infra": 3})
+	r.InitRepos("acme/dns")
 	r.DriftCheckSkipped("locked")
 	r.SetLocksHeld(2)
 	r.SetPendingObjectDeletions(5)
@@ -125,37 +127,172 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 	assert.Empty(t, problems)
 }
 
-func TestFreshRegistryExportsClosedLabelSetsAtZero(t *testing.T) {
-	modes := []string{"plan", "apply", "drift"}
-	triggers := []string{"pull_request", "comment", "push", "schedule", "rerequest", "manual"}
-	want := map[string]bool{`stackorder_events_processed_total{kind="other",result="ignored"}`: true}
-	for _, mode := range modes {
+func repoSeries(want map[string]bool, repo string) {
+	for _, mode := range []string{"plan", "apply", "drift"} {
 		for _, result := range []string{"ok", "error"} {
-			want[`stackorder_dispatches_total{mode="`+mode+`",result="`+result+`"}`] = true
+			want[`stackorder_dispatches_total{mode="`+mode+`",repo="`+repo+`",result="`+result+`"}`] = true
 		}
 		for _, status := range []string{"applied", "planned", "failed", "blocked", "noop", "unconfirmed", "unknown", "skipped", "cancelled"} {
-			want[`stackorder_stack_finished_total{mode="`+mode+`",status="`+status+`"}`] = true
+			want[`stackorder_stack_finished_total{mode="`+mode+`",repo="`+repo+`",status="`+status+`"}`] = true
 		}
-		for _, trigger := range triggers {
-			want[`stackorder_runs_created_total{mode="`+mode+`",trigger="`+trigger+`"}`] = true
-			want[`stackorder_runs_total{mode="`+mode+`",status="failed",trigger="`+trigger+`"}`] = true
-		}
-	}
-	for _, verb := range []string{"plan", "apply", "break-glass", "cancel", "unlock", "help", "other"} {
-		for _, accepted := range []string{"true", "false"} {
-			want[`stackorder_commands_total{accepted="`+accepted+`",verb="`+verb+`"}`] = true
+		for _, trigger := range []string{"pull_request", "comment", "push", "schedule", "rerequest", "manual"} {
+			want[`stackorder_runs_created_total{mode="`+mode+`",repo="`+repo+`",trigger="`+trigger+`"}`] = true
+			want[`stackorder_runs_total{mode="`+mode+`",repo="`+repo+`",status="failed",trigger="`+trigger+`"}`] = true
 		}
 	}
+}
 
+func zeroCounters(t *testing.T, r *metrics.Registry) map[string]bool {
+	t.Helper()
 	got := map[string]bool{}
-	for series, value := range metricstest.Scrape(t, metrics.New()) {
+	for series, value := range metricstest.Scrape(t, r) {
 		if !strings.HasPrefix(series, metrics.Namespace+"_") || !strings.Contains(series, "_total{") {
 			continue
 		}
 		assert.Zero(t, value, series)
 		got[series] = true
 	}
-	assert.Equal(t, want, got, "a fresh registry exports exactly the closed label sets, and no artifact series without a bucket")
+	return got
+}
+
+func TestFreshRegistryExportsClosedLabelSetsAtZero(t *testing.T) {
+	want := map[string]bool{`stackorder_events_processed_total{kind="other",result="ignored"}`: true}
+	for _, verb := range []string{"plan", "apply", "break-glass", "cancel", "unlock", "help", "other"} {
+		for _, accepted := range []string{"true", "false"} {
+			want[`stackorder_commands_total{accepted="`+accepted+`",verb="`+verb+`"}`] = true
+		}
+	}
+	assert.Equal(t, want, zeroCounters(t, metrics.New()),
+		"a fresh registry exports exactly the closed label sets, no repository's series before InitRepos and no artifact series without a bucket")
+
+	r := metrics.New()
+	r.InitRepos("acme/infra-network", "acme/dns", "acme/dns")
+	withRepos := maps.Clone(want)
+	repoSeries(withRepos, "acme/infra-network")
+	repoSeries(withRepos, "acme/dns")
+	assert.Equal(t, withRepos, zeroCounters(t, r), "InitRepos exports each repository's closed label sets")
+
+	withoutLabel := maps.Clone(want)
+	repoSeries(withoutLabel, "")
+	assert.Equal(t, withoutLabel, zeroCounters(t, metrics.New(metrics.WithoutRepoLabel())),
+		"without the repo label the closed label sets are exported once, with an empty repo")
+}
+
+func TestFirstRecordOfARepositoryExportsItsClosedLabelSets(t *testing.T) {
+	r := metrics.New()
+	r.RunCreated("acme/infra-network", v1.TriggerComment, v1.ModeApply)
+
+	samples := metricstest.Scrape(t, r)
+	assert.InDelta(t, 1, samples[`stackorder_runs_created_total{mode="apply",repo="acme/infra-network",trigger="comment"}`], 0)
+	for _, series := range []string{
+		`stackorder_dispatches_total{mode="apply",repo="acme/infra-network",result="error"}`,
+		`stackorder_stack_finished_total{mode="apply",repo="acme/infra-network",status="failed"}`,
+		`stackorder_runs_total{mode="apply",repo="acme/infra-network",status="failed",trigger="comment"}`,
+	} {
+		value, ok := samples[series]
+		if assert.True(t, ok, "no sample %s", series) {
+			assert.Zero(t, value, series)
+		}
+	}
+}
+
+func TestRepoLabelSets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []metrics.Option
+		repo string
+	}{
+		{name: "with the repo label", repo: "acme/infra-network"},
+		{name: "without the repo label", opts: []metrics.Option{metrics.WithoutRepoLabel()}, repo: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := metrics.New(tc.opts...)
+			r.RunStatusChanged("acme/infra-network", v1.RunApplied, v1.TriggerComment, v1.ModeApply)
+			r.RunCreated("acme/infra-network", v1.TriggerComment, v1.ModeApply)
+			r.StackFinished("acme/infra-network", v1.ModeApply, v1.StackFailed, time.Minute)
+			r.Dispatched("acme/infra-network", v1.ModeApply, false)
+			r.SetDriftedStacks(map[string]int{"acme/infra-network": 2})
+
+			want := map[string][]string{
+				"stackorder_runs_total":             {"mode", "repo", "status", "trigger"},
+				"stackorder_runs_created_total":     {"mode", "repo", "trigger"},
+				"stackorder_stack_finished_total":   {"mode", "repo", "status"},
+				"stackorder_stack_duration_seconds": {"mode", "repo"},
+				"stackorder_dispatches_total":       {"mode", "repo", "result"},
+				"stackorder_drifted_stacks":         {"repo"},
+			}
+			families, err := r.Registry().Gather()
+			require.NoError(t, err)
+			seen := 0
+			for _, f := range families {
+				labels, ok := want[f.GetName()]
+				if !ok {
+					continue
+				}
+				seen++
+				for _, m := range f.GetMetric() {
+					names := make([]string, 0, len(m.GetLabel()))
+					for _, l := range m.GetLabel() {
+						names = append(names, l.GetName())
+						if l.GetName() == "repo" {
+							assert.Equal(t, tc.repo, l.GetValue(), f.GetName())
+						}
+					}
+					assert.Equal(t, labels, names, f.GetName())
+				}
+			}
+			assert.Equal(t, len(want), seen)
+
+			samples := metricstest.Scrape(t, r)
+			repo := `repo="` + tc.repo + `"`
+			assert.InDelta(t, 1, samples[`stackorder_stack_finished_total{mode="apply",`+repo+`,status="failed"}`], 0)
+			assert.InDelta(t, 1, samples[`stackorder_dispatches_total{mode="apply",`+repo+`,result="error"}`], 0)
+			assert.InDelta(t, 1, samples[`stackorder_stack_duration_seconds_count{mode="apply",`+repo+`}`], 0)
+			assert.InDelta(t, 2, samples[`stackorder_drifted_stacks{`+repo+`}`], 0)
+		})
+	}
+}
+
+func TestRepositoriesAreCountedApart(t *testing.T) {
+	r := metrics.New()
+	r.StackFinished("acme/infra-network", v1.ModeApply, v1.StackFailed, 0)
+	r.StackFinished("acme/infra-network", v1.ModeApply, v1.StackFailed, 0)
+	r.StackFinished("acme/dns", v1.ModeApply, v1.StackFailed, 0)
+	r.Dispatched("acme/dns", v1.ModePlan, false)
+
+	samples := metricstest.Scrape(t, r)
+	assert.InDelta(t, 2, samples[`stackorder_stack_finished_total{mode="apply",repo="acme/infra-network",status="failed"}`], 0)
+	assert.InDelta(t, 1, samples[`stackorder_stack_finished_total{mode="apply",repo="acme/dns",status="failed"}`], 0)
+	assert.InDelta(t, 1, samples[`stackorder_dispatches_total{mode="plan",repo="acme/dns",result="error"}`], 0)
+	assert.Zero(t, samples[`stackorder_dispatches_total{mode="plan",repo="acme/infra-network",result="error"}`])
+}
+
+func TestDriftedStacksByRepository(t *testing.T) {
+	r := metrics.New()
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 3, "acme/dns": 1, "acme/legacy": 0})
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 2, "acme/legacy": 0})
+
+	samples := metricstest.Scrape(t, r)
+	assert.InDelta(t, 2, samples[`stackorder_drifted_stacks{repo="acme/infra-network"}`], 0)
+	value, ok := samples[`stackorder_drifted_stacks{repo="acme/legacy"}`]
+	assert.True(t, ok, "a repository without drift is exported at 0")
+	assert.Zero(t, value)
+	_, ok = samples[`stackorder_drifted_stacks{repo="acme/dns"}`]
+	assert.False(t, ok, "a repository the last read left out is no longer exported")
+
+	r.SetDriftedStacks(map[string]int{})
+	for series := range metricstest.Scrape(t, r) {
+		assert.NotContains(t, series, "stackorder_drifted_stacks")
+	}
+}
+
+func TestDriftedStacksWithoutRepoLabelSumsRepositories(t *testing.T) {
+	r := metrics.New(metrics.WithoutRepoLabel())
+	assert.Zero(t, sample(t, r, `stackorder_drifted_stacks{repo=""}`), "exported at 0 from start-up, as before the label")
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 3, "acme/dns": 1})
+	assert.InDelta(t, 4, sample(t, r, `stackorder_drifted_stacks{repo=""}`), 0)
+	r.SetDriftedStacks(map[string]int{"acme/dns": 1})
+	assert.InDelta(t, 1, sample(t, r, `stackorder_drifted_stacks{repo=""}`), 0)
 }
 
 func TestInitKindsAndArtifactStoreExportZero(t *testing.T) {
@@ -201,53 +338,56 @@ func TestRecording(t *testing.T) {
 		{
 			name: "run status",
 			record: func(r *metrics.Registry) {
-				r.RunStatusChanged(v1.RunApplied, v1.TriggerComment, v1.ModeApply)
-				r.RunStatusChanged(v1.RunApplied, v1.TriggerComment, v1.ModeApply)
-				r.RunStatusChanged(v1.RunFailed, v1.TriggerComment, v1.ModeApply)
+				r.RunStatusChanged("acme/infra", v1.RunApplied, v1.TriggerComment, v1.ModeApply)
+				r.RunStatusChanged("acme/infra", v1.RunApplied, v1.TriggerComment, v1.ModeApply)
+				r.RunStatusChanged("acme/infra", v1.RunFailed, v1.TriggerComment, v1.ModeApply)
 			},
-			series: `stackorder_runs_total{mode="apply",status="applied",trigger="comment"}`,
+			series: `stackorder_runs_total{mode="apply",repo="acme/infra",status="applied",trigger="comment"}`,
 			want:   2,
 		},
 		{
 			name: "run created",
 			record: func(r *metrics.Registry) {
-				r.RunCreated(v1.TriggerComment, v1.ModeApply)
-				r.RunCreated(v1.TriggerComment, v1.ModeApply)
+				r.RunCreated("acme/infra", v1.TriggerComment, v1.ModeApply)
+				r.RunCreated("acme/infra", v1.TriggerComment, v1.ModeApply)
 			},
-			series: `stackorder_runs_created_total{mode="apply",trigger="comment"}`,
+			series: `stackorder_runs_created_total{mode="apply",repo="acme/infra",trigger="comment"}`,
 			want:   2,
 		},
 		{
 			name:   "stack finished",
-			record: func(r *metrics.Registry) { r.StackFinished(v1.ModePlan, v1.StackPlanned, time.Minute) },
-			series: `stackorder_stack_finished_total{mode="plan",status="planned"}`,
+			record: func(r *metrics.Registry) { r.StackFinished("acme/infra", v1.ModePlan, v1.StackPlanned, time.Minute) },
+			series: `stackorder_stack_finished_total{mode="plan",repo="acme/infra",status="planned"}`,
 			want:   1,
 		},
 		{
 			name: "stack duration observed only when known",
 			record: func(r *metrics.Registry) {
-				r.StackFinished(v1.ModeDrift, v1.StackPlanned, 90*time.Second)
-				r.StackFinished(v1.ModeDrift, v1.StackUnknown, 0)
+				r.StackFinished("acme/infra", v1.ModeDrift, v1.StackPlanned, 90*time.Second)
+				r.StackFinished("acme/infra", v1.ModeDrift, v1.StackUnknown, 0)
 			},
-			series: `stackorder_stack_duration_seconds_count{mode="drift"}`,
+			series: `stackorder_stack_duration_seconds_count{mode="drift",repo="acme/infra"}`,
 			want:   1,
 		},
 		{
 			name:   "dispatch failed",
-			record: func(r *metrics.Registry) { r.Dispatched(v1.ModeDrift, false) },
-			series: `stackorder_dispatches_total{mode="drift",result="error"}`,
+			record: func(r *metrics.Registry) { r.Dispatched("acme/infra", v1.ModeDrift, false) },
+			series: `stackorder_dispatches_total{mode="drift",repo="acme/infra",result="error"}`,
 			want:   1,
 		},
 		{
 			name:   "dispatch ok",
-			record: func(r *metrics.Registry) { r.Dispatched(v1.ModeApply, true) },
-			series: `stackorder_dispatches_total{mode="apply",result="ok"}`,
+			record: func(r *metrics.Registry) { r.Dispatched("acme/infra", v1.ModeApply, true) },
+			series: `stackorder_dispatches_total{mode="apply",repo="acme/infra",result="ok"}`,
 			want:   1,
 		},
 		{
-			name:   "drifted stacks",
-			record: func(r *metrics.Registry) { r.SetDriftedStacks(5); r.SetDriftedStacks(4) },
-			series: "stackorder_drifted_stacks",
+			name: "drifted stacks",
+			record: func(r *metrics.Registry) {
+				r.SetDriftedStacks(map[string]int{"acme/infra": 5})
+				r.SetDriftedStacks(map[string]int{"acme/infra": 4})
+			},
+			series: `stackorder_drifted_stacks{repo="acme/infra"}`,
 			want:   4,
 		},
 		{

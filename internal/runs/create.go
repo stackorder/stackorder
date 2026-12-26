@@ -89,8 +89,8 @@ func (s *Service) createPlanRun(ctx context.Context, c *oidc.Claims, req v1.Crea
 		return nil, err
 	}
 	if created {
-		s.m.RunCreated(run.Trigger, run.Mode)
-		s.m.RunStatusChanged(run.Status, run.Trigger, run.Mode)
+		s.m.RunCreated(run.Repo, run.Trigger, run.Mode)
+		s.m.RunStatusChanged(run.Repo, run.Status, run.Trigger, run.Mode)
 		s.supersede(ctx, repo, pr, head)
 	}
 	return s.createResponse(ctx, run.ID, !created)
@@ -175,7 +175,7 @@ func (s *Service) supersedeRun(ctx context.Context, r store.Run, head string) {
 		}
 		return
 	}
-	s.m.RunStatusChanged(moved.Status, moved.Trigger, moved.Mode)
+	s.m.RunStatusChanged(moved.Repo, moved.Status, moved.Trigger, moved.Mode)
 	s.renderQuiet(ctx, r.ID, renderOpts{supersededBy: head})
 }
 
@@ -336,9 +336,9 @@ func (s *Service) createManualRun(ctx context.Context, p principal.Principal, re
 	if err != nil {
 		return nil, storeErr(err, "manual run on %s", repo.FullName)
 	}
-	s.m.RunCreated(run.Trigger, run.Mode)
-	s.m.RunStatusChanged(v1.RunPending, run.Trigger, run.Mode)
-	s.m.RunStatusChanged(run.Status, run.Trigger, run.Mode)
+	s.m.RunCreated(run.Repo, run.Trigger, run.Mode)
+	s.m.RunStatusChanged(run.Repo, v1.RunPending, run.Trigger, run.Mode)
+	s.m.RunStatusChanged(run.Repo, run.Status, run.Trigger, run.Mode)
 	s.refreshLocksGauge(ctx)
 	s.audit(ctx, p.Actor(), "manual_apply", "run:"+run.ID.String(), map[string]any{"repo": repo.FullName, "stacks": keysOf(stacks)})
 	return s.createResponse(ctx, run.ID, false)

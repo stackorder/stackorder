@@ -42,7 +42,6 @@ func TestComposeExportsFailureSeriesAtZero(t *testing.T) {
 
 			samples := metricstest.Scrape(t, s.metrics)
 			for _, series := range []string{
-				`stackorder_dispatches_total{mode="apply",result="error"}`,
 				`stackorder_events_dead_total{kind="pull_request"}`,
 				`stackorder_events_processed_total{kind="workflow_job",result="dead"}`,
 				`stackorder_jobs_processed_total{kind="dispatch_wave",result="dead"}`,

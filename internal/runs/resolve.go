@@ -301,7 +301,7 @@ func (s *Service) failResolve(ctx context.Context, run store.Run, repo store.Rep
 	case err != nil:
 		return storeErr(err, "fail run %s on its resolve failure", run.ID)
 	}
-	s.m.RunStatusChanged(after.Status, after.Trigger, after.Mode)
+	s.m.RunStatusChanged(after.Repo, after.Status, after.Trigger, after.Mode)
 	s.log.InfoContext(ctx, "failed a plan run whose resolve job failed", "run_id", run.ID, "repo", repo.FullName, "pr", run.PRNumber)
 	s.renderQuiet(ctx, run.ID, renderOpts{resolveErr: errors.New(reason)})
 	return nil
@@ -381,7 +381,7 @@ func (s *Service) recordResolution(ctx context.Context, run store.Run, rows []st
 		return principal.Wrap(principal.ErrConflict, "run %s is a %s run in status %s and takes no graph", run.ID, before.Mode, before.Status)
 	}
 	if after.Status != before.Status {
-		s.m.RunStatusChanged(after.Status, after.Trigger, after.Mode)
+		s.m.RunStatusChanged(after.Repo, after.Status, after.Trigger, after.Mode)
 	}
 	return nil
 }
@@ -517,7 +517,7 @@ func (s *Service) transitionRun(ctx context.Context, run store.Run, to v1.RunSta
 		return store.Run{}, false, storeErr(err, "move run %s to %s", run.ID, to)
 	}
 	if moved.Status != run.Status {
-		s.m.RunStatusChanged(moved.Status, moved.Trigger, moved.Mode)
+		s.m.RunStatusChanged(moved.Repo, moved.Status, moved.Trigger, moved.Mode)
 	}
 	return moved, true, nil
 }

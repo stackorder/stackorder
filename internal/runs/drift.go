@@ -171,7 +171,7 @@ func (s *Service) RunDriftStack(ctx context.Context, repoID int64, stackID strin
 		return storeErr(err, "drift run of %s", stack.Key)
 	}
 	if created {
-		s.m.RunCreated(run.Trigger, run.Mode)
+		s.m.RunCreated(run.Repo, run.Trigger, run.Mode)
 	}
 	return s.dispatchWave(ctx, run.ID, 0)
 }
@@ -243,7 +243,7 @@ func (s *Service) skipLockedDrift(ctx context.Context, repo store.Repo, run stor
 		case err != nil:
 			return nil, storeErr(err, "skip drift of %s", rs.Key)
 		}
-		s.m.StackFinished(run.Mode, v1.StackSkipped, 0)
+		s.m.StackFinished(run.Repo, run.Mode, v1.StackSkipped, 0)
 		s.driftSkipped(ctx, repo, rs.Key, driftSkipLocked, "run_id", run.ID, "lock_run_id", lock.RunID, "pr", lock.PRNumber)
 	}
 	if len(send) > 0 {

@@ -123,7 +123,7 @@ func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID
 	}
 	s.recordStateObject(ctx, run, repo, stack, res.State)
 	s.recordResources(ctx, run, stack, res, false)
-	s.m.StackFinished(run.Mode, updated.Status, stackDuration(updated, res))
+	s.m.StackFinished(run.Repo, run.Mode, updated.Status, stackDuration(updated, res))
 	changed := []uuid.UUID{stack.ID}
 	if run.Mode == v1.ModeApply && updated.Status != v1.StackApplied && updated.Status != v1.StackNoop && updated.Status != v1.StackCancelled {
 		blocked, err := s.blockDependents(ctx, run, updated)
@@ -446,7 +446,7 @@ func (s *Service) blockDependents(ctx context.Context, run store.Run, failed sto
 			return nil, storeErr(err, "block %s", rs.Key)
 		}
 		if rs.Status != v1.StackBlocked {
-			s.m.StackFinished(run.Mode, v1.StackBlocked, 0)
+			s.m.StackFinished(run.Repo, run.Mode, v1.StackBlocked, 0)
 		}
 		out = append(out, rs.StackID)
 	}
