@@ -2,6 +2,7 @@ package report
 
 import (
 	"cmp"
+	"regexp"
 	"strings"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -68,12 +69,21 @@ func holderLine(h v1.StateLockHolder, o Options) string {
 }
 
 func forceUnlock(lock v1.StateLockInfo) string {
-	id := oneLine(lock.ID)
+	id := shellArg(oneLine(lock.ID))
 	switch lock.Tool {
 	case v1.ToolTerraform, v1.ToolTofu:
 		return code(string(lock.Tool) + " force-unlock " + id)
 	}
 	return code("terraform force-unlock "+id) + " or " + code("tofu force-unlock "+id)
+}
+
+var plainShellArg = regexp.MustCompile(`^[A-Za-z0-9._:/@%+=,-]+$`)
+
+func shellArg(s string) string {
+	if plainShellArg.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func retryHint(p phase) string {
