@@ -63,6 +63,13 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 			wantTool: "**Tool:** terraform 1.14.4 (version from `STACKORDER_TOOL_VERSION`)",
 		},
 		{
+			name:         "a blank environment value does not override the version",
+			env:          map[string]string{EnvToolVersion: " "},
+			declared:     config.DeclaredToolVersion{File: "1.9.8", FileSource: "stacks/.terraform-version"},
+			wantWarnings: []string{"stack stacks/app wants terraform 1.9.8 but"},
+			wantTool:     "**Tool:** terraform 1.14.4 (version from `stacks/.terraform-version`)",
+		},
+		{
 			name:     "the environment overrides the tool whose declarations are read",
 			env:      map[string]string{EnvTool: "tofu"},
 			tofu:     true,
