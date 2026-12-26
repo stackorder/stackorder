@@ -12,6 +12,7 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/store"
 )
 
 func TestMetricsNameTheStoredRepository(t *testing.T) {
@@ -52,4 +53,28 @@ func TestDeletedInstallationLeavesTheDriftedGauge(t *testing.T) {
 	deleted := &gh.InstallationEvent{EventCommon: gh.EventCommon{Action: "deleted", Installation: &gh.Installation{ID: instID, Account: gh.User{Login: "acme"}}}}
 	require.NoError(t, e.svc.HandleInstallation(e.ctx, deleted))
 	assert.Empty(t, e.m.driftedByRepo(), "an uninstalled repository leaves the drifted gauge")
+}
+
+func TestRemovingRepositoriesReadsTheDriftedGaugeOnce(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	const otherID, otherName = int64(300), "acme/dns"
+	_, err := e.st.UpsertRepo(e.ctx, store.RepoParams{ID: otherID, InstallationID: instID, FullName: otherName, DefaultBranch: "main"})
+	require.NoError(t, err)
+	reads := e.m.driftGaugeReads()
+
+	removed := &gh.InstallationRepositoriesEvent{
+		EventCommon: gh.EventCommon{Action: "removed", Installation: &gh.Installation{ID: instID, Account: gh.User{Login: "acme"}}},
+		RepositoriesRemoved: []gh.Repository{
+			{ID: repoID, FullName: repoName},
+			{ID: 999, FullName: "acme/unknown"},
+			{ID: otherID, FullName: otherName},
+		},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, removed))
+	assert.Equal(t, reads+1, e.m.driftGaugeReads(), "a removal of several repositories reads the drifted gauge once")
+	assert.Empty(t, e.m.driftedByRepo())
+
+	again := e.m.driftGaugeReads()
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, removed))
+	assert.Equal(t, again, e.m.driftGaugeReads(), "a removal that deletes nothing does not read the gauge")
 }

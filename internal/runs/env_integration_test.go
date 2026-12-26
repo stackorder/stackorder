@@ -94,6 +94,7 @@ type recMetrics struct {
 	stacks         map[v1.StackStatus]int
 	dispatched     map[bool]int
 	drifted        map[string]int
+	driftReads     int
 	repos          map[string]int
 	driftSkipped   map[string]int
 	locks          int
@@ -148,6 +149,13 @@ func (m *recMetrics) SetDriftedStacks(byRepo map[string]int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.drifted = maps.Clone(byRepo)
+	m.driftReads++
+}
+
+func (m *recMetrics) driftGaugeReads() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.driftReads
 }
 
 func (m *recMetrics) driftedByRepo() map[string]int {
