@@ -2055,11 +2055,11 @@ supported; fork pull requests get a neutral check from the server.
 
 ## Metrics
 
-All names carry the `stackorder_` prefix: `runs_total{status,trigger,mode}`
+All names carry the `stackorder_` prefix: `runs_total{repo,status,trigger,mode}`
 (each status a run enters, so a transition count, not a run count),
-`runs_created_total{trigger,mode}` (one per run row created),
-`stack_finished_total{mode,status}`, `stack_duration_seconds{mode}`,
-`dispatches_total{mode,result}`, `drifted_stacks`,
+`runs_created_total{repo,trigger,mode}` (one per run row created),
+`stack_finished_total{repo,mode,status}`, `stack_duration_seconds{repo,mode}`,
+`dispatches_total{repo,mode,result}`, `drifted_stacks{repo}`,
 `drift_checks_skipped_total{reason}` (`locked` or `applied`), `locks_held`,
 `commands_total{verb,accepted}`, `webhook_received_total{event}`,
 `webhook_duplicates_total`, `webhook_lag_seconds` (received to a worker
@@ -2074,10 +2074,18 @@ for the App JWT), `scheduler_leader`,
 `http_requests_total{route,method,status}`, `http_request_duration_seconds`,
 `build_info{version,commit}`. Label values outside a known set are counted
 as `other`, except `installation`, which is recorded verbatim and so is
-unbounded. Counters with a closed label set are exported at `0` from start-up
-so `increase()` sees the first failure after the first scrape: `metrics.New`
-creates the dispatch, stack-finished, run-created, failed-run and command
-series, `worker.Pool` creates the processing series of each event and job kind
+unbounded. `repo` is the full name of the stored repository row the run
+belongs to, never a value from a webhook or a runner, so it is bounded by the
+repositories the server stores; `drifted_stacks` is set per repository from
+`Store.RepoSummaries`, and a repository a later read no longer lists is
+deleted from the vector. `STACKORDER_METRICS_REPO_LABEL=false` records `repo`
+as the empty string. Counters with a closed label set are exported at `0` from
+start-up so `increase()` sees the first failure after the first scrape:
+`metrics.New` creates the command series, the server's start-up has
+`Registry.InitRepos` create the dispatch, stack-finished, run-created and
+failed-run series of every stored repository (a repository added later gets
+them when it is first recorded, and without the label `metrics.New` creates
+them once with an empty `repo`), `worker.Pool` creates the processing series of each event and job kind
 it registers a handler for, and the server creates the artifact series only
 when a bucket is set.
 
@@ -2102,6 +2110,7 @@ when a bucket is set.
 | `STACKORDER_SESSION_KEY` | 32 byte hex key for cookie signing; generated and logged as a warning when absent |
 | `STACKORDER_SESSION_TTL` | Session cookie and server-side lifetime, default `168h`, between `5m` and `8760h` |
 | `STACKORDER_METRICS_TOKEN` | When set, `/metrics` requires this bearer token |
+| `STACKORDER_METRICS_REPO_LABEL` | Default `true`; `false` records the `repo` label of the run, stack, dispatch and drift metrics as the empty string |
 | `STACKORDER_HSTS_MAX_AGE`, `STACKORDER_HSTS_INCLUDE_SUBDOMAINS`, `STACKORDER_HSTS_PRELOAD` | Optional `Strict-Transport-Security`; max-age unset sends no header, sent only when the base URL is https, and set with an http base URL is an error; preload needs includeSubDomains and a max-age of at least `8760h` |
 | `STACKORDER_ALLOW_RESETUP` | `true` lets a server with App credentials create another App through `/setup?force=1`; default `false`, and then `/setup?force=1` and `/setup/callback` answer 404 outside setup mode |
 | `STACKORDER_SETUP_TOKEN` | One-time bootstrap token `/setup` requires, at least 32 URL-safe characters; when unset and `/setup` can create an App, 32 random bytes, base64url encoded, generated at start |

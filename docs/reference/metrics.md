@@ -8,18 +8,18 @@ The server exposes Prometheus metrics at `GET /metrics` and exports OpenTelemetr
 
 ## Metric names {#names}
 
-Every metric is defined in `internal/metrics` and carries the `stackorder_` prefix. Label values that could come from outside, such as event names or HTTP methods, are bounded: a value outside the known set is counted as `other` (`OTHER` for methods). The `installation` label on `stackorder_github_rate_limit_remaining` is the exception: it is recorded verbatim, so its cardinality is unbounded.
+Every metric is defined in `internal/metrics` and carries the `stackorder_` prefix. Label values that could come from outside, such as event names or HTTP methods, are bounded: a value outside the known set is counted as `other` (`OTHER` for methods). The `installation` label on `stackorder_github_rate_limit_remaining` is the exception: it is recorded verbatim, so its cardinality is unbounded. The `repo` label is bounded by the repositories the server stores; see [The repository label](#repo).
 
 ### Runs and stacks {#runs}
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
-| `stackorder_runs_created_total` | counter | `trigger`, `mode` | Runs created, by trigger and mode; incremented once per run row, at every trigger: `pull_request` (a pull request's plan, and an `on_merge` apply after the merge), `comment` (a `plan` or `apply` comment), `rerequest` (a re-run from a check run or [`POST /v1/runs/{id}/rerun`](/reference/api#rerun)), `push` (a cross-repository plan of the stacks that depend on an upstream apply), `manual` (a manual apply) and `schedule` (a scheduled drift check) |
-| `stackorder_runs_total` | counter | `status`, `trigger`, `mode` | Each status a run enters, by trigger and mode; a run contributes to several series over its life, so this counts status transitions, not runs. Count runs with `stackorder_runs_created_total` |
-| `stackorder_stack_finished_total` | counter | `mode`, `status` | Stacks reaching a terminal status within a run: `applied`, `planned` for plan runs, `failed`, `blocked`, `noop`, `unconfirmed`, `unknown`, `skipped`, `cancelled` |
-| `stackorder_stack_duration_seconds` | histogram | `mode` | Duration of each stack's plan, apply or drift job, from the row's start and finish times or the CLI's reported `duration_ms`; buckets from 5 s to 2 h |
-| `stackorder_dispatches_total` | counter | `mode`, `result` | `workflow_dispatch` calls to `stackorder-run.yml`; `result` is `ok` or `error` |
-| `stackorder_drifted_stacks` | gauge | | Stacks still on the default branch whose latest drift check found drift, leaving out those of archived repositories |
+| `stackorder_runs_created_total` | counter | `repo`, `trigger`, `mode` | Runs created, by trigger and mode; incremented once per run row, at every trigger: `pull_request` (a pull request's plan, and an `on_merge` apply after the merge), `comment` (a `plan` or `apply` comment), `rerequest` (a re-run from a check run or [`POST /v1/runs/{id}/rerun`](/reference/api#rerun)), `push` (a cross-repository plan of the stacks that depend on an upstream apply), `manual` (a manual apply) and `schedule` (a scheduled drift check) |
+| `stackorder_runs_total` | counter | `repo`, `status`, `trigger`, `mode` | Each status a run enters, by trigger and mode; a run contributes to several series over its life, so this counts status transitions, not runs. Count runs with `stackorder_runs_created_total` |
+| `stackorder_stack_finished_total` | counter | `repo`, `mode`, `status` | Stacks reaching a terminal status within a run: `applied`, `planned` for plan runs, `failed`, `blocked`, `noop`, `unconfirmed`, `unknown`, `skipped`, `cancelled` |
+| `stackorder_stack_duration_seconds` | histogram | `repo`, `mode` | Duration of each stack's plan, apply or drift job, from the row's start and finish times or the CLI's reported `duration_ms`; buckets from 5 s to 2 h |
+| `stackorder_dispatches_total` | counter | `repo`, `mode`, `result` | `workflow_dispatch` calls to `stackorder-run.yml`; `result` is `ok` or `error` |
+| `stackorder_drifted_stacks` | gauge | `repo` | Stacks still on the default branch whose latest drift check found drift, per repository the server stores; an archived repository is exported at `0`, and a repository the server forgets stops being exported |
 | `stackorder_drift_checks_skipped_total` | counter | `reason` | [Drift checks](/configuration/drift#applied) not dispatched, or drift results not recorded as drift, because Stackorder applied the stack or a freeze stops drift checks; `reason` is `locked` (the stack holds a lock), `applied` (an apply of the stack succeeded after the drift run was created) or `frozen` (a [freeze](/operations/freezes) with `include_drift` covers the repository when a stack's queued check runs; the repositories a scheduled pass skips under such a freeze are not counted) |
 | `stackorder_freezes_active` | gauge | `scope` | Active [freezes](/operations/freezes): `scope` `repository` counts the repositories frozen on their own, `server` is `1` while a server-wide freeze holds |
 | `stackorder_locks_held` | gauge | | Orchestration locks held |
@@ -29,7 +29,20 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `break-glass`, `cancel`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |
 | `stackorder_break_glass_applies_total` | counter | `repo` | Applies started with [`stackorder break-glass`](/configuration/environments-and-authorization#break-glass) past apply gate failures, by repository (`owner/name`); a series appears with a repository's first one |
 
-`stackorder_drifted_stacks`, `stackorder_locks_held`, `stackorder_pending_object_deletions`, `stackorder_pending_renders`, `stackorder_stacks_removed_with_resources` and `stackorder_freezes_active` are read from the database by the instance that records a drift result, sets or lifts a freeze, records a default-branch graph that removes or restores a stack, records a repository's archival, unarchival or deletion, takes or releases a lock, acknowledges a stack's removal, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, so aggregate them with `max()` across instances. An instance keeps the value it last read until it does so again, and the reconcile job runs on any instance, so after one instance lifts a freeze, `max()` of `stackorder_freezes_active` can still count it until every instance that read it has run the reconcile job again; [`GET /v1/freezes`](/reference/api#list-freezes) is authoritative.
+`stackorder_drifted_stacks`, `stackorder_locks_held`, `stackorder_pending_object_deletions`, `stackorder_pending_renders`, `stackorder_stacks_removed_with_resources` and `stackorder_freezes_active` are read from the database by the instance that records a drift result, sets or lifts a freeze, records a default-branch graph that removes or restores a stack, records a repository's archival, unarchival, deletion or removal from its installation or an installation's deletion, runs the daily installation sync, takes or releases a lock, acknowledges a stack's removal, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, and, with [the repository label](#repo) on, no `stackorder_drifted_stacks` series at all, so aggregate them with `max()` across instances, and `stackorder_drifted_stacks` with `max by (repo)`. An instance keeps the value it last read until it does so again, and the reconcile job runs on any instance, so after one instance lifts a freeze, `max()` of `stackorder_freezes_active` can still count it until every instance that read it has run the reconcile job again; [`GET /v1/freezes`](/reference/api#list-freezes) is authoritative.
+
+### The repository label {#repo}
+
+`repo` is the repository's full name as the server stores it, `owner/name` as GitHub spells it, such as `acme/infra-network`, the same value as on `stackorder_break_glass_applies_total`. The server takes it from its own repository row, never from a webhook or a runner, so a repository the App is not installed on never appears. A renamed repository starts new series under its new name. There is no stack label: stack keys are far more numerous and belong in the run history.
+
+Each repository adds, per instance, the 69 series of its [closed label sets](#zero), one `stackorder_drifted_stacks` series, the other `stackorder_runs_total` statuses as runs enter them, and 14 series of `stackorder_stack_duration_seconds` per `mode` it runs (the 11 bucket bounds, `+Inf`, `_sum` and `_count`): about 150 series for a repository that plans, applies and checks drift. A server installed on many hundreds of repositories may prefer to turn the label off with [`STACKORDER_METRICS_REPO_LABEL=false`](/reference/server-configuration#variables) (with the Terraform module, through `extra_environment`). The label is then recorded as the empty string, which Prometheus stores as no label at all, so the series count is the same as without a repository label, the closed label sets are exported at `0` from start-up once, and `stackorder_drifted_stacks` is the sum over every repository.
+
+Aggregating queries such as `sum(...)`, `sum by (mode) (...)` or `histogram_quantile(0.95, sum by (le) (...))` return what they returned before the label. Queries and recording rules that select series without aggregating them see one series per repository and need `sum without (repo) (...)`. Break results down with `by (repo)`:
+
+```promql
+sum by (repo) (increase(stackorder_stack_finished_total{mode="apply",status="failed"}[1h]))
+histogram_quantile(0.95, sum by (repo, le) (rate(stackorder_stack_duration_seconds_bucket{mode="plan"}[1h])))
+```
 
 ### Artifact store {#artifacts}
 
@@ -86,6 +99,8 @@ Counters whose label values form a closed set are exported at `0` from start-up,
 - `stackorder_jobs_processed_total` with `result` `ok`, `error` and `dead` for each [job kind](#queue).
 - `stackorder_artifact_operations_total` for each `operation` and `result`, when the [artifact bucket](#artifacts) is set.
 
+The dispatch, stack-finished, run-created and failed-run counters above are exported for each `repo`: at start-up for every repository the server stores, and for a repository added later when it is first recorded, so the first failure of a repository the App was just installed on can still be missed until the next start. With [the repository label](#repo) off they are exported once, with an empty `repo`, from start-up.
+
 Every other labelled series, including the other `stackorder_runs_total` statuses, `stackorder_webhook_received_total`, `stackorder_drift_checks_skipped_total`, the GitHub API and HTTP metrics, `github_rate_limit_remaining` and the histograms, appears only once a value has been observed for its label set, as their label values come from outside the server or are not a closed set.
 
 ## Scraping {#scraping}
@@ -108,7 +123,7 @@ groups:
   - name: stackorder
     rules:
       - alert: StackorderStacksDrifted
-        expr: max(stackorder_drifted_stacks) > 0
+        expr: max by (repo) (stackorder_drifted_stacks) > 0
         for: 1h
       - alert: StackorderWebhookLag
         expr: histogram_quantile(0.95, sum by (le) (rate(stackorder_webhook_lag_seconds_bucket[10m]))) > 60
@@ -122,7 +137,9 @@ groups:
       - alert: StackorderDeadLetters
         expr: sum(increase(stackorder_events_dead_total[1h])) > 0
       - alert: StackorderDispatchErrors
-        expr: sum(increase(stackorder_dispatches_total{result="error"}[15m])) > 0
+        expr: sum by (repo) (increase(stackorder_dispatches_total{result="error"}[15m])) > 0
+      - alert: StackorderApplyFailures
+        expr: sum by (repo) (increase(stackorder_stack_finished_total{mode="apply",status="failed"}[1h])) > 0
       - alert: StackorderArtifactWriteErrors
         expr: sum(increase(stackorder_artifact_operations_total{operation="write",result="error"}[15m])) > 0
       - alert: StackorderNoSchedulerLeader
@@ -133,13 +150,13 @@ groups:
         for: 15m
 ```
 
-The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including soon after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. The rule needs a sample from before the failure in its window, so a failure before Prometheus first scrapes the new instance is missed. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.
+`StackorderStacksDrifted`, `StackorderDispatchErrors` and `StackorderApplyFailures` fire once per repository and carry its `repo` label, so an alert can name `acme/infra-network` and be routed to the team that owns it. The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including soon after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. The rule needs a sample from before the failure in its window, so a failure before Prometheus first scrapes the new instance is missed. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.
 
 `StackorderGitHubRateLimitLow` matches `installation!=""` so that a v0.5.0 replica still running during a rolling upgrade, which exports the gauge unlabelled and at `0` while idle, does not group under an empty `installation` and trip the alert; once every replica is on v0.6.0 or later the matcher is a no-op.
 
 Also alert on `/readyz`: it fails when the database is unreachable.
 
-The metrics have no repository or stack labels: `stackorder_drifted_stacks` and `stackorder_stack_finished_total` say that some stack drifted or failed, not which one. To be told which, add a job to `stackorder-run.yml` that reads the outputs of `run.yml` and posts them where your team looks; see [Routing results](/configuration/workflows#results).
+The metrics have no stack label: `stackorder_drifted_stacks` and `stackorder_stack_finished_total` say which repository has a stack that drifted or failed, not which stack. To be told which, add a job to `stackorder-run.yml` that reads the outputs of `run.yml` and posts them where your team looks; see [Routing results](/configuration/workflows#results).
 
 ## Tracing {#tracing}
 
