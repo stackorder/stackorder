@@ -13,19 +13,33 @@ func RunMarker(runID string) string { return "<!-- stackorder:run:" + runID + " 
 // RunComment renders the pull request comment that tracks one apply run,
 // posted when its first wave is dispatched and edited as it progresses.
 // Its first line is RunMarker(run.ID). It shows the run's status, pending
-// environment approvals, a row per stack, the warnings and, for a
-// break-glass apply, its reason and overridden failures; plan output
-// stays in the sticky comment. The comment stays under MaxComment bytes.
+// environment approvals, a row per stack, the state lock each failed
+// stack found held, the warnings and, for a break-glass apply, its reason
+// and overridden failures; plan output stays in the sticky comment. The
+// comment stays under MaxComment bytes.
 func RunComment(run v1.Run, o Options) string {
 	stacks := sortedStacks(run.Stacks)
 	head := RunMarker(run.ID) + "\n" + runHead(Escape(o.name())+" apply", run, stacks, o) + originLine(run) + breakGlassSection(run)
 	approvals := approvalsSection(o)
 	warnings := warningsSection(run.Warnings)
+	room := MaxComment - len(head) - len(approvals) - len(warnings)
+	var blocks []block
+	for _, rs := range stacks {
+		if stateLockHeld(rs) {
+			if b, ok := stackDetail(rs, phaseApply, o); ok {
+				blocks = append(blocks, b)
+			}
+		}
+	}
 	table := ""
 	if len(stacks) > 0 {
-		table = stackTable(run, stacks, o, MaxComment-len(head)-len(approvals)-len(warnings)-1) + "\n"
+		tableRoom := room
+		if len(blocks) > 0 {
+			tableRoom = room / 2
+		}
+		table = stackTable(run, stacks, o, tableRoom-1) + "\n"
 	}
-	out := head + approvals + table + warnings
+	out := head + approvals + table + renderDetails(blocks, room-len(table)) + warnings
 	if len(out) > MaxComment {
 		out, _ = TruncatePlan(out, MaxComment)
 	}
