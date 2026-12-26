@@ -330,6 +330,16 @@ func (r *Registry) repo(name string) string {
 	return name
 }
 
+func (r *Registry) retireRepo(name string) {
+	delete(r.repos, name)
+	labels := prometheus.Labels{"repo": name}
+	r.runs.DeletePartialMatch(labels)
+	r.runsCreated.DeletePartialMatch(labels)
+	r.stackFinished.DeletePartialMatch(labels)
+	r.stackDuration.DeletePartialMatch(labels)
+	r.dispatches.DeletePartialMatch(labels)
+}
+
 // InitEventKind exports the processing series of events of kind at 0. The
 // worker pool calls it for each kind it registers a handler for.
 func (r *Registry) InitEventKind(kind string) {
