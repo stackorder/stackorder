@@ -225,9 +225,10 @@ type scanner struct {
 // its directory or a parent (config.FindVersionFile) and the literal
 // required_version attributes of the configuration files the tool loads in
 // its directory, an override file that sets any replacing those before it;
-// ToolVersionSource names the file it comes from, and a version file it
-// comes from that the stack's directory does not own is a watch path;
-// VersionFile names the nearest version file, even one naming no version. A
+// ToolVersionSource names the file it comes from; VersionFile names the
+// nearest version file, even one naming no version, and when no
+// tool_version is configured it and the links and target it resolves
+// through that the stack's directory does not own are watch paths. A
 // non-literal required_version, a version file naming no version and the
 // conflicts ResolveDeclared finds are warnings.
 //
@@ -799,8 +800,8 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 			return err
 		}
 		inputs := s.inputFiles(eff, backendFiles)
-		if eff.ToolVersionSource != "" && eff.ToolVersionSource == declared.FileSource {
-			inputs = append(inputs, declared.FileSource)
+		if declared.VersionFile != "" && stackCfg.ToolVersion == "" && s.cfg.ToolVersion == "" {
+			inputs = append(inputs, declared.VersionFile)
 		}
 		st := v1.Stack{
 			Key:         eff.Key,

@@ -296,3 +296,28 @@ func TestChangedVersionFileAffectsTheStacksReadingIt(t *testing.T) {
 		})
 	}
 }
+
+func TestChangedVersionFileTargetAffectsTheStack(t *testing.T) {
+	for _, pin := range []string{"1.9.8\n", "latest\n"} {
+		t.Run(strings.TrimSpace(pin), func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, "stacks/app/main.tf", s3Block("b", "app.tfstate"))
+			writeFile(t, root, "pins/terraform.txt", pin)
+			symlink(t, root, "../../pins/terraform.txt", "stacks/app/.terraform-version")
+			g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff([]string{"pins/terraform.txt"}, g.Stacks[0].WatchPaths); diff != "" {
+				t.Errorf("WatchPaths mismatch (-want +got):\n%s", diff)
+			}
+			res, err := graph.Resolve(g, graph.Input{ChangedPaths: []string{"pins/terraform.txt"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Affected) != 1 || res.Affected[0].Key != "stacks/app" {
+				t.Errorf("Affected = %+v, want stacks/app", res.Affected)
+			}
+		})
+	}
+}
