@@ -360,7 +360,8 @@ func (s *Service) unappliedProducer(ctx context.Context, r *outputsRead, produce
 	if r.p.Kind != principal.OIDC || r.run == nil || r.run.PRNumber == 0 || r.readerRepo.ID != producer.ID || stack.RemovedAt != nil {
 		return refusal
 	}
-	has, err := s.pullRequestHasUnapplied(ctx, *r.run, producer, stack, onDefault)
+	cfg := repoConfig(producer)
+	has, empty, err := s.pullRequestHasUnapplied(ctx, *r.run, producer, stack, onDefault, cfg.Apply.SkipEmptyPlans)
 	if err != nil {
 		return err
 	}
@@ -368,36 +369,37 @@ func (s *Service) unappliedProducer(ctx context.Context, r *outputsRead, produce
 		return refusal
 	}
 	return &principal.CodedError{Kind: principal.ErrConflict, Code: v1.ErrCodeProducerUnapplied,
-		Message: unappliedMessage(r.key, r.reader, repoConfig(producer).Apply.Mode, onDefault)}
+		Message: unappliedMessage(r.key, r.reader, cfg.Apply.Mode, onDefault, empty)}
 }
 
-func (s *Service) pullRequestHasUnapplied(ctx context.Context, run store.Run, producer store.Repo, stack store.Stack, onDefault bool) (bool, error) {
+func (s *Service) pullRequestHasUnapplied(ctx context.Context, run store.Run, producer store.Repo, stack store.Stack, onDefault, skipEmpty bool) (has, empty bool, err error) {
 	if !onDefault {
 		if run.GraphID == nil || producer.DefaultGraphID == nil {
-			return false, nil
+			return false, false, nil
 		}
 		inRun, err := s.graphHasStack(ctx, *run.GraphID, stack)
 		if err != nil || !inRun {
-			return false, err
+			return false, false, err
 		}
 		merged, err := s.graphHasStack(ctx, *producer.DefaultGraphID, stack)
-		return !merged, err
+		return !merged, false, err
 	}
 	row, err := s.st.GetRunStack(ctx, run.ID, stack.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, storeErr(err, "stack %s in run %s", stack.Key, run.ID)
+		return false, false, storeErr(err, "stack %s in run %s", stack.Key, run.ID)
 	}
 	if row.Status == v1.StackApplied || row.Status == v1.StackNoop {
-		return false, nil
+		return false, false, nil
 	}
 	applies, err := s.st.LatestApplies(ctx, []uuid.UUID{stack.ID}, 0)
 	if err != nil {
-		return false, storeErr(err, "applies of stack %s", stack.Key)
+		return false, false, storeErr(err, "applies of stack %s", stack.Key)
 	}
-	return len(applies) == 0, nil
+	empty = row.Summary != nil && noopCandidate(row.Reasons, row.Summary, row.HasChanges, skipEmpty)
+	return len(applies) == 0, empty, nil
 }
 
 func (s *Service) graphHasStack(ctx context.Context, graphID uuid.UUID, stack store.Stack) (bool, error) {
@@ -409,15 +411,24 @@ func (s *Service) graphHasStack(ctx context.Context, graphID uuid.UUID, stack st
 	return ok && id == stack.ID, nil
 }
 
-func unappliedMessage(producer, reader string, mode v1.ApplyMode, onDefault bool) string {
+const driftLocates = "a drift check of %[1]s, which drift.schedule runs, records where its state is without changing anything"
+
+func unappliedMessage(producer, reader string, mode v1.ApplyMode, onDefault, empty bool) string {
 	if onDefault {
-		if mode == v1.ApplyOnMerge {
+		switch {
+		case empty:
+			return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is, "+
+				"and its plan changes nothing, so an apply records it noop without running the job that would report its state; "+
+				driftLocates+", so wait for one, then plan %[2]s again", producer, reader)
+		case mode == v1.ApplyOnMerge:
 			return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is, "+
 				"and with apply.mode on_merge it is applied only when this pull request merges, which needs %[2]s to plan first; "+
-				"merge the change to %[1]s in a pull request of its own first, then read it in a later one", producer, reader)
+				"merge the change to %[1]s in a pull request of its own first, then read it in a later one; "+
+				"if that merge records %[1]s noop, as it can for a plan that changes nothing, no job reports its state, and "+driftLocates, producer, reader)
 		}
 		return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is; "+
-			"apply it first with \"stackorder apply %[1]s\", then plan %[2]s again", producer, reader)
+			"apply it first with \"stackorder apply %[1]s\", then plan %[2]s again; "+
+			"if the apply records %[1]s noop, as it can for a plan that changes nothing, no job reports its state, and "+driftLocates, producer, reader)
 	}
 	first := "apply and merge %[1]s"
 	if mode == v1.ApplyOnMerge {

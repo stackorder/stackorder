@@ -1047,22 +1047,34 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 }
 
 func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
+	drift := "a drift check of stacks/prod/vpc, which drift.schedule runs, records where its state is without changing anything"
 	beforeMerge := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is; " +
-		"apply it first with \"stackorder apply stacks/prod/vpc\", then plan stacks/prod/eks again"
+		"apply it first with \"stackorder apply stacks/prod/vpc\", then plan stacks/prod/eks again; " +
+		"if the apply records stacks/prod/vpc noop, as it can for a plan that changes nothing, no job reports its state, and " + drift
 	onMerge := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is, " +
 		"and with apply.mode on_merge it is applied only when this pull request merges, which needs stacks/prod/eks to plan first; " +
-		"merge the change to stacks/prod/vpc in a pull request of its own first, then read it in a later one"
+		"merge the change to stacks/prod/vpc in a pull request of its own first, then read it in a later one; " +
+		"if that merge records stacks/prod/vpc noop, as it can for a plan that changes nothing, no job reports its state, and " + drift
+	empty := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is, " +
+		"and its plan changes nothing, so an apply records it noop without running the job that would report its state; " +
+		drift + ", so wait for one, then plan stacks/prod/eks again"
 	tests := []struct {
-		name    string
-		mode    v1.ApplyMode
-		changed string
-		cleared bool
-		status  v1.StackStatus
-		code    string
-		message string
+		name      string
+		mode      v1.ApplyMode
+		skipEmpty bool
+		changed   string
+		adds      *int
+		cleared   bool
+		status    v1.StackStatus
+		code      string
+		message   string
 	}{
 		{name: "planned in the run, before_merge", changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
 		{name: "planned in the run, on_merge", mode: v1.ApplyOnMerge, changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: onMerge},
+		{name: "planned empty with skip_empty_plans, before_merge", skipEmpty: true, changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: empty},
+		{name: "planned empty with skip_empty_plans, on_merge", mode: v1.ApplyOnMerge, skipEmpty: true, changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: empty},
+		{name: "planned empty without skip_empty_plans", changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
+		{name: "planned with changes and skip_empty_plans", skipEmpty: true, changed: "modules/vpc/main.tf", adds: new(1), code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
 		{name: "not in the run", changed: eks + "/main.tf", code: v1.ErrCodeStateLocationUnknown},
 		{name: "planned in the run with a cleared location", changed: "modules/vpc/main.tf", cleared: true, code: v1.ErrCodeStateLocationUnknown},
 		{name: "applied in the run without reporting a location", changed: "modules/vpc/main.tf", status: v1.StackApplied, code: v1.ErrCodeStateLocationUnknown},
@@ -1073,9 +1085,14 @@ func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
 			if tt.mode != "" {
 				cfg.Apply.Mode = tt.mode
 			}
+			cfg.Apply.SkipEmptyPlans = tt.skipEmpty
 			e, state := newOutputsEnv(t, cfg)
 			e.openPull(7, headSHA)
 			job, runID, _ := e.startPlan(7, headSHA, tt.changed)
+			if tt.adds != nil {
+				_, err := e.svc.RecordResult(e.ctx, job.p, runID, vpc, planResult(vpc, headSHA, *tt.adds))
+				require.NoError(t, err)
+			}
 			if tt.cleared {
 				_, err := e.st.Pool().Exec(e.ctx, `UPDATE stacks SET state_object_at = now() WHERE repo_id = $1 AND key = $2`, repoID, vpc)
 				require.NoError(t, err)
