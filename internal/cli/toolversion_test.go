@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -19,6 +20,7 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 		rootConfig   string
 		env          map[string]string
 		declared     config.DeclaredToolVersion
+		declaredErr  error
 		tofu         bool
 		wantWarnings []string
 		wantTool     string
@@ -55,6 +57,13 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 			declared:     config.DeclaredToolVersion{Warnings: []string{`stacks/app/.terraform-version: "latest:^1.9" is not a version Stackorder can install; the file is ignored`}},
 			wantWarnings: []string{"is not a version Stackorder can install"},
 			wantTool:     "**Tool:** terraform 1.14.4\n",
+		},
+		{
+			name:         "a declared version that cannot be read",
+			rootConfig:   "version: 1\ntool_version: \"1.14.4\"\n",
+			declaredErr:  errors.New("permission denied"),
+			wantWarnings: []string{"stack stacks/app: the tool version it declares cannot be read and is not checked: permission denied"},
+			wantTool:     "**Tool:** terraform 1.14.4 (version from `stackorder.yaml`)",
 		},
 		{
 			name:     "the environment overrides the version",
@@ -95,7 +104,7 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 			var gotTool v1.Tool
 			declaredToolVersion = func(_ context.Context, _, stackPath string, tool v1.Tool) (config.DeclaredToolVersion, error) {
 				gotPath, gotTool = stackPath, tool
-				return tt.declared, nil
+				return tt.declared, tt.declaredErr
 			}
 			r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
 			require.Equal(t, 0, r.code, r.stderr)

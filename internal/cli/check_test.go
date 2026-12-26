@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/config"
 )
 
 func TestCheckPostsTheVerdict(t *testing.T) {
@@ -108,14 +111,24 @@ func TestCheckResolvesTheStack(t *testing.T) {
 		wantKey   string
 		wantWarn  string
 		wantClean bool
+
+		declaredErr error
 	}{
 		{name: "instance key", stack: "stacks/app:prod", wantKey: "stacks/app:prod", wantClean: true},
 		{name: "bare path of a directory with instances", stack: "stacks/app", wantCode: ExitFailure, wantErr: "stack stacks/app has instances; name one as stacks/app:<instance> (dev, prod)"},
 		{name: "unknown instance", stack: "stacks/app:qa", wantCode: ExitFailure, wantErr: `stack stacks/app has no instance "qa"`},
 		{name: "stack missing from the checkout", stack: "stacks/gone:prod", wantKey: "stacks/gone:prod", wantWarn: "configured secrets of stacks/gone:prod are not redacted"},
+		{name: "declared tool version that cannot be read", stack: "stacks/app:prod", wantKey: "stacks/app:prod", wantClean: true, declaredErr: errors.New("permission denied")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.declaredErr != nil {
+				saved := declaredToolVersion
+				t.Cleanup(func() { declaredToolVersion = saved })
+				declaredToolVersion = func(context.Context, string, string, v1.Tool) (config.DeclaredToolVersion, error) {
+					return config.DeclaredToolVersion{}, tt.declaredErr
+				}
+			}
 			h := newHarness(t)
 			fs := newFakeServer(t)
 			h.ci(fs, "pull_request", prPayload())
