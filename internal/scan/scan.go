@@ -142,7 +142,8 @@ type scanner struct {
 	links     map[string]string
 	stackDirs map[string]bool
 
-	versionFiles map[string][]byte
+	versionFiles      map[string][]byte
+	unreadableVersion map[string]bool
 
 	stacks   map[string]*stackInfo
 	external map[string]v1.Stack
@@ -228,7 +229,9 @@ type scanner struct {
 // ToolVersionSource names the file it comes from; VersionFile names the
 // nearest version file, even one naming no version, and when no
 // tool_version is configured it and the links and target it resolves
-// through that the stack's directory does not own are watch paths. A
+// through that the stack's directory does not own are watch paths, as are
+// those of a version file that cannot be read, such as a link whose target
+// is missing, when it would otherwise be nearer or beside and ahead of it. A
 // non-literal required_version, a version file naming no version and the
 // conflicts ResolveDeclared finds are warnings.
 //
@@ -345,10 +348,11 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		loaded:    map[dirKey]*tfconfig.Module{},
 		hashes:    map[string]string{},
 
-		versionFiles: map[string][]byte{},
-		localCalls:   map[dirKey][]localCall{},
-		moduleReads:  map[dirKey][]outputRead{},
-		callArgs:     map[dirKey]map[string]moduleArguments{},
+		versionFiles:      map[string][]byte{},
+		unreadableVersion: map[string]bool{},
+		localCalls:        map[dirKey][]localCall{},
+		moduleReads:       map[dirKey][]outputRead{},
+		callArgs:          map[dirKey]map[string]moduleArguments{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -481,6 +485,9 @@ func (s *scanner) walk(ctx context.Context) error {
 		content, err := s.fsys.ReadFile(filepath.FromSlash(rel))
 		if err != nil {
 			s.warn("%s: %v", rel, pathError(err))
+			if config.IsVersionFile(name) {
+				s.unreadableVersion[rel] = true
+			}
 			return nil
 		}
 		s.recordInput(rel, content)
@@ -792,7 +799,8 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 	for _, w := range config.VarFileWarnings(s.cfg, dir, stackCfg, matched) {
 		s.warn("%s", w)
 	}
-	declared := s.declaredToolVersion(dir, cmp.Or(stackCfg.Tool, s.cfg.Tool), dc)
+	tool := cmp.Or(stackCfg.Tool, s.cfg.Tool)
+	declared := s.declaredToolVersion(dir, tool, dc)
 	for _, instance := range instances {
 		eff, err := config.ResolveDeclared(s.cfg, dir, stackCfg, instance, matched, declared)
 		if err != nil {
@@ -806,8 +814,15 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 			return err
 		}
 		inputs := s.inputFiles(eff, backendFiles)
-		if declared.VersionFile != "" && stackCfg.ToolVersion == "" && s.cfg.ToolVersion == "" {
-			inputs = append(inputs, declared.VersionFile)
+		if stackCfg.ToolVersion == "" && s.cfg.ToolVersion == "" {
+			if declared.VersionFile != "" {
+				inputs = append(inputs, declared.VersionFile)
+			}
+			for _, rel := range slices.Sorted(maps.Keys(s.unreadableVersion)) {
+				if config.VersionFileAffects(dir, tool, declared.VersionFile, rel) {
+					inputs = append(inputs, rel)
+				}
+			}
 		}
 		st := v1.Stack{
 			Key:         eff.Key,

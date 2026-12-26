@@ -323,11 +323,13 @@ func TestChangedVersionFileAffectsTheStacksReadingIt(t *testing.T) {
 }
 
 func TestChangedVersionFileTargetAffectsTheStack(t *testing.T) {
-	for _, pin := range []string{"1.9.8\n", "latest\n"} {
-		t.Run(strings.TrimSpace(pin), func(t *testing.T) {
+	for name, pin := range map[string]string{"1.9.8": "1.9.8\n", "latest": "latest\n", "removed": ""} {
+		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, "stacks/app/main.tf", s3Block("b", "app.tfstate"))
-			writeFile(t, root, "pins/terraform.txt", pin)
+			if pin != "" {
+				writeFile(t, root, "pins/terraform.txt", pin)
+			}
 			symlink(t, root, "../../pins/terraform.txt", "stacks/app/.terraform-version")
 			g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
 			if err != nil {
