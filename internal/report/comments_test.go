@@ -46,6 +46,10 @@ func TestCommentsGolden(t *testing.T) {
 		stack("stacks/prod/cdn", "production", 0, 0, withStatus(v1.StackNoop), withSummary(0, 0, 0, 0)))
 	closedRun.Waves = 3
 	unreachedRun := applyRun(v1.RunFailed, stack("stacks/prod/vpc", "production", 0, 0, withSummary(1, 0, 0, 0)))
+	unlockRefusals := []GateFailure{
+		{Layer: LayerAuthorization, Stacks: []string{"stacks/prod/eks"}, Reason: "alice is not an active member of `acme/platform-prod`, which apply.allowed_teams requires"},
+		{Layer: LayerAuthorization, Stacks: []string{"stacks/prod/apps", "stacks/prod/dns"}, Reason: "alice is not an active member of `acme/platform`, which apply.allowed_teams requires"},
+	}
 	tests := map[string]string{
 		"applied":                AppliedComment(ApplyRef{Run: appliedRun, CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
 		"applied_no_changes":     AppliedComment(ApplyRef{Run: quietRun}, true, testOpts),
@@ -63,6 +67,8 @@ func TestCommentsGolden(t *testing.T) {
 		"closed_apply_unreached": ClosedApplyComment(ClosedApply{Run: closedRun, Locks: locks, Reached: []string{"stacks/prod/vpc"}}, testOpts),
 		"unlocked":               UnlockedComment(locks, "alice"),
 		"unlocked_none":          UnlockedComment(nil, "alice"),
+		"unlock_reply":           UnlockReplyComment(locks[:1], unlockRefusals, "alice"),
+		"unlock_reply_refused":   UnlockReplyComment(nil, unlockRefusals[:1], "alice"),
 	}
 	for name, got := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -87,6 +93,7 @@ func TestRenderedCommentsNeverParseAsCommands(t *testing.T) {
 		LockWarningComment(locks, locks, testOpts),
 		ClosedApplyComment(ClosedApply{Run: applyRun(v1.RunFailed, plannedStacks()...), Locks: locks}, testOpts),
 		UnlockedComment(locks, "someone[bot]"),
+		UnlockReplyComment(nil, []GateFailure{{Layer: LayerAuthorization, Stacks: []string{"stacks/prod/vpc"}, Reason: "nope"}}, "someone[bot]"),
 		UnconfirmedNote(""),
 		AppliedComment(ApplyRef{Run: applyRun(v1.RunApplied, plannedStacks()...), CommentURL: "https://github.com/acme/infra/pull/42#issuecomment-9001"}, false, testOpts),
 	)

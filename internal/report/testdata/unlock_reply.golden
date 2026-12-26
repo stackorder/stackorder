@@ -1,0 +1,12 @@
+Released 1 orchestration lock at the request of @alice:
+
+- `stacks/prod/vpc`, held by #42 since 2026-09-28 06:00 UTC
+
+The S3 state locks are untouched; release them separately if a runner died mid-apply.
+
+**Kept 3 orchestration locks.** Unlocking a stack needs the same authorization as applying it, which @alice does not have:
+
+- **Layer 1, authorization** (`stacks/prod/eks`): alice is not an active member of `acme/platform-prod`, which apply.allowed_teams requires
+- **Layer 1, authorization** (`stacks/prod/apps`, `stacks/prod/dns`): alice is not an active member of `acme/platform`, which apply.allowed_teams requires
+
+Ask someone who may apply these stacks to comment `stackorder unlock`, or release their locks with an API key and the CLI's `stackorder unlock`.
