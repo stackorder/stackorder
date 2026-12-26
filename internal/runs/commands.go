@@ -801,15 +801,48 @@ func applyEnvironment(cfg *v1.RepoConfig, defaults map[string]*v1.StackConfig, s
 }
 
 func (s *Service) commandUnlock(ctx context.Context, repo store.Repo, pr int, cmd *command.Command, login string) (commandOutcome, error) {
+	held, err := s.pullLocks(ctx, repo.ID, pr, cmd.Stacks)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	var refused []report.GateFailure
+	if len(held) > 0 {
+		keys := make([]string, len(held))
+		for i, l := range held {
+			keys[i] = l.StackKey
+		}
+		if refused, err = s.authorizeUnlock(ctx, repo, login, keys); err != nil {
+			return commandOutcome{}, err
+		}
+	}
+	denied := map[string]bool{}
+	for _, f := range refused {
+		for _, key := range f.Stacks {
+			denied[key] = true
+		}
+	}
 	var (
 		released []store.Lock
 		plan     uuid.UUID
 	)
-	err := s.st.InTx(ctx, func(tx *store.Store) error {
-		var err error
-		if released, err = releasePullLocks(ctx, tx, repo.ID, pr, cmd.Stacks); err != nil || len(released) == 0 {
-			return err
+	err = s.st.InTx(ctx, func(tx *store.Store) error {
+		for _, l := range held {
+			if denied[l.StackKey] {
+				continue
+			}
+			got, err := tx.ReleaseLockOfPR(ctx, l.StackID, pr)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return storeErr(err, "release lock of %s", l.StackKey)
+			}
+			released = append(released, got)
 		}
+		if len(released) == 0 {
+			return nil
+		}
+		var err error
 		plan, err = markPlanRenderDue(ctx, tx, repo.ID, pr)
 		return err
 	})
@@ -823,40 +856,39 @@ func (s *Service) commandUnlock(ctx context.Context, repo store.Repo, pr int, cm
 		})
 	}
 	s.refreshLocksGauge(ctx)
-	s.comment(ctx, repo, pr, report.UnlockedComment(lockInfos(released), login))
+	s.comment(ctx, repo, pr, report.UnlockReplyComment(lockInfos(released), refused, login))
 	if plan != uuid.Nil {
 		s.renderQuiet(ctx, plan, renderOpts{})
+	}
+	if len(refused) > 0 {
+		return commandOutcome{reason: unlockSummary(refused)}, nil
 	}
 	return commandOutcome{accepted: true}, nil
 }
 
-func releasePullLocks(ctx context.Context, tx *store.Store, repoID int64, pr int, keys []string) ([]store.Lock, error) {
-	if len(keys) == 0 {
-		locks, err := tx.ReleaseLocksForPR(ctx, repoID, pr)
-		if err != nil {
-			return nil, storeErr(err, "release locks of #%d", pr)
-		}
-		return locks, nil
+func (s *Service) pullLocks(ctx context.Context, repoID int64, pr int, keys []string) ([]store.Lock, error) {
+	if pr <= 0 {
+		return nil, nil
 	}
-	var released []store.Lock
-	for _, key := range keys {
-		st, err := tx.GetStackByKey(ctx, repoID, key)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, storeErr(err, "stack %s", key)
-		}
-		l, err := tx.ReleaseLockOfPR(ctx, st.ID, pr)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, storeErr(err, "release lock of %s", key)
-		}
-		released = append(released, l)
+	locks, err := s.st.ListLocks(ctx, repoID)
+	if err != nil {
+		return nil, storeErr(err, "locks of #%d", pr)
 	}
-	return released, nil
+	var out []store.Lock
+	for _, l := range locks {
+		if l.PRNumber == pr && (len(keys) == 0 || slices.Contains(keys, l.StackKey)) {
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+func unlockSummary(refused []report.GateFailure) string {
+	parts := make([]string, len(refused))
+	for i, f := range refused {
+		parts[i] = "kept " + strings.Join(f.Stacks, ", ") + ": " + f.Reason
+	}
+	return strings.Join(parts, "; ")
 }
 
 func variantRefusal(req serverPlan, affected []v1.AffectedStack) string {
