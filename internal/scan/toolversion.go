@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -90,8 +91,8 @@ func DeclaredToolVersion(ctx context.Context, root, stackPath string, tool v1.To
 			return nil, false
 		}
 		data, err := fsys.ReadFile(filepath.FromSlash(rel))
-		if err != nil {
-			if info, serr := fsys.Stat(filepath.FromSlash(rel)); serr == nil && !info.IsDir() {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if info, serr := fsys.Stat(filepath.FromSlash(rel)); serr != nil || !info.IsDir() {
 				unreadable = append(unreadable, fmt.Sprintf("%s: %v", rel, pathError(err)))
 			}
 		}
