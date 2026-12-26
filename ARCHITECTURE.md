@@ -1925,9 +1925,13 @@ order:
    (`stacks.state_object_at` null) when the run has a row of the producer
    that is not `applied` or `noop` and no run has applied it
    (`LatestApplies`), since an apply on a CLI or backend that reports no
-   state object leaves the location unknown however often it reruns. It
-   reveals nothing outside the pull request's own commit, so other callers
-   keep their codes.
+   state object leaves the location unknown however often it reruns.
+   Every such message adds that a drift check locates a producer whose
+   apply is recorded `noop`, and one whose row in the run holds a reported
+   plan that `noopCandidate` would record `noop` under
+   `apply.skip_empty_plans` names only the drift check, since no apply job
+   would run. It reveals nothing outside the pull request's own commit, so
+   other callers keep their codes.
 5. Read. `StateReader.Read` for the producer's repository, which refuses a
    location no grant of that repository, or of `*`, covers with
    `stateread.ErrNotAllowed` before any request to S3; that is
