@@ -97,3 +97,20 @@ func TestUnknownNoteDependsOnThePhase(t *testing.T) {
 	drift.Mode = v1.ModeDrift
 	assert.Contains(t, StackCheck(drift, unknown, testOpts).Summary, "A drift check applies nothing")
 }
+
+func TestRunCommentOfAHeldStateLock(t *testing.T) {
+	lock := heldLock(v1.ToolTerraform)
+	lock.Holder.Mode = v1.ModeApply
+	failed := stack("stacks/prod/vpc", "production", 0, 1, withStatus(v1.StackFailed), withStateLock(lock))
+	other := stack("stacks/prod/eks", "production", 0, 1, withStatus(v1.StackFailed))
+	other.ExitCode = intp(1)
+	body := RunComment(applyRun(v1.RunFailed, failed, other), testOpts)
+	assert.Contains(t, body, "<details><summary><code>stacks/prod/vpc</code>: failed (state lock held)</summary>")
+	assert.Contains(t, body, "**State lock held:** the apply of `stacks/prod/vpc` could not take the stack's state lock")
+	assert.Contains(t, body, "- **ID:** `5f1c0d2e-8a4b`")
+	assert.Contains(t, body, "- **Created:** 2026-12-01 10:15 UTC")
+	assert.Contains(t, body, "It was probably taken by the apply job of")
+	assert.Contains(t, body, "`terraform force-unlock 5f1c0d2e-8a4b`")
+	assert.Contains(t, body, "("+StateLockHeldURL+")")
+	assert.NotContains(t, body, "<code>stacks/prod/eks</code>", "a failure without a lock still has no detail")
+}
