@@ -375,7 +375,7 @@ and `outputs`.
   (`config.FindVersionFile`), else the `required_version` attributes of the
   stack directory, override files replacing them, turned into an npm
   semver range by `config.ToolVersionRange` for `setup-terraform` and
-  `setup-opentofu`; `Effective.ToolVersionSource` (and
+  `setup-opentofu`, which leaves out a constraint it cannot translate; `Effective.ToolVersionSource` (and
   `v1.Stack.ToolVersionSource`) names the file, and
   `Effective.ToolVersionWarnings` the contradictions. The server's
   resolution and dispatch read the node's `tool_version`, so they need no

@@ -145,24 +145,43 @@ var errUntranslatable = errors.New("cannot be turned into a version range")
 
 var constraintPart = regexp.MustCompile(`^\s*(<=|>=|!=|~>|<|>|=)?\s*v?(\d+(?:\.\d+){0,2})(-[0-9A-Za-z.-]+)?\s*$`)
 
+// VersionRange is the npm semver range ToolVersionRange builds.
+type VersionRange struct {
+	// Range is empty when no constraint can be written as a range.
+	Range string
+	// Used lists the required_version attributes Range is made from.
+	Used []RequiredVersion
+	// Skipped describes each constraint left out of Range.
+	Skipped []string
+}
+
 // ToolVersionRange turns required_version constraints into the npm semver
 // range hashicorp/setup-terraform and opentofu/setup-opentofu install the
 // newest release of. All constraints must hold, as in Terraform: ">= 1.11"
 // is ">=1.11.0", "~> 1.9.0" ">=1.9.0 <1.10.0", "~> 1.9" ">=1.9.0 <2.0.0",
 // "= 1.9.2" and "1.9.2" "1.9.2", "!= 1.9.3" "<1.9.3 || >1.9.3", and commas
-// join with spaces. A constraint Terraform would reject, one with build
-// metadata or more than three segments, a ~> with a pre-release, and a
-// range of more than MaxRangeAlternatives alternatives are errors.
-func ToolVersionRange(required []RequiredVersion) (string, error) {
+// join with spaces. An attribute Terraform would reject, and a constraint
+// with build metadata or more than three segments or a ~> with a
+// pre-release, is left out and described in Skipped. A range of more than
+// MaxRangeAlternatives alternatives is an error.
+func ToolVersionRange(required []RequiredVersion) (VersionRange, error) {
+	var out VersionRange
 	alternatives := [][]string{nil}
 	for _, r := range required {
 		if _, err := version.NewConstraint(r.Constraint); err != nil {
-			return "", fmt.Errorf("required_version %q in %s: %w", r.Constraint, r.Source, err)
+			out.Skipped = append(out.Skipped, fmt.Sprintf("required_version %q in %s: %v", r.Constraint, r.Source, err))
+			continue
 		}
+		used := false
 		for _, part := range strings.Split(r.Constraint, ",") {
 			alts, err := translateConstraint(part)
 			if err != nil {
-				return "", fmt.Errorf("required_version %q in %s %w", r.Constraint, r.Source, err)
+				what := fmt.Sprintf("required_version %q in %s", r.Constraint, r.Source)
+				if p := strings.TrimSpace(part); p != strings.TrimSpace(r.Constraint) {
+					what += fmt.Sprintf(": %q", p)
+				}
+				out.Skipped = append(out.Skipped, fmt.Sprintf("%s %v", what, err))
+				continue
 			}
 			next := make([][]string, 0, len(alternatives)*len(alts))
 			for _, a := range alternatives {
@@ -171,16 +190,23 @@ func ToolVersionRange(required []RequiredVersion) (string, error) {
 				}
 			}
 			if len(next) > MaxRangeAlternatives {
-				return "", fmt.Errorf("required_version %q in %s %w of at most %d alternatives", r.Constraint, r.Source, errUntranslatable, MaxRangeAlternatives)
+				return VersionRange{}, fmt.Errorf("required_version %q in %s %w of at most %d alternatives", r.Constraint, r.Source, errUntranslatable, MaxRangeAlternatives)
 			}
-			alternatives = next
+			alternatives, used = next, true
+		}
+		if used {
+			out.Used = append(out.Used, r)
 		}
 	}
-	out := make([]string, 0, len(alternatives))
-	for _, a := range alternatives {
-		out = append(out, strings.Join(a, " "))
+	if len(out.Used) == 0 {
+		return out, nil
 	}
-	return strings.Join(out, " || "), nil
+	ranges := make([]string, 0, len(alternatives))
+	for _, a := range alternatives {
+		ranges = append(ranges, strings.Join(a, " "))
+	}
+	out.Range = strings.Join(ranges, " || ")
+	return out, nil
 }
 
 func translateConstraint(part string) ([][]string, error) {
@@ -299,15 +325,22 @@ func resolveToolVersion(root *v1.RepoConfig, stack *v1.StackConfig, stackPath st
 		conflicts("version", d.File, d.FileSource, false)
 		return d.File, d.FileSource, warnings
 	case len(d.Required) > 0:
-		rng, err := ToolVersionRange(d.Required)
+		vr, err := ToolVersionRange(d.Required)
 		if err != nil {
 			return "", "", append(warnings, fmt.Sprintf("%s: %v; the stack runs with the workflow's tool-version", stackPath, err))
 		}
-		sources := make([]string, 0, len(d.Required))
-		for _, r := range d.Required {
+		effect := "it is not used to pick the tool version"
+		if vr.Range == "" {
+			effect = "the stack runs with the workflow's tool-version"
+		}
+		for _, skipped := range vr.Skipped {
+			warnings = append(warnings, fmt.Sprintf("%s: %s; %s", stackPath, skipped, effect))
+		}
+		sources := make([]string, 0, len(vr.Used))
+		for _, r := range vr.Used {
 			sources = append(sources, r.Source)
 		}
-		return rng, strings.Join(sources, ", "), warnings
+		return vr.Range, strings.Join(sources, ", "), warnings
 	}
 	return "", "", nil
 }

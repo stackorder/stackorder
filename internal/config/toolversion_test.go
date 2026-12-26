@@ -22,6 +22,8 @@ func TestToolVersionRange(t *testing.T) {
 		name     string
 		required []RequiredVersion
 		want     string
+		used     []string
+		skipped  []string
 		wantErr  string
 	}{
 		{name: "at least", required: required(">= 1.11"), want: ">=1.11.0"},
@@ -40,10 +42,25 @@ func TestToolVersionRange(t *testing.T) {
 		{name: "commas", required: required(">= 1.5, < 2.0"), want: ">=1.5.0 <2.0.0"},
 		{name: "several attributes are intersected", required: required(">= 1.9", "< 1.12"), want: ">=1.9.0 <1.12.0"},
 		{name: "not equal distributes over the others", required: required(">= 1.9, != 1.9.3", "< 1.12"), want: ">=1.9.0 <1.9.3 <1.12.0 || >=1.9.0 >1.9.3 <1.12.0"},
-		{name: "malformed", required: required(">= banana"), wantErr: `required_version ">= banana" in stacks/app/versions.tf:1: malformed constraint`},
-		{name: "four segments", required: required(">= 1.9.0.1"), wantErr: `required_version ">= 1.9.0.1" in stacks/app/versions.tf:1 cannot be turned into a version range`},
-		{name: "build metadata", required: required("1.9.0+acme"), wantErr: "cannot be turned into a version range"},
-		{name: "pessimistic pre-release", required: required("~> 1.10.0-beta1"), wantErr: "cannot be turned into a version range: ~> with a pre-release"},
+		{name: "malformed", required: required(">= banana"), skipped: []string{`required_version ">= banana" in stacks/app/versions.tf:1: malformed constraint`}},
+		{name: "four segments", required: required(">= 1.9.0.1"), skipped: []string{`required_version ">= 1.9.0.1" in stacks/app/versions.tf:1 cannot be turned into a version range`}},
+		{name: "build metadata", required: required("1.9.0+acme"), skipped: []string{`required_version "1.9.0+acme" in stacks/app/versions.tf:1 cannot be turned into a version range`}},
+		{name: "pessimistic pre-release", required: required("~> 1.10.0-beta1"), skipped: []string{`required_version "~> 1.10.0-beta1" in stacks/app/versions.tf:1 cannot be turned into a version range: ~> with a pre-release`}},
+		{
+			name: "an untranslatable attribute leaves the others", required: required(">= 1.9.0+acme", "< 1.10"),
+			want: "<1.10.0", used: []string{"< 1.10"},
+			skipped: []string{`required_version ">= 1.9.0+acme" in stacks/app/versions.tf:1 cannot be turned into a version range`},
+		},
+		{
+			name: "an untranslatable constraint leaves the rest of its attribute", required: required(">= 1.9.0+acme, < 1.10"),
+			want: "<1.10.0", used: []string{">= 1.9.0+acme, < 1.10"},
+			skipped: []string{`required_version ">= 1.9.0+acme, < 1.10" in stacks/app/versions.tf:1: ">= 1.9.0+acme" cannot be turned into a version range`},
+		},
+		{
+			name: "a malformed attribute leaves the others", required: required(">= banana", ">= 1.11"),
+			want: ">=1.11.0", used: []string{">= 1.11"},
+			skipped: []string{`required_version ">= banana" in stacks/app/versions.tf:1: malformed constraint`},
+		},
 		{name: "too many alternatives", required: required("!= 1.0.0, != 1.1.0, != 1.2.0, != 1.3.0, != 1.4.0"), wantErr: "of at most 16 alternatives"},
 	}
 	for _, tt := range tests {
@@ -55,7 +72,22 @@ func TestToolVersionRange(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.want, got.Range)
+			used := tt.used
+			if used == nil && tt.want != "" {
+				for _, r := range tt.required {
+					used = append(used, r.Constraint)
+				}
+			}
+			var gotUsed []string
+			for _, r := range got.Used {
+				gotUsed = append(gotUsed, r.Constraint)
+			}
+			assert.Equal(t, used, gotUsed)
+			require.Len(t, got.Skipped, len(tt.skipped))
+			for i, want := range tt.skipped {
+				assert.Contains(t, got.Skipped[i], want)
+			}
 		})
 	}
 }
@@ -172,6 +204,12 @@ func TestResolveDeclaredToolVersion(t *testing.T) {
 			name:     "every required_version is a source",
 			declared: DeclaredToolVersion{Required: []RequiredVersion{{">= 1.9", "stacks/app/versions.tf:2"}, {"< 1.12", "stacks/app/override.tf:3"}}},
 			want:     ">=1.9.0 <1.12.0", source: "stacks/app/versions.tf:2, stacks/app/override.tf:3",
+		},
+		{
+			name:     "an untranslatable required_version is left out of the range",
+			declared: DeclaredToolVersion{Required: []RequiredVersion{{">= 1.9.0+acme", "stacks/app/versions.tf:2"}, {"< 1.10", "stacks/app/versions.tf:5"}}},
+			want:     "<1.10.0", source: "stacks/app/versions.tf:5",
+			warnings: []string{`stacks/app: required_version ">= 1.9.0+acme" in stacks/app/versions.tf:2 cannot be turned into a version range; it is not used to pick the tool version`},
 		},
 		{
 			name:     "an untranslatable required_version falls back to the workflow",
