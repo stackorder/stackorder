@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
@@ -246,26 +247,63 @@ func TestDeclaredToolVersionReadsAsTheScanDoes(t *testing.T) {
 }
 
 func TestDeclaredToolVersionWarnsAboutAnUnreadableVersionFile(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads files without read permission")
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, root string)
+		warning string
+	}{
+		{
+			name: "without read permission",
+			prepare: func(t *testing.T, root string) {
+				if os.Geteuid() == 0 {
+					t.Skip("root reads files without read permission")
+				}
+				writeFile(t, root, "stacks/app/.terraform-version", "1.10.2\n")
+				if err := os.Chmod(filepath.Join(root, "stacks", "app", ".terraform-version"), 0); err != nil {
+					t.Fatal(err)
+				}
+			},
+			warning: "stacks/app/.terraform-version: permission denied",
+		},
+		{
+			name: "a link to itself",
+			prepare: func(t *testing.T, root string) {
+				symlink(t, root, ".terraform-version", "stacks/app/.terraform-version")
+			},
+			warning: "stacks/app/.terraform-version: ",
+		},
+		{
+			name:    "a link whose target is missing",
+			prepare: func(t *testing.T, root string) { symlink(t, root, "missing", "stacks/app/.terraform-version") },
+		},
+		{
+			name: "a directory",
+			prepare: func(t *testing.T, root string) {
+				writeFile(t, root, "stacks/app/.terraform-version/README", "not a version file\n")
+			},
+		},
 	}
-	root := t.TempDir()
-	writeFile(t, root, ".terraform-version", "1.9.8\n")
-	writeFile(t, root, "stacks/app/main.tf", s3Block("b", "app.tfstate"))
-	writeFile(t, root, "stacks/app/.terraform-version", "1.10.2\n")
-	if err := os.Chmod(filepath.Join(root, "stacks", "app", ".terraform-version"), 0); err != nil {
-		t.Fatal(err)
-	}
-	got, err := DeclaredToolVersion(context.Background(), root, "stacks/app", v1.ToolTerraform)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := config.DeclaredToolVersion{
-		File: "1.9.8", FileSource: ".terraform-version", VersionFile: ".terraform-version",
-		Warnings: []string{"stacks/app/.terraform-version: permission denied"},
-	}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("DeclaredToolVersion mismatch (-want +got):\n%s", diff)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".terraform-version", "1.9.8\n")
+			writeFile(t, root, "stacks/app/main.tf", s3Block("b", "app.tfstate"))
+			tt.prepare(t, root)
+			got, err := DeclaredToolVersion(context.Background(), root, "stacks/app", v1.ToolTerraform)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := config.DeclaredToolVersion{File: "1.9.8", FileSource: ".terraform-version", VersionFile: ".terraform-version"}
+			if diff := cmp.Diff(want, got, cmpopts.IgnoreFields(config.DeclaredToolVersion{}, "Warnings")); diff != "" {
+				t.Errorf("DeclaredToolVersion mismatch (-want +got):\n%s", diff)
+			}
+			switch {
+			case tt.warning == "" && len(got.Warnings) != 0:
+				t.Errorf("Warnings = %q, want none", got.Warnings)
+			case tt.warning != "" && (len(got.Warnings) != 1 || !strings.HasPrefix(got.Warnings[0], tt.warning)):
+				t.Errorf("Warnings = %q, want one starting %q", got.Warnings, tt.warning)
+			}
+		})
 	}
 }
 
