@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
 	"github.com/stackorder/stackorder/internal/testutil/ghfake"
 )
 
@@ -111,4 +112,39 @@ func TestStateLockWithoutACreationTimeHasNoHolder(t *testing.T) {
 	row, err = e.svc.RecordResult(e.ctx, job8.p, run8, vpc, res)
 	require.NoError(t, err)
 	assert.Nil(t, row.StateLock, "a lock without an id is ignored")
+}
+
+func TestScheduledDriftCheckFailedOnAHeldStateLockRecordsTheLock(t *testing.T) {
+	e := newEnv(t, driftIssueConfig())
+	e.planned(7, headSHA)
+	st := e.stack(vpc)
+
+	killed := e.startDriftCheck(st)
+	started := e.clock.Now()
+	_, err := e.st.Pool().Exec(e.ctx, `UPDATE run_stacks SET status = 'unknown', started_at = $2, job_url = 'https://github.com/acme/infra/actions/runs/9/job/1'
+		WHERE run_id = $1 AND stack_id = $3`, uuid.MustParse(killed.Inputs["run_id"]), started, st.ID)
+	require.NoError(t, err)
+	checks := len(e.gh.CheckRuns(repoName))
+
+	d := e.startDriftCheck(st)
+	res := lockFailure(vpc, mainSHA, started.Add(2*time.Minute))
+	res.Mode, res.Tool, res.Artifact = v1.ModeDrift, v1.ToolTerraform, ""
+	row, err := e.svc.RecordResult(e.ctx, e.dispatchJob(d.RunID, v1.DefaultEnvironment), d.Inputs["run_id"], vpc, res)
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackFailed, row.Status)
+	require.NotNil(t, row.StateLock)
+	require.NotNil(t, row.StateLock.Holder)
+	assert.Equal(t, v1.StateLockHolder{RunID: killed.Inputs["run_id"], Mode: v1.ModeDrift, Status: v1.StackUnknown, JobURL: "https://github.com/acme/infra/actions/runs/9/job/1"}, *row.StateLock.Holder)
+
+	for _, rs := range e.run(d.Inputs["run_id"]).Stacks {
+		require.NotNil(t, rs.StateLock, "the run page shows the lock")
+	}
+	last, err := e.st.LatestRunStackForStack(e.ctx, st.ID, v1.ModeDrift, v1.StackFailed)
+	require.NoError(t, err)
+	assert.Equal(t, d.Inputs["run_id"], last.RunID.String())
+	require.NotNil(t, last.StateLock, "the stack page's drift card shows the lock")
+	assert.Len(t, e.gh.CheckRuns(repoName), checks, "a scheduled drift check writes no check run")
+	_, err = e.st.LatestDrift(e.ctx, st.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "a failed check records no drift")
+	assert.Empty(t, e.gh.Issues(repoName))
 }
