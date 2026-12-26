@@ -141,13 +141,8 @@ type ExitError struct {
 	// Output is the last MiB of the captured output: stdout and stderr
 	// interleaved for commands whose stdout is streamed, stderr alone otherwise.
 	Output string
-}
-
-const hookCommand = "hook "
-
-// FromHook reports whether a hook script, not the tool, exited unsuccessfully.
-func (e *ExitError) FromHook() bool {
-	return strings.HasPrefix(e.Command, hookCommand)
+	// Hook is set when a hook script, not the tool, exited unsuccessfully.
+	Hook bool
 }
 
 // Error implements the error interface, quoting the first diagnostic line.
