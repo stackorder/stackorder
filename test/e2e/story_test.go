@@ -730,6 +730,10 @@ func (s *story) apply(t *testing.T) {
 
 	locks := s.locks(t)
 	for _, key := range vpcChange {
+		if key == stagingApps {
+			assert.Zero(t, locks[key], "#2 applied %s as noop, so it holds no lock on it", key)
+			continue
+		}
 		assert.Equal(t, 2, locks[key], "#2 holds the lock on %s until it merges", key)
 	}
 	s.noLockObjects(t)
