@@ -6,6 +6,7 @@ import {
   splitQualifiedStackKey,
   type DriftStatus,
   type ResourceAction,
+  type RunMode,
   type RunStackRef,
   type StackDetail,
   type StackResource,
@@ -16,6 +17,7 @@ import { useResource } from '../api/useResource';
 import { ErrorState } from '../components/ErrorState';
 import { Loading } from '../components/Loading';
 import { RunLink } from '../components/RunLink';
+import { StateLockNote } from '../components/StateLockNote';
 import { Badge, StatusBadge } from '../components/StatusBadge';
 import { SummaryCounts } from '../components/SummaryCounts';
 import { type Column, Table } from '../components/Table';
@@ -44,7 +46,19 @@ interface Links {
   stackHref: (key: string) => string;
 }
 
-function RefCard({ title, stackRef, links, empty }: { title: string; stackRef?: RunStackRef; links: Links; empty: string }) {
+function RefCard({
+  title,
+  mode,
+  stackRef,
+  links,
+  empty,
+}: {
+  title: string;
+  mode: RunMode;
+  stackRef?: RunStackRef;
+  links: Links;
+  empty: string;
+}) {
   const id = `card-${title.toLowerCase().replace(/\W+/g, '-')}`;
   const jobUrl = safeUrl(stackRef?.job_url);
   return (
@@ -57,6 +71,7 @@ function RefCard({ title, stackRef, links, empty }: { title: string; stackRef?: 
           <p class="card__headline">
             <StatusBadge status={stackRef.status} /> <SummaryCounts summary={stackRef.summary} />
           </p>
+          {stackRef.status === 'failed' && stackRef.state_lock && <StateLockNote lock={stackRef.state_lock} mode={mode} />}
           <dl class="kv">
             <dt>Run</dt>
             <dd>
@@ -598,8 +613,8 @@ function StackView({ id }: { id: string }) {
       </div>
 
       <div class="grid grid--4">
-        <RefCard title="Last apply" stackRef={s.last_apply} links={links} empty="Never applied through Stackorder." />
-        <RefCard title="Last plan" stackRef={s.last_plan} links={links} empty="No plan recorded yet." />
+        <RefCard title="Last apply" mode="apply" stackRef={s.last_apply} links={links} empty="Never applied through Stackorder." />
+        <RefCard title="Last plan" mode="plan" stackRef={s.last_plan} links={links} empty="No plan recorded yet." />
         <DriftCard stack={s} links={links} />
         <LockCard
           stack={s}
@@ -677,7 +692,16 @@ function StackView({ id }: { id: string }) {
                 render: (r) =>
                   r.pr_number ? <a href={pullUrl(s.repo, r.pr_number, links.origin)}>#{r.pr_number}</a> : <span class="muted">—</span>,
               },
-              { key: 'status', header: 'Status', render: (r) => <StatusBadge status={r.status} /> },
+              {
+                key: 'status',
+                header: 'Status',
+                render: (r) => (
+                  <>
+                    <StatusBadge status={r.status} />
+                    {r.status === 'failed' && r.state_lock && <span class="text-warning"> state lock held</span>}
+                  </>
+                ),
+              },
               { key: 'changes', header: 'Changes', render: (r) => <SummaryCounts summary={r.summary} /> },
               { key: 'finished', header: 'Finished', render: (r) => <TimeAgo value={r.finished_at} /> },
               {

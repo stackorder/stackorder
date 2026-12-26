@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { StackDetail, StackResource, StackResources } from '../api/types';
 import { Routes } from '../app';
-import { clone, ids, stack, stackResources } from '../fixtures';
+import { clone, ids, stack, stackResources, stackRuns } from '../fixtures';
 import { type Handler, json, nth, paged, renderWithApp } from '../test/render';
 import {
   driftedAddresses,
@@ -147,6 +147,34 @@ describe('StackPage', () => {
     expect(within(nth(rows, 0)).getByText('failed')).toBeInTheDocument();
     expect(within(nth(rows, 2)).getAllByText('—')).toHaveLength(1);
     expect(within(nth(rows, 3)).getByRole('link', { name: '#38' })).toBeInTheDocument();
+  });
+
+  it('marks the plans that failed on a held state lock', async () => {
+    const failedPlan: StackDetail = clone(stack);
+    if (failedPlan.last_plan) {
+      failedPlan.last_plan.status = 'failed';
+      failedPlan.last_plan.state_lock = { id: '5f1c0d2e', tool: 'terraform', who: 'alice@laptop' };
+    }
+    const runs = clone(stackRuns);
+    const first = runs.items?.[0];
+    if (first) first.state_lock = { id: '5f1c0d2e' };
+    renderWithApp(page, {
+      url,
+      handler: (c) => {
+        if (c.path === `/v1/stacks/${ids.stack}`) return json(failedPlan);
+        if (c.path === `/v1/stacks/${ids.stack}/runs`) return json(runs);
+        return undefined;
+      },
+    });
+    await screen.findByRole('heading', { level: 1 });
+    const plan = card('Last plan');
+    expect(plan.getByRole('note', { name: 'State lock held' })).toBeInTheDocument();
+    expect(plan.getByText('terraform force-unlock 5f1c0d2e')).toBeInTheDocument();
+    expect(card('Last apply').queryByRole('note', { name: 'State lock held' })).not.toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Run history of stacks/prod/eks' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(within(nth(rows, 0)).getByText(/state lock held/)).toBeInTheDocument();
+    expect(within(nth(rows, 1)).queryByText(/state lock held/)).not.toBeInTheDocument();
   });
 
   it('unlocks with a reason, posts it, and refreshes', async () => {

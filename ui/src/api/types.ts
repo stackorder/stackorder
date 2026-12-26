@@ -342,6 +342,26 @@ export interface PlanVariant {
   requested_by?: string;
 }
 
+/** The probable holder of a state lock: a best-effort match by time. */
+export interface StateLockHolder {
+  run_id: string;
+  mode?: RunMode;
+  status?: StackStatus;
+  job_url?: string;
+}
+
+/** The Terraform or OpenTofu state lock a job found held. */
+export interface StateLockInfo {
+  id: string;
+  path?: string;
+  operation?: string;
+  who?: string;
+  version?: string;
+  created?: string;
+  tool?: Tool;
+  holder?: StateLockHolder;
+}
+
 /** A stored check verdict. */
 export interface Check {
   name: string;
@@ -378,6 +398,8 @@ export interface RunStack {
   plan_output?: string;
   plan_url?: string;
   lock?: LockInfo;
+  error_text?: string;
+  state_lock?: StateLockInfo;
   started_at?: string;
   finished_at?: string;
 }
@@ -456,6 +478,7 @@ export interface RunStackRef {
   summary?: PlanSummary;
   finished_at?: string;
   job_url?: string;
+  state_lock?: StateLockInfo;
 }
 
 /** The latest drift observation for a stack. */
