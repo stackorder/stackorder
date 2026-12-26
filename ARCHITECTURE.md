@@ -1919,8 +1919,9 @@ order:
    (`principal.ErrConflict`) in place of two refusals, with a message that
    names the remedy for `apply.mode` (`unappliedProducer`): the `not_found`
    of step 3 when the run's graph has the producer's stack row, the
-   repository's `default_graph_id` graph does not, and the stack is not
-   removed; and the `state_location_unknown` of no report at all
+   repository's `default_graph_id` graph is set and does not, and the
+   stack is not removed (with no default graph recorded, a deleted
+   producer cannot be told from an added one, so `not_found` stays); and the `state_location_unknown` of no report at all
    (`stacks.state_object_at` null) when the run has a row of the producer
    that is not `applied` or `noop`. It reveals nothing outside the pull
    request's own commit, so other callers keep their codes.
