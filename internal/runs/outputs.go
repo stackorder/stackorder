@@ -373,12 +373,12 @@ func (s *Service) unappliedProducer(ctx context.Context, r *outputsRead, produce
 
 func (s *Service) pullRequestHasUnapplied(ctx context.Context, run store.Run, producer store.Repo, stack store.Stack, onDefault bool) (bool, error) {
 	if !onDefault {
-		if run.GraphID == nil {
+		if run.GraphID == nil || producer.DefaultGraphID == nil {
 			return false, nil
 		}
 		inRun, err := s.graphHasStack(ctx, *run.GraphID, stack)
-		if err != nil || !inRun || producer.DefaultGraphID == nil {
-			return inRun, err
+		if err != nil || !inRun {
+			return false, err
 		}
 		merged, err := s.graphHasStack(ctx, *producer.DefaultGraphID, stack)
 		return !merged, err
