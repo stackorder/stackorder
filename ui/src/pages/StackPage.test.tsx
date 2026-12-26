@@ -7,6 +7,7 @@ import { clone, ids, stack, stackResources, stackRuns } from '../fixtures';
 import { type Handler, json, nth, paged, renderWithApp } from '../test/render';
 import {
   driftedAddresses,
+  driftStateLock,
   groupResources,
   groupStartsOpen,
   matchesResource,
@@ -175,6 +176,37 @@ describe('StackPage', () => {
     const rows = within(table).getAllByRole('row').slice(1);
     expect(within(nth(rows, 0)).getByText(/state lock held/)).toBeInTheDocument();
     expect(within(nth(rows, 1)).queryByText(/state lock held/)).not.toBeInTheDocument();
+  });
+
+  it('shows the state lock the latest drift check failed on next to the earlier observation', async () => {
+    const failedDrift: StackDetail = clone(stack);
+    failedDrift.last_drift = {
+      run_id: ids.planRun,
+      sha: '4f9c2d1e8b7a6c5d3e2f1a0b9c8d7e6f5a4b3c2d',
+      status: 'failed',
+      finished_at: '2026-09-29T06:05:44Z',
+      state_lock: { id: '5f1c0d2e', tool: 'tofu', operation: 'OperationTypePlan' },
+    };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/stacks/${ids.stack}` ? json(failedDrift) : undefined) });
+    await screen.findByRole('heading', { level: 1 });
+    const drift = card('Drift');
+    expect(drift.getByRole('note', { name: 'State lock held' })).toHaveTextContent('the drift check could not take');
+    expect(drift.getByText('tofu force-unlock 5f1c0d2e')).toBeInTheDocument();
+    expect(drift.getByRole('link', { name: '2c4e6a80' })).toHaveAttribute('href', `/runs/${ids.planRun}`);
+    expect(drift.getByText(/the observation below is from an earlier check/)).toBeInTheDocument();
+    expect(drift.getByText('drifted')).toBeInTheDocument();
+  });
+
+  it('leaves out a failed drift check that an observation recorded since replaces', () => {
+    const detail: StackDetail = clone(stack);
+    detail.last_drift = { run_id: ids.planRun, sha: 'abc', status: 'failed', finished_at: '2026-09-28T06:00:00Z', state_lock: { id: 'x' } };
+    expect(driftStateLock(detail)).toBeUndefined();
+    detail.last_drift.finished_at = '2026-09-28T06:10:00.5Z';
+    expect(driftStateLock(detail)?.run_id).toBe(ids.planRun);
+    detail.drift = undefined;
+    expect(driftStateLock(detail)?.run_id).toBe(ids.planRun);
+    detail.last_drift.status = 'planned';
+    expect(driftStateLock(detail)).toBeUndefined();
   });
 
   it('unlocks with a reason, posts it, and refreshes', async () => {
