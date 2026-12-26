@@ -128,6 +128,10 @@ func stackStatusWord(rs v1.RunStack, o Options) string {
 		if _, ok := o.approvalFor(rs.Environment); ok {
 			return "awaiting approval"
 		}
+	case v1.StackFailed:
+		if stateLockHeld(rs) {
+			return "failed (state lock held)"
+		}
 	case "":
 		return "pending"
 	}
