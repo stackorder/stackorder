@@ -724,6 +724,24 @@ and `outputs`.
   a manual apply row that has none. `internal/report` labels the stack
   check, the sticky comment (`variantSection`) and the step summaries
   (`VariantNote`), and the run page shows it.
+- Held state locks. `session.fail` parses the redacted output of a
+  `tf.ExitError` with `tf.ParseStateLock`, which reads the `Lock Info`
+  block after an `Error: Error acquiring the state lock` diagnostic, into
+  `StackResult.StateLock` (`v1.StateLockInfo`). `resultPatch` replaces
+  `run_stacks.state_lock` (migration 0029, jsonb) on every result: with
+  the lock of a failed result whose id is set, each field cut to 1 KB with
+  NUL as U+FFFD, the result's tool, and as `Holder` the row that
+  `store.ProbableStateLockHolder` matches by time (another run's row of the
+  stack that started by `created`, had not finished before it, and is
+  `unknown`, `planning`, `applying` or `cancelled` or of a superseded or
+  cancelled run, latest start first, with `StateLockSkew` of slack), and
+  with NULL otherwise. `RunStack.ToV1` returns it with `error_text` cut to
+  `MaxRunStackErrorText`, and `StackRun.ToV1` returns it in the stack
+  history. `internal/report` titles a failed stack with a lock
+  `<Mode> failed: state lock held` and renders `stateLockNote` in the check
+  and the sticky comment's detail block; `unknownNote` keeps the
+  `--force-state` advice for applies only. Stackorder never takes,
+  releases or edits the state lock.
 - The tool process and the hooks get the process environment without
   `STACKORDER_GITHUB_TOKEN` (`tf.EnvGitHubToken`, stripped in
   `tf.processEnv`), then `EnvFor(mode)` after the automation
