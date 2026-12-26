@@ -137,6 +137,7 @@ func TestStackOutputsErrorCodes(t *testing.T) {
 		{name: "disabled", err: coded(principal.ErrNotFound, v1.ErrCodeOutputsDisabled), status: http.StatusNotFound, code: v1.ErrCodeOutputsDisabled},
 		{name: "not shared", err: coded(principal.ErrForbidden, v1.ErrCodeOutputsNotShared), status: http.StatusForbidden, code: v1.ErrCodeOutputsNotShared},
 		{name: "location unknown", err: coded(principal.ErrConflict, v1.ErrCodeStateLocationUnknown), status: http.StatusConflict, code: v1.ErrCodeStateLocationUnknown},
+		{name: "producer unapplied", err: coded(principal.ErrConflict, v1.ErrCodeProducerUnapplied), status: http.StatusConflict, code: v1.ErrCodeProducerUnapplied},
 		{name: "bucket not allowed", err: coded(principal.ErrForbidden, v1.ErrCodeStateBucketNotAllowed), status: http.StatusForbidden, code: v1.ErrCodeStateBucketNotAllowed},
 		{name: "state not found", err: coded(principal.ErrNotFound, v1.ErrCodeStateNotFound), status: http.StatusNotFound, code: v1.ErrCodeStateNotFound},
 		{name: "access denied", err: coded(principal.ErrForbidden, v1.ErrCodeStateAccessDenied), status: http.StatusForbidden, code: v1.ErrCodeStateAccessDenied},
