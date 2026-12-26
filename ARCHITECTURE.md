@@ -1460,6 +1460,12 @@ refreshed on each change and reconcile pass.
    empty. A membership lookup GitHub refuses with a `403` that is not a rate
    limit is a refusal quoting GitHub's message; a rate limit or any other
    lookup failure is an error, so the caller retries or reports it.
+   `Service.authorizeStacks` holds this check, and unlocks run it too:
+   `Service.Unlock` refuses a person with `403 forbidden` after the push
+   check, and `commandUnlock` lists the pull request's locks, authorizes
+   their stacks, releases only the permitted ones with
+   `store.ReleaseLockOfPR` and names the kept ones in its reply. API keys
+   skip it.
 2. The PR is open and not merged, not a draft (`draft` is false and
    `mergeable_state` is not `draft`), `mergeable` is not false and
    `mergeable_state` is not `dirty` (`blocked` is not a refusal, because
