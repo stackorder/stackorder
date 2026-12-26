@@ -78,6 +78,9 @@ func stackCheckState(run v1.Run, rs v1.RunStack, o Options, p phase) CheckOutput
 	case v1.StackNoop:
 		return completed("No changes, nothing to apply"+variantTitle(rs.Variant), ConclusionSuccess)
 	case v1.StackFailed:
+		if stateLockHeld(rs) {
+			return completed(capitalize(p.noun())+stateLockHeldTitle, ConclusionFailure)
+		}
 		title := capitalize(p.noun()) + " failed"
 		if rs.ExitCode != nil {
 			title += fmt.Sprintf(" (exit code %d)", *rs.ExitCode)
@@ -169,9 +172,14 @@ func stackCheckSummary(run v1.Run, rs v1.RunStack, o Options, p phase) string {
 	case v1.StackUnconfirmed:
 		b.WriteString(UnconfirmedNote("") + "\n\n")
 	case v1.StackUnknown:
-		b.WriteString("The job ended without reporting a result, so the stack may be partially applied and its S3 state lock may still be held. " +
-			"Check the state, then release the locks with " + code("stackorder unlock --force-state "+rs.Key) + ".\n\n")
+		b.WriteString(unknownNote(rs.Key, p) + "\n\n")
 	case v1.StackFailed:
+		if stateLockHeld(rs) {
+			b.WriteString(stateLockNote(p, rs.Key, *rs.StateLock, o) + "\n\n")
+			if p != phaseApply {
+				break
+			}
+		}
 		b.WriteString(failedNote(p) + "\n\n")
 	case v1.StackApplying:
 		if a, ok := o.approvalFor(rs.Environment); ok {
@@ -212,6 +220,16 @@ func blockedNote(run v1.Run, rs v1.RunStack) string {
 		return "This stack did not run because a stack it depends on failed."
 	}
 	return "This stack did not run because " + codeList(b, maxListItems) + ", which it depends on, failed."
+}
+
+func unknownNote(key string, p phase) string {
+	if p == phaseApply {
+		return "The job ended without reporting a result, so the stack may be partially applied and its S3 state lock may still be held. " +
+			"Check the state, then release the locks with " + code("stackorder unlock --force-state "+key) + "."
+	}
+	return "The job ended without reporting a result. A " + p.noun() + " applies nothing and holds no orchestration lock, " +
+		"but if its job was killed, for example cancelled by a newer push, the stack's state lock may still be held and the next " + p.noun() + " fails on it; " +
+		"see " + link("Cancelled job left the state lock", cancelledJobURL) + "."
 }
 
 func failedNote(p phase) string {

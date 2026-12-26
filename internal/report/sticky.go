@@ -35,7 +35,7 @@ func StickyComment(run v1.Run, o Options) string {
 
 	var blocks []block
 	if run.Status != v1.RunSuperseded {
-		blocks = stickyDetails(stacks, o)
+		blocks = stickyDetails(stacks, phaseOf(run), o)
 	}
 	table := ""
 	if len(stacks) > 0 {
@@ -188,17 +188,17 @@ func stickyFooter(o Options) string {
 	return "---\n<sub>Commands: " + strings.Join(usages, " · ") + note + "</sub>\n"
 }
 
-func stickyDetails(stacks []v1.RunStack, o Options) []block {
+func stickyDetails(stacks []v1.RunStack, p phase, o Options) []block {
 	var out []block
 	for _, rs := range stacks {
-		if b, ok := stackDetail(rs, o); ok {
+		if b, ok := stackDetail(rs, p, o); ok {
 			out = append(out, b)
 		}
 	}
 	return out
 }
 
-func stackDetail(rs v1.RunStack, o Options) (block, bool) {
+func stackDetail(rs v1.RunStack, p phase, o Options) (block, bool) {
 	if rs.Summary != nil && rs.Summary.Empty() && rs.Status != v1.StackFailed {
 		return block{}, false
 	}
@@ -206,6 +206,8 @@ func stackDetail(rs v1.RunStack, o Options) (block, bool) {
 	open := "<details><summary><code>" + html.EscapeString(oneLine(rs.Key)) + "</code>: " + html.EscapeString(detailHeadline(rs, o)) + "</summary>\n\n"
 	const closing = "\n</details>\n\n"
 	switch {
+	case stateLockHeld(rs):
+		return block{open: open, body: stateLockNote(p, rs.Key, *rs.StateLock, o) + "\n", close: closing}, true
 	case summaryMode(rs):
 		if !hasAddresses(rs.Summary) {
 			return block{}, false
