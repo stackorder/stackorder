@@ -42,6 +42,7 @@ apply:
 
 - The rule is per stack. A run touching `stacks/prod/**` and `stacks/staging/**` requires the commenter to satisfy every affected stack's `allowed_teams`, or to name a subset.
 - With no `allowed_teams`, the check falls back to push permission on the repository.
+- Releasing a stack's orchestration lock takes the same check: a `stackorder unlock` comment, the UI and the API release only the locks of stacks the person may apply, and a comment names the ones it kept. An [API key](/reference/server-configuration#api-keys) skips it, for when no member of the teams is available.
 - It needs the App's `Members: Read` permission, which the App created by `/setup` has. Without it the gate refuses with a reason saying so, quoting GitHub's message, such as `Resource not accessible by integration`, so a missing permission can be told from an organisation policy such as SAML enforcement.
 - A membership lookup that GitHub rate limits, or that fails with a `5xx` or a network error, decides nothing. A `stackorder apply` comment answers that it failed and asks for the command again, saying so when GitHub rate limited the App's installation; an `on_merge` merge and a deployment protection rule are retried by the server's queue.
 - A personal account has no teams. On a repository it owns, a bare slug names no team, so every apply is refused; leave `allowed_teams` empty.

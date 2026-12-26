@@ -190,10 +190,10 @@ Every layer is evaluated and all failures are reported together in one comment. 
 Waves are layered over `depends_on` and `reads_state` edges, as step 4 of the resolution says. The server dispatches once per wave and environment, and splits a dispatch into chunks of at most `apply.max_parallel` stacks for an apply, and of at most 256 stacks and 60,000 characters of `stacks` input for any mode, to stay within GitHub's matrix and input limits; the caller's `max-parallel` input limits the jobs of one dispatch. See [Large repositories](/configuration/workflows#large-repositories).
 :::
 
-**Locks.** A stack lock is an orchestration lock in Postgres, distinct from the S3 state lock. It is taken when an apply is dispatched and released when the PR merges or the apply run in `on_merge` mode completes. A PR closed without merging after an apply keeps its locks and gets a warning comment, because main no longer matches what is deployed; a close during an apply stops it after the dispatched stacks finish and releases the stopped run's own locks on the stacks no apply of the PR reached, while a lock an earlier apply of the PR left on a stack this run does not include stays held; `stackorder unlock` (write permission required) releases them explicitly. Plans on a locked stack still run, with a warning on the check.
+**Locks.** A stack lock is an orchestration lock in Postgres, distinct from the S3 state lock. It is taken when an apply is dispatched and released when the PR merges or the apply run in `on_merge` mode completes. A PR closed without merging after an apply keeps its locks and gets a warning comment, because main no longer matches what is deployed; a close during an apply stops it after the dispatched stacks finish and releases the stopped run's own locks on the stacks no apply of the PR reached, while a lock an earlier apply of the PR left on a stack this run does not include stays held; `stackorder unlock` releases them explicitly, for someone who may apply each stack: write permission and its `allowed_teams`. Plans on a locked stack still run, with a warning on the check.
 
 ::: info Implementation note
-Locks are taken on every affected stack before wave 0 is dispatched, and released on merge (`before_merge`) or when the run completes (`on_merge` and manual runs). A closed pull request that still holds locks older than a day gets a reminder every day at 08:00 UTC. A `stackorder unlock` comment needs push permission and releases that pull request's locks; the CLI's `stackorder unlock` needs an API key; `--force-state` only annotates the release.
+Locks are taken on every affected stack before wave 0 is dispatched, and released on merge (`before_merge`) or when the run completes (`on_merge` and manual runs). A closed pull request that still holds locks older than a day gets a reminder every day at 08:00 UTC. A `stackorder unlock` comment needs push permission and releases that pull request's locks on the stacks whose `allowed_teams` its author passes, naming the ones it keeps; the UI and the API check the same; the CLI's `stackorder unlock` needs an API key; `--force-state` only annotates the release.
 :::
 
 **Drift.** The server's scheduler dispatches `mode: drift` per stack on `drift.schedule`, staggered across the hour. The CLI runs `plan -detailed-exitcode` on the default branch; exit code 2 marks the stack drifted, records the summary, and optionally opens or updates a single GitHub issue per stack.
@@ -373,7 +373,7 @@ Plan text beyond 256 KB is truncated with a pointer to the Actions job log. An o
 | `GET /v1/repos/{owner}/{repo}/graph?ref=` | Human, automation | Graph as JSON (nodes, edges, waves) for tooling |
 | `GET /v1/stacks/{id}`, `GET /v1/stacks/{id}/runs` | Human, automation | Stack detail and history |
 | `GET /v1/runs/{id}` | Human, automation | Run detail with per-stack rows |
-| `POST /v1/stacks/{id}/unlock` | Human with write permission | Explicit lock release, audited |
+| `POST /v1/stacks/{id}/unlock` | Human with write permission who passes the stack's `allowed_teams` | Explicit lock release, audited |
 | `GET /healthz`, `GET /readyz`, `GET /metrics` | ALB, Prometheus | Liveness, readiness (DB reachable), metrics |
 
 ::: info Implementation note

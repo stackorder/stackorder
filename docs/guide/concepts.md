@@ -147,7 +147,7 @@ A lock is an orchestration lock on one stack, held in Postgres. It is not the S3
 - Unique by construction: one lock per stack.
 - An apply is refused while another PR holds a lock on any stack it would lock. Plans still run, with a warning.
 - A locked stack is not [drift-checked](/configuration/drift#applied), since what is deployed may not be on the default branch yet. Checks resume on the first schedule after the lock is released that falls in a later clock hour than the one that scheduled the skipped check.
-- Released explicitly with a `stackorder unlock` comment, the UI, the API, or the `stackorder unlock` command with an API key. Every release is audited.
+- Released explicitly with a `stackorder unlock` comment, the UI, the API, or the `stackorder unlock` command with an API key. A person may release a stack's lock only if they may apply the stack: push permission and the stack's [`apply.allowed_teams`](/configuration/environments-and-authorization#layer-1). Every release is audited.
 
 ## Drift {#drift}
 

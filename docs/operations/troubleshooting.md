@@ -138,7 +138,7 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
 **Fix.**
 
 1. Decide how to bring the default branch and the deployment back in line: reopen and merge the PR, or open a new PR that changes the stacks back to what the default branch should deploy.
-2. Release the locks. With push permission, comment `stackorder unlock` on the closed PR, which releases its locks, or use the UI. With an [API key](/reference/server-configuration#api-keys), run the CLI:
+2. Release the locks. Comment `stackorder unlock` on the closed PR, which releases its locks, or use the UI; either needs push permission and, for each stack, its [`apply.allowed_teams`](/configuration/environments-and-authorization#layer-1), and a comment names the locks it kept for lack of them. With an [API key](/reference/server-configuration#api-keys), run the CLI:
 
    ```sh
    export STACKORDER_SERVER_URL=https://stackorder.example.com STACKORDER_API_KEY=sk_...
