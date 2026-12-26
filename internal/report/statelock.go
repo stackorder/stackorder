@@ -27,8 +27,8 @@ func stateLockNote(p phase, key string, lock v1.StateLockInfo, o Options) string
 		b.WriteString(holderLine(*h, o) + "\n\n")
 	}
 	b.WriteString("If the operation that holds the lock is still running, wait for it to finish and " + retryHint(p) + ". ")
-	b.WriteString("If nothing holds it any more, for example because its job was cancelled by a newer push, release it from the stack's directory with " +
-		forceUnlock(lock) + ", then " + retryHint(p) + ". ")
+	b.WriteString("If nothing holds it any more, for example because its job was cancelled by a newer push, release it with " + forceUnlock(lock) +
+		" from the stack's directory, initialized with the stack's backend configuration and with its workspace, if it sets one, selected, then " + retryHint(p) + ". ")
 	b.WriteString(Escape(o.name()) + " never releases a state lock itself; see " + link("State lock held", StateLockHeldURL) + ".")
 	return b.String()
 }

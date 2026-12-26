@@ -35,7 +35,7 @@ func TestStackCheckOfAHeldStateLock(t *testing.T) {
 		"**State lock held:** the plan of `stacks/prod/vpc` could not take the stack's state lock",
 		"- **ID:** `5f1c0d2e-8a4b`\n- **Path:** `acme-state/prod/vpc.tfstate`\n- **Operation:** `OperationTypePlan`\n- **Who:** `runner@fv-az1234-567`\n- **Version:** `1.10.5`\n- **Created:** 2026-12-01 10:15 UTC\n",
 		"It was probably taken by the plan job of [run `" + holderRunID + "`](https://stackorder.example.com/runs/" + holderRunID + ") ([job log](" + jobBase + "99)), whose stack is `unknown`",
-		"`tofu force-unlock 5f1c0d2e-8a4b`",
+		"`tofu force-unlock 5f1c0d2e-8a4b` from the stack's directory, initialized with the stack's backend configuration and with its workspace, if it sets one, selected",
 		"comment `stackorder plan` to plan again",
 		"(" + StateLockHeldURL + ")",
 	} {
