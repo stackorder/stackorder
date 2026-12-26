@@ -1930,7 +1930,8 @@ order:
    apply is recorded `noop`, and one whose row in the run holds a reported
    plan that `noopCandidate` would record `noop` under
    `apply.skip_empty_plans` names only the drift check, since no apply job
-   would run. It reveals nothing outside the pull request's own commit, so
+   would run; without `drift.schedule` no drift check runs, so the message
+   says to set it. It reveals nothing outside the pull request's own commit, so
    other callers keep their codes. A store error in these lookups is
    logged and keeps the refusal they would have replaced, audit included.
 5. Read. `StateReader.Read` for the producer's repository, which refuses a
