@@ -190,7 +190,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (_ *Server, err error)
 	if err := s.migrate(ctx); err != nil {
 		return nil, err
 	}
-	s.metrics = metrics.New()
+	s.metrics = s.newMetrics(ctx)
 
 	deps := api.Deps{
 		Store:      s.st,
@@ -359,6 +359,24 @@ func (s *Server) compose(ctx context.Context, deps *api.Deps) error {
 	deps.Metrics = s.metrics.Handler()
 	deps.Webhook = webhook.New(cfg.WebhookSecret, s.st, s.pool.Notify, s.injectTrace, s.metrics, s.log.With("component", "webhook"))
 	return nil
+}
+
+func (s *Server) newMetrics(ctx context.Context) *metrics.Registry {
+	if s.cfg.NoMetricsRepoLabel {
+		return metrics.New(metrics.WithoutRepoLabel())
+	}
+	m := metrics.New()
+	repos, err := s.st.ListRepos(ctx)
+	if err != nil {
+		s.log.WarnContext(ctx, "list repositories for their metric series", "error", err)
+		return m
+	}
+	names := make([]string, len(repos))
+	for i, r := range repos {
+		names[i] = r.FullName
+	}
+	m.InitRepos(names...)
+	return m
 }
 
 func (s *Server) stateReader(ctx context.Context) (*stateread.Reader, error) {
