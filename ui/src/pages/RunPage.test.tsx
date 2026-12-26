@@ -246,8 +246,21 @@ describe('RunPage', () => {
     renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(locked) : undefined) });
     fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
     const note = within(screen.getByRole('dialog', { name: 'stacks/prod/eks' })).getByRole('note', { name: 'State lock held' });
-    expect(within(note).getByText('terraform force-unlock abc (or tofu force-unlock abc)')).toBeInTheDocument();
+    expect(within(note).getByText('terraform force-unlock abc')).toBeInTheDocument();
+    expect(within(note).getByText('tofu force-unlock abc')).toBeInTheDocument();
     expect(within(note).queryByText('Probably held by')).not.toBeInTheDocument();
+  });
+
+  it('quotes a lock id the shell would interpret in the unlock command', async () => {
+    const locked: Run = clone(run);
+    const eks = locked.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (!eks) throw new Error('fixture stack missing');
+    eks.status = 'failed';
+    eks.state_lock = { id: "$(id)'x", tool: 'tofu' };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(locked) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const note = within(screen.getByRole('dialog', { name: 'stacks/prod/eks' })).getByRole('note', { name: 'State lock held' });
+    expect(within(note).getByText("tofu force-unlock '$(id)'\\''x'")).toBeInTheDocument();
   });
 
   it('says which drift checks skipped refresh', async () => {
