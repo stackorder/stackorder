@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/oidc"
@@ -33,6 +35,7 @@ type outputsRead struct {
 	reader string
 
 	readerRepo store.Repo
+	run        *store.Run
 	producer   *store.Repo
 }
 
@@ -66,6 +69,10 @@ type outputsRead struct {
 // wrap the principal sentinels; reads, refusals before the state is read
 // and locations no grant covers are audited with counts and names cut to a
 // bounded length, never values.
+//
+// A runner job of a pull request's run that reads a stack of its own
+// repository which the pull request has but reads cannot find yet, absent
+// from the default branch or unapplied in the run, gets producer_unapplied.
 //
 // A runner that names a run of another repository is refused with the
 // message of a run that does not exist. Outputs are returned only once
@@ -119,8 +126,16 @@ func (s *Service) authorizeOutputs(ctx context.Context, r *outputsRead) (config.
 		return config.Effective{}, stateread.Location{}, err
 	}
 	eff, err := s.outputsPolicy(ctx, r, producer)
+	if refusalReason(err) == codeNotFound {
+		err = s.unappliedProducer(ctx, r, producer, stack, false, err)
+	}
 	if err != nil {
 		return config.Effective{}, stateread.Location{}, err
+	}
+	if stack.StateObject == nil && stack.StateObjectAt == nil {
+		if err := s.unappliedProducer(ctx, r, producer, stack, true, nil); err != nil {
+			return config.Effective{}, stateread.Location{}, err
+		}
 	}
 	if stack.StateObject == nil {
 		why := "the stack has had no apply or drift job on a CLI that reports its state object"
@@ -177,7 +192,7 @@ func (s *Service) bindReader(ctx context.Context, r *outputsRead) error {
 		s.log.WarnContext(ctx, "refuse stack outputs for a run of another repository", "run", run.ID, "error", err)
 		return r.notARun()
 	}
-	r.readerRepo = repo
+	r.readerRepo, r.run = repo, &run
 	switch {
 	case run.Status == v1.RunSuperseded:
 		return principal.Wrap(principal.ErrSuperseded, "run %s was superseded by a newer commit", run.ID)
@@ -339,6 +354,71 @@ func (s *Service) producerOnDefaultBranch(ctx context.Context, r *outputsRead, p
 		return nil, r.notFound()
 	}
 	return sc, nil
+}
+
+func (s *Service) unappliedProducer(ctx context.Context, r *outputsRead, producer store.Repo, stack store.Stack, onDefault bool, refusal error) error {
+	if r.p.Kind != principal.OIDC || r.run == nil || r.run.PRNumber == 0 || r.readerRepo.ID != producer.ID || stack.RemovedAt != nil {
+		return refusal
+	}
+	has, err := s.pullRequestHasUnapplied(ctx, *r.run, producer, stack, onDefault)
+	if err != nil {
+		return err
+	}
+	if !has {
+		return refusal
+	}
+	return &principal.CodedError{Kind: principal.ErrConflict, Code: v1.ErrCodeProducerUnapplied,
+		Message: unappliedMessage(r.key, r.reader, repoConfig(producer).Apply.Mode, onDefault)}
+}
+
+func (s *Service) pullRequestHasUnapplied(ctx context.Context, run store.Run, producer store.Repo, stack store.Stack, onDefault bool) (bool, error) {
+	if !onDefault {
+		if run.GraphID == nil {
+			return false, nil
+		}
+		inRun, err := s.graphHasStack(ctx, *run.GraphID, stack)
+		if err != nil || !inRun || producer.DefaultGraphID == nil {
+			return inRun, err
+		}
+		merged, err := s.graphHasStack(ctx, *producer.DefaultGraphID, stack)
+		return !merged, err
+	}
+	row, err := s.st.GetRunStack(ctx, run.ID, stack.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, storeErr(err, "stack %s in run %s", stack.Key, run.ID)
+	}
+	return row.Status != v1.StackApplied && row.Status != v1.StackNoop, nil
+}
+
+func (s *Service) graphHasStack(ctx context.Context, graphID uuid.UUID, stack store.Stack) (bool, error) {
+	ids, err := s.st.GraphStackIDs(ctx, graphID)
+	if err != nil {
+		return false, storeErr(err, "graph %s", graphID)
+	}
+	id, ok := ids[stack.Key]
+	return ok && id == stack.ID, nil
+}
+
+func unappliedMessage(producer, reader string, mode v1.ApplyMode, onDefault bool) string {
+	if onDefault {
+		if mode == v1.ApplyOnMerge {
+			return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is, "+
+				"and with apply.mode on_merge it is applied only when this pull request merges, which needs %[2]s to plan first; "+
+				"merge the change to %[1]s in a pull request of its own first, then read it in a later one", producer, reader)
+		}
+		return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is; "+
+			"apply it first with \"stackorder apply %[1]s\", then plan %[2]s again", producer, reader)
+	}
+	first := "apply and merge %[1]s"
+	if mode == v1.ApplyOnMerge {
+		first = "merge %[1]s, which applies it,"
+	}
+	return fmt.Sprintf("%[1]s is a stack of this pull request that the default branch does not have, and outputs are read only from stacks "+
+		"the default branch has, so %[2]s cannot read it in this pull request; "+first+" in a pull request of its own first, "+
+		"with %[2]s under its outputs.readers, then read it in a later pull request", producer, reader)
 }
 
 func (r *outputsRead) unresolved(sameRepo bool, err error) error {

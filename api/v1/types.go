@@ -1012,6 +1012,9 @@ const (
 	// ErrCodeStateLocationUnknown means the server does not know which
 	// object holds the stack's state.
 	ErrCodeStateLocationUnknown = "state_location_unknown"
+	// ErrCodeProducerUnapplied means the producer is a stack of the
+	// reader's own pull request that reads cannot find yet.
+	ErrCodeProducerUnapplied = "producer_unapplied"
 	// ErrCodeStateBucketNotAllowed means the state object lies outside the
 	// buckets and prefixes the server may read for the producer's
 	// repository.

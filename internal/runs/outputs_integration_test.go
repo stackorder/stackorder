@@ -175,6 +175,14 @@ func (e *env) readingPlan(pr int) (planJob, string) {
 	return job, runID
 }
 
+func (e *env) mergeDefault(g v1.Graph) {
+	e.t.Helper()
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(e.t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(e.t, err)
+}
+
 func (e *env) outputs(p principal.Principal, key, runID, reader string) (*v1.StackOutputs, error) {
 	return e.svc.StackOutputs(e.ctx, p, repoName, key, runID, reader)
 }
@@ -907,7 +915,7 @@ func TestOutputsStateLocationUnknown(t *testing.T) {
 	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
 	require.NoError(t, err)
 	e.openPull(7, headSHA)
-	job, runID, _ := e.startPlan(7, headSHA)
+	job, runID, _ := e.startPlan(7, headSHA, eks+"/main.tf")
 	require.NotNil(t, e.stack(vpc).Backend, "the graph names a backend")
 
 	_, err = e.outputs(job.p, vpc, runID, eks)
@@ -927,6 +935,154 @@ func TestOutputsStateLocationUnknown(t *testing.T) {
 	_, err = e.outputs(job.p, vpc, runID, eks)
 	require.NoError(t, err, "a drift job recorded where the state is")
 	assert.Equal(t, []stateread.Location{locationOf(stateAt(vpc))}, state.reads())
+}
+
+func addsMessage(producer, reader, first string) string {
+	return producer + " is a stack of this pull request that the default branch does not have, and outputs are read only from stacks " +
+		"the default branch has, so " + reader + " cannot read it in this pull request; " + first + " in a pull request of its own first, " +
+		"with " + reader + " under its outputs.readers, then read it in a later pull request"
+}
+
+func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
+	queue := "stacks/prod/queue"
+	green := v1.StackKey(vpc, "green")
+	addsQueue := func(g v1.Graph) v1.Graph {
+		g.Stacks = append(g.Stacks, v1.Stack{Key: queue, Path: queue})
+		g.Edges = append(g.Edges, v1.Edge{From: v1.StackRef(eks), To: v1.StackRef(queue), Type: v1.EdgeReadsState, Inferred: true,
+			Meta: map[string]string{"source": "stackorder_outputs"}})
+		return g
+	}
+	addsInstance := func(g v1.Graph) v1.Graph {
+		g.Stacks = append(g.Stacks, v1.Stack{Key: green, Path: vpc, Instance: "green"})
+		return g
+	}
+	tests := []struct {
+		name   string
+		mode   v1.ApplyMode
+		key    string
+		graph  func(v1.Graph) v1.Graph
+		before func(t *testing.T, e *env)
+		first  string
+	}{
+		{name: "a stack it adds, before_merge", key: queue, graph: addsQueue, first: "apply and merge " + queue},
+		{name: "a stack it adds, on_merge", mode: v1.ApplyOnMerge, key: queue, graph: addsQueue, first: "merge " + queue + ", which applies it,"},
+		{name: "an instance it adds", key: green, graph: addsInstance, first: "apply and merge " + green},
+		{
+			name: "a stack it adds and has applied", key: queue, graph: addsQueue, first: "apply and merge " + queue,
+			before: func(t *testing.T, e *env) { e.setStateObject(repoID, queue, stateAt(queue)) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := sharedConfig("stacks/**")
+			if tt.mode != "" {
+				cfg.Apply.Mode = tt.mode
+			}
+			e, state := newOutputsEnv(t, cfg)
+			e.openPull(7, headSHA)
+			job, runID, _ := e.startPlanGraph(7, tt.graph(testGraph(headSHA)), eks+"/main.tf")
+			if tt.before != nil {
+				tt.before(t, e)
+			}
+
+			_, err := e.outputs(job.p, tt.key, runID, eks)
+			message := requireCoded(t, err, principal.ErrConflict, v1.ErrCodeProducerUnapplied)
+			assert.Equal(t, addsMessage(tt.key, eks, tt.first), message)
+			assert.Empty(t, state.reads(), "a stack the default branch lacks is never read")
+			rows := e.audit("outputs_refused")
+			require.Len(t, rows, 1)
+			assert.Equal(t, map[string]any{
+				"repo": repoName, "stack": tt.key, "reader_repo": repoName, "reader": eks, "run_id": runID, "reason": v1.ErrCodeProducerUnapplied,
+			}, rows[0].Details)
+
+			_, err = e.outputs(apiKey(), tt.key, "", "")
+			requireCoded(t, err, principal.ErrNotFound, "not_found")
+		})
+	}
+
+	t.Run("a stack only another pull request adds", func(t *testing.T) {
+		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
+		other := addsQueue(testGraph(newHeadSHA))
+		_, _, err := e.st.SaveGraph(e.ctx, repoID, &other)
+		require.NoError(t, err)
+		job, runID := e.readingPlan(7)
+
+		_, err = e.outputs(job.p, queue, runID, eks)
+		message := requireCoded(t, err, principal.ErrNotFound, "not_found")
+		assert.Equal(t, notFoundMessage(repoName, queue), message)
+	})
+
+	t.Run("a stack the last merged pull request had", func(t *testing.T) {
+		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
+		e.mergeDefault(addsQueue(testGraph(baseSHA)))
+		e.openPull(7, headSHA)
+		job, runID, _ := e.startPlanGraph(7, addsQueue(testGraph(headSHA)), eks+"/main.tf")
+
+		_, err := e.outputs(job.p, queue, runID, eks)
+		requireCoded(t, err, principal.ErrNotFound, "not_found")
+	})
+
+	t.Run("a stack the default branch has removed", func(t *testing.T) {
+		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
+		e.openPull(7, headSHA)
+		job, runID, _ := e.startPlanGraph(7, addsQueue(testGraph(headSHA)), eks+"/main.tf")
+		_, err := e.st.Pool().Exec(e.ctx, `UPDATE stacks SET removed_at = now() WHERE repo_id = $1 AND key = $2`, repoID, queue)
+		require.NoError(t, err)
+
+		_, err = e.outputs(job.p, queue, runID, eks)
+		requireCoded(t, err, principal.ErrNotFound, "not_found")
+	})
+}
+
+func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
+	beforeMerge := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is; " +
+		"apply it first with \"stackorder apply stacks/prod/vpc\", then plan stacks/prod/eks again"
+	onMerge := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is, " +
+		"and with apply.mode on_merge it is applied only when this pull request merges, which needs stacks/prod/eks to plan first; " +
+		"merge the change to stacks/prod/vpc in a pull request of its own first, then read it in a later one"
+	tests := []struct {
+		name    string
+		mode    v1.ApplyMode
+		changed string
+		cleared bool
+		status  v1.StackStatus
+		code    string
+		message string
+	}{
+		{name: "planned in the run, before_merge", changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
+		{name: "planned in the run, on_merge", mode: v1.ApplyOnMerge, changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: onMerge},
+		{name: "not in the run", changed: eks + "/main.tf", code: v1.ErrCodeStateLocationUnknown},
+		{name: "planned in the run with a cleared location", changed: "modules/vpc/main.tf", cleared: true, code: v1.ErrCodeStateLocationUnknown},
+		{name: "applied in the run without reporting a location", changed: "modules/vpc/main.tf", status: v1.StackApplied, code: v1.ErrCodeStateLocationUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := sharedConfig("stacks/prod/eks")
+			if tt.mode != "" {
+				cfg.Apply.Mode = tt.mode
+			}
+			e, state := newOutputsEnv(t, cfg)
+			e.openPull(7, headSHA)
+			job, runID, _ := e.startPlan(7, headSHA, tt.changed)
+			if tt.cleared {
+				_, err := e.st.Pool().Exec(e.ctx, `UPDATE stacks SET state_object_at = now() WHERE repo_id = $1 AND key = $2`, repoID, vpc)
+				require.NoError(t, err)
+			}
+			if tt.status != "" {
+				e.setRowStatus(runID, vpc, tt.status)
+			}
+
+			_, err := e.outputs(job.p, vpc, runID, eks)
+			message := requireCoded(t, err, principal.ErrConflict, tt.code)
+			if tt.message != "" {
+				assert.Equal(t, tt.message, message)
+			}
+			assert.Empty(t, state.reads())
+			rows := e.audit("outputs_refused")
+			require.Len(t, rows, 1)
+			assert.Equal(t, tt.code, rows[0].Details["reason"])
+		})
+	}
 }
 
 func TestOutputsLocationComesFromApplyAndDriftResults(t *testing.T) {
@@ -988,7 +1144,7 @@ func TestOutputsLocationComesFromApplyAndDriftResults(t *testing.T) {
 
 			_, err = e.outputs(job.p, vpc, runID, eks)
 			if tt.want == nil {
-				requireCoded(t, err, principal.ErrConflict, v1.ErrCodeStateLocationUnknown)
+				requireCoded(t, err, principal.ErrConflict, v1.ErrCodeProducerUnapplied)
 				assert.Empty(t, state.reads(), "neither the pull request's backend nor its plan result locates the state")
 				return
 			}
@@ -1117,6 +1273,7 @@ func TestOutputsProducerRemovedFromTheDefaultBranch(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e, state := newOutputsEnv(t, sharedConfig("stacks/**"))
+			e.mergeDefault(testGraph(baseSHA))
 			job, runID := e.readingPlan(7)
 			tt.prepare(t, e)
 
@@ -1163,6 +1320,7 @@ func TestOutputsProducerDirectoryIsLookedUpOncePerCommit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e, state := newOutputsEnv(t, sharedConfig("stacks/**"))
+			e.mergeDefault(testGraph(baseSHA))
 			if tt.stackFile != "" {
 				e.setStackFile(repoName, mainSHA, vpc, tt.stackFile)
 			}
