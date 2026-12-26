@@ -339,8 +339,9 @@ func ResolveMatched(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig
 // root's, d.File and the npm range of d.Required (ToolVersionRange) that is
 // set, and ToolVersionSource names its file. ToolVersionWarnings lists a
 // configured tool_version that differs from d.File, a configured exact
-// release or d.File that does not satisfy d.Required, and a d.Required that
-// would be used but cannot be turned into a range, which is then not used.
+// release or d.File that does not satisfy d.Required, and each constraint of
+// a d.Required that would be used but cannot be turned into a range, which
+// is then left out of it.
 func ResolveDeclared(root *v1.RepoConfig, stackPath string, stack *v1.StackConfig, instance string, matchedVarFiles []string, d DeclaredToolVersion) (Effective, error) {
 	if root == nil {
 		root = Default()
