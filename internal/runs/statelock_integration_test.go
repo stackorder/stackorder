@@ -60,7 +60,7 @@ func TestPlanFailedOnAHeldStateLockNamesTheProbableHolder(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Plan failed: state lock held", latest.Output.Title)
-	assert.Contains(t, latest.Output.Summary, "`tofu force-unlock 5f1c0d2e�`")
+	assert.Contains(t, latest.Output.Summary, "`tofu force-unlock '5f1c0d2e�'`")
 	assert.Contains(t, latest.Output.Summary, oldRun)
 
 	stored := e.run(runID)

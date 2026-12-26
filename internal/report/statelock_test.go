@@ -114,3 +114,17 @@ func TestRunCommentOfAHeldStateLock(t *testing.T) {
 	assert.Contains(t, body, "("+StateLockHeldURL+")")
 	assert.NotContains(t, body, "<code>stacks/prod/eks</code>", "a failure without a lock still has no detail")
 }
+
+func TestForceUnlockQuotesALockIDTheShellWouldInterpret(t *testing.T) {
+	for id, want := range map[string]string{
+		"5f1c0d2e-8a4b":             "`tofu force-unlock 5f1c0d2e-8a4b`",
+		"$(id)":                     "`tofu force-unlock '$(id)'`",
+		"a b;rm -rf ~":              "`tofu force-unlock 'a b;rm -rf ~'`",
+		"it's":                      "`tofu force-unlock 'it'\\''s'`",
+		"projects/acme/locks/1@v=2": "`tofu force-unlock projects/acme/locks/1@v=2`",
+	} {
+		assert.Equal(t, want, forceUnlock(v1.StateLockInfo{ID: id, Tool: v1.ToolTofu}), id)
+	}
+	assert.Equal(t, "``terraform force-unlock '`id`'`` or ``tofu force-unlock '`id`'``",
+		forceUnlock(v1.StateLockInfo{ID: "`id`"}))
+}
