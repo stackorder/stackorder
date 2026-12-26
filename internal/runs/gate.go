@@ -366,7 +366,11 @@ func (s *Service) gateAuthorization(ctx context.Context, in gateInput, cfg *v1.R
 		return []report.GateFailure{{Layer: report.LayerAuthorization, Stacks: keys,
 			Reason: "the apply has no requester, so nobody can be authorized to run it"}}, nil
 	}
-	owner, _, _ := strings.Cut(in.repo.FullName, "/")
+	return s.authorizeStacks(ctx, in.client, in.repo, cfg, defaults, in.requester, keys)
+}
+
+func (s *Service) authorizeStacks(ctx context.Context, c *gh.Client, repo store.Repo, cfg *v1.RepoConfig, defaults map[string]*v1.StackConfig, login string, keys []string) ([]report.GateFailure, error) {
+	owner, _, _ := strings.Cut(repo.FullName, "/")
 	groups := map[string][]string{}
 	var order []string
 	add := func(teams []string, key string) {
@@ -396,18 +400,18 @@ func (s *Service) gateAuthorization(ctx context.Context, in gateInput, cfg *v1.R
 	for _, id := range order {
 		stacks := groups[id]
 		if id == "" {
-			perm, err := s.permission(ctx, in.client, in.repo, in.requester)
+			perm, err := s.permission(ctx, c, repo, login)
 			if err != nil {
 				return nil, err
 			}
 			if !gh.HasPushPermission(perm) {
 				out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks,
-					Reason: fmt.Sprintf("%s has %s permission on %s; applying needs write access", in.requester, perm, in.repo.FullName)})
+					Reason: fmt.Sprintf("%s has %s permission on %s; applying needs write access", login, perm, repo.FullName)})
 			}
 			continue
 		}
 		teams := strings.Split(id, ",")
-		member, err := s.inAnyTeam(ctx, in.client, owner, teams, in.requester)
+		member, err := s.inAnyTeam(ctx, c, owner, teams, login)
 		if err != nil {
 			var apiErr *gh.APIError
 			if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.RateLimited() {
@@ -418,7 +422,7 @@ func (s *Service) gateAuthorization(ctx context.Context, in gateInput, cfg *v1.R
 		}
 		if !member {
 			out = append(out, report.GateFailure{Layer: report.LayerAuthorization, Stacks: stacks,
-				Reason: fmt.Sprintf("%s is not an active member of %s, which apply.allowed_teams requires", in.requester, teamNames(owner, teams))})
+				Reason: fmt.Sprintf("%s is not an active member of %s, which apply.allowed_teams requires", login, teamNames(owner, teams))})
 		}
 	}
 	return out, nil
