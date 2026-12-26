@@ -674,6 +674,7 @@ func (s *Service) SyncInstallations(ctx context.Context) error {
 		}
 		forgotten = n
 	}
+	s.refreshDriftGauge(ctx)
 	s.log.InfoContext(ctx, "installations synced", "installations", len(insts), "failed", len(errs),
 		"forgotten", forgotten, "complete_listing", complete)
 	return errors.Join(errs...)

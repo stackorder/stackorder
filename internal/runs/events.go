@@ -1157,6 +1157,7 @@ func (s *Service) HandleInstallation(ctx context.Context, ev *gh.InstallationEve
 		if err := s.st.DeleteInstallation(ctx, inst.ID); err != nil {
 			return storeErr(err, "delete installation %d", inst.ID)
 		}
+		s.refreshDriftGauge(ctx)
 		return nil
 	case "suspend":
 		if _, err := s.st.UpsertInstallation(ctx, store.Installation{ID: inst.ID, Account: inst.Account.Login, AccountType: inst.Account.Type}); err != nil {
@@ -1239,7 +1240,9 @@ func (s *Service) forgetRepo(ctx context.Context, installationID int64, r gh.Rep
 	if !deleted {
 		s.log.InfoContext(ctx, "kept a removed repository that is not stored under the installation it was removed from",
 			"repo", r.FullName, "repo_id", r.ID, "installation", installationID)
+		return nil
 	}
+	s.refreshDriftGauge(ctx)
 	return nil
 }
 
@@ -1258,11 +1261,7 @@ func (s *Service) HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) 
 	}
 	switch ev.Action {
 	case "deleted":
-		if err := s.forgetRepo(ctx, ev.InstallationID(), *ev.Repository); err != nil {
-			return err
-		}
-		s.refreshDriftGauge(ctx)
-		return nil
+		return s.forgetRepo(ctx, ev.InstallationID(), *ev.Repository)
 	case "renamed", "transferred":
 		repo, err := s.st.GetRepo(ctx, ev.Repository.ID)
 		if errors.Is(err, store.ErrNotFound) {
