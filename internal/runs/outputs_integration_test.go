@@ -937,7 +937,14 @@ func TestOutputsStateLocationUnknown(t *testing.T) {
 	assert.Equal(t, []stateread.Location{locationOf(stateAt(vpc))}, state.reads())
 }
 
-func addsMessage(producer, reader string, mode v1.ApplyMode) string {
+func driftMessage(producer string, scheduled bool) string {
+	if !scheduled {
+		return "a drift check of " + producer + " records where its state is without changing anything, but none runs while drift.schedule is unset"
+	}
+	return "a drift check of " + producer + ", which drift.schedule runs, records where its state is without changing anything"
+}
+
+func addsMessage(producer, reader string, mode v1.ApplyMode, driftScheduled bool) string {
 	first, recorded := "apply and merge "+producer, "that apply"
 	if mode == v1.ApplyOnMerge {
 		first, recorded = "merge "+producer+", which applies it,", "that merge"
@@ -946,7 +953,7 @@ func addsMessage(producer, reader string, mode v1.ApplyMode) string {
 		"the default branch has, so " + reader + " cannot read it in this pull request; " + first + " in a pull request of its own first, " +
 		"with " + reader + " under its outputs.readers, then read it in a later pull request; " +
 		"if " + recorded + " records " + producer + " noop, as it can for a plan that changes nothing, no job reports its state, and " +
-		"a drift check of " + producer + ", which drift.schedule runs, records where its state is without changing anything"
+		driftMessage(producer, driftScheduled)
 }
 
 func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
@@ -963,13 +970,15 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 		return g
 	}
 	tests := []struct {
-		name   string
-		mode   v1.ApplyMode
-		key    string
-		graph  func(v1.Graph) v1.Graph
-		before func(t *testing.T, e *env)
+		name        string
+		mode        v1.ApplyMode
+		unscheduled bool
+		key         string
+		graph       func(v1.Graph) v1.Graph
+		before      func(t *testing.T, e *env)
 	}{
 		{name: "a stack it adds, before_merge", key: queue, graph: addsQueue},
+		{name: "a stack it adds without drift.schedule", unscheduled: true, key: queue, graph: addsQueue},
 		{name: "a stack it adds, on_merge", mode: v1.ApplyOnMerge, key: queue, graph: addsQueue},
 		{name: "an instance it adds", key: green, graph: addsInstance},
 		{
@@ -983,6 +992,9 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 			if tt.mode != "" {
 				cfg.Apply.Mode = tt.mode
 			}
+			if !tt.unscheduled {
+				cfg.Drift.Schedule = "0 6 * * *"
+			}
 			e, state := newOutputsEnv(t, cfg)
 			e.mergeDefault(testGraph(baseSHA))
 			e.openPull(7, headSHA)
@@ -993,7 +1005,7 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 
 			_, err := e.outputs(job.p, tt.key, runID, eks)
 			message := requireCoded(t, err, principal.ErrConflict, v1.ErrCodeProducerUnapplied)
-			assert.Equal(t, addsMessage(tt.key, eks, tt.mode), message)
+			assert.Equal(t, addsMessage(tt.key, eks, tt.mode, !tt.unscheduled), message)
 			assert.Empty(t, state.reads(), "a stack the default branch lacks is never read")
 			rows := e.audit("outputs_refused")
 			require.Len(t, rows, 1)
@@ -1073,7 +1085,7 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 }
 
 func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
-	drift := "a drift check of stacks/prod/vpc, which drift.schedule runs, records where its state is without changing anything"
+	drift := driftMessage(vpc, true)
 	beforeMerge := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is; " +
 		"apply it first with \"stackorder apply stacks/prod/vpc\", then plan stacks/prod/eks again; " +
 		"if the apply records stacks/prod/vpc noop, as it can for a plan that changes nothing, no job reports its state, and " + drift
@@ -1084,21 +1096,30 @@ func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
 	empty := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is, " +
 		"and its plan changes nothing, so an apply records it noop without running the job that would report its state; " +
 		drift + ", so wait for one, then plan stacks/prod/eks again"
+	emptyUnscheduled := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is, " +
+		"and its plan changes nothing, so an apply records it noop without running the job that would report its state; " +
+		driftMessage(vpc, false) + ", so set it on the default branch, wait for one, then plan stacks/prod/eks again"
+	beforeMergeUnscheduled := "stacks/prod/vpc is a stack of this pull request that has not been applied yet, so the server does not know where its state is; " +
+		"apply it first with \"stackorder apply stacks/prod/vpc\", then plan stacks/prod/eks again; " +
+		"if the apply records stacks/prod/vpc noop, as it can for a plan that changes nothing, no job reports its state, and " + driftMessage(vpc, false)
 	tests := []struct {
-		name      string
-		mode      v1.ApplyMode
-		skipEmpty bool
-		changed   string
-		adds      *int
-		cleared   bool
-		status    v1.StackStatus
-		code      string
-		message   string
+		name        string
+		mode        v1.ApplyMode
+		skipEmpty   bool
+		unscheduled bool
+		changed     string
+		adds        *int
+		cleared     bool
+		status      v1.StackStatus
+		code        string
+		message     string
 	}{
 		{name: "planned in the run, before_merge", changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
 		{name: "planned in the run, on_merge", mode: v1.ApplyOnMerge, changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: onMerge},
 		{name: "planned empty with skip_empty_plans, before_merge", skipEmpty: true, changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: empty},
 		{name: "planned empty with skip_empty_plans, on_merge", mode: v1.ApplyOnMerge, skipEmpty: true, changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: empty},
+		{name: "planned in the run without drift.schedule", unscheduled: true, changed: "modules/vpc/main.tf", code: v1.ErrCodeProducerUnapplied, message: beforeMergeUnscheduled},
+		{name: "planned empty with skip_empty_plans without drift.schedule", skipEmpty: true, unscheduled: true, changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: emptyUnscheduled},
 		{name: "planned empty without skip_empty_plans", changed: "modules/vpc/main.tf", adds: new(0), code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
 		{name: "planned with changes and skip_empty_plans", skipEmpty: true, changed: "modules/vpc/main.tf", adds: new(1), code: v1.ErrCodeProducerUnapplied, message: beforeMerge},
 		{name: "not in the run", changed: eks + "/main.tf", code: v1.ErrCodeStateLocationUnknown},
@@ -1112,6 +1133,9 @@ func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
 				cfg.Apply.Mode = tt.mode
 			}
 			cfg.Apply.SkipEmptyPlans = tt.skipEmpty
+			if !tt.unscheduled {
+				cfg.Drift.Schedule = "0 6 * * *"
+			}
 			e, state := newOutputsEnv(t, cfg)
 			e.openPull(7, headSHA)
 			job, runID, _ := e.startPlan(7, headSHA, tt.changed)

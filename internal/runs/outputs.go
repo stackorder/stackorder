@@ -370,7 +370,7 @@ func (s *Service) unappliedProducer(ctx context.Context, r *outputsRead, produce
 		return refusal
 	}
 	return &principal.CodedError{Kind: principal.ErrConflict, Code: v1.ErrCodeProducerUnapplied,
-		Message: unappliedMessage(r.key, r.reader, cfg.Apply.Mode, onDefault, empty)}
+		Message: unappliedMessage(r.key, r.reader, cfg.Apply.Mode, onDefault, empty, cfg.Drift.Schedule != "")}
 }
 
 func (s *Service) pullRequestHasUnapplied(ctx context.Context, run store.Run, producer store.Repo, stack store.Stack, onDefault, skipEmpty bool) (has, empty bool, err error) {
@@ -412,15 +412,19 @@ func (s *Service) graphHasStack(ctx context.Context, graphID uuid.UUID, stack st
 	return ok && id == stack.ID, nil
 }
 
-const driftLocates = "a drift check of %[1]s, which drift.schedule runs, records where its state is without changing anything"
-
-func unappliedMessage(producer, reader string, mode v1.ApplyMode, onDefault, empty bool) string {
+func unappliedMessage(producer, reader string, mode v1.ApplyMode, onDefault, empty, driftScheduled bool) string {
+	driftLocates, waitForDrift := "a drift check of %[1]s, which drift.schedule runs, records where its state is without changing anything",
+		", so wait for one, then plan %[2]s again"
+	if !driftScheduled {
+		driftLocates, waitForDrift = "a drift check of %[1]s records where its state is without changing anything, but none runs while drift.schedule is unset",
+			", so set it on the default branch, wait for one, then plan %[2]s again"
+	}
 	if onDefault {
 		switch {
 		case empty:
 			return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is, "+
 				"and its plan changes nothing, so an apply records it noop without running the job that would report its state; "+
-				driftLocates+", so wait for one, then plan %[2]s again", producer, reader)
+				driftLocates+waitForDrift, producer, reader)
 		case mode == v1.ApplyOnMerge:
 			return fmt.Sprintf("%[1]s is a stack of this pull request that has not been applied yet, so the server does not know where its state is, "+
 				"and with apply.mode on_merge it is applied only when this pull request merges, which needs %[2]s to plan first; "+
