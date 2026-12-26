@@ -111,7 +111,7 @@ func LockWarningComment(applied, unapplied []v1.LockInfo, o Options) string {
 		fmt.Fprintf(&b, "%s %s locked so no other pull request applies over those changes:\n\n", plural(len(applied), "stack"), agree(len(applied), "stays", "stay"))
 		b.WriteString(lockList(applied, o))
 		b.WriteString("\nBring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, ")
-		b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs write permission.\n")
+		b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs the same authorization as applying.\n")
 	}
 	if len(unapplied) > 0 {
 		if len(applied) == 0 {
@@ -160,9 +160,9 @@ func unappliedUnlockAdvice(unapplied []v1.LockInfo) string {
 			" release a stack's lock whoever holds it, so first check on the stack's page in the UI that this pull request still holds " + agree(len(keys), "it", "each one") +
 			", then release " + agree(len(keys), "it", "them") + " there, or with " + code("stackorder unlock") + " and " + agree(len(keys), "its exact stack key", "their exact stack keys") + ".\n"
 	case len(keys) > maxListItems:
-		return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " followed by the stack keys. Unlocking needs write permission.\n"
+		return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " followed by the stack keys. Unlocking needs the same authorization as applying.\n"
 	}
-	return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(named.String()) + " here. Unlocking needs write permission.\n"
+	return "Release " + agree(len(keys), "it", "them") + " by commenting " + code(named.String()) + " here. Unlocking needs the same authorization as applying.\n"
 }
 
 // ClosedApply describes an apply run that a pull request closed without
@@ -265,7 +265,7 @@ func ClosedApplyComment(a ClosedApply, o Options) string {
 		fmt.Fprintf(&b, "**Orchestration locks kept** on %s, because the default branch no longer matches what is deployed:\n\n", plural(len(kept), "stack"))
 		b.WriteString(lockList(kept, o))
 		b.WriteString("\nBring the default branch in line with what was applied, by merging an equivalent change or reverting the resources, ")
-		b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs write permission.\n")
+		b.WriteString("then release the locks by commenting " + code(command.Command{Verb: command.Unlock}.String()) + " here. Unlocking needs the same authorization as applying.\n")
 	}
 	if len(unreached) > 0 {
 		if len(kept) > 0 {
@@ -310,6 +310,38 @@ func UnlockedComment(released []v1.LockInfo, actor string) string {
 	}
 	b.WriteString(bulletList(items, maxListItems))
 	b.WriteString("\nThe S3 state locks are untouched; release them separately if a runner died mid-apply.\n")
+	return b.String()
+}
+
+// UnlockReplyComment renders the reply to "stackorder unlock": the locks
+// released, then the locks kept because actor may not apply their stacks,
+// one bullet per refusal.
+func UnlockReplyComment(released []v1.LockInfo, refused []GateFailure, actor string) string {
+	if len(refused) == 0 {
+		return UnlockedComment(released, actor)
+	}
+	var b strings.Builder
+	if len(released) > 0 {
+		b.WriteString(UnlockedComment(released, actor) + "\n")
+	}
+	kept := 0
+	for _, f := range refused {
+		kept += len(f.Stacks)
+	}
+	b.WriteString("**Kept " + plural(kept, "orchestration lock") + ".** Unlocking a stack needs the same authorization as applying it")
+	if actor != "" {
+		b.WriteString(", which " + mention(actor) + " does not have")
+	}
+	b.WriteString(":\n\n")
+	for i, f := range refused {
+		if i == maxListItems {
+			fmt.Fprintf(&b, "- … and %d more\n", len(refused)-i)
+			break
+		}
+		b.WriteString("- " + gateBullet(f) + "\n")
+	}
+	b.WriteString("\nAsk someone who may apply " + agree(kept, "this stack", "these stacks") + " to comment " + code(command.Command{Verb: command.Unlock}.String()) +
+		", or release " + agree(kept, "its lock", "their locks") + " with an API key and the CLI's " + code("stackorder unlock") + ".\n")
 	return b.String()
 }
 

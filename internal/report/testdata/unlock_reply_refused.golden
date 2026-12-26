@@ -1,0 +1,5 @@
+**Kept 1 orchestration lock.** Unlocking a stack needs the same authorization as applying it, which @alice does not have:
+
+- **Layer 1, authorization** (`stacks/prod/eks`): alice is not an active member of `acme/platform-prod`, which apply.allowed_teams requires
+
+Ask someone who may apply this stack to comment `stackorder unlock`, or release its lock with an API key and the CLI's `stackorder unlock`.
