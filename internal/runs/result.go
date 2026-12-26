@@ -43,6 +43,9 @@ const stateObjectTimeout = 10 * time.Second
 // a list that cannot be recorded never fails the result. A plan result's
 // list and a refused result's are ignored. A NUL in the plan or error
 // text is stored, and written to the artifact bucket, as U+FFFD.
+// The state lock a failed result names is recorded with the row of the
+// stack whose job was probably running when the lock was created, and
+// every result recorded replaces the lock the row had.
 // Otherwise posting the same result twice changes nothing.
 func (s *Service) RecordResult(ctx context.Context, p principal.Principal, runID, stackKey string, res v1.StackResult) (*v1.RunStack, error) {
 	run, repo, err := s.loadRun(ctx, runID)
@@ -248,6 +251,8 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 		ReplanRefused: &res.ReplanRefused,
 		ErrorText:     &res.ErrorText,
 		Summary:       res.Summary,
+		SetStateLock:  true,
+		StateLock:     s.stateLock(ctx, run, row, res),
 	}
 	if res.JobURL != "" {
 		p.JobURL = &res.JobURL
@@ -294,6 +299,43 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 	}
 	p.PlanText, p.PlanTextTruncated = &text, &truncated
 	return p
+}
+
+// maxStateLockField is the most bytes of each state lock field recorded.
+const maxStateLockField = 1 << 10
+
+func (s *Service) stateLock(ctx context.Context, run store.Run, row store.RunStack, res v1.StackResult) *v1.StateLockInfo {
+	in := res.StateLock
+	if in == nil || res.Status == v1.ResultSuccess || res.Status == v1.ResultCancelled || strings.TrimSpace(in.ID) == "" {
+		return nil
+	}
+	field := func(v string) string { return cutUTF8(visibleNUL(v), maxStateLockField) }
+	out := &v1.StateLockInfo{
+		ID: field(in.ID), Path: field(in.Path), Operation: field(in.Operation),
+		Who: field(in.Who), Version: field(in.Version), Created: utcTime(in.Created),
+	}
+	if res.Tool == v1.ToolTerraform || res.Tool == v1.ToolTofu {
+		out.Tool = res.Tool
+	}
+	if out.Created == nil {
+		return out
+	}
+	holder, err := s.st.ProbableStateLockHolder(ctx, row.StackID, run.ID, *out.Created)
+	switch {
+	case err == nil:
+		out.Holder = &v1.StateLockHolder{RunID: holder.RunID.String(), Mode: holder.Mode, Status: holder.Status, JobURL: holder.JobURL}
+	case !errors.Is(err, store.ErrNotFound):
+		s.log.WarnContext(ctx, "find the probable state lock holder", "run_id", run.ID, "stack", row.Key, "error", err)
+	}
+	return out
+}
+
+func utcTime(t *time.Time) *time.Time {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	u := t.UTC()
+	return &u
 }
 
 func claimRunAttempt(p principal.Principal) int {
