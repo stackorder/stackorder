@@ -714,6 +714,8 @@ type RunStack struct {
 	// Variant is the plan variant a person requested; nil for an ordinary
 	// plan. An apply row copies it from its plan.
 	Variant *v1.PlanVariant `db:"variant"`
+	// StateLock is the state lock the row's job failed to take.
+	StateLock *v1.StateLockInfo `db:"state_lock"`
 	// SourceRunID is the plan run an apply row's plan was taken from.
 	SourceRunID *uuid.UUID `db:"source_run_id"`
 	// DispatchID is the workflow dispatch the stack was sent in, if any.
@@ -751,7 +753,9 @@ func (rs RunStack) ToV1() v1.RunStack {
 		FinishedAt:   utc(rs.FinishedAt),
 		PlanOutput:   rs.PlanOutput,
 		PlanURL:      rs.PlanURL,
+		StateLock:    rs.StateLock,
 	}
+	out.ErrorText, _ = truncateUTF8(rs.ErrorText, v1.MaxRunStackErrorText)
 	if len(rs.Reasons) > 0 {
 		out.Reasons = rs.Reasons
 	}
@@ -792,6 +796,10 @@ type RunStackPatch struct {
 	// Variant records the plan variant an apply job without one on its row
 	// planned with.
 	Variant *v1.PlanVariant
+	// SetStateLock replaces the recorded state lock with StateLock, and
+	// clears it when StateLock is nil.
+	SetStateLock bool
+	StateLock    *v1.StateLockInfo
 	// PlanText replaces the stored text, cut to MaxPlanTextBytes.
 	PlanText *string
 	// PlanTextTruncated says the sender already truncated PlanText.
@@ -810,7 +818,7 @@ type RunStackPatch struct {
 
 const runStackColsHead = `rs.run_id, rs.stack_id, s.key, s.path, s.workspace, rs.wave, rs.mode, rs.status,
 	rs.reasons, rs.environment, rs.adds, rs.changes, rs.destroys, rs.replaces, rs.has_changes,
-	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.plan_run_attempt, rs.tool, rs.tool_version, rs.no_refresh, rs.variant, rs.summary, `
+	rs.exit_code, rs.job_url, rs.plan_artifact, rs.plan_run_id, rs.plan_run_attempt, rs.tool, rs.tool_version, rs.no_refresh, rs.variant, rs.state_lock, rs.summary, `
 
 const runStackColsTail = `, rs.plan_text_truncated, rs.error_text, rs.plan_url, rs.plan_output, rs.blocked_by,
 	rs.via, rs.replan_after, rs.replan_refused, rs.source_run_id, rs.dispatch_id, rs.started_at, rs.finished_at, rs.updated_at`
@@ -903,6 +911,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 				tool_version = COALESCE($32::text, tool_version),
 				no_refresh = COALESCE($33::boolean, no_refresh),
 				variant = COALESCE($34::jsonb, variant),
+				state_lock = CASE WHEN $35::boolean THEN $36::jsonb ELSE state_lock END,
 				plan_text = COALESCE($17::text, plan_text),
 				plan_text_truncated = COALESCE($18::boolean, plan_text_truncated),
 				error_text = COALESCE($19::text, error_text),
@@ -929,7 +938,7 @@ func (s *Store) UpdateRunStack(ctx context.Context, runID, stackID uuid.UUID, p 
 		adds, changes, destroys, replaces, p.HasChanges, p.ExitCode, p.JobURL, p.PlanArtifact,
 		p.PlanRunID, text, truncated, p.ErrorText, startedStatuses, finishedStackStates, strs(p.IfStatus),
 		p.PlanURL, p.BlockedBy, p.DispatchID, p.StartedAt, p.ReplanRefused, p.PlanRunAttempt,
-		p.IfPlanRunID, p.IfPlanRunAttempt, p.Tool, p.ToolVersion, p.NoRefresh, p.Variant)
+		p.IfPlanRunID, p.IfPlanRunAttempt, p.Tool, p.ToolVersion, p.NoRefresh, p.Variant, p.SetStateLock, p.StateLock)
 	if errors.Is(err, pgx.ErrNoRows) && (len(p.IfStatus) > 0 || p.IfPlanRunID != nil || p.IfPlanRunAttempt != nil) {
 		return out, s.guardError(ctx, op, `SELECT 1 FROM run_stacks WHERE run_id = $1 AND stack_id = $2`, runID, stackID)
 	}
@@ -1041,6 +1050,7 @@ func (sr StackRun) ToV1() v1.RunStackRef {
 		Summary:    sr.Summary,
 		FinishedAt: utc(sr.FinishedAt),
 		JobURL:     sr.JobURL,
+		StateLock:  sr.StateLock,
 	}
 }
 
@@ -1061,6 +1071,32 @@ func (s *Store) LatestRunStackForStack(ctx context.Context, stackID uuid.UUID, m
 		ORDER BY r.created_at DESC, r.id DESC LIMIT 1`, stackID, mode, strs(statuses))
 	return out, wrap("latest run stack for stack", err)
 }
+
+// StateLockSkew is how far apart the clock of the job that created a state
+// lock and the server's may be when ProbableStateLockHolder matches them.
+const StateLockSkew = time.Minute
+
+// ProbableStateLockHolder returns the row of the stack, outside run
+// exclude, whose job most probably created a state lock at created: of the
+// rows that had started by then and had not finished before it, and that
+// are unknown, planning, applying or cancelled or belong to a superseded or
+// cancelled run, the one that started last. Both bounds allow
+// StateLockSkew. It is a match by time, not a proof.
+func (s *Store) ProbableStateLockHolder(ctx context.Context, stackID, exclude uuid.UUID, created time.Time) (StackRun, error) {
+	out, err := queryOne[StackRun](ctx, s.db, stackRunSelect+`
+		WHERE rs.stack_id = $1 AND rs.run_id <> $2
+		  AND rs.started_at <= $3
+		  AND (rs.finished_at IS NULL OR rs.finished_at >= $4)
+		  AND (rs.status = ANY($5::text[]) OR r.status = ANY($6::text[]))
+		ORDER BY rs.started_at DESC, r.id DESC LIMIT 1`,
+		stackID, exclude, created.Add(StateLockSkew), created.Add(-StateLockSkew), strs(stateLockHolderStatuses), strs(stateLockHolderRunStatuses))
+	return out, wrap("probable state lock holder", err)
+}
+
+var (
+	stateLockHolderStatuses    = []v1.StackStatus{v1.StackUnknown, v1.StackPlanning, v1.StackApplying, v1.StackCancelled}
+	stateLockHolderRunStatuses = []v1.RunStatus{v1.RunSuperseded, v1.RunCancelled}
+)
 
 // StackHistory returns the stack's rows across runs, newest run first, and
 // the cursor of the next page.

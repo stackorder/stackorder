@@ -401,6 +401,89 @@ func TestRunStackPlanRunGuardAndLookup(t *testing.T) {
 	assert.Equal(t, v1.StackFailed, one.Status)
 }
 
+func TestRunStackStateLock(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a")
+	a := ids["stacks/a"]
+	r := f.run(store.CreateRunParams{Mode: v1.ModePlan})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, r.ID, []store.RunStack{{StackID: a}}))
+
+	created := time.Date(2026, 12, 1, 10, 15, 2, 123456000, time.UTC)
+	lock := &v1.StateLockInfo{ID: "5f1c", Path: "acme-state/prod/vpc.tfstate", Operation: "OperationTypePlan", Who: "runner@x", Version: "1.10.5",
+		Created: &created, Tool: v1.ToolTofu, Holder: &v1.StateLockHolder{RunID: "r-1", Mode: v1.ModePlan, Status: v1.StackUnknown, JobURL: "https://github.com/acme/infra/actions/runs/1/job/2"}}
+	failed := v1.StackFailed
+	errText := strings.Repeat("é", v1.MaxRunStackErrorText)
+	updated, err := f.s.UpdateRunStack(f.ctx, r.ID, a, store.RunStackPatch{Status: &failed, ErrorText: &errText, SetStateLock: true, StateLock: lock})
+	require.NoError(t, err)
+	assert.Equal(t, lock, updated.StateLock)
+	view := updated.ToV1()
+	assert.Equal(t, lock, view.StateLock)
+	assert.LessOrEqual(t, len(view.ErrorText), v1.MaxRunStackErrorText)
+	assert.True(t, strings.HasPrefix(errText, view.ErrorText), "error text is cut on a rune boundary")
+	assert.NotEmpty(t, view.ErrorText)
+
+	history, _, err := f.s.StackHistory(f.ctx, a, 10, "")
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+	assert.Equal(t, lock, history[0].ToV1().StateLock)
+
+	one, err := f.s.UpdateRunStack(f.ctx, r.ID, a, store.RunStackPatch{JobURL: ptr("https://example.com")})
+	require.NoError(t, err)
+	assert.Equal(t, lock, one.StateLock, "a patch that does not set the lock keeps it")
+
+	planned := v1.StackPlanned
+	one, err = f.s.UpdateRunStack(f.ctx, r.ID, a, store.RunStackPatch{Status: &planned, SetStateLock: true})
+	require.NoError(t, err)
+	assert.Nil(t, one.StateLock, "setting no lock clears it")
+	assert.Nil(t, one.ToV1().StateLock)
+}
+
+func TestProbableStateLockHolder(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a", "stacks/b")
+	a := ids["stacks/a"]
+	created := time.Date(2026, 12, 1, 10, 15, 0, 0, time.UTC)
+	row := func(mode v1.RunMode, status v1.StackStatus, started time.Time, finished *time.Time) store.Run {
+		r := f.run(store.CreateRunParams{Mode: mode})
+		require.NoError(t, f.s.UpsertRunStacks(f.ctx, r.ID, []store.RunStack{{StackID: a}, {StackID: ids["stacks/b"]}}))
+		f.exec(`UPDATE run_stacks SET status = $3, started_at = $4, finished_at = $5, job_url = 'job-' || $1::text WHERE run_id = $1 AND stack_id = $2`,
+			r.ID, a, string(status), started, finished)
+		return r
+	}
+	at := func(d time.Duration) *time.Time { t := created.Add(d); return &t }
+
+	current := row(v1.ModePlan, v1.StackFailed, created.Add(10*time.Minute), at(11*time.Minute))
+	_, err := f.s.ProbableStateLockHolder(f.ctx, a, current.ID, created)
+	require.ErrorIs(t, err, store.ErrNotFound, "the run that found the lock is never its holder")
+
+	row(v1.ModePlan, v1.StackPlanned, created.Add(-10*time.Minute), at(-5*time.Minute))
+	row(v1.ModePlan, v1.StackFailed, created.Add(-3*time.Minute), at(5*time.Minute))
+	row(v1.ModePlan, v1.StackUnknown, created.Add(5*time.Minute), at(8*time.Minute))
+	_, err = f.s.ProbableStateLockHolder(f.ctx, a, current.ID, created)
+	require.ErrorIs(t, err, store.ErrNotFound, "finished before, failed, or started after the lock")
+
+	unknown := row(v1.ModeDrift, v1.StackUnknown, created.Add(-20*time.Minute), at(30*time.Minute))
+	got, err := f.s.ProbableStateLockHolder(f.ctx, a, current.ID, created)
+	require.NoError(t, err)
+	assert.Equal(t, unknown.ID, got.RunID)
+	assert.Equal(t, v1.ModeDrift, got.RunMode)
+
+	superseded := row(v1.ModePlan, v1.StackPlanned, created.Add(-2*time.Minute), nil)
+	f.exec(`UPDATE runs SET status = 'superseded' WHERE id = $1`, superseded.ID)
+	got, err = f.s.ProbableStateLockHolder(f.ctx, a, current.ID, created)
+	require.NoError(t, err)
+	assert.Equal(t, superseded.ID, got.RunID, "the row that started last wins")
+
+	skewed := row(v1.ModeApply, v1.StackApplying, created.Add(30*time.Second), nil)
+	got, err = f.s.ProbableStateLockHolder(f.ctx, a, current.ID, created)
+	require.NoError(t, err)
+	assert.Equal(t, skewed.ID, got.RunID, "a start within the clock skew counts")
+	assert.Equal(t, "job-"+skewed.ID.String(), got.JobURL)
+
+	_, err = f.s.ProbableStateLockHolder(f.ctx, ids["stacks/b"], current.ID, created)
+	require.ErrorIs(t, err, store.ErrNotFound, "rows of other stacks never match")
+}
+
 func TestRunStacks(t *testing.T) {
 	f := newFixture(t)
 	ids := f.stacks("stacks/a", "stacks/b", "stacks/c")
