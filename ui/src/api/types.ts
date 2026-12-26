@@ -511,6 +511,7 @@ export interface StackDetail {
   tool?: Tool;
   last_apply?: RunStackRef;
   last_plan?: RunStackRef;
+  last_drift?: RunStackRef;
   drift?: DriftStatus;
   lock?: LockInfo;
   depends_on?: string[];

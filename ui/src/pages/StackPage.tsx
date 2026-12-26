@@ -107,15 +107,34 @@ function RefCard({
   );
 }
 
+/** The latest drift check if it failed on a held state lock and no later check recorded an observation. */
+export function driftStateLock(stack: StackDetail): RunStackRef | undefined {
+  const last = stack.last_drift;
+  if (last?.status !== 'failed' || !last.state_lock) return undefined;
+  const checked = stack.drift ? Date.parse(stack.drift.checked_at) : NaN;
+  const finished = last.finished_at ? Date.parse(last.finished_at) : NaN;
+  return Number.isNaN(checked) || Number.isNaN(finished) || finished > checked ? last : undefined;
+}
+
 function DriftCard({ stack, links }: { stack: StackDetail; links: Links }) {
   const drift = stack.drift;
   const issueHref =
     safeUrl(drift?.issue_url) ?? (drift?.issue_number ? issueUrl(links.repo, drift.issue_number, links.origin) : undefined);
+  const failed = driftStateLock(stack);
   return (
     <section class="card" aria-labelledby="card-drift">
       <h2 id="card-drift">Drift</h2>
+      {failed?.state_lock && (
+        <>
+          <p class="card__headline">
+            <StatusBadge status="failed" /> latest check, run <RunLink id={failed.run_id} />, <TimeAgo value={failed.finished_at} />
+            {drift && '; the observation below is from an earlier check'}
+          </p>
+          <StateLockNote lock={failed.state_lock} mode="drift" />
+        </>
+      )}
       {!drift ? (
-        <p class="empty">No drift check has run yet.</p>
+        !failed && <p class="empty">No drift check has run yet.</p>
       ) : (
         <>
           <p class="card__headline">
