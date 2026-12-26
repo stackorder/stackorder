@@ -791,7 +791,7 @@ func (s *session) fail(res *v1.StackResult, err error) {
 		if exitErr.Output != "" {
 			output := s.redactor.Redact(exitErr.Output)
 			text += "\n\n" + errorExcerpt(output)
-			if !exitErr.FromHook() {
+			if !exitErr.Hook {
 				res.StateLock = tf.ParseStateLock(visibleNUL(output))
 			}
 		}

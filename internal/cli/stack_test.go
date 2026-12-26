@@ -421,6 +421,19 @@ func TestResultsReportTheStateObject(t *testing.T) {
 	}
 }
 
+func TestFailParsesTheStateLockOfTheToolOnly(t *testing.T) {
+	s := &session{redactor: tf.NewRedactor(nil)}
+	var res v1.StackResult
+	s.fail(&res, &tf.ExitError{Command: "hook plan", ExitCode: 1, Output: "Error: " + heldLockOutput})
+	require.NotNil(t, res.StateLock, "a tool binary named hook is still the tool")
+	assert.Equal(t, "5f1c0d2e-8a4b-4c3d-9e2f-1a0b9c8d7e6f", res.StateLock.ID)
+
+	res = v1.StackResult{}
+	s.fail(&res, &tf.ExitError{Command: "hook post-apply", ExitCode: 1, Output: "Error: " + heldLockOutput, Hook: true})
+	assert.Nil(t, res.StateLock)
+	assert.Equal(t, v1.ResultFailure, res.Status)
+}
+
 func TestFailReplacesNUL(t *testing.T) {
 	s := &session{redactor: tf.NewRedactor(nil)}
 	var res v1.StackResult

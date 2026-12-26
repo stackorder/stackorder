@@ -106,6 +106,7 @@ func TestRunHook(t *testing.T) {
 				require.ErrorAs(t, err, &exitErr)
 				assert.Equal(t, tt.wantExit, exitErr.ExitCode)
 				assert.Equal(t, "hook "+tt.hook, exitErr.Command)
+				assert.True(t, exitErr.Hook)
 				for _, want := range tt.wantOutput {
 					assert.Contains(t, exitErr.Output, want)
 				}
