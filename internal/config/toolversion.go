@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -223,9 +224,11 @@ func translateConstraint(part string) ([][]string, error) {
 var exactVersion = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 
 // UnsatisfiedRequirement returns the first of required that the exact
-// release v does not satisfy, as Terraform checks required_version. It
-// returns false when v satisfies them all or is not an exact release, such
-// as "1.9" or "latest", and skips a constraint Terraform would reject.
+// release v does not satisfy, as Terraform checks required_version: against
+// the version without its pre-release, so 1.14.0-beta1 satisfies
+// "~> 1.14.0". It returns false when v satisfies them all or is not an exact
+// release, such as "1.9" or "latest", and skips a constraint Terraform would
+// reject, such as one naming a pre-release.
 func UnsatisfiedRequirement(v string, required []RequiredVersion) (RequiredVersion, bool) {
 	if !exactVersion.MatchString(strings.TrimSpace(v)) {
 		return RequiredVersion{}, false
@@ -234,9 +237,10 @@ func UnsatisfiedRequirement(v string, required []RequiredVersion) (RequiredVersi
 	if err != nil {
 		return RequiredVersion{}, false
 	}
+	core := ver.Core()
 	for _, r := range required {
 		c, err := version.NewConstraint(r.Constraint)
-		if err == nil && !c.Check(ver) {
+		if err == nil && !slices.ContainsFunc(c, (*version.Constraint).Prerelease) && !c.Check(core) {
 			return r, true
 		}
 	}

@@ -221,6 +221,13 @@ func TestUnsatisfiedRequirement(t *testing.T) {
 	assert.False(t, bad, "a partial version is not an exact release")
 	_, bad = UnsatisfiedRequirement(">=1.9.0 <1.10.0", req)
 	assert.False(t, bad)
+	_, bad = UnsatisfiedRequirement("1.9.0-beta1", req)
+	assert.False(t, bad, "a pre-release is checked as its version core")
+	r, bad = UnsatisfiedRequirement("1.10.0-beta1", req)
+	assert.True(t, bad)
+	assert.Equal(t, "b.tf:1", r.Source)
+	_, bad = UnsatisfiedRequirement("1.9.8", []RequiredVersion{{"= 1.10.0-beta1", "d.tf:1"}})
+	assert.False(t, bad, "Terraform rejects a pre-release constraint")
 }
 
 func TestVersionMatches(t *testing.T) {
