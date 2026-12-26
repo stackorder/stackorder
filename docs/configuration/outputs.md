@@ -113,7 +113,7 @@ The server reads `outputs` from the producer's default branch only: the root lev
 
 A pull request cannot read the outputs of a producer it adds, since the server reads producers from the default branch only, nor of one that no apply or drift job has located yet. The consumer's plan fails, and while it does the [apply gate](/guide/how-it-works#apply-gate) refuses to apply the pull request as a whole, an `on_merge` merge included, and its `stackorder/plan` check stays red. Split the change in two:
 
-1. A pull request that adds the producer, with the consumer under its `outputs.readers`, and without the consumer's `stackorder_outputs` block. In the default `before_merge` mode, apply it and merge it; in `on_merge` mode, merge it, which applies it.
+1. A pull request that adds the producer, with the consumer under its `outputs.readers`, and without the consumer's `stackorder_outputs` block. In the default `before_merge` mode, apply it and merge it; in `on_merge` mode, merge it, which applies it. If that apply or merge records the producer `noop`, which [`apply.skip_empty_plans`](./stackorder-yaml#apply) does for a plan that changes nothing, no job reports where its state is: let a [drift check](./drift) of the producer locate it before the second pull request reads it.
 2. A later pull request that adds the consumer's read. It plans against the outputs the first one applied.
 
 The same holds for a pull request that adds an instance to both sides of a templated grant, such as `production` to `infra/network` and to `infra/kyc`: add the producer's instance first.
