@@ -124,7 +124,7 @@ func (s *Service) closeUnreportedPlan(ctx context.Context, repo store.Repo, run 
 		"workflow_run_id", run.WorkflowRunID, "conclusion", conclusion, "status", closed.status)
 	changed := make([]uuid.UUID, 0, len(closed.marked))
 	for _, rs := range closed.marked {
-		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+		s.m.StackFinished(run.Repo, run.Mode, v1.StackUnknown, 0)
 		changed = append(changed, rs.StackID)
 	}
 	if closed.status == v1.RunPlanning {
@@ -133,7 +133,7 @@ func (s *Service) closeUnreportedPlan(ctx context.Context, repo store.Repo, run 
 		}
 		return s.render(ctx, run.ID, renderOpts{stacks: changed})
 	}
-	s.m.RunStatusChanged(closed.status, closed.run.Trigger, closed.run.Mode)
+	s.m.RunStatusChanged(closed.run.Repo, closed.status, closed.run.Trigger, closed.run.Mode)
 	s.onFinished(ctx, repo, closed.run, closed.status)
 	return s.render(ctx, run.ID, renderOpts{allStacks: true})
 }
@@ -278,7 +278,7 @@ func (s *Service) sweepServerPlan(ctx context.Context, repos map[int64]store.Rep
 		return err
 	}
 	for range marked {
-		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+		s.m.StackFinished(run.Repo, run.Mode, v1.StackUnknown, 0)
 	}
 	warning := ""
 	if len(dispatches) == 0 && len(marked) > 0 {

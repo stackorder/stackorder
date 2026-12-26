@@ -702,7 +702,7 @@ func (s *Service) markVanished(ctx context.Context, d store.Dispatch, conclusion
 		return err
 	}
 	for _, rs := range changed {
-		s.m.StackFinished(run.Mode, rs.Status, 0)
+		s.m.StackFinished(run.Repo, run.Mode, rs.Status, 0)
 	}
 	if run.Status == v1.RunCancelled && run.CancelledBy != "" {
 		warning = ""

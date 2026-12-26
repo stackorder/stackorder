@@ -128,12 +128,12 @@ func (s *Service) cancel(ctx context.Context, repo store.Repo, run store.Run, ac
 	if err != nil {
 		return storeErr(err, "cancel run %s", run.ID)
 	}
-	s.m.RunStatusChanged(v1.RunCancelled, current.Trigger, current.Mode)
+	s.m.RunStatusChanged(current.Repo, v1.RunCancelled, current.Trigger, current.Mode)
 	if current.Mode == v1.ModeApply {
 		cancelled = append(cancelled, s.cancelWaitingJobs(ctx, repo, current)...)
 	}
 	for range cancelled {
-		s.m.StackFinished(current.Mode, v1.StackCancelled, 0)
+		s.m.StackFinished(current.Repo, current.Mode, v1.StackCancelled, 0)
 	}
 	if current.Mode != v1.ModeApply || interrupt {
 		s.cancelWorkflowRuns(ctx, repo, current)
@@ -415,7 +415,7 @@ func (s *Service) cancelledByHand(ctx context.Context, repo store.Repo, run stor
 		ids = append(ids, s.cancelWaitingJobs(ctx, repo, finished)...)
 	}
 	for range ids {
-		s.m.StackFinished(run.Mode, v1.StackCancelled, 0)
+		s.m.StackFinished(run.Repo, run.Mode, v1.StackCancelled, 0)
 	}
 	s.audit(ctx, "", "run_cancelled", repo.FullName, map[string]any{
 		"repo": repo.FullName, "pr": run.PRNumber, "run_id": run.ID.String(), "mode": string(run.Mode),
@@ -438,7 +438,7 @@ func (s *Service) settleCancelled(ctx context.Context, repo store.Repo, run stor
 			return nil
 		}
 		for range ids {
-			s.m.StackFinished(run.Mode, v1.StackCancelled, 0)
+			s.m.StackFinished(run.Repo, run.Mode, v1.StackCancelled, 0)
 		}
 		s.requeueRender(ctx, run.ID)
 		if rows, err = s.st.GetRunStacks(ctx, run.ID); err != nil {

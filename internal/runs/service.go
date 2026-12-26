@@ -90,13 +90,14 @@ type GitHub interface {
 }
 
 // Metrics receives the service's observations. Implementations must be
-// safe for concurrent use.
+// safe for concurrent use. A repo argument is the full name of a stored
+// repository, never one read from a webhook or a runner.
 type Metrics interface {
-	RunStatusChanged(status v1.RunStatus, trigger v1.Trigger, mode v1.RunMode)
-	RunCreated(trigger v1.Trigger, mode v1.RunMode)
-	StackFinished(mode v1.RunMode, status v1.StackStatus, d time.Duration)
-	Dispatched(mode v1.RunMode, ok bool)
-	SetDriftedStacks(n int)
+	RunStatusChanged(repo string, status v1.RunStatus, trigger v1.Trigger, mode v1.RunMode)
+	RunCreated(repo string, trigger v1.Trigger, mode v1.RunMode)
+	StackFinished(repo string, mode v1.RunMode, status v1.StackStatus, d time.Duration)
+	Dispatched(repo string, mode v1.RunMode, ok bool)
+	SetDriftedStacks(byRepo map[string]int)
 	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
@@ -112,19 +113,19 @@ type Metrics interface {
 type NopMetrics struct{}
 
 // RunStatusChanged implements Metrics.
-func (NopMetrics) RunStatusChanged(v1.RunStatus, v1.Trigger, v1.RunMode) {}
+func (NopMetrics) RunStatusChanged(string, v1.RunStatus, v1.Trigger, v1.RunMode) {}
 
 // RunCreated implements Metrics.
-func (NopMetrics) RunCreated(v1.Trigger, v1.RunMode) {}
+func (NopMetrics) RunCreated(string, v1.Trigger, v1.RunMode) {}
 
 // StackFinished implements Metrics.
-func (NopMetrics) StackFinished(v1.RunMode, v1.StackStatus, time.Duration) {}
+func (NopMetrics) StackFinished(string, v1.RunMode, v1.StackStatus, time.Duration) {}
 
 // Dispatched implements Metrics.
-func (NopMetrics) Dispatched(v1.RunMode, bool) {}
+func (NopMetrics) Dispatched(string, v1.RunMode, bool) {}
 
 // SetDriftedStacks implements Metrics.
-func (NopMetrics) SetDriftedStacks(int) {}
+func (NopMetrics) SetDriftedStacks(map[string]int) {}
 
 // DriftCheckSkipped implements Metrics.
 func (NopMetrics) DriftCheckSkipped(string) {}
@@ -358,12 +359,16 @@ func (s *Service) refreshLocksGauge(ctx context.Context) {
 }
 
 func (s *Service) refreshDriftGauge(ctx context.Context) {
-	o, err := s.st.Overview(ctx)
+	repos, err := s.st.RepoSummaries(ctx)
 	if err != nil {
 		s.log.WarnContext(ctx, "count drifted stacks", "error", err)
 		return
 	}
-	s.m.SetDriftedStacks(o.Drifted)
+	byRepo := make(map[string]int, len(repos))
+	for _, r := range repos {
+		byRepo[r.FullName] = r.Drifted
+	}
+	s.m.SetDriftedStacks(byRepo)
 }
 
 func (s *Service) refreshRemovedGauge(ctx context.Context) error {

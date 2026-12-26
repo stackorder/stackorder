@@ -52,23 +52,24 @@ func TestMetricsAfterTheFlows(t *testing.T) {
 	require.Len(t, f.locks(), 2)
 
 	m := e.metrics()
+	repo := `repo="` + f.name + `"`
 	increments := map[string]float64{
-		`stackorder_runs_total{mode="plan",status="pending",trigger="pull_request"}`:  2,
-		`stackorder_runs_total{mode="plan",status="planning",trigger="pull_request"}`: 2,
-		`stackorder_runs_total{mode="plan",status="planned",trigger="pull_request"}`:  2,
-		`stackorder_runs_total{mode="apply",status="pending",trigger="comment"}`:      2,
-		`stackorder_runs_total{mode="apply",status="applying",trigger="comment"}`:     2,
-		`stackorder_runs_total{mode="apply",status="applied",trigger="comment"}`:      1,
-		`stackorder_runs_created_total{mode="plan",trigger="pull_request"}`:           2,
-		`stackorder_runs_created_total{mode="apply",trigger="comment"}`:               2,
-		`stackorder_stack_finished_total{mode="plan",status="planned"}`:               10,
-		`stackorder_stack_finished_total{mode="apply",status="applied"}`:              2,
-		`stackorder_dispatches_total{mode="apply",result="ok"}`:                       4,
-		`stackorder_commands_total{accepted="true",verb="apply"}`:                     2,
-		`stackorder_webhook_received_total{event="pull_request"}`:                     3,
-		`stackorder_webhook_received_total{event="pull_request_review"}`:              2,
-		`stackorder_webhook_received_total{event="issue_comment"}`:                    2,
-		`stackorder_webhook_received_total{event="workflow_run"}`:                     2,
+		`stackorder_runs_total{mode="plan",` + repo + `,status="pending",trigger="pull_request"}`:  2,
+		`stackorder_runs_total{mode="plan",` + repo + `,status="planning",trigger="pull_request"}`: 2,
+		`stackorder_runs_total{mode="plan",` + repo + `,status="planned",trigger="pull_request"}`:  2,
+		`stackorder_runs_total{mode="apply",` + repo + `,status="pending",trigger="comment"}`:      2,
+		`stackorder_runs_total{mode="apply",` + repo + `,status="applying",trigger="comment"}`:     2,
+		`stackorder_runs_total{mode="apply",` + repo + `,status="applied",trigger="comment"}`:      1,
+		`stackorder_runs_created_total{mode="plan",` + repo + `,trigger="pull_request"}`:           2,
+		`stackorder_runs_created_total{mode="apply",` + repo + `,trigger="comment"}`:               2,
+		`stackorder_stack_finished_total{mode="plan",` + repo + `,status="planned"}`:               10,
+		`stackorder_stack_finished_total{mode="apply",` + repo + `,status="applied"}`:              2,
+		`stackorder_dispatches_total{mode="apply",` + repo + `,result="ok"}`:                       4,
+		`stackorder_commands_total{accepted="true",verb="apply"}`:                                  2,
+		`stackorder_webhook_received_total{event="pull_request"}`:                                  3,
+		`stackorder_webhook_received_total{event="pull_request_review"}`:                           2,
+		`stackorder_webhook_received_total{event="issue_comment"}`:                                 2,
+		`stackorder_webhook_received_total{event="workflow_run"}`:                                  2,
 	}
 	for name, n := range increments {
 		if assert.Contains(t, m, name, "%s is exported", name) {
@@ -80,7 +81,7 @@ func TestMetricsAfterTheFlows(t *testing.T) {
 	require.Contains(t, m, "stackorder_locks_held")
 	assert.Equal(t, float64(len(locks)), m["stackorder_locks_held"], "the gauge counts every lock held on the server")
 	assert.GreaterOrEqual(t, m["stackorder_locks_held"], 2.0)
-	assert.Contains(t, m, "stackorder_drifted_stacks")
+	assert.NotContains(t, m, "stackorder_drifted_stacks", "the drifted gauge carries no unlabelled series")
 	assert.Contains(t, m, `stackorder_http_requests_total{method="POST",route="POST /v1/runs/{id}/stacks/{key}/result",status="200"}`)
 
 	assert.NotContains(t, m, "stackorder_github_rate_limit_remaining",

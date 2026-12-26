@@ -13,7 +13,7 @@ import (
 )
 
 // Scrape returns every sample r exposes, keyed by series as it appears in
-// the text exposition, such as `stackorder_runs_total{mode="plan",status="planned",trigger="push"}`.
+// the text exposition, such as `stackorder_runs_total{mode="plan",repo="acme/infra",status="planned",trigger="push"}`.
 // Labels appear sorted by name; histograms contribute their _bucket, _sum
 // and _count series.
 func Scrape(t testing.TB, r *metrics.Registry) map[string]float64 {

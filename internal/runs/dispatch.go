@@ -428,7 +428,7 @@ func (s *Service) send(ctx context.Context, repo store.Repo, run store.Run, d st
 	if errors.Is(err, errNotSent) {
 		return errNotSent
 	}
-	s.m.Dispatched(run.Mode, err == nil)
+	s.m.Dispatched(run.Repo, run.Mode, err == nil)
 	if err != nil {
 		return &dispatchError{mode: run.Mode, wave: d.Wave, runID: run.ID, stacks: len(rows), size: inputsSize(inputs), err: err}
 	}
@@ -518,7 +518,7 @@ func (s *Service) dropArchivedDispatch(ctx context.Context, repo store.Repo, d s
 	}
 	s.log.InfoContext(ctx, "drop unsent dispatch of archived repository", "repo", repo.FullName, "run_id", d.RunID, "wave", d.Wave)
 	for range changed {
-		s.m.StackFinished(run.Mode, v1.StackUnknown, 0)
+		s.m.StackFinished(run.Repo, run.Mode, v1.StackUnknown, 0)
 	}
 	return s.settleUnknown(ctx, run, changed, "workflow run not found: "+repo.FullName+" was archived before the failed dispatch could be sent again")
 }
@@ -626,7 +626,7 @@ func (s *Service) failDispatch(ctx context.Context, repo store.Repo, run store.R
 		return s.settleStopped(ctx, run.ID)
 	}
 	if moved {
-		s.m.RunStatusChanged(v1.RunFailed, run.Trigger, run.Mode)
+		s.m.RunStatusChanged(run.Repo, v1.RunFailed, run.Trigger, run.Mode)
 		s.onFinished(ctx, repo, run, v1.RunFailed)
 		if run.PRNumber > 0 {
 			var apiErr *gh.APIError

@@ -9,37 +9,39 @@ import (
 	"github.com/stackorder/stackorder/internal/command"
 )
 
-// RunStatusChanged counts a run entering status.
-func (r *Registry) RunStatusChanged(status v1.RunStatus, trigger v1.Trigger, mode v1.RunMode) {
+// RunStatusChanged counts a run of repo entering status. repo is the
+// repository's stored full name, as for every repo argument below.
+func (r *Registry) RunStatusChanged(repo string, status v1.RunStatus, trigger v1.Trigger, mode v1.RunMode) {
 	if r == nil {
 		return
 	}
-	r.runs.WithLabelValues(string(status), string(trigger), string(mode)).Inc()
+	r.runs.WithLabelValues(r.repo(repo), string(status), string(trigger), string(mode)).Inc()
 }
 
-// RunCreated counts one run row created, by trigger and mode.
-func (r *Registry) RunCreated(trigger v1.Trigger, mode v1.RunMode) {
+// RunCreated counts one run row of repo created, by trigger and mode.
+func (r *Registry) RunCreated(repo string, trigger v1.Trigger, mode v1.RunMode) {
 	if r == nil {
 		return
 	}
-	r.runsCreated.WithLabelValues(string(trigger), string(mode)).Inc()
+	r.runsCreated.WithLabelValues(r.repo(repo), string(trigger), string(mode)).Inc()
 }
 
-// StackFinished counts a stack reaching a terminal status and observes how
-// long its job took when d is positive.
-func (r *Registry) StackFinished(mode v1.RunMode, status v1.StackStatus, d time.Duration) {
+// StackFinished counts a stack of repo reaching a terminal status and
+// observes how long its job took when d is positive.
+func (r *Registry) StackFinished(repo string, mode v1.RunMode, status v1.StackStatus, d time.Duration) {
 	if r == nil {
 		return
 	}
-	r.stackFinished.WithLabelValues(string(mode), string(status)).Inc()
+	label := r.repo(repo)
+	r.stackFinished.WithLabelValues(label, string(mode), string(status)).Inc()
 	if d > 0 {
-		r.stackDuration.WithLabelValues(string(mode)).Observe(d.Seconds())
+		r.stackDuration.WithLabelValues(label, string(mode)).Observe(d.Seconds())
 	}
 }
 
-// Dispatched counts one workflow_dispatch call and whether GitHub accepted
-// it.
-func (r *Registry) Dispatched(mode v1.RunMode, ok bool) {
+// Dispatched counts one workflow_dispatch call to repo and whether GitHub
+// accepted it.
+func (r *Registry) Dispatched(repo string, mode v1.RunMode, ok bool) {
 	if r == nil {
 		return
 	}
@@ -47,16 +49,37 @@ func (r *Registry) Dispatched(mode v1.RunMode, ok bool) {
 	if !ok {
 		result = "error"
 	}
-	r.dispatches.WithLabelValues(string(mode), result).Inc()
+	r.dispatches.WithLabelValues(r.repo(repo), string(mode), result).Inc()
 }
 
-// SetDriftedStacks sets the number of stacks whose latest drift check found
-// drift.
-func (r *Registry) SetDriftedStacks(n int) {
+// SetDriftedStacks sets, for each repository, the number of its stacks
+// whose latest drift check found drift, and stops exporting the
+// repositories a previous call listed that byRepo leaves out. Without the
+// repo label it sets their sum.
+func (r *Registry) SetDriftedStacks(byRepo map[string]int) {
 	if r == nil {
 		return
 	}
-	r.driftedStacks.Set(float64(n))
+	if !r.repoLabel {
+		total := 0
+		for _, n := range byRepo {
+			total += n
+		}
+		r.driftedStacks.WithLabelValues("").Set(float64(total))
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for repo := range r.driftedRepos {
+		if _, ok := byRepo[repo]; !ok {
+			r.driftedStacks.DeleteLabelValues(repo)
+		}
+	}
+	r.driftedRepos = make(map[string]struct{}, len(byRepo))
+	for repo, n := range byRepo {
+		r.driftedStacks.WithLabelValues(repo).Set(float64(n))
+		r.driftedRepos[repo] = struct{}{}
+	}
 }
 
 // DriftCheckSkipped counts one drift check skipped, or one drift result

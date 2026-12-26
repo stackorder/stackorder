@@ -12,6 +12,7 @@ package metrics
 import (
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -69,12 +70,17 @@ var (
 type Registry struct {
 	reg *prometheus.Registry
 
+	repoLabel    bool
+	mu           sync.Mutex
+	repos        map[string]struct{}
+	driftedRepos map[string]struct{}
+
 	runs             *prometheus.CounterVec
 	runsCreated      *prometheus.CounterVec
 	stackFinished    *prometheus.CounterVec
 	stackDuration    *prometheus.HistogramVec
 	dispatches       *prometheus.CounterVec
-	driftedStacks    prometheus.Gauge
+	driftedStacks    *prometheus.GaugeVec
 	driftSkipped     *prometheus.CounterVec
 	locksHeld        prometheus.Gauge
 	pendingDeletions prometheus.Gauge
@@ -105,36 +111,49 @@ type Registry struct {
 	buildInfo *prometheus.GaugeVec
 }
 
+// Option configures a Registry.
+type Option func(*Registry)
+
+// WithoutRepoLabel records the repo label of the run, stack, dispatch and
+// drift metrics as the empty string, which Prometheus stores as no label,
+// so the number of series does not grow with the repositories.
+func WithoutRepoLabel() Option {
+	return func(r *Registry) { r.repoLabel = false }
+}
+
 // New returns a Registry with every metric registered and build_info set
 // from internal/version.
-func New() *Registry {
+func New(opts ...Option) *Registry {
 	r := &Registry{
-		reg: prometheus.NewRegistry(),
+		reg:          prometheus.NewRegistry(),
+		repoLabel:    true,
+		repos:        map[string]struct{}{},
+		driftedRepos: map[string]struct{}{},
 		runs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "runs_total",
-			Help: "Runs entering each status, by trigger and mode.",
-		}, []string{"status", "trigger", "mode"}),
+			Help: "Runs entering each status, by repository, trigger and mode.",
+		}, []string{"repo", "status", "trigger", "mode"}),
 		runsCreated: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "runs_created_total",
-			Help: "Runs created, by trigger and mode; one per run row, counted once.",
-		}, []string{"trigger", "mode"}),
+			Help: "Runs created, by repository, trigger and mode; one per run row, counted once.",
+		}, []string{"repo", "trigger", "mode"}),
 		stackFinished: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "stack_finished_total",
-			Help: "Stacks reaching a terminal status within a run, by mode.",
-		}, []string{"mode", "status"}),
+			Help: "Stacks reaching a terminal status within a run, by repository and mode.",
+		}, []string{"repo", "mode", "status"}),
 		stackDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: Namespace, Name: "stack_duration_seconds",
-			Help:    "Plan, apply and drift duration per stack as reported by the CLI.",
+			Help:    "Plan, apply and drift duration per stack as reported by the CLI, by repository and mode.",
 			Buckets: stackDurationBuckets,
-		}, []string{"mode"}),
+		}, []string{"repo", "mode"}),
 		dispatches: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "dispatches_total",
-			Help: "workflow_dispatch calls to stackorder-run.yml, by mode and result.",
-		}, []string{"mode", "result"}),
-		driftedStacks: prometheus.NewGauge(prometheus.GaugeOpts{
+			Help: "workflow_dispatch calls to stackorder-run.yml, by repository, mode and result.",
+		}, []string{"repo", "mode", "result"}),
+		driftedStacks: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: Namespace, Name: "drifted_stacks",
-			Help: "Stacks whose latest drift check found drift.",
-		}),
+			Help: "Stacks whose latest drift check found drift, by repository.",
+		}, []string{"repo"}),
 		driftSkipped: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "drift_checks_skipped_total",
 			Help: "Drift checks not dispatched, or drift results not recorded, because Stackorder applied the stack or a freeze stops drift checks, by reason.",
@@ -242,6 +261,9 @@ func New() *Registry {
 		r.httpRequests, r.httpDuration,
 		r.buildInfo,
 	)
+	for _, opt := range opts {
+		opt(r)
+	}
 	r.buildInfo.WithLabelValues(version.Version, version.Commit).Set(1)
 	r.initFixedSeries()
 	return r
@@ -249,17 +271,9 @@ func New() *Registry {
 
 // initFixedSeries exports closed label sets at 0 so increase() sees the first increment.
 func (r *Registry) initFixedSeries() {
-	for _, mode := range runModes {
-		for _, result := range okOrError {
-			r.dispatches.WithLabelValues(string(mode), result)
-		}
-		for _, status := range stackFinalState {
-			r.stackFinished.WithLabelValues(string(mode), string(status))
-		}
-		for _, trigger := range runTriggers {
-			r.runsCreated.WithLabelValues(string(trigger), string(mode))
-			r.runs.WithLabelValues(string(v1.RunFailed), string(trigger), string(mode))
-		}
+	if !r.repoLabel {
+		r.initRepoSeries("")
+		r.driftedStacks.WithLabelValues("")
 	}
 	verbs := make([]string, 0, 1+len(command.Verbs()))
 	verbs = append(verbs, Other)
@@ -273,6 +287,47 @@ func (r *Registry) initFixedSeries() {
 	}
 	r.eventsProcessed.WithLabelValues(Other, string(ResultIgnored))
 	r.SetFreezesActive(0, 0)
+}
+
+func (r *Registry) initRepoSeries(repo string) {
+	for _, mode := range runModes {
+		for _, result := range okOrError {
+			r.dispatches.WithLabelValues(repo, string(mode), result)
+		}
+		for _, status := range stackFinalState {
+			r.stackFinished.WithLabelValues(repo, string(mode), string(status))
+		}
+		for _, trigger := range runTriggers {
+			r.runsCreated.WithLabelValues(repo, string(trigger), string(mode))
+			r.runs.WithLabelValues(repo, string(v1.RunFailed), string(trigger), string(mode))
+		}
+	}
+}
+
+// InitRepos exports the closed label sets of each repository's run, stack
+// and dispatch counters at 0, as New does for the other closed sets. The
+// server calls it at start with the repositories it stores; a repository
+// added later gets them when it is first recorded.
+func (r *Registry) InitRepos(repos ...string) {
+	if r == nil {
+		return
+	}
+	for _, repo := range repos {
+		r.repo(repo)
+	}
+}
+
+func (r *Registry) repo(name string) string {
+	if !r.repoLabel {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.repos[name]; !ok {
+		r.repos[name] = struct{}{}
+		r.initRepoSeries(name)
+	}
+	return name
 }
 
 // InitEventKind exports the processing series of events of kind at 0. The
