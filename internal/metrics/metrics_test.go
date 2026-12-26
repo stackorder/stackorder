@@ -286,6 +286,31 @@ func TestDriftedStacksByRepository(t *testing.T) {
 	}
 }
 
+func TestRepositoryLeftOutOfTheDriftReadIsRetired(t *testing.T) {
+	r := metrics.New()
+	r.InitRepos("acme/infra-network", "acme/legacy")
+	r.StackFinished("acme/legacy", v1.ModeApply, v1.StackFailed, time.Minute)
+	r.RunStatusChanged("acme/legacy", v1.RunApplied, v1.TriggerComment, v1.ModeApply)
+	r.StackFinished("acme/infra-network", v1.ModeApply, v1.StackFailed, 0)
+
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 0})
+
+	samples := metricstest.Scrape(t, r)
+	for series := range samples {
+		assert.NotContains(t, series, `repo="acme/legacy"`, "a repository the server no longer stores stops being exported")
+	}
+	assert.InDelta(t, 1, samples[`stackorder_stack_finished_total{mode="apply",repo="acme/infra-network",status="failed"}`], 0)
+	_, ok := samples[`stackorder_dispatches_total{mode="plan",repo="acme/infra-network",result="error"}`]
+	assert.True(t, ok, "a stored repository keeps its series")
+
+	r.Dispatched("acme/legacy", v1.ModePlan, false)
+	samples = metricstest.Scrape(t, r)
+	assert.InDelta(t, 1, samples[`stackorder_dispatches_total{mode="plan",repo="acme/legacy",result="error"}`], 0)
+	value, ok := samples[`stackorder_stack_finished_total{mode="apply",repo="acme/legacy",status="failed"}`]
+	assert.True(t, ok, "a repository recorded again gets its series back at 0")
+	assert.Zero(t, value)
+}
+
 func TestDriftedStacksWithoutRepoLabelSumsRepositories(t *testing.T) {
 	r := metrics.New(metrics.WithoutRepoLabel())
 	assert.Zero(t, sample(t, r, `stackorder_drifted_stacks{repo=""}`), "exported at 0 from start-up, as before the label")
