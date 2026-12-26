@@ -160,6 +160,20 @@ func TestHookFailures(t *testing.T) {
 		assert.Contains(t, got.ErrorText, "hook post-apply ran")
 		diffResources(t, fixtureResources(), got.Resources)
 	})
+	t.Run("a hook that prints a held state lock reports no lock of the stack", func(t *testing.T) {
+		h, fs := newApplyHarness(t)
+		h.savedPlan(h.sha)
+		p := filepath.Join(h.root, ".stackorder", "hooks", "post-apply.sh")
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		hook := "#!/usr/bin/env bash\ncat <<'OUT'\nError: " + heldLockOutput + "OUT\nexit 1\n"
+		require.NoError(t, os.WriteFile(p, []byte(hook), 0o755))
+		r := h.run("apply", "--stack", "stacks/app")
+		require.Equal(t, ExitFailure, r.code, r.stderr)
+		got := fs.lastResult().Result
+		assert.Equal(t, v1.ResultFailure, got.Status)
+		assert.Contains(t, got.ErrorText, "Error acquiring the state lock")
+		assert.Nil(t, got.StateLock)
+	})
 	t.Run("masks var file lines cut from their reference by the excerpt", func(t *testing.T) {
 		h := newHarness(t)
 		fs := newFakeServer(t)

@@ -123,7 +123,7 @@ func RunHook(ctx context.Context, repoRoot, name string, env map[string]string, 
 	}
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return true, &ExitError{Command: "hook " + name, ExitCode: exitErr.ExitCode(), Output: captured.String()}
+		return true, &ExitError{Command: hookCommand + name, ExitCode: exitErr.ExitCode(), Output: captured.String()}
 	}
 	if err != nil {
 		return true, fmt.Errorf("tf: hook %s: %w", name, err)
