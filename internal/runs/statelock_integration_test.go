@@ -71,6 +71,21 @@ func TestPlanFailedOnAHeldStateLockNamesTheProbableHolder(t *testing.T) {
 		}
 	}
 
+	other := lockFailure(vpc, newHeadSHA, created.Add(time.Minute))
+	other.StateLock.ID = "9a8b7c6d"
+	row, err = e.svc.RecordResult(e.ctx, job.p, runID, vpc, other)
+	require.NoError(t, err)
+	require.NotNil(t, row.StateLock)
+	assert.Equal(t, "9a8b7c6d", row.StateLock.ID, "a failure on another lock replaces the recorded one")
+
+	plain := lockFailure(vpc, newHeadSHA, created)
+	plain.StateLock, plain.ErrorText = nil, "terraform plan exited with code 1: Error: Unsupported argument"
+	row, err = e.svc.RecordResult(e.ctx, job.p, runID, vpc, plain)
+	require.NoError(t, err)
+	assert.Equal(t, v1.StackFailed, row.Status)
+	assert.Nil(t, row.StateLock, "a failure without a lock clears the one an earlier failure recorded")
+	assert.Contains(t, row.ErrorText, "Unsupported argument")
+
 	retry := planResult(vpc, newHeadSHA, 1)
 	row, err = e.svc.RecordResult(e.ctx, job.p, runID, vpc, retry)
 	require.NoError(t, err)

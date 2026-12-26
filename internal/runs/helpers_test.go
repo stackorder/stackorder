@@ -806,6 +806,35 @@ func TestResultStatusAndDuplicates(t *testing.T) {
 		"an apply row keeps its plan's version and compares no tool")
 }
 
+func TestDuplicateResultComparesTheStateLock(t *testing.T) {
+	one := 1
+	created := time.Date(2026, 12, 1, 10, 15, 2, 0, time.FixedZone("CET", 3600))
+	sent := &v1.StateLockInfo{ID: "5f1c0d2e", Path: "acme-state/prod/vpc.tfstate", Created: &created, Holder: &v1.StateLockHolder{RunID: "forged"}}
+	failure := v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, Tool: v1.ToolTofu, StateLock: sent}
+	recorded := resultStateLock(failure)
+	recorded.Holder = &v1.StateLockHolder{RunID: "0d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"}
+	row := store.RunStack{Status: v1.StackFailed, ExitCode: &one, Mode: v1.ModePlan, StateLock: recorded}
+
+	assert.True(t, duplicateResult(row, v1.StackFailed, failure), "the same lock repeats, whatever holder either names")
+
+	other := *sent
+	other.ID = "9a8b7c6d"
+	assert.False(t, duplicateResult(row, v1.StackFailed, v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, Tool: v1.ToolTofu, StateLock: &other}),
+		"a failure on another lock is not a repeat")
+	later := created.Add(time.Minute)
+	other = *sent
+	other.Created = &later
+	assert.False(t, duplicateResult(row, v1.StackFailed, v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, Tool: v1.ToolTofu, StateLock: &other}),
+		"a lock created again later is not a repeat")
+	assert.False(t, duplicateResult(row, v1.StackFailed, v1.StackResult{Status: v1.ResultFailure, ExitCode: 1}),
+		"a failure without a lock after the lock cleared is not a repeat")
+
+	row.StateLock = nil
+	assert.False(t, duplicateResult(row, v1.StackFailed, failure), "a failure on a lock after one without is not a repeat")
+	assert.True(t, duplicateResult(row, v1.StackFailed, v1.StackResult{Status: v1.ResultFailure, ExitCode: 1, StateLock: &v1.StateLockInfo{ID: " "}}),
+		"a lock without an id is not recorded, so it cannot differ")
+}
+
 func TestCutUTF8(t *testing.T) {
 	assert.Equal(t, "abc", cutUTF8("abc", 10))
 	assert.Equal(t, "ab", cutUTF8("abc", 2))
