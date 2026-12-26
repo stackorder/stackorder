@@ -1036,10 +1036,31 @@ func (s *Service) authorizeActor(ctx context.Context, actor string, repo store.R
 	return nil
 }
 
-// Unlock releases the orchestration lock on a stack for a human with push
-// permission, or for an API key, audits it and tells the pull request that
-// held it. ForceState only annotates the record: the server never touches
-// Terraform state. Unlocking a stack that holds no lock releases nothing.
+func (s *Service) authorizeUnlock(ctx context.Context, repo store.Repo, login string, keys []string) ([]report.GateFailure, error) {
+	defaults, err := s.defaultStackConfigs(ctx, repo, keys)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.client(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
+	return s.authorizeStacks(ctx, c, repo, repoConfig(repo), defaults, login, keys)
+}
+
+func refusalReasons(failures []report.GateFailure) string {
+	reasons := make([]string, len(failures))
+	for i, f := range failures {
+		reasons[i] = f.Reason
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// Unlock releases the orchestration lock on a stack for a human who may
+// apply it, as the default branch's apply.allowed_teams decides, or for an
+// API key, audits it and tells the pull request that held it. ForceState
+// only annotates the record: the server never touches Terraform state.
+// Unlocking a stack that holds no lock releases nothing.
 func (s *Service) Unlock(ctx context.Context, actor string, stackID string, req v1.UnlockRequest) (*v1.UnlockResponse, error) {
 	id, err := uuid.Parse(strings.TrimSpace(stackID))
 	if err != nil {
@@ -1055,6 +1076,15 @@ func (s *Service) Unlock(ctx context.Context, actor string, stackID string, req 
 	}
 	if err := s.authorizeActor(ctx, actor, repo); err != nil {
 		return nil, err
+	}
+	if !strings.HasPrefix(actor, "apikey:") {
+		refused, err := s.authorizeUnlock(ctx, repo, actor, []string{stack.Key})
+		if err != nil {
+			return nil, err
+		}
+		if len(refused) > 0 {
+			return nil, principal.Wrap(principal.ErrForbidden, "unlocking %s needs the same authorization as applying it: %s", stack.Key, refusalReasons(refused))
+		}
 	}
 	resp := &v1.UnlockResponse{Released: []v1.LockInfo{}}
 	var (

@@ -3206,6 +3206,89 @@ func TestUnlock(t *testing.T) {
 	assert.Len(t, e.audit("unlock"), 4)
 }
 
+func TestUnlockNeedsTheStacksAllowedTeams(t *testing.T) {
+	const dev = "dev"
+	cfg := baseConfig()
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.gh.SetCollaboratorPermission(repoName, dev, "write")
+	for _, login := range []string{applier, dev} {
+		e.gh.SetTeamMembership("acme", "platform", login, gh.MembershipActive)
+	}
+	e.gh.SetTeamMembership("acme", "platform-prod", applier, gh.MembershipActive)
+	g := testGraph(mainSHA)
+	for i := range g.Stacks {
+		if g.Stacks[i].Key == vpc {
+			g.Stacks[i].Config = &v1.StackConfig{Apply: &v1.StackApplyConfig{AllowedTeams: []string{"acme/platform-prod"}}}
+		}
+	}
+	id, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	require.Len(t, e.locks(), 4)
+
+	_, err = e.svc.UnlockByKey(e.ctx, dev, v1.UnlockRequest{Repo: repoName, StackKey: vpc, Reason: "stuck"})
+	require.ErrorIs(t, err, principal.ErrForbidden, "push permission alone does not release a stack the person may not apply")
+	assert.Contains(t, err.Error(), "dev is not an active member of `acme/platform-prod`, which apply.allowed_teams requires")
+	assert.Equal(t, 7, e.locks()[vpc])
+	assert.Empty(t, e.audit("unlock"))
+
+	resp, err := e.svc.UnlockByKey(e.ctx, dev, v1.UnlockRequest{Repo: repoName, StackKey: eks, Reason: "stuck"})
+	require.NoError(t, err, "a member of the stack's allowed team unlocks it")
+	require.Len(t, resp.Released, 1)
+
+	e.comment(7, dev, "stackorder unlock "+vpc)
+	body := e.lastComment(7)
+	assert.Contains(t, body, "**Kept 1 orchestration lock.**")
+	assert.Contains(t, body, "**Layer 1, authorization** (`"+vpc+"`): dev is not an active member of `acme/platform-prod`")
+	assert.NotContains(t, body, "Released")
+	assert.Equal(t, 7, e.locks()[vpc])
+
+	e.comment(7, dev, "stackorder unlock")
+	body = e.lastComment(7)
+	assert.Contains(t, body, "Released 2 orchestration locks at the request of @dev")
+	assert.Contains(t, body, "**Kept 1 orchestration lock.**")
+	assert.Equal(t, map[string]int{vpc: 7}, e.locks(), "the permitted locks go and the refused one stays")
+	var refusals []store.AuditEntry
+	for _, r := range e.audit("command") {
+		if r.Details["verb"] == "unlock" && r.Details["accepted"] == false {
+			refusals = append(refusals, r)
+		}
+	}
+	require.Len(t, refusals, 2)
+	for _, r := range refusals {
+		assert.Contains(t, r.Details["reason"], "kept "+vpc+": dev is not an active member of `acme/platform-prod`")
+	}
+	assert.Len(t, e.audit("unlock"), 3)
+
+	e.gh.SetCollaboratorPermission(repoName, "newcomer", "write")
+	e.gh.FailNextWithMessage(membershipRoute, http.StatusForbidden, 1, "Resource not accessible by integration")
+	_, err = e.svc.UnlockByKey(e.ctx, "newcomer", v1.UnlockRequest{Repo: repoName, StackKey: vpc})
+	require.ErrorIs(t, err, principal.ErrForbidden)
+	assert.Contains(t, err.Error(), "the App needs the Members: Read permission for apply.allowed_teams")
+
+	_, err = e.svc.UnlockByKey(e.ctx, applier, v1.UnlockRequest{Repo: repoName, StackKey: vpc})
+	require.NoError(t, err, "a member of the stack's narrower team unlocks it")
+	assert.Empty(t, e.locks())
+}
+
+func TestUnlockWithAnAPIKeyIgnoresAllowedTeams(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Apply.AllowedTeams = []string{"platform"}
+	e := newEnv(t, cfg)
+	e.gh.SetTeamMembership("acme", "platform", applier, gh.MembershipActive)
+	e.planned(7, headSHA)
+	e.comment(7, applier, "stackorder apply")
+	require.Len(t, e.locks(), 4)
+
+	resp, err := e.svc.UnlockByKey(e.ctx, "apikey:ops", v1.UnlockRequest{Repo: repoName, StackKey: vpc})
+	require.NoError(t, err, "an API key stays the way to release a lock when no team member is available")
+	require.Len(t, resp.Released, 1)
+}
+
 func TestHumanAuditRowsNameTheirRepository(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.gh.SetCollaboratorPermission(repoName, "reader", "read")
