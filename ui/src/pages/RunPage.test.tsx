@@ -229,7 +229,7 @@ describe('RunPage', () => {
     expect(within(note).getByText('runner@fv-az1234-567')).toBeInTheDocument();
     expect(within(note).getByText('tofu force-unlock 5f1c0d2e')).toBeInTheDocument();
     expect(note).toHaveTextContent(
-      "tofu force-unlock 5f1c0d2e from the stack's directory, initialized with the stack's backend configuration and with its workspace, if it sets one, selected, then retry.",
+      "tofu force-unlock 5f1c0d2e from the stack's directory, initialized with the backend configuration and the workspace its job used, then retry.",
     );
     expect(within(note).getByRole('link', { name: '2c4e6a80' })).toHaveAttribute('href', `/runs/${ids.planRun}`);
     expect(within(note).getByRole('link', { name: 'job log' })).toHaveAttribute('href', 'https://github.com/acme/infra/actions/runs/9/job/1');
