@@ -789,7 +789,9 @@ func (s *session) fail(res *v1.StackResult, err error) {
 		res.Status = v1.ResultFailure
 		res.ExitCode = exitErr.ExitCode
 		if exitErr.Output != "" {
-			text += "\n\n" + errorExcerpt(s.redactor.Redact(exitErr.Output))
+			output := s.redactor.Redact(exitErr.Output)
+			text += "\n\n" + errorExcerpt(output)
+			res.StateLock = tf.ParseStateLock(visibleNUL(output))
 		}
 	case errors.As(err, &refusal) && refusal.Code == ExitRefused:
 		res.Status = v1.ResultFailure
