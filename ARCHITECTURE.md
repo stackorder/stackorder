@@ -1931,7 +1931,8 @@ order:
    plan that `noopCandidate` would record `noop` under
    `apply.skip_empty_plans` names only the drift check, since no apply job
    would run. It reveals nothing outside the pull request's own commit, so
-   other callers keep their codes.
+   other callers keep their codes. A store error in these lookups is
+   logged and keeps the refusal they would have replaced, audit included.
 5. Read. `StateReader.Read` for the producer's repository, which refuses a
    location no grant of that repository, or of `*`, covers with
    `stateread.ErrNotAllowed` before any request to S3; that is
