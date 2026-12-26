@@ -1006,6 +1006,27 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 		})
 	}
 
+	t.Run("a stack it adds when the lookup fails", func(t *testing.T) {
+		logs := &logRecorder{}
+		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"), withLogger(logs.logger()))
+		e.mergeDefault(testGraph(baseSHA))
+		e.openPull(7, headSHA)
+		job, runID, _ := e.startPlanGraph(7, addsQueue(testGraph(headSHA)), eks+"/main.tf")
+		_, err := e.st.Pool().Exec(e.ctx, `ALTER TABLE graph_stacks RENAME TO graph_stacks_unavailable`)
+		require.NoError(t, err)
+
+		_, err = e.outputs(job.p, queue, runID, eks)
+		message := requireCoded(t, err, principal.ErrNotFound, "not_found")
+		assert.Equal(t, notFoundMessage(repoName, queue), message, "the refusal stands")
+		rows := e.audit("outputs_refused")
+		require.Len(t, rows, 1)
+		assert.Equal(t, "not_found", rows[0].Details["reason"])
+		recs := logs.records(t, "look up whether a pull request has not applied a producer")
+		require.Len(t, recs, 1)
+		assert.Equal(t, slog.LevelWarn.String(), recs[0]["level"])
+		assert.Equal(t, queue, recs[0]["stack"])
+	})
+
 	t.Run("a stack it adds while no merged graph is recorded", func(t *testing.T) {
 		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
 		e.openPull(7, headSHA)

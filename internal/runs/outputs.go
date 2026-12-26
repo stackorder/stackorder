@@ -363,7 +363,8 @@ func (s *Service) unappliedProducer(ctx context.Context, r *outputsRead, produce
 	cfg := repoConfig(producer)
 	has, empty, err := s.pullRequestHasUnapplied(ctx, *r.run, producer, stack, onDefault, cfg.Apply.SkipEmptyPlans)
 	if err != nil {
-		return err
+		s.log.WarnContext(ctx, "look up whether a pull request has not applied a producer", "repo", producer.FullName, "stack", r.key, "run", r.run.ID, "error", err)
+		return refusal
 	}
 	if !has {
 		return refusal
