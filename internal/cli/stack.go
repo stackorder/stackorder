@@ -437,7 +437,7 @@ func (s *session) detectTool(ctx context.Context) error {
 		s.a.warn(w)
 	}
 	want, source := s.st.eff.ToolVersion, s.st.eff.ToolVersionSource
-	if env := os.Getenv(EnvToolVersion); env != "" {
+	if env := strings.TrimSpace(os.Getenv(EnvToolVersion)); env != "" {
 		want, source = env, EnvToolVersion
 	}
 	if want != "" && !config.VersionMatches(want, ver) {
