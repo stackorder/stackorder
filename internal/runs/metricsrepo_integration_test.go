@@ -78,3 +78,18 @@ func TestRemovingRepositoriesReadsTheDriftedGaugeOnce(t *testing.T) {
 	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, removed))
 	assert.Equal(t, again, e.m.driftGaugeReads(), "a removal that deletes nothing does not read the gauge")
 }
+
+func TestRenamedRepositoryMovesItsDriftedGauge(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	e.saveDefaultGraph()
+	e.reportDrift(e.startDriftCheck(e.stack(vpc)), vpc, true)
+	require.Equal(t, map[string]int{repoName: 1}, e.m.driftedByRepo())
+
+	e.renameOnGitHub(instID, "acme", renamedName)
+	renamed := repositoryEvent("renamed", false)
+	renamed.Repository.FullName = renamedName
+	require.NoError(t, e.svc.HandleRepository(e.ctx, renamed))
+	assert.Equal(t, map[string]int{renamedName: 1}, e.m.driftedByRepo(), "the drifted gauge follows the new name at once")
+}
