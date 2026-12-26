@@ -110,7 +110,7 @@ func loadStack(ctx context.Context, root, key string) (*stack, error) {
 	}
 	declared, err := declaredToolVersion(ctx, root, p, toolOverride(cmp.Or(resolved.Tool, cfg.Tool)))
 	if err != nil {
-		return nil, fmt.Errorf("stack %s: reading its declared tool version: %w", key, err)
+		declared = config.DeclaredToolVersion{Warnings: []string{fmt.Sprintf("stack %s: the tool version it declares cannot be read and is not checked: %v", key, err)}}
 	}
 	eff, err := config.ResolveDeclared(cfg, p, resolved, instance, matched, declared)
 	if err != nil {
