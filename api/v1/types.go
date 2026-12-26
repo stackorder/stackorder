@@ -581,6 +581,37 @@ type StackResult struct {
 	// result whose variant differs from the row's is recorded as failed.
 	// RequestedBy is ignored.
 	Variant *PlanVariant `json:"variant,omitempty"`
+	// StateLock is set on a failed result whose tool could not take the
+	// stack's state lock because another operation holds it.
+	StateLock *StateLockInfo `json:"state_lock,omitempty"`
+}
+
+// StateLockInfo is the Terraform or OpenTofu state lock a job found held, as
+// the tool's "Lock Info" block described it. Stackorder never takes,
+// releases or edits it.
+type StateLockInfo struct {
+	ID        string     `json:"id"`
+	Path      string     `json:"path,omitempty"`
+	Operation string     `json:"operation,omitempty"`
+	Who       string     `json:"who,omitempty"`
+	Version   string     `json:"version,omitempty"`
+	Created   *time.Time `json:"created,omitempty"`
+	// Tool is the tool that failed to take the lock, which the server
+	// copies from the result, so the release command can name it.
+	Tool Tool `json:"tool,omitempty"`
+	// Holder is the earlier run of the stack whose job was most probably
+	// running when the lock was created; only the server sets it, and a
+	// job's value is ignored.
+	Holder *StateLockHolder `json:"holder,omitempty"`
+}
+
+// StateLockHolder is the probable holder of a state lock: a best-effort
+// match by time, not a proof.
+type StateLockHolder struct {
+	RunID  string      `json:"run_id"`
+	Mode   RunMode     `json:"mode,omitempty"`
+	Status StackStatus `json:"status,omitempty"`
+	JobURL string      `json:"job_url,omitempty"`
 }
 
 // PlanVariant is a plan a person requested with an option of the
@@ -841,7 +872,15 @@ type RunStack struct {
 	// Lock is the orchestration lock on the stack now, whichever run holds
 	// it; an apply job applies only while its own run holds it.
 	Lock *LockInfo `json:"lock,omitempty"`
+	// ErrorText is the start of the error the stack's job reported, cut to
+	// MaxRunStackErrorText bytes.
+	ErrorText string `json:"error_text,omitempty"`
+	// StateLock is the state lock the stack's job failed to take.
+	StateLock *StateLockInfo `json:"state_lock,omitempty"`
 }
+
+// MaxRunStackErrorText is the most of a stack's error text a RunStack carries.
+const MaxRunStackErrorText = 8 << 10
 
 // StackDetail is the body of GET /v1/stacks/{id}.
 type StackDetail struct {
@@ -879,13 +918,14 @@ type AcknowledgeRemovalRequest struct {
 
 // RunStackRef points at one stack row in one run.
 type RunStackRef struct {
-	RunID      string       `json:"run_id"`
-	SHA        string       `json:"sha"`
-	PRNumber   int          `json:"pr_number,omitempty"`
-	Status     StackStatus  `json:"status"`
-	Summary    *PlanSummary `json:"summary,omitempty"`
-	FinishedAt *time.Time   `json:"finished_at,omitempty"`
-	JobURL     string       `json:"job_url,omitempty"`
+	RunID      string         `json:"run_id"`
+	SHA        string         `json:"sha"`
+	PRNumber   int            `json:"pr_number,omitempty"`
+	Status     StackStatus    `json:"status"`
+	Summary    *PlanSummary   `json:"summary,omitempty"`
+	FinishedAt *time.Time     `json:"finished_at,omitempty"`
+	JobURL     string         `json:"job_url,omitempty"`
+	StateLock  *StateLockInfo `json:"state_lock,omitempty"`
 }
 
 // DriftStatus is the latest drift observation for a stack.
