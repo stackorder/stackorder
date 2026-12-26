@@ -90,7 +90,7 @@ func (v Verb) Description() string {
 	case Cancel:
 		return "Cancel this pull request's newest plan or apply still in progress; stacks already applying finish (write permission required)"
 	case Unlock:
-		return "Release the orchestration locks this pull request holds (write permission required)"
+		return "Release the orchestration locks this pull request holds, on the stacks you may apply (write permission required)"
 	case Help:
 		return "Show this list of commands"
 	}
