@@ -95,6 +95,9 @@ func (s *Service) followRename(ctx context.Context, repo store.Repo, fullName st
 	if changed {
 		s.log.InfoContext(ctx, "repository renamed or transferred", "repo_id", repo.ID,
 			"from", from, "to", out.FullName, "installation", out.InstallationID)
+		if out.FullName != from {
+			s.refreshDriftGauge(ctx)
+		}
 	}
 	return out, nil
 }
