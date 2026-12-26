@@ -111,6 +111,9 @@ func (b *detailBuilder) detail(ctx context.Context, st store.Stack) (v1.StackDet
 	if d.LastPlan, err = b.lastRun(ctx, st.ID, v1.ModePlan, lastPlanStatuses); err != nil {
 		return d, err
 	}
+	if d.LastDrift, err = b.lastRun(ctx, st.ID, v1.ModeDrift, lastPlanStatuses); err != nil {
+		return d, err
+	}
 	if d.Drift, err = b.driftOf(ctx, st.ID); err != nil {
 		return d, err
 	}
