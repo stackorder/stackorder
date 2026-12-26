@@ -895,6 +895,7 @@ type StackDetail struct {
 	Tool        Tool            `json:"tool,omitempty"`
 	LastApply   *RunStackRef    `json:"last_apply,omitempty"`
 	LastPlan    *RunStackRef    `json:"last_plan,omitempty"`
+	LastDrift   *RunStackRef    `json:"last_drift,omitempty"`
 	Drift       *DriftStatus    `json:"drift,omitempty"`
 	Lock        *LockInfo       `json:"lock,omitempty"`
 	DependsOn   []string        `json:"depends_on,omitempty"`

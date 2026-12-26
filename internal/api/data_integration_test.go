@@ -412,6 +412,22 @@ func TestStackDetail(t *testing.T) {
 	require.NotNil(t, vpc.LastApply)
 	assert.Equal(t, v1.StackApplied, vpc.LastApply.Status)
 	assert.Nil(t, vpc.Lock)
+	assert.Nil(t, vpc.LastDrift)
+
+	ctx := t.Context()
+	driftRun, err := w.st.CreateRun(ctx, store.CreateRunParams{RepoID: w.infra.ID, SHA: mergedSHA, Trigger: v1.TriggerSchedule, Mode: v1.ModeDrift, Status: v1.RunFailed})
+	require.NoError(t, err)
+	require.NoError(t, w.st.UpsertRunStacks(ctx, driftRun.ID, []store.RunStack{{StackID: w.stacks["stacks/prod/vpc"], Environment: "production"}}))
+	_, err = w.st.UpdateRunStack(ctx, driftRun.ID, w.stacks["stacks/prod/vpc"], store.RunStackPatch{
+		Status: ptr(v1.StackFailed), ExitCode: ptr(1), SetStateLock: true, StateLock: &v1.StateLockInfo{ID: "5f1c0d2e", Tool: v1.ToolTofu},
+	})
+	require.NoError(t, err)
+	vpc = decodeBody[v1.StackDetail](t, w.ok("/v1/stacks/"+w.stacks["stacks/prod/vpc"].String(), true))
+	require.NotNil(t, vpc.LastDrift, "a failed drift check is the last drift, though it records no observation")
+	assert.Equal(t, driftRun.ID.String(), vpc.LastDrift.RunID)
+	assert.Equal(t, v1.StackFailed, vpc.LastDrift.Status)
+	assert.Equal(t, &v1.StateLockInfo{ID: "5f1c0d2e", Tool: v1.ToolTofu}, vpc.LastDrift.StateLock)
+	assert.True(t, vpc.Drift.Drifted, "the observation stays the last successful check's")
 
 	fresh := decodeBody[v1.StackDetail](t, w.ok("/v1/stacks/"+w.stacks["stacks/prod/new"].String(), true))
 	assert.Nil(t, fresh.LastApply)

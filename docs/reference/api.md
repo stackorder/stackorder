@@ -951,7 +951,7 @@ A page of the current stacks of every repository the caller sees, ordered by rep
 
 ### `GET /v1/stacks/{id}` {#stack}
 
-Stack detail: last plan and apply, the latest drift result, the lock, dependencies both ways (over `depends_on` and `reads_state` in the default-branch graph) and pinned modules.
+Stack detail: last plan and apply, the last drift check and the latest drift result, the lock, dependencies both ways (over `depends_on` and `reads_state` in the default-branch graph) and pinned modules.
 
 ```json
 {
@@ -988,7 +988,7 @@ Stack detail: last plan and apply, the latest drift result, the lock, dependenci
 }
 ```
 
-`last_plan` has the same shape as `last_apply`. A stack detail also carries `instance` and `workspace` when they are set. `lock` is a `LockInfo` while the stack is locked. A drifted stack's `drift` carries the plan `summary` and, with drift issues enabled, `issue_number` and `issue_url`. A removed stack carries `removed_at`, and `removed_with_resources: true` while it is flagged as [removed with resources left](/guide/concepts#removing-a-stack).
+`last_plan` has the same shape as `last_apply`, and so has `last_drift`, the stack's row in its latest drift run: unlike `drift`, which only a successful check records, it is also set by a failed check, with the `state_lock` its job found held. A stack detail also carries `instance` and `workspace` when they are set. `lock` is a `LockInfo` while the stack is locked. A drifted stack's `drift` carries the plan `summary` and, with drift issues enabled, `issue_number` and `issue_url`. A removed stack carries `removed_at`, and `removed_with_resources: true` while it is flagged as [removed with resources left](/guide/concepts#removing-a-stack).
 
 ### `GET /v1/stacks/{id}/runs` {#stack-runs}
 
