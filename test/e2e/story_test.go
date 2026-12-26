@@ -730,6 +730,10 @@ func (s *story) apply(t *testing.T) {
 
 	locks := s.locks(t)
 	for _, key := range vpcChange {
+		if key == stagingApps {
+			assert.Zero(t, locks[key], "#2 applied %s as noop, so it holds no lock on it", key)
+			continue
+		}
 		assert.Equal(t, 2, locks[key], "#2 holds the lock on %s until it merges", key)
 	}
 	s.noLockObjects(t)
@@ -748,11 +752,12 @@ func (s *story) lockSafety(t *testing.T) {
 
 	resolveCheck := s.checkRun(t, report.CheckResolve, head)
 	assert.Contains(t, resolveCheck.Output.Summary+resolveCheck.Output.Text, "[#2]", "the resolve check shows the locks #2 holds")
-	for _, key := range pr.affected {
-		c := s.checkRun(t, "stackorder/plan: "+key, head)
-		assert.Equal(t, gh.ConclusionSuccess, c.Conclusion, "the plan of the locked stack %s still runs", key)
-		assert.Contains(t, c.Output.Summary+c.Output.Text, "locked by [#2]", "the plan check of %s warns that #2 holds its lock", key)
-	}
+	vpcCheck := s.checkRun(t, "stackorder/plan: "+stagingVPC, head)
+	assert.Equal(t, gh.ConclusionSuccess, vpcCheck.Conclusion, "the plan of the locked stack %s still runs", stagingVPC)
+	assert.Contains(t, vpcCheck.Output.Summary+vpcCheck.Output.Text, "locked by [#2]", "the plan check of %s warns that #2 holds its lock", stagingVPC)
+	appsCheck := s.checkRun(t, "stackorder/plan: "+stagingApps, head)
+	assert.Equal(t, gh.ConclusionSuccess, appsCheck.Conclusion, stagingApps)
+	assert.NotContains(t, appsCheck.Output.Summary+appsCheck.Output.Text, "locked by", "#2 applied %s as noop, so its plan check names no lock", stagingApps)
 
 	s.approve(t, pr)
 	before := len(s.applyDispatches())
@@ -765,10 +770,9 @@ func (s *story) lockSafety(t *testing.T) {
 
 	ws := s.repo.checkout(t, s.main)
 	const reason = "e2e: release the staging locks of #2"
-	res := s.rn.local(t, ws, "unlock", stagingVPC, stagingApps, "--reason", reason)
+	res := s.rn.local(t, ws, "unlock", stagingVPC, "--reason", reason)
 	require.Equal(t, 0, res.code, "%s", res)
 	assert.Contains(t, res.stdout, "released "+stagingVPC)
-	assert.Contains(t, res.stdout, "released "+stagingApps)
 	assert.Contains(t, res.stdout, "PR #2")
 	assert.Equal(t, map[string]int{prodVPC: 2, prodEKS: 2, prodApps: 2}, s.locks(t), "only the named locks were released")
 
@@ -781,7 +785,7 @@ func (s *story) lockSafety(t *testing.T) {
 			assert.InDelta(t, 2, e.Details["pr"], 0)
 		}
 	}
-	assert.ElementsMatch(t, []string{stagingVPC, stagingApps}, unlocked, "the unlock is audited")
+	assert.ElementsMatch(t, []string{stagingVPC}, unlocked, "the unlock is audited")
 
 	s.closePull(t, pr)
 	seen := len(s.comments(2))
@@ -797,9 +801,8 @@ func (s *story) lockSafety(t *testing.T) {
 	for _, key := range []string{prodVPC, prodEKS, prodApps} {
 		assert.Contains(t, posted[0], key, "the merge comment lists the released lock on %s", key)
 	}
-	for _, key := range []string{stagingVPC, stagingApps} {
-		assert.NotContains(t, posted[0], key, "the lock on %s was already released by unlock", key)
-	}
+	assert.NotContains(t, posted[0], stagingVPC, "the lock on %s was already released by unlock", stagingVPC)
+	assert.NotContains(t, posted[0], stagingApps, "#2 never locked %s, which it applied as noop", stagingApps)
 }
 
 func (s *story) expiredArtifact(t *testing.T) {
@@ -868,6 +871,10 @@ func (s *story) expiredArtifact(t *testing.T) {
 	assert.Equal(t, prodAppsSerial, s.ls.requireState(t, stateKeys[prodApps]).Serial, "the stack of the wave after the failure was not applied")
 	locks := s.locks(t)
 	for _, key := range vpcChange {
+		if key == prodEKS {
+			assert.Zero(t, locks[key], "#4 applied %s as noop, so it holds no lock on it", key)
+			continue
+		}
 		assert.Equal(t, 4, locks[key], "#4 keeps the lock on %s after its apply failed", key)
 	}
 	s.noLockObjects(t)
