@@ -682,6 +682,21 @@ func TestPoolMaxConns(t *testing.T) {
 	assert.Equal(t, int32(14), cfg.PoolMaxConns(), "STACKORDER_WORKERS plus eight")
 }
 
+func TestMetricsRepoLabel(t *testing.T) {
+	load := func(v string) (Config, error) {
+		return LoadConfig(func(name string) string {
+			return map[string]string{EnvBaseURL: testBaseURL, EnvDatabaseURL: testDSN, EnvMetricsRepoLabel: v}[name]
+		})
+	}
+	for v, without := range map[string]bool{"": false, "true": false, "1": false, "false": true, "FALSE": true, "0": true} {
+		cfg, err := load(v)
+		require.NoError(t, err, v)
+		assert.Equal(t, without, cfg.NoMetricsRepoLabel, "STACKORDER_METRICS_REPO_LABEL=%q", v)
+	}
+	_, err := load("off")
+	require.ErrorContains(t, err, EnvMetricsRepoLabel+" must be true or false")
+}
+
 func TestAllowResetup(t *testing.T) {
 	load := func(v string) (Config, error) {
 		return LoadConfig(func(name string) string {

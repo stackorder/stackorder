@@ -111,6 +111,7 @@ const (
 	EnvSessionKey          = "STACKORDER_SESSION_KEY"
 	EnvSessionTTL          = "STACKORDER_SESSION_TTL"
 	EnvMetricsToken        = "STACKORDER_METRICS_TOKEN"
+	EnvMetricsRepoLabel    = "STACKORDER_METRICS_REPO_LABEL"
 	EnvPlanTextRetention   = "STACKORDER_PLAN_TEXT_RETENTION"
 	EnvEventRetention      = "STACKORDER_EVENT_RETENTION"
 	EnvDriftRetention      = "STACKORDER_DRIFT_RETENTION"
@@ -248,6 +249,9 @@ type Config struct {
 	// MetricsToken is STACKORDER_METRICS_TOKEN; when set, GET /metrics
 	// requires it as a bearer token.
 	MetricsToken string
+	// NoMetricsRepoLabel is STACKORDER_METRICS_REPO_LABEL=false: the run,
+	// stack, dispatch and drift metrics then carry an empty repo label.
+	NoMetricsRepoLabel bool
 
 	// SessionTTL is STACKORDER_SESSION_TTL, how long a browser session
 	// lasts; api.DefaultSessionTTL when unset, between MinSessionTTL and
@@ -352,6 +356,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		LogLevel:              e.logLevel(EnvLogLevel),
 		LogFormat:             e.logFormat(EnvLogFormat),
 		OTLPEndpoint:          e.absoluteURL(EnvOTLPEndpoint, ""),
+	}
+	if v := e.triBool(EnvMetricsRepoLabel); v != nil {
+		cfg.NoMetricsRepoLabel = !*v
 	}
 	if cfg.BaseURL == "" && e.str(EnvBaseURL) == "" {
 		e.fail(EnvBaseURL, "is required: the public URL of the server, such as https://stackorder.example.com")

@@ -17,6 +17,7 @@ import (
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/principal"
+	"github.com/stackorder/stackorder/internal/store"
 	"github.com/stackorder/stackorder/internal/testutil/metricstest"
 	"github.com/stackorder/stackorder/internal/testutil/pgtest"
 )
@@ -54,6 +55,44 @@ func TestComposeExportsFailureSeriesAtZero(t *testing.T) {
 			_, artifacts := samples[`stackorder_artifact_operations_total{operation="write",result="error"}`]
 			assert.Equal(t, bucket != "", artifacts, "artifact series appear only with a bucket")
 		})
+	}
+}
+
+func TestComposeExportsEachStoredRepositorysSeriesAtZero(t *testing.T) {
+	dsn := pgtest.DSN(t)
+	start := func(vars ...string) *Server {
+		t.Helper()
+		cfg, err := LoadConfig(envOf(with(appEnv(t), append([]string{EnvDatabaseURL, dsn}, vars...)...)))
+		require.NoError(t, err)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		s, err := New(t.Context(), cfg, WithListener(ln), WithLogger(slog.New(slog.DiscardHandler)))
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	first := start()
+	_, err := first.st.UpsertInstallation(t.Context(), store.Installation{ID: 7, Account: "acme", AccountType: "Organization"})
+	require.NoError(t, err)
+	_, err = first.st.UpsertRepo(t.Context(), store.RepoParams{ID: 42, InstallationID: 7, FullName: "acme/infra-network"})
+	require.NoError(t, err)
+	require.NoError(t, first.Close())
+
+	const failed = `stackorder_dispatches_total{mode="apply",repo="acme/infra-network",result="error"}`
+	samples := metricstest.Scrape(t, start().metrics)
+	value, ok := samples[failed]
+	if assert.True(t, ok, "no sample %s", failed) {
+		assert.Zero(t, value)
+	}
+	_, ok = samples[`stackorder_dispatches_total{mode="apply",repo="",result="error"}`]
+	assert.False(t, ok, "with the repo label every series names a repository")
+
+	samples = metricstest.Scrape(t, start(EnvMetricsRepoLabel, "false").metrics)
+	_, ok = samples[failed]
+	assert.False(t, ok, "STACKORDER_METRICS_REPO_LABEL=false names no repository")
+	value, ok = samples[`stackorder_dispatches_total{mode="apply",repo="",result="error"}`]
+	if assert.True(t, ok, "the series without a repository are exported") {
+		assert.Zero(t, value)
 	}
 }
 
