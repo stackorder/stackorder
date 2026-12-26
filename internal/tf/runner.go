@@ -143,6 +143,13 @@ type ExitError struct {
 	Output string
 }
 
+const hookCommand = "hook "
+
+// FromHook reports whether a hook script, not the tool, exited unsuccessfully.
+func (e *ExitError) FromHook() bool {
+	return strings.HasPrefix(e.Command, hookCommand)
+}
+
 // Error implements the error interface, quoting the first diagnostic line.
 func (e *ExitError) Error() string {
 	msg := fmt.Sprintf("%s exited with code %d", e.Command, e.ExitCode)
