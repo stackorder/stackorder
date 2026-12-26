@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
@@ -237,6 +238,54 @@ func TestPlanFailures(t *testing.T) {
 			assert.Contains(t, h.stepSummary(), "**"+string(tt.wantStatus)+"**")
 		})
 	}
+}
+
+const heldLockOutput = "Error acquiring the state lock\n\n" +
+	"Error message: operation error S3: PutObject, StatusCode: 412, api error PreconditionFailed\n" +
+	"Lock Info:\n" +
+	"  ID:        5f1c0d2e-8a4b-4c3d-9e2f-1a0b9c8d7e6f\n" +
+	"  Path:      acme-state/prod/vpc.tfstate\n" +
+	"  Operation: OperationTypePlan\n" +
+	"  Who:       runner@tok-4f9a2c7e\n" +
+	"  Version:   1.10.5\n" +
+	"  Created:   2026-12-01 10:15:02.123456789 +0000 UTC\n" +
+	"  Info:      \n\n" +
+	"Terraform acquires a state lock to protect the state from being written\n"
+
+func TestPlanReportsHeldStateLock(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	t.Setenv("TF_VAR_api_token", "tok-4f9a2c7e")
+	h.tf.PlanExit = 1
+	h.tf.FailOutput = heldLockOutput
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, ExitFailure, r.code, r.stderr)
+	got := fs.lastResult().Result
+	assert.Equal(t, v1.ResultFailure, got.Status)
+	assert.Equal(t, 1, got.ExitCode)
+	assert.Contains(t, got.ErrorText, "Error: Error acquiring the state lock")
+	require.NotNil(t, got.StateLock)
+	created := time.Date(2026, 12, 1, 10, 15, 2, 123456789, time.UTC)
+	assert.Equal(t, &v1.StateLockInfo{
+		ID:        "5f1c0d2e-8a4b-4c3d-9e2f-1a0b9c8d7e6f",
+		Path:      "acme-state/prod/vpc.tfstate",
+		Operation: "OperationTypePlan",
+		Who:       "runner@***",
+		Version:   "1.10.5",
+		Created:   &created,
+	}, got.StateLock, "the lock is parsed from the redacted output")
+}
+
+func TestPlanFailureWithoutStateLock(t *testing.T) {
+	h := newHarness(t)
+	fs := newFakeServer(t)
+	h.ci(fs, "pull_request", prPayload())
+	h.tf.PlanExit = 1
+	h.tf.FailOutput = "Invalid provider configuration"
+	r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
+	require.Equal(t, ExitFailure, r.code, r.stderr)
+	assert.Nil(t, fs.lastResult().Result.StateLock)
 }
 
 func TestPlanFailureMasksVarFileSnippet(t *testing.T) {

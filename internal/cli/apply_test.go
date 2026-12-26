@@ -484,6 +484,19 @@ func TestApplyFailures(t *testing.T) {
 		assert.Contains(t, got.ErrorText, "Error: creating S3 bucket: AccessDenied")
 		assert.Contains(t, r.stderr, "::error::apply of stacks/app failed")
 	})
+	t.Run("apply fails on a held state lock", func(t *testing.T) {
+		h, fs := newApplyHarness(t)
+		h.savedPlan(h.sha)
+		h.tf.ApplyExit = 1
+		h.tf.FailOutput = heldLockOutput
+		r := h.run("apply", "--stack", "stacks/app")
+		require.Equal(t, ExitFailure, r.code, r.stderr)
+		got := fs.lastResult().Result
+		assert.Equal(t, v1.ResultFailure, got.Status)
+		require.NotNil(t, got.StateLock)
+		assert.Equal(t, "5f1c0d2e-8a4b-4c3d-9e2f-1a0b9c8d7e6f", got.StateLock.ID)
+		assert.Equal(t, "OperationTypePlan", got.StateLock.Operation)
+	})
 	t.Run("explicit plan file whose artifact expired is planned again", func(t *testing.T) {
 		h, fs := newApplyHarness(t)
 		planFile := filepath.Join(t.TempDir(), "not-downloaded", "stackorder-plan.tfplan")
