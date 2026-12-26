@@ -287,8 +287,8 @@ policy from the default branch with the same pure functions.
   `v1.RunStack`, `v1.AffectedStack`, `v1.StackDetail` and `v1.MatrixEntry`
   carry `instance` next to `workspace`. `v1.Stack.WatchPaths` lists
   repository-relative files that the stack reads at `init` or `plan`
-  (backend config files, var files, the version file its tool version
-  comes from, symbolic links and their targets) and
+  (backend config files, var files, the nearest version file when no
+  `tool_version` is set, symbolic links and their targets) and
   that its own directory does not own under the deepest-directory rule, so
   a file inside a nested stack directory is a watch path of the enclosing
   stack that reads it.
