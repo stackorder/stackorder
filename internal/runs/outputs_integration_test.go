@@ -1095,6 +1095,23 @@ func TestOutputsProducerTheSamePullRequestHasNotApplied(t *testing.T) {
 			assert.Equal(t, tt.code, rows[0].Details["reason"])
 		})
 	}
+
+	t.Run("applied by an earlier run without reporting a location", func(t *testing.T) {
+		e, state := newOutputsEnv(t, sharedConfig("stacks/prod/eks"))
+		e.planned(7, headSHA)
+		e.comment(7, applier, "stackorder apply "+vpc)
+		apply := e.applyRun(7)
+		prod := e.dispatchJob(e.newestDispatchOf(vpc).RunID, "production")
+		_, err := e.svc.RecordResult(e.ctx, prod, apply.ID, vpc, applyResult(true))
+		require.NoError(t, err)
+		require.Nil(t, e.stack(vpc).StateObjectAt, "the apply reported no state object")
+
+		e.openPull(7, newHeadSHA)
+		job, runID, _ := e.startPlan(7, newHeadSHA, "modules/vpc/main.tf")
+		_, err = e.outputs(job.p, vpc, runID, eks)
+		requireCoded(t, err, principal.ErrConflict, v1.ErrCodeStateLocationUnknown)
+		assert.Empty(t, state.reads())
+	})
 }
 
 func TestOutputsLocationComesFromApplyAndDriftResults(t *testing.T) {

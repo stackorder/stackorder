@@ -72,7 +72,7 @@ type outputsRead struct {
 //
 // A runner job of a pull request's run that reads a stack of its own
 // repository which the pull request has but reads cannot find yet, absent
-// from the default branch or unapplied in the run, gets producer_unapplied.
+// from the default branch or never applied, gets producer_unapplied.
 //
 // A runner that names a run of another repository is refused with the
 // message of a run that does not exist. Outputs are returned only once
@@ -390,7 +390,14 @@ func (s *Service) pullRequestHasUnapplied(ctx context.Context, run store.Run, pr
 	if err != nil {
 		return false, storeErr(err, "stack %s in run %s", stack.Key, run.ID)
 	}
-	return row.Status != v1.StackApplied && row.Status != v1.StackNoop, nil
+	if row.Status == v1.StackApplied || row.Status == v1.StackNoop {
+		return false, nil
+	}
+	applies, err := s.st.LatestApplies(ctx, []uuid.UUID{stack.ID}, 0)
+	if err != nil {
+		return false, storeErr(err, "applies of stack %s", stack.Key)
+	}
+	return len(applies) == 0, nil
 }
 
 func (s *Service) graphHasStack(ctx context.Context, graphID uuid.UUID, stack store.Stack) (bool, error) {
