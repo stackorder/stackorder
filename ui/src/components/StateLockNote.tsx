@@ -90,8 +90,8 @@ export function StateLockNote({ lock, mode }: { lock: StateLockInfo; mode?: RunM
           </>
         )}
         {' '}
-        from the stack's directory, initialized with the stack's backend configuration and with its workspace, if it
-        sets one, selected, then retry. Stackorder never releases a state lock itself; see{' '}
+        from the stack's directory, initialized with the backend configuration and the workspace its job used, then
+        retry. Stackorder never releases a state lock itself; see{' '}
         <a href={STATE_LOCK_HELD_DOCS}>State lock held</a>.
       </p>
     </div>
