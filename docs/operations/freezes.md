@@ -48,4 +48,4 @@ A freeze set with `expires_at` stops refusing at that time. The next reconcile p
 
 ## Upgrades and rollbacks {#upgrades}
 
-Freezes are enforced by the server, so a CLI of any version is refused. During a rolling upgrade a replica on the previous release does not see freezes: do not rely on one until every replica runs this release. Rolling back below [schema version 25](/operations/upgrades-and-backups#rollback) drops every freeze, and the older release enforces none, so lift them first and check that no apply waits on one.
+Freezes are enforced by the server, so a CLI of any version is refused. During a rolling upgrade a replica of v0.8.0 or earlier does not see freezes: do not rely on one until every replica runs v0.9.0 or later. Rolling back below [schema version 25](/operations/upgrades-and-backups#rollback) drops every freeze, and the older release enforces none, so lift them first and check that no apply waits on one.
