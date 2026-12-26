@@ -8,10 +8,15 @@ export const STATE_LOCK_HELD_DOCS = 'https://docs.stackorder.io/operations/troub
 
 const nouns: Record<RunMode, string> = { plan: 'plan', apply: 'apply', drift: 'drift check' };
 
-/** The command that releases the lock, for the tool that failed to take it. */
-export function forceUnlockCommand(lock: StateLockInfo): string {
-  if (lock.tool) return `${lock.tool} force-unlock ${lock.id}`;
-  return `terraform force-unlock ${lock.id} (or tofu force-unlock ${lock.id})`;
+/** Quotes a value as one POSIX shell argument unless it has no character the shell interprets. */
+export function shellArg(value: string): string {
+  if (/^[A-Za-z0-9._:/@%+=,-]+$/.test(value)) return value;
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/** The command that releases the lock with the given tool. */
+export function forceUnlockCommand(lock: StateLockInfo, tool: string): string {
+  return `${tool} force-unlock ${shellArg(lock.id)}`;
 }
 
 /** Explains a job that failed because its stack's state lock was held. */
@@ -77,7 +82,14 @@ export function StateLockNote({ lock, mode }: { lock: StateLockInfo; mode?: RunM
       </dl>
       <p>
         If nothing holds the lock any more, release it from the stack's directory with{' '}
-        <code>{forceUnlockCommand(lock)}</code>, then retry. Stackorder never releases a state lock itself; see{' '}
+        {lock.tool ? (
+          <code>{forceUnlockCommand(lock, lock.tool)}</code>
+        ) : (
+          <>
+            <code>{forceUnlockCommand(lock, 'terraform')}</code> or <code>{forceUnlockCommand(lock, 'tofu')}</code>
+          </>
+        )}
+        , then retry. Stackorder never releases a state lock itself; see{' '}
         <a href={STATE_LOCK_HELD_DOCS}>State lock held</a>.
       </p>
     </div>
