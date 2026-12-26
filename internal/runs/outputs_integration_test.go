@@ -979,6 +979,7 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 				cfg.Apply.Mode = tt.mode
 			}
 			e, state := newOutputsEnv(t, cfg)
+			e.mergeDefault(testGraph(baseSHA))
 			e.openPull(7, headSHA)
 			job, runID, _ := e.startPlanGraph(7, tt.graph(testGraph(headSHA)), eks+"/main.tf")
 			if tt.before != nil {
@@ -999,6 +1000,16 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 			requireCoded(t, err, principal.ErrNotFound, "not_found")
 		})
 	}
+
+	t.Run("a stack it adds while no merged graph is recorded", func(t *testing.T) {
+		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
+		e.openPull(7, headSHA)
+		job, runID, _ := e.startPlanGraph(7, addsQueue(testGraph(headSHA)), eks+"/main.tf")
+
+		_, err := e.outputs(job.p, queue, runID, eks)
+		message := requireCoded(t, err, principal.ErrNotFound, "not_found")
+		assert.Equal(t, notFoundMessage(repoName, queue), message)
+	})
 
 	t.Run("a stack only another pull request adds", func(t *testing.T) {
 		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
@@ -1024,6 +1035,7 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 
 	t.Run("a stack the default branch has removed", func(t *testing.T) {
 		e, _ := newOutputsEnv(t, sharedConfig("stacks/**"))
+		e.mergeDefault(testGraph(baseSHA))
 		e.openPull(7, headSHA)
 		job, runID, _ := e.startPlanGraph(7, addsQueue(testGraph(headSHA)), eks+"/main.tf")
 		_, err := e.st.Pool().Exec(e.ctx, `UPDATE stacks SET removed_at = now() WHERE repo_id = $1 AND key = $2`, repoID, queue)
@@ -1273,7 +1285,6 @@ func TestOutputsProducerRemovedFromTheDefaultBranch(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e, state := newOutputsEnv(t, sharedConfig("stacks/**"))
-			e.mergeDefault(testGraph(baseSHA))
 			job, runID := e.readingPlan(7)
 			tt.prepare(t, e)
 
@@ -1320,7 +1331,6 @@ func TestOutputsProducerDirectoryIsLookedUpOncePerCommit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e, state := newOutputsEnv(t, sharedConfig("stacks/**"))
-			e.mergeDefault(testGraph(baseSHA))
 			if tt.stackFile != "" {
 				e.setStackFile(repoName, mainSHA, vpc, tt.stackFile)
 			}
