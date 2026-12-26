@@ -105,9 +105,25 @@ The server reads `outputs` from the producer's default branch only: the root lev
 
 - The server reads `stackorder.yaml` again on every push to the default branch. An invalid file keeps the previous configuration, and the stack files are then still read at that configuration's commit, so an invalid push changes no grant.
 - A stack's `.stackorder.yaml` that does not parse or render shares nothing.
-- The producer must be a stack the default branch still has at that same commit: `stackorder.yaml` still discovers its directory, the directory exists, and the key names one of the stack's instances, or none for a stack without instances. A stack that only an open pull request adds cannot be read, and neither can one whose directory the default branch has deleted, even while its last state object is still in the bucket.
+- The producer must be a stack the default branch still has at that same commit: `stackorder.yaml` still discovers its directory, the directory exists, and the key names one of the stack's instances, or none for a stack without instances. A stack that only an open pull request adds cannot be read, and neither can one whose directory the default branch has deleted, even while its last state object is still in the bucket. See [A producer and its consumer in one pull request](#same-pull-request).
 - The instances are those the stack's `.stackorder.yaml` declares at that commit, else those `stacks.instances.from_var_files` derives from the var files there, which the server lists through the Contents API. An instance whose var file the default branch has deleted cannot be read.
 - The directory and the instance come from the producer's key, and the levels merge as for any [instance](./instances#merge).
+
+### A producer and its consumer in one pull request {#same-pull-request}
+
+A pull request cannot read the outputs of a producer it adds, since the server reads producers from the default branch only, nor of one that no apply or drift job has located yet. The consumer's plan fails, and while it does the [apply gate](/guide/how-it-works#apply-gate) refuses to apply the pull request as a whole, an `on_merge` merge included, and its `stackorder/plan` check stays red. Split the change in two:
+
+1. A pull request that adds the producer, with the consumer under its `outputs.readers`, and without the consumer's `stackorder_outputs` block. In the default `before_merge` mode, apply it and merge it; in `on_merge` mode, merge it, which applies it.
+2. A later pull request that adds the consumer's read. It plans against the outputs the first one applied.
+
+The same holds for a pull request that adds an instance to both sides of a templated grant, such as `production` to `infra/network` and to `infra/kyc`: add the producer's instance first.
+
+When a runner job of a pull request's run reads a stack of its own repository in either case, the server answers `409 producer_unapplied` instead of `not_found` or `state_location_unknown`, with a message that names the producer and the remedy for the repository's `apply.mode`:
+
+- The default branch does not have the producer, the graph of the pull request's commit has it, and the graph of the pull request merged last does not. A stack the default branch has deleted or a merge has removed still answers `not_found`.
+- The default branch has the producer and its `readers` list the consumer, but no apply or drift job has reported its state object, and the producer is a stack of the same run that the run has not applied. In `before_merge` mode, comment `stackorder apply` with the producer's key first, then plan the consumer again: that apply records where the state is. In `on_merge` mode, merge the change to the producer in a pull request of its own first.
+
+The code tells the pull request nothing it does not know already: only a reader of the producer's own repository gets it, and only for a stack of the pull request's own commit. API keys, runs of no pull request and readers in other repositories get the codes they got before. A provider older than the code shows it through its default error.
 
 ## Who may read {#who-may-read}
 
@@ -131,7 +147,7 @@ A consumer's job proves who it is with its GitHub Actions OIDC token, which the 
 
 The server reads the S3 object that the producer's last apply or drift job found its state in. The CLI reports that object with every result, as [`state`](/reference/api#stack-result): the bucket, the full key with the workspace prefix, the region and, for an S3-compatible service such as Cloudflare R2, the endpoint, taken from what `init` recorded, after `backend_config` and `STACKORDER_BACKEND_CONFIG`, and from the workspace the tool uses. The server records it only from apply and drift results, never from a plan result, a graph or the backend the scan computes, which pull request jobs can write.
 
-- Until the producer has had an apply or drift job on a CLI that reports the state object, reads answer `409 state_location_unknown`. A [scheduled drift check](./drift) records it without changing anything.
+- Until the producer has had an apply or drift job on a CLI that reports the state object, reads answer `409 state_location_unknown`, or `409 producer_unapplied` when the producer is an unapplied stack of the reader's own pull request run: see [A producer and its consumer in one pull request](#same-pull-request). A [scheduled drift check](./drift) records it without changing anything.
 - Only a producer whose backend `init` recorded as `s3`, with a bucket and a key, can share its outputs. For any other backend the CLI reports no state object, and reads answer `409 state_location_unknown` however many jobs run.
 - The object must fall under an entry of `STACKORDER_STATE_BUCKETS` that the operator granted to the producer's repository, or to every repository with `*`. A result whose object no such entry covers does not record it: it clears the location the server had for the stack, unless a newer run recorded that location, and the server logs it at warn level. Reads then answer `409 state_location_unknown` instead of serving the outputs of the object the producer left, until an apply or drift job reports an object that an entry covers. A read of a recorded location that no such entry covers, such as one recorded before the entries changed, answers `403 state_bucket_not_allowed` without a request to S3.
 - The object must also be at the S3 endpoint the server reads from: AWS S3, or the S3-compatible service of `STACKORDER_STATE_ENDPOINT`. A result reported at another endpoint clears the location as one outside the entries does, and a recorded location at another endpoint answers `403 state_bucket_not_allowed`. A backend that names no endpoint, and takes it from the job's environment if anywhere, is read at the server's. See [S3-compatible storage](/reference/server-configuration#s3-compatible).

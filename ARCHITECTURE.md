@@ -1036,7 +1036,7 @@ codes `unauthorized` (401), `forbidden` (403), `not_found` (404), `invalid`
 database or a state object unreachable). Reading a stack's outputs
 refuses with the generic codes above and the `v1.ErrCode*` codes
 `outputs_disabled` (404), `outputs_not_shared` (403),
-`state_location_unknown` (409), `state_bucket_not_allowed` (403),
+`producer_unapplied` (409), `state_location_unknown` (409), `state_bucket_not_allowed` (403),
 `state_not_found` (404), `state_access_denied` (403), and
 `state_encrypted`, `state_unsupported`, `state_too_large` and
 `state_unreadable` (422); a state read that fails for now, such as an S3
@@ -1913,6 +1913,17 @@ order:
    `state_location_unknown` (`principal.ErrConflict`), whose message says
    whether no job reported an object or the last report was cleared as not
    granted (`stacks.state_object_at` set); `stacks.backend` is never read.
+
+   A runner token of a pull request's run (`runs.pr_number` set) reading
+   a stack of its own repository gets `producer_unapplied`
+   (`principal.ErrConflict`) in place of two refusals, with a message that
+   names the remedy for `apply.mode` (`unappliedProducer`): the `not_found`
+   of step 3 when the run's graph has the producer's stack row, the
+   repository's `default_graph_id` graph does not, and the stack is not
+   removed; and the `state_location_unknown` of no report at all
+   (`stacks.state_object_at` null) when the run has a row of the producer
+   that is not `applied` or `noop`. It reveals nothing outside the pull
+   request's own commit, so other callers keep their codes.
 5. Read. `StateReader.Read` for the producer's repository, which refuses a
    location no grant of that repository, or of `*`, covers with
    `stateread.ErrNotAllowed` before any request to S3; that is
