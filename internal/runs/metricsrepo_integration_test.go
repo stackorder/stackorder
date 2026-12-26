@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/gh"
 )
 
 func TestMetricsNameTheStoredRepository(t *testing.T) {
@@ -27,4 +28,28 @@ func TestMetricsNameTheStoredRepository(t *testing.T) {
 	recorded := e.m.recordedRepos()
 	assert.Equal(t, []string{repoName}, slices.Collect(maps.Keys(recorded)), "every run, stack and dispatch observation names the run's repository")
 	assert.Equal(t, map[string]int{repoName: 1}, e.m.driftedByRepo())
+
+	removed := &gh.InstallationRepositoriesEvent{
+		EventCommon:         gh.EventCommon{Action: "removed", Installation: &gh.Installation{ID: instID, Account: gh.User{Login: "acme"}}},
+		RepositoriesRemoved: []gh.Repository{{ID: repoID, FullName: repoName}},
+	}
+	require.NoError(t, e.svc.HandleInstallationRepositories(e.ctx, removed))
+	assert.Empty(t, e.m.driftedByRepo(), "a repository removed from the installation leaves the drifted gauge")
+}
+
+func TestDeletedInstallationLeavesTheDriftedGauge(t *testing.T) {
+	cfg := baseConfig()
+	cfg.Drift = v1.DriftConfig{Schedule: "0 6 * * *"}
+	e := newEnv(t, cfg)
+	g := testGraph(mainSHA)
+	gid, _, err := e.st.SaveGraph(e.ctx, repoID, &g)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, gid)
+	require.NoError(t, err)
+	e.reportDrift(e.startDriftCheck(e.stack(vpc)), vpc, true)
+	require.Equal(t, map[string]int{repoName: 1}, e.m.driftedByRepo())
+
+	deleted := &gh.InstallationEvent{EventCommon: gh.EventCommon{Action: "deleted", Installation: &gh.Installation{ID: instID, Account: gh.User{Login: "acme"}}}}
+	require.NoError(t, e.svc.HandleInstallation(e.ctx, deleted))
+	assert.Empty(t, e.m.driftedByRepo(), "an uninstalled repository leaves the drifted gauge")
 }

@@ -166,6 +166,8 @@ func TestSyncInstallationsForgetsWhatGitHubNoLongerLists(t *testing.T) {
 	gamma, err := e.st.GetInstallation(e.ctx, 3)
 	require.NoError(t, err)
 	assert.NotNil(t, gamma.SuspendedAt)
+	assert.Equal(t, map[string]int{repoName: 0, "gamma/infra": 0}, e.m.driftedByRepo(),
+		"the drifted gauge is read again after the sync, without the forgotten repositories")
 }
 
 func TestSyncInstallationsKeepsAnInstallationTheListingOnlyOmitted(t *testing.T) {
