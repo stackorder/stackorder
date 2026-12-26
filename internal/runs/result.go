@@ -236,6 +236,9 @@ func duplicateResult(row store.RunStack, target v1.StackStatus, res v1.StackResu
 	if res.Artifact != "" && row.Mode != v1.ModeApply && row.PlanArtifact != res.Artifact {
 		return false
 	}
+	if !sameStateLock(row.StateLock, resultStateLock(res)) {
+		return false
+	}
 	if tool, version := plannedTool(res); version != "" && res.Artifact != "" && row.Mode != v1.ModeApply && row.ToolVersion != "" && (row.Tool != tool || row.ToolVersion != version) {
 		return false
 	}
@@ -305,6 +308,23 @@ func (s *Service) resultPatch(ctx context.Context, run store.Run, row store.RunS
 const maxStateLockField = 1 << 10
 
 func (s *Service) stateLock(ctx context.Context, run store.Run, row store.RunStack, res v1.StackResult) *v1.StateLockInfo {
+	out := resultStateLock(res)
+	if out == nil || out.Created == nil {
+		return out
+	}
+	holder, err := s.st.ProbableStateLockHolder(ctx, row.StackID, run.ID, *out.Created)
+	switch {
+	case err == nil:
+		out.Holder = &v1.StateLockHolder{RunID: holder.RunID.String(), Mode: holder.Mode, Status: holder.Status, JobURL: holder.JobURL}
+	case !errors.Is(err, store.ErrNotFound):
+		s.log.WarnContext(ctx, "find the probable state lock holder", "run_id", run.ID, "stack", row.Key, "error", err)
+	}
+	return out
+}
+
+// resultStateLock is the state lock a result names as the server records
+// it, without its holder.
+func resultStateLock(res v1.StackResult) *v1.StateLockInfo {
 	in := res.StateLock
 	if in == nil || res.Status == v1.ResultSuccess || res.Status == v1.ResultCancelled || strings.TrimSpace(in.ID) == "" {
 		return nil
@@ -317,17 +337,19 @@ func (s *Service) stateLock(ctx context.Context, run store.Run, row store.RunSta
 	if res.Tool == v1.ToolTerraform || res.Tool == v1.ToolTofu {
 		out.Tool = res.Tool
 	}
-	if out.Created == nil {
-		return out
-	}
-	holder, err := s.st.ProbableStateLockHolder(ctx, row.StackID, run.ID, *out.Created)
-	switch {
-	case err == nil:
-		out.Holder = &v1.StateLockHolder{RunID: holder.RunID.String(), Mode: holder.Mode, Status: holder.Status, JobURL: holder.JobURL}
-	case !errors.Is(err, store.ErrNotFound):
-		s.log.WarnContext(ctx, "find the probable state lock holder", "run_id", run.ID, "stack", row.Key, "error", err)
-	}
 	return out
+}
+
+func sameStateLock(recorded, sent *v1.StateLockInfo) bool {
+	if recorded == nil || sent == nil {
+		return recorded == sent
+	}
+	a, b := *recorded, *sent
+	if (a.Created == nil) != (b.Created == nil) || (a.Created != nil && !a.Created.Equal(*b.Created)) {
+		return false
+	}
+	a.Holder, b.Holder, a.Created, b.Created = nil, nil, nil, nil
+	return a == b
 }
 
 func utcTime(t *time.Time) *time.Time {
