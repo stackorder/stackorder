@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -241,6 +242,30 @@ func TestDeclaredToolVersionReadsAsTheScanDoes(t *testing.T) {
 	}
 	if _, err := DeclaredToolVersion(context.Background(), root, "stacks/missing", v1.ToolTerraform); err == nil {
 		t.Error("DeclaredToolVersion of a missing directory did not fail")
+	}
+}
+
+func TestDeclaredToolVersionWarnsAboutAnUnreadableVersionFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files without read permission")
+	}
+	root := t.TempDir()
+	writeFile(t, root, ".terraform-version", "1.9.8\n")
+	writeFile(t, root, "stacks/app/main.tf", s3Block("b", "app.tfstate"))
+	writeFile(t, root, "stacks/app/.terraform-version", "1.10.2\n")
+	if err := os.Chmod(filepath.Join(root, "stacks", "app", ".terraform-version"), 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := DeclaredToolVersion(context.Background(), root, "stacks/app", v1.ToolTerraform)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.DeclaredToolVersion{
+		File: "1.9.8", FileSource: ".terraform-version", VersionFile: ".terraform-version",
+		Warnings: []string{"stacks/app/.terraform-version: permission denied"},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("DeclaredToolVersion mismatch (-want +got):\n%s", diff)
 	}
 }
 

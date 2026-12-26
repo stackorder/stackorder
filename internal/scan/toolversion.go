@@ -50,8 +50,9 @@ func declared(lookup config.VersionFileLookup, attrs []*hcl.Attribute, warn func
 // nearest version file up to root and the required_version attributes of
 // the configuration files tool loads in stackPath. Files git ignores are
 // left out, as in a scan. Warnings, such as a version file naming no
-// version, are in the result; syntax errors are not reported, since the
-// tool reports them itself.
+// version or one that exists but cannot be read, which is passed over, are
+// in the result; syntax errors are not reported, since the tool reports
+// them itself.
 func DeclaredToolVersion(ctx context.Context, root, stackPath string, tool v1.Tool) (config.DeclaredToolVersion, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -83,12 +84,20 @@ func DeclaredToolVersion(ctx context.Context, root, stackPath string, tool v1.To
 	quiet := func(string, ...any) {}
 	r := &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: quiet}
 	dc := r.readDir(dir, selectFiles(names, tool))
+	var unreadable []string
 	lookup := config.FindVersionFile(dir, tool, func(rel string) ([]byte, bool) {
 		if tree.ignored(rel) {
 			return nil, false
 		}
 		data, err := fsys.ReadFile(filepath.FromSlash(rel))
+		if err != nil {
+			if info, serr := fsys.Stat(filepath.FromSlash(rel)); serr == nil && !info.IsDir() {
+				unreadable = append(unreadable, fmt.Sprintf("%s: %v", rel, pathError(err)))
+			}
+		}
 		return data, err == nil
 	})
-	return declared(lookup, dc.required, quiet), nil
+	d := declared(lookup, dc.required, quiet)
+	d.Warnings = append(unreadable, d.Warnings...)
+	return d, nil
 }
