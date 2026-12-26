@@ -937,10 +937,16 @@ func TestOutputsStateLocationUnknown(t *testing.T) {
 	assert.Equal(t, []stateread.Location{locationOf(stateAt(vpc))}, state.reads())
 }
 
-func addsMessage(producer, reader, first string) string {
+func addsMessage(producer, reader string, mode v1.ApplyMode) string {
+	first, recorded := "apply and merge "+producer, "that apply"
+	if mode == v1.ApplyOnMerge {
+		first, recorded = "merge "+producer+", which applies it,", "that merge"
+	}
 	return producer + " is a stack of this pull request that the default branch does not have, and outputs are read only from stacks " +
 		"the default branch has, so " + reader + " cannot read it in this pull request; " + first + " in a pull request of its own first, " +
-		"with " + reader + " under its outputs.readers, then read it in a later pull request"
+		"with " + reader + " under its outputs.readers, then read it in a later pull request; " +
+		"if " + recorded + " records " + producer + " noop, as it can for a plan that changes nothing, no job reports its state, and " +
+		"a drift check of " + producer + ", which drift.schedule runs, records where its state is without changing anything"
 }
 
 func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
@@ -962,13 +968,12 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 		key    string
 		graph  func(v1.Graph) v1.Graph
 		before func(t *testing.T, e *env)
-		first  string
 	}{
-		{name: "a stack it adds, before_merge", key: queue, graph: addsQueue, first: "apply and merge " + queue},
-		{name: "a stack it adds, on_merge", mode: v1.ApplyOnMerge, key: queue, graph: addsQueue, first: "merge " + queue + ", which applies it,"},
-		{name: "an instance it adds", key: green, graph: addsInstance, first: "apply and merge " + green},
+		{name: "a stack it adds, before_merge", key: queue, graph: addsQueue},
+		{name: "a stack it adds, on_merge", mode: v1.ApplyOnMerge, key: queue, graph: addsQueue},
+		{name: "an instance it adds", key: green, graph: addsInstance},
 		{
-			name: "a stack it adds and has applied", key: queue, graph: addsQueue, first: "apply and merge " + queue,
+			name: "a stack it adds and has applied", key: queue, graph: addsQueue,
 			before: func(t *testing.T, e *env) { e.setStateObject(repoID, queue, stateAt(queue)) },
 		},
 	}
@@ -988,7 +993,7 @@ func TestOutputsProducerTheSamePullRequestAdds(t *testing.T) {
 
 			_, err := e.outputs(job.p, tt.key, runID, eks)
 			message := requireCoded(t, err, principal.ErrConflict, v1.ErrCodeProducerUnapplied)
-			assert.Equal(t, addsMessage(tt.key, eks, tt.first), message)
+			assert.Equal(t, addsMessage(tt.key, eks, tt.mode), message)
 			assert.Empty(t, state.reads(), "a stack the default branch lacks is never read")
 			rows := e.audit("outputs_refused")
 			require.Len(t, rows, 1)

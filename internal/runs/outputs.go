@@ -430,13 +430,14 @@ func unappliedMessage(producer, reader string, mode v1.ApplyMode, onDefault, emp
 			"apply it first with \"stackorder apply %[1]s\", then plan %[2]s again; "+
 			"if the apply records %[1]s noop, as it can for a plan that changes nothing, no job reports its state, and "+driftLocates, producer, reader)
 	}
-	first := "apply and merge %[1]s"
+	first, recorded := "apply and merge %[1]s", "that apply"
 	if mode == v1.ApplyOnMerge {
-		first = "merge %[1]s, which applies it,"
+		first, recorded = "merge %[1]s, which applies it,", "that merge"
 	}
 	return fmt.Sprintf("%[1]s is a stack of this pull request that the default branch does not have, and outputs are read only from stacks "+
 		"the default branch has, so %[2]s cannot read it in this pull request; "+first+" in a pull request of its own first, "+
-		"with %[2]s under its outputs.readers, then read it in a later pull request", producer, reader)
+		"with %[2]s under its outputs.readers, then read it in a later pull request; "+
+		"if "+recorded+" records %[1]s noop, as it can for a plan that changes nothing, no job reports its state, and "+driftLocates, producer, reader)
 }
 
 func (r *outputsRead) unresolved(sameRepo bool, err error) error {
