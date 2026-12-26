@@ -108,7 +108,7 @@ func loadStack(ctx context.Context, root, key string) (*stack, error) {
 		adHoc.Workspace = suffix
 		resolved = &adHoc
 	}
-	declared, err := declaredToolVersion(ctx, root, p, cmp.Or(resolved.Tool, cfg.Tool))
+	declared, err := declaredToolVersion(ctx, root, p, toolOverride(cmp.Or(resolved.Tool, cfg.Tool)))
 	if err != nil {
 		return nil, fmt.Errorf("stack %s: reading its declared tool version: %w", key, err)
 	}
@@ -409,11 +409,15 @@ func (s *session) varFiles() ([]string, error) {
 	return s.st.eff.VarFiles, nil
 }
 
-func (s *session) detectTool(ctx context.Context) error {
-	tool := s.st.eff.Tool
+func toolOverride(configured v1.Tool) v1.Tool {
 	if v := strings.TrimSpace(os.Getenv(EnvTool)); v != "" {
-		tool = v1.Tool(strings.ToLower(v))
+		return v1.Tool(strings.ToLower(v))
 	}
+	return configured
+}
+
+func (s *session) detectTool(ctx context.Context) error {
+	tool := toolOverride(s.st.eff.Tool)
 	bin, err := tf.Detect(tool)
 	if err != nil {
 		return err

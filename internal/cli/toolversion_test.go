@@ -19,6 +19,7 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 		rootConfig   string
 		env          map[string]string
 		declared     config.DeclaredToolVersion
+		tofu         bool
 		wantWarnings []string
 		wantTool     string
 	}{
@@ -61,12 +62,20 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 			declared: config.DeclaredToolVersion{File: "1.9.8", FileSource: "stacks/.terraform-version"},
 			wantTool: "**Tool:** terraform 1.14.4 (version from `STACKORDER_TOOL_VERSION`)",
 		},
+		{
+			name:     "the environment overrides the tool whose declarations are read",
+			env:      map[string]string{EnvTool: "tofu"},
+			tofu:     true,
+			declared: config.DeclaredToolVersion{File: "1.14.4", FileSource: "stacks/.opentofu-version"},
+			wantTool: "**Tool:** tofu 1.14.4 (version from `stacks/.opentofu-version`)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t)
 			fs := newFakeServer(t)
 			h.ci(fs, "pull_request", prPayload())
+			h.tf.Tofu = tt.tofu
 			if tt.rootConfig != "" {
 				writeFile(t, filepath.Join(h.root, "stackorder.yaml"), tt.rootConfig)
 			}
@@ -84,7 +93,11 @@ func TestPlanDeclaredToolVersion(t *testing.T) {
 			r := h.run("plan", "--stack", "stacks/app", "--run-id", "run-1")
 			require.Equal(t, 0, r.code, r.stderr)
 			assert.Equal(t, "stacks/app", gotPath)
-			assert.Equal(t, v1.ToolTerraform, gotTool)
+			wantDeclared := v1.ToolTerraform
+			if tt.tofu {
+				wantDeclared = v1.ToolTofu
+			}
+			assert.Equal(t, wantDeclared, gotTool)
 			if len(tt.wantWarnings) == 0 {
 				assert.NotContains(t, r.stderr, "::warning::")
 			}
