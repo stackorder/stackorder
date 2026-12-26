@@ -118,8 +118,8 @@ The CLI maps these to [exit codes](/reference/exit-codes#server-answers).
 | [`GET /v1/runs/{id}/stacks/{key}/plan`](#plan-text) | Person, API key | | `text/plain`, the full plan text |
 | [`POST /v1/runs/{id}/rerun`](#rerun) | Person with push permission, API key | | `201` or `200`, `CreateRunResponse` |
 | [`POST /v1/runs/{id}/cancel`](#cancel) | Person with push permission, API key | `CancelRunRequest` (optional) | `200`, `Run` |
-| [`POST /v1/unlock`](#unlock-by-key) | Person with push permission, API key | `UnlockRequest` | `UnlockResponse` |
-| [`POST /v1/stacks/{id}/unlock`](#unlock-by-id) | Person with push permission, API key | `UnlockRequest`, optional | `UnlockResponse` |
+| [`POST /v1/unlock`](#unlock-by-key) | Person who may apply the stack, API key | `UnlockRequest` | `UnlockResponse` |
+| [`POST /v1/stacks/{id}/unlock`](#unlock-by-id) | Person who may apply the stack, API key | `UnlockRequest`, optional | `UnlockResponse` |
 | [`POST /v1/stacks/{id}/acknowledge-removal`](#acknowledge-removal) | Person with push permission, API key | `AcknowledgeRemovalRequest`, optional | `StackDetail` |
 | [`GET /v1/me`](#me) | Person, API key | | `Whoami` |
 | [`GET /v1/overview`](#overview) | Person, API key | | `Overview` |
@@ -703,7 +703,7 @@ The body is optional. `interrupt` also cancels the workflow runs of an apply, in
 
 ### `POST /v1/unlock` {#unlock-by-key}
 
-Releases a stack's orchestration lock, whoever holds it, addressed by repository and key. This is what `stackorder unlock` calls. `repo` and `stack_key` are required. A person needs push permission on the repository. Audited as `unlock`; the pull request that held the lock gets a comment.
+Releases a stack's orchestration lock, whoever holds it, addressed by repository and key. This is what `stackorder unlock` calls. `repo` and `stack_key` are required. A person needs push permission on the repository and must pass the stack's [`apply.allowed_teams`](/configuration/environments-and-authorization#layer-1), read from the default branch, as for an apply; otherwise the release is `403 forbidden`, naming the teams. An API key needs neither, and stays the way to release a lock when no member of those teams is available. Audited as `unlock`; the pull request that held the lock gets a comment.
 
 ```json
 {
@@ -733,7 +733,7 @@ Releases a stack's orchestration lock, whoever holds it, addressed by repository
 
 ### `POST /v1/stacks/{id}/unlock` {#unlock-by-id}
 
-The same release, addressed by stack id, as the UI does it. The body is optional and carries `reason` and `force_state`:
+The same release, addressed by stack id, as the UI does it, with the same authorization. The body is optional and carries `reason` and `force_state`:
 
 ```json
 { "reason": "runner lost during apply", "force_state": true }
