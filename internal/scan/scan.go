@@ -260,7 +260,9 @@ type scanner struct {
 // backend_config file, a var file or a local module source in an ignored
 // directory, are still read. See Tree.
 //
-// TreeHash is the hex SHA-256 over the sorted lines
+// TreeHash is the hex SHA-256 over the line "stackorder-tree-hash 2\n",
+// whose number changes with each scanner that builds a different graph from
+// the same files, followed by the sorted lines
 // "path\x00hex(sha256(content))\n" of every *.tf, *.tf.json, *.tofu,
 // *.tofu.json, *.tfvars, *.tfvars.json, *.tfbackend, stackorder.yaml,
 // .stackorder.yaml, .terraform-version, .opentofu-version and .tool-versions
@@ -579,8 +581,12 @@ func (s *scanner) hashInput(rel string) error {
 	return nil
 }
 
+// treeHashFormat changes whenever the scanner builds a different graph from the same files, so a graph of an older scanner is not reused.
+const treeHashFormat = "stackorder-tree-hash 2\n"
+
 func (s *scanner) treeHash() string {
 	h := sha256.New()
+	h.Write([]byte(treeHashFormat))
 	for _, rel := range slices.Sorted(maps.Keys(s.hashes)) {
 		h.Write([]byte(rel + "\x00" + s.hashes[rel] + "\n"))
 	}

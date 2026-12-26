@@ -1411,7 +1411,7 @@ func TestTreeHashFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "c58af7982e399d051409e5ca98ee6bc2ce67964fefecf8d0dadfb020f80bf074"
+	const want = "c99ebde63c5d5e4211675afdebae42a72352cb83547db7e54be8490f4bda69c4"
 	if g.TreeHash != want {
 		t.Errorf("TreeHash = %s, want %s", g.TreeHash, want)
 	}
