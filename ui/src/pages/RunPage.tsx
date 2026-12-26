@@ -18,6 +18,7 @@ import { ErrorState, LOGIN_PATH } from '../components/ErrorState';
 import { Loading } from '../components/Loading';
 import { runTitle } from '../components/RunLink';
 import { Badge, StatusBadge, statusTone } from '../components/StatusBadge';
+import { StateLockNote } from '../components/StateLockNote';
 import { SummaryCounts } from '../components/SummaryCounts';
 import { Table } from '../components/Table';
 import { formatDuration, TimeAgo } from '../components/TimeAgo';
@@ -224,6 +225,7 @@ function StackDetails({
       </p>
       {stack.variant && variantLabel(stack.variant) && <VariantNote variant={stack.variant} summary={stack.summary} />}
       {stack.no_refresh && <NoRefreshNote mode={mode} />}
+      {stack.status === 'failed' && stack.state_lock && <StateLockNote lock={stack.state_lock} mode={mode} />}
       <dl class="kv">
         <dt>Wave</dt>
         <dd>{stack.wave}</dd>
@@ -286,6 +288,14 @@ function StackDetails({
         </p>
       )}
       <AddressList summary={stack.summary} />
+      {stack.error_text && (
+        <section class="drawer__section" aria-labelledby="drawer-error">
+          <h3 id="drawer-error">Error</h3>
+          <pre class="plan" tabindex={0} aria-label={`Error of ${stack.key}`}>
+            {stack.error_text}
+          </pre>
+        </section>
+      )}
       {stack.checks?.length ? (
         <section class="drawer__section" aria-labelledby="drawer-checks">
           <h3 id="drawer-checks">Checks</h3>
@@ -331,6 +341,7 @@ function StackCard({ stack, onDetails }: { stack: RunStack; onDetails: () => voi
         {stack.reasons?.length ? ` · ${stack.reasons.map(humanize).join(', ')}` : ''}
         {variantLabel(stack.variant) && <span class="text-warning"> · {variantLabel(stack.variant)}</span>}
         {stack.no_refresh && <span class="text-warning"> · without refresh</span>}
+        {stack.status === 'failed' && stack.state_lock && <span class="text-warning"> · state lock held</span>}
       </p>
       <div class="stack-card__actions">
         {jobUrl && <a href={jobUrl}>Job log</a>}

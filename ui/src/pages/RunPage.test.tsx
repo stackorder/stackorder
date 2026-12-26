@@ -200,6 +200,56 @@ describe('RunPage', () => {
     expect(within(drawer).getByText(/Planned without refresh/)).toBeInTheDocument();
   });
 
+  it('explains a plan that failed on a held state lock, with its probable holder and error', async () => {
+    const locked: Run = clone(run);
+    const eks = locked.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (!eks) throw new Error('fixture stack missing');
+    eks.status = 'failed';
+    eks.error_text = 'terraform plan exited with code 1: Error: Error acquiring the state lock';
+    eks.state_lock = {
+      id: '5f1c0d2e',
+      path: 'acme-state/prod/eks.tfstate',
+      operation: 'OperationTypePlan',
+      who: 'runner@fv-az1234-567',
+      version: '1.10.5',
+      created: '2026-09-28T06:00:00Z',
+      tool: 'tofu',
+      holder: { run_id: ids.planRun, mode: 'plan', status: 'unknown', job_url: 'https://github.com/acme/infra/actions/runs/9/job/1' },
+    };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(locked) : undefined) });
+    const card = (await screen.findByRole('heading', { name: 'stacks/prod/eks' })).closest('article');
+    const vpc = screen.getByRole('heading', { name: 'stacks/prod/vpc' }).closest('article');
+    if (!card || !vpc) throw new Error('stack cards not found');
+    expect(within(card).getByText(/state lock held/)).toBeInTheDocument();
+    expect(within(vpc).queryByText(/state lock held/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const drawer = screen.getByRole('dialog', { name: 'stacks/prod/eks' });
+    const note = within(drawer).getByRole('note', { name: 'State lock held' });
+    expect(within(note).getByText('5f1c0d2e')).toBeInTheDocument();
+    expect(within(note).getByText('runner@fv-az1234-567')).toBeInTheDocument();
+    expect(within(note).getByText('tofu force-unlock 5f1c0d2e')).toBeInTheDocument();
+    expect(within(note).getByRole('link', { name: '2c4e6a80' })).toHaveAttribute('href', `/runs/${ids.planRun}`);
+    expect(within(note).getByRole('link', { name: 'job log' })).toHaveAttribute('href', 'https://github.com/acme/infra/actions/runs/9/job/1');
+    expect(within(note).getByRole('link', { name: 'State lock held' })).toHaveAttribute(
+      'href',
+      'https://docs.stackorder.io/operations/troubleshooting#state-lock-held',
+    );
+    expect(within(drawer).getByLabelText('Error of stacks/prod/eks')).toHaveTextContent('Error acquiring the state lock');
+  });
+
+  it('names both tools when the lock does not say which one failed', async () => {
+    const locked: Run = clone(run);
+    const eks = locked.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (!eks) throw new Error('fixture stack missing');
+    eks.status = 'failed';
+    eks.state_lock = { id: 'abc' };
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(locked) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const note = within(screen.getByRole('dialog', { name: 'stacks/prod/eks' })).getByRole('note', { name: 'State lock held' });
+    expect(within(note).getByText('terraform force-unlock abc (or tofu force-unlock abc)')).toBeInTheDocument();
+    expect(within(note).queryByText('Probably held by')).not.toBeInTheDocument();
+  });
+
   it('says which drift checks skipped refresh', async () => {
     const drift: Run = clone(run);
     drift.mode = 'drift';
