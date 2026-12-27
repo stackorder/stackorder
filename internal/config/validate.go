@@ -233,7 +233,7 @@ func parentAfterWildcard(pattern string) bool {
 		if e == ".." && wildcard {
 			return true
 		}
-		wildcard = wildcard || strings.ContainsAny(e, `*?[]{}\`)
+		wildcard = wildcard || strings.ContainsAny(e, globChars)
 	}
 	return false
 }
