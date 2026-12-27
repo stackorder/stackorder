@@ -143,3 +143,21 @@ func TestCommandSourcesHaveSeparateIDs(t *testing.T) {
 	require.NoError(t, e.svc.HandleIssueComment(e.ctx, redelivered))
 	assert.Equal(t, 3, helpReplies(e.comments(7)), "the issue comment itself still runs once")
 }
+
+func TestReviewWaiverOnStaleCommitRefused(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	runID := e.plannedGraphWith(7, testGraph(newHeadSHA), failPolicy(e))
+
+	e.review(7, checkOwner, gh.ReviewCommented, "stackorder waive policy -- accepted on the reviewed commit")
+	assert.Contains(t, e.lastComment(7), "It was given on 3333333, but the head of the pull request is now 4444444")
+
+	rc := e.gh.PullRequestReviewCommentEvent(repoName, 7, "stackorder waive policy -- accepted on the reviewed commit", checkOwner)
+	rc.Comment.CommitID = headSHA
+	require.NoError(t, e.svc.HandlePullRequestReviewComment(e.ctx, rc))
+	assert.Contains(t, e.lastComment(7), "It was given on 3333333")
+	assert.Nil(t, vpcPolicy(e, runID).Waiver, "a waiver written on an older commit waives nothing on the head")
+	assert.Empty(t, e.audit("waive_check"))
+
+	e.comment(7, checkOwner, "stackorder waive policy -- accepted")
+	assert.NotNil(t, vpcPolicy(e, runID).Waiver, "a conversation comment names no commit and waives the head")
+}

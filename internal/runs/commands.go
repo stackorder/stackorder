@@ -73,7 +73,8 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 // pull request as for a comment. Edited and dismissed reviews run nothing.
 // The apply gate reads reviews from GitHub when it runs, so an approving
 // review that asks for an apply counts towards its own gate. An apply asked
-// for in a review of a commit other than the pull request's head is refused.
+// for in a review of a commit other than the pull request's head is refused,
+// and so is a waiver.
 func (s *Service) HandlePullRequestReview(ctx context.Context, ev *gh.PullRequestReviewEvent) error {
 	if ev.Action != "submitted" {
 		return nil
@@ -86,8 +87,8 @@ func (s *Service) HandlePullRequestReview(ctx context.Context, ev *gh.PullReques
 
 // HandlePullRequestReviewComment executes a command in a comment created on
 // a pull request's diff exactly as HandleIssueComment executes one in a
-// conversation comment. An apply asked for on the diff of a commit other
-// than the pull request's head is refused.
+// conversation comment. An apply or waiver asked for on the diff of a commit
+// other than the pull request's head is refused.
 func (s *Service) HandlePullRequestReviewComment(ctx context.Context, ev *gh.PullRequestReviewCommentEvent) error {
 	if ev.Action != "created" {
 		return nil
@@ -192,7 +193,7 @@ func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
 	case cmd.Verb == command.Apply, cmd.Verb == command.BreakGlass:
 		out, err = s.commandApply(ctx, repo, c, pr, cmd, login, req.commit)
 	case cmd.Verb == command.Waive:
-		out, err = s.commandWaive(ctx, repo, c, pr, cmd, login)
+		out, err = s.commandWaive(ctx, repo, c, pr, cmd, login, req.commit)
 	case cmd.Verb == command.Cancel:
 		out, err = s.commandCancel(ctx, repo, pr, cmd, login)
 	case cmd.Verb == command.Unlock:

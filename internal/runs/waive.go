@@ -27,7 +27,7 @@ type waiveTarget struct {
 	waived bool
 }
 
-func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login string) (commandOutcome, error) {
+func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login, commit string) (commandOutcome, error) {
 	refuse := func(reason string) (commandOutcome, error) {
 		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
 		return commandOutcome{reason: reason}, nil
@@ -53,6 +53,8 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 		return refuse("The pull request is closed; reopen it before waiving a check.")
 	case strings.EqualFold(login, pull.User.Login):
 		return refuse(login + " opened this pull request, and nobody may waive a check on their own pull request.")
+	case commit != "" && commit != pull.HeadSHA:
+		return refuse("It was given on " + shortSHA(commit) + ", but the head of the pull request is now " + shortSHA(pull.HeadSHA) + ". Review the head commit and waive the check again.")
 	}
 	owner, _, _ := strings.Cut(repo.FullName, "/")
 	member, err := s.inAnyTeam(ctx, c, owner, teams, login)
