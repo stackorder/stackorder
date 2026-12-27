@@ -6,42 +6,189 @@ import (
 	"strings"
 )
 
-// readSubmodules lists the submodule paths the .gitmodules file at the root declares.
+// readSubmodules lists the submodule paths the .gitmodules file at the root
+// declares, read with git's config syntax. It stops at the first syntax
+// error, where git would refuse the whole file.
 func readSubmodules(fsys *os.Root) []string {
 	data, err := fsys.ReadFile(".gitmodules")
 	if err != nil {
 		return nil
 	}
+	p := &gitConfig{s: strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")}
 	var out []string
-	inSubmodule := false
-	for line := range strings.Lines(string(data)) {
-		line = strings.TrimSpace(line)
+	section, comment := "", false
+	for {
+		c := p.next()
 		switch {
-		case line == "" || line[0] == '#' || line[0] == ';':
-		case line[0] == '[':
-			name, _, _ := strings.Cut(strings.TrimLeft(line[1:], " \t"), "\"")
-			inSubmodule = strings.EqualFold(strings.TrimSpace(name), "submodule")
-		case inSubmodule:
-			key, value, ok := strings.Cut(line, "=")
-			if !ok || !strings.EqualFold(strings.TrimSpace(key), "path") {
-				continue
+		case c == '\n':
+			if p.eof {
+				return out
 			}
-			if p := submodulePath(value); p != "" {
-				out = append(out, p)
+			comment = false
+		case comment || isConfigSpace(c):
+		case c == '#' || c == ';':
+			comment = true
+		case c == '[':
+			var ok bool
+			if section, ok = p.section(); !ok {
+				return out
 			}
+		case isConfigAlpha(c):
+			key, value, ok := p.variable(c)
+			if !ok {
+				return out
+			}
+			if sub, found := strings.CutPrefix(section, "submodule."); found && sub != "" && key == "path" {
+				if dir := submodulePath(value); dir != "" {
+					out = append(out, dir)
+				}
+			}
+		default:
+			return out
 		}
 	}
-	return out
+}
+
+type gitConfig struct {
+	s   string
+	i   int
+	eof bool
+}
+
+func (p *gitConfig) next() byte {
+	if p.i >= len(p.s) {
+		p.eof = true
+		return '\n'
+	}
+	p.i++
+	return p.s[p.i-1]
+}
+
+func (p *gitConfig) section() (string, bool) {
+	var name strings.Builder
+	for {
+		c := p.next()
+		switch {
+		case p.eof:
+			return "", false
+		case c == ']':
+			return name.String(), true
+		case isConfigSpace(c):
+			return p.subsection(name.String(), c)
+		case !isConfigKeyChar(c) && c != '.':
+			return "", false
+		}
+		name.WriteByte(lowerASCII(c))
+	}
+}
+
+func (p *gitConfig) subsection(base string, c byte) (string, bool) {
+	for isConfigSpace(c) {
+		if c == '\n' {
+			return "", false
+		}
+		c = p.next()
+	}
+	if c != '"' {
+		return "", false
+	}
+	name := []byte(base + ".")
+	for {
+		c := p.next()
+		if c == '\\' {
+			c = p.next()
+		} else if c == '"' {
+			break
+		}
+		if c == '\n' {
+			return "", false
+		}
+		name = append(name, c)
+	}
+	return string(name), p.next() == ']'
+}
+
+func (p *gitConfig) variable(c byte) (string, string, bool) {
+	key := []byte{lowerASCII(c)}
+	for {
+		c = p.next()
+		if p.eof || !isConfigKeyChar(c) {
+			break
+		}
+		key = append(key, lowerASCII(c))
+	}
+	for c == ' ' || c == '\t' {
+		c = p.next()
+	}
+	if c == '\n' {
+		return string(key), "", true
+	}
+	if c != '=' {
+		return "", "", false
+	}
+	value, ok := p.value()
+	return string(key), value, ok
+}
+
+func (p *gitConfig) value() (string, bool) {
+	var b strings.Builder
+	quote, comment, space := false, false, 0
+	for {
+		c := p.next()
+		switch {
+		case c == '\n':
+			return b.String(), !quote
+		case comment:
+			continue
+		case isConfigSpace(c) && !quote:
+			if b.Len() > 0 {
+				space++
+			}
+			continue
+		case !quote && (c == ';' || c == '#'):
+			comment = true
+			continue
+		}
+		b.WriteString(strings.Repeat(" ", space))
+		space = 0
+		switch c {
+		case '"':
+			quote = !quote
+			continue
+		case '\\':
+			switch c = p.next(); c {
+			case '\n':
+				continue
+			case 't':
+				c = '\t'
+			case 'b':
+				c = '\b'
+			case 'n':
+				c = '\n'
+			case '\\', '"':
+			default:
+				return "", false
+			}
+		}
+		b.WriteByte(c)
+	}
+}
+
+func isConfigSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+func isConfigAlpha(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
+
+func isConfigKeyChar(c byte) bool { return isConfigAlpha(c) || '0' <= c && c <= '9' || c == '-' }
+
+func lowerASCII(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
 }
 
 func submodulePath(value string) string {
-	value = strings.TrimSpace(value)
-	if rest, ok := strings.CutPrefix(value, "\""); ok {
-		value, _, _ = strings.Cut(rest, "\"")
-	} else if i := strings.IndexAny(value, "#;"); i >= 0 {
-		value = strings.TrimSpace(value[:i])
-	}
-	p := path.Clean(strings.ReplaceAll(value, "\\", "/"))
+	p := path.Clean(value)
 	if value == "" || p == "." || path.IsAbs(p) || p == ".." || strings.HasPrefix(p, "../") {
 		return ""
 	}
