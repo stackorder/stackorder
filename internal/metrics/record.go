@@ -15,7 +15,9 @@ func (r *Registry) RunStatusChanged(repo string, status v1.RunStatus, trigger v1
 	if r == nil {
 		return
 	}
-	r.runs.WithLabelValues(r.repo(repo), string(status), string(trigger), string(mode)).Inc()
+	r.withRepo(repo, func(label string) {
+		r.runs.WithLabelValues(label, string(status), string(trigger), string(mode)).Inc()
+	})
 }
 
 // RunCreated counts one run row of repo created, by trigger and mode.
@@ -23,7 +25,9 @@ func (r *Registry) RunCreated(repo string, trigger v1.Trigger, mode v1.RunMode) 
 	if r == nil {
 		return
 	}
-	r.runsCreated.WithLabelValues(r.repo(repo), string(trigger), string(mode)).Inc()
+	r.withRepo(repo, func(label string) {
+		r.runsCreated.WithLabelValues(label, string(trigger), string(mode)).Inc()
+	})
 }
 
 // StackFinished counts a stack of repo reaching a terminal status and
@@ -32,11 +36,12 @@ func (r *Registry) StackFinished(repo string, mode v1.RunMode, status v1.StackSt
 	if r == nil {
 		return
 	}
-	label := r.repo(repo)
-	r.stackFinished.WithLabelValues(label, string(mode), string(status)).Inc()
-	if d > 0 {
-		r.stackDuration.WithLabelValues(label, string(mode)).Observe(d.Seconds())
-	}
+	r.withRepo(repo, func(label string) {
+		r.stackFinished.WithLabelValues(label, string(mode), string(status)).Inc()
+		if d > 0 {
+			r.stackDuration.WithLabelValues(label, string(mode)).Observe(d.Seconds())
+		}
+	})
 }
 
 // Dispatched counts one workflow_dispatch call to repo and whether GitHub
@@ -49,7 +54,9 @@ func (r *Registry) Dispatched(repo string, mode v1.RunMode, ok bool) {
 	if !ok {
 		result = "error"
 	}
-	r.dispatches.WithLabelValues(r.repo(repo), string(mode), result).Inc()
+	r.withRepo(repo, func(label string) {
+		r.dispatches.WithLabelValues(label, string(mode), result).Inc()
+	})
 }
 
 // SetDriftedStacks sets, for each repository, the number of its stacks

@@ -314,13 +314,15 @@ func (r *Registry) InitRepos(repos ...string) {
 		return
 	}
 	for _, repo := range repos {
-		r.repo(repo)
+		r.withRepo(repo, func(string) {})
 	}
 }
 
-func (r *Registry) repo(name string) string {
+// withRepo calls record under the lock SetDriftedStacks retires repositories under.
+func (r *Registry) withRepo(name string, record func(label string)) {
 	if !r.repoLabel {
-		return ""
+		record("")
+		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -329,7 +331,7 @@ func (r *Registry) repo(name string) string {
 	}
 	r.mark++
 	r.repos[name] = r.mark
-	return name
+	record(name)
 }
 
 // RepoMark returns a mark of the repositories recorded so far. A caller
