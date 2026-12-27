@@ -113,6 +113,8 @@ func TestParse(t *testing.T) {
 			want: &Command{Verb: Waive, Raw: "stackorder waive", Invalid: "Name the check to waive: `stackorder waive <check> [stack…]`."}},
 		{name: "waive with only a reason", body: "stackorder waive -- because", wantOK: true,
 			want: &Command{Verb: Waive, Raw: "stackorder waive -- because", Reason: "because", Invalid: "Name the check to waive: `stackorder waive <check> [stack…]`."}},
+		{name: "waive a check named like an option", body: "stackorder waive --policy stacks/a -- accepted", wantOK: true,
+			want: &Command{Verb: Waive, Check: "--policy", Stacks: []string{"stacks/a"}, Raw: "stackorder waive --policy stacks/a -- accepted", Reason: "accepted"}},
 		{name: "waive with an invalid check name", body: "stackorder waive stacks/prod/vpc", wantOK: true,
 			want: &Command{Verb: Waive, Raw: "stackorder waive stacks/prod/vpc",
 				Invalid: "`stacks/prod/vpc` is not the name of a check, which is 1 to 64 letters, digits, '-', '_' or '.': `stackorder waive <check> [stack…]`."}},
