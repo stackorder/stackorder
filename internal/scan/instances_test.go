@@ -298,6 +298,37 @@ func TestScanBackendConfig(t *testing.T) {
 			warnings: []string{},
 		},
 		{
+			name: "watch globs are repository relative, sorted and unique per instance",
+			files: map[string]string{
+				"config/users.yaml":         "",
+				"stacks/a/main.tf":          "terraform {\n  backend \"s3\" {\n    bucket = \"b\"\n  }\n}\n",
+				"stacks/a/.stackorder.yaml": "backend_config: [\"key={{ .Instance }}.tfstate\"]\nwatch: [../../policies/**/*.json, ../../config/users.yaml]\ninstances:\n  prod: { watch: [../../config/users.yaml, ../../config/prod.yaml] }\n  dev: {}\n",
+			},
+			want: []v1.Stack{
+				{
+					Key: "stacks/a:dev", Path: "stacks/a", Instance: "dev", Backend: &v1.Backend{Type: "s3", Bucket: "b", Key: "dev.tfstate"},
+					Environment: "dev", Tool: v1.ToolTerraform, PlanOutput: "full",
+					Config: &v1.StackConfig{
+						BackendConfig: []string{"key={{ .Instance }}.tfstate"},
+						Watch:         []string{"../../policies/**/*.json", "../../config/users.yaml"},
+						Instances:     v1.Instances{"prod": {Watch: []string{"../../config/users.yaml", "../../config/prod.yaml"}}, "dev": {}},
+					},
+					WatchGlobs: []string{"config/users.yaml", "policies/**/*.json"},
+				},
+				{
+					Key: "stacks/a:prod", Path: "stacks/a", Instance: "prod", Backend: &v1.Backend{Type: "s3", Bucket: "b", Key: "prod.tfstate"},
+					Environment: "prod", Tool: v1.ToolTerraform, PlanOutput: "full",
+					Config: &v1.StackConfig{
+						BackendConfig: []string{"key={{ .Instance }}.tfstate"},
+						Watch:         []string{"../../policies/**/*.json", "../../config/users.yaml"},
+						Instances:     v1.Instances{"prod": {Watch: []string{"../../config/users.yaml", "../../config/prod.yaml"}}, "dev": {}},
+					},
+					WatchGlobs: []string{"config/prod.yaml", "config/users.yaml", "policies/**/*.json"},
+				},
+			},
+			warnings: []string{},
+		},
+		{
 			name: "a JSON backend config file is parsed as HCL JSON",
 			files: map[string]string{
 				"stackorder.yaml":  "version: 1\nbackend_config: [cfg/backend.json]\n",
