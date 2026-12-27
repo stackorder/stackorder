@@ -1571,15 +1571,20 @@ check on the named stacks, or every stack, and refuses a named stack
 without one. `Store.WaiveCheck` inserts one `check_waivers` row (migration
 0031) per verdict, keyed like `checks` and deleted with it, holding who,
 why, the verdict's summary and its `updated_at` as `verdict_at`; the
-insert selects the `checks` row with that `updated_at` and `fail` status,
-so a verdict that changed meanwhile is not waived. `ListChecks`, and with
+insert selects the `checks` row with that `updated_at` and `fail` status
+`FOR UPDATE`, so a verdict that changed meanwhile is not waived and a waiver
+of a newer verdict is never replaced; when the insert matches nothing and
+`GetCheck` finds that verdict waived by another owner meanwhile, the stack
+counts as already waived. `ListChecks`, and with
 it `RunDetail` and the plan view, join a waiver only while `verdict_at`
 equals the check's `updated_at`, so a verdict reported again, which
 `UpsertCheck` stamps with a new `updated_at`, is no longer waived, and a
 new plan run starts with none. Each waiver re-renders the policy check run
 (`report.PolicyCheck`, neutral for a waived failure), audits `waive_check`
-under the qualified stack key and re-renders the plan run; the command
-answers with `report.WaiveReply`.
+under the qualified stack key in the same transaction and re-renders the
+plan run; a stack whose waiver cannot be stored is listed as failed while
+the others are kept and rendered, and the command answers with
+`report.WaiveReply`.
 In `on_merge` repositories `stackorder apply` comments are refused; the
 merge evaluates layers 1 (with the merger), 3, 4 and 5, applies the merge
 commit with the head commit's plans, and releases the locks on completion.
