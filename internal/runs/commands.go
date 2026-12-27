@@ -45,6 +45,7 @@ type commandRequest struct {
 	author gh.User
 	source commandSource
 	commit string
+	review int64
 }
 
 // HandleIssueComment executes a "stackorder …" command posted on a pull
@@ -90,15 +91,21 @@ func (s *Service) HandlePullRequestReview(ctx context.Context, ev *gh.PullReques
 // conversation comment. An apply or waiver asked for on the diff of a commit
 // other than the pull request's head is refused, judged by the commit the
 // comment was written on, since GitHub can move a pending comment forward
-// to a newer commit when its review is submitted.
+// to a newer commit when its review is submitted. A reply in a thread
+// carries the commit the thread started on, so it is judged by the commit
+// of its own review instead.
 func (s *Service) HandlePullRequestReviewComment(ctx context.Context, ev *gh.PullRequestReviewCommentEvent) error {
 	if ev.Action != "created" {
 		return nil
 	}
-	return s.runCommand(ctx, commandRequest{
+	req := commandRequest{
 		ev: &ev.EventCommon, pr: ev.PullRequest.Number, body: ev.Comment.Body, author: ev.Comment.User,
 		source: commandSource{kind: sourceReviewComment, id: ev.Comment.ID}, commit: firstNonEmpty(ev.Comment.OriginalCommitID, ev.Comment.CommitID),
-	})
+	}
+	if ev.Comment.InReplyToID != 0 {
+		req.review = ev.Comment.PullRequestReviewID
+	}
+	return s.runCommand(ctx, req)
 }
 
 func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
@@ -182,7 +189,9 @@ func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
 	}
 	s.react(ctx, c, repo, src, gh.ReactionEyes)
 	var out commandOutcome
+	commit, err := s.commandCommit(ctx, c, repo, req, cmd)
 	switch {
+	case err != nil:
 	case cmd.Invalid != "":
 		s.comment(ctx, repo, pr, refusalText(strings.ReplaceAll(cmd.Raw, "`", ""), cmd.Invalid+" Comment `stackorder help` for the list of commands."))
 		out = commandOutcome{reason: cmd.Invalid}
@@ -193,9 +202,9 @@ func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
 	case cmd.Verb == command.Plan:
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
 	case cmd.Verb == command.Apply, cmd.Verb == command.BreakGlass:
-		out, err = s.commandApply(ctx, repo, c, pr, cmd, login, req.commit)
+		out, err = s.commandApply(ctx, repo, c, pr, cmd, login, commit)
 	case cmd.Verb == command.Waive:
-		out, err = s.commandWaive(ctx, repo, c, pr, cmd, login, req.commit)
+		out, err = s.commandWaive(ctx, repo, c, pr, cmd, login, commit)
 	case cmd.Verb == command.Cancel:
 		out, err = s.commandCancel(ctx, repo, pr, cmd, login)
 	case cmd.Verb == command.Unlock:
@@ -221,6 +230,22 @@ func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
 	}
 	s.audit(ctx, login, "command", target, details)
 	return nil
+}
+
+func (s *Service) commandCommit(ctx context.Context, c *gh.Client, repo store.Repo, req commandRequest, cmd *command.Command) (string, error) {
+	if req.review == 0 || cmd.Invalid != "" || (cmd.Verb != command.Apply && cmd.Verb != command.BreakGlass && cmd.Verb != command.Waive) {
+		return req.commit, nil
+	}
+	reviews, err := c.ListReviews(ctx, repo.FullName, req.pr)
+	if err != nil {
+		return "", fmt.Errorf("runs: reviews of %s#%d: %w", repo.FullName, req.pr, err)
+	}
+	for _, r := range reviews {
+		if r.ID == req.review && r.CommitID != "" {
+			return r.CommitID, nil
+		}
+	}
+	return req.commit, nil
 }
 
 func commandFailure(cmd string, err error) string {
