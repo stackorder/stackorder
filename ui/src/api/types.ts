@@ -169,6 +169,9 @@ export interface StateLockModes {
 /** Whether a run takes the state lock: a boolean for plan and drift, or per-mode values. */
 export type StateLock = boolean | StateLockModes;
 
+/** Stack relative globs of other files a stack or an instance reads. */
+export type WatchList = string[];
+
 /** The stacks that may read the root module outputs of a stack; null readers means not shared. */
 export interface OutputsConfig {
   readers: string[] | null;
@@ -181,7 +184,7 @@ export interface InstanceConfig {
   workspace?: string;
   backend_config?: string[];
   var_files?: string[];
-  watch?: string[];
+  watch?: WatchList;
   env?: EnvConfig;
   plan_output?: string;
   apply?: StackApplyConfig;
@@ -209,7 +212,7 @@ export interface StackConfig {
   instances?: Instances;
   backend_config?: string[];
   var_files?: string[];
-  watch?: string[];
+  watch?: WatchList;
   env?: EnvConfig;
   state_lock_timeout?: LockTimeout;
   state_lock?: StateLock;
