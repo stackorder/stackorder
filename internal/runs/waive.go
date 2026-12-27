@@ -110,12 +110,19 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 	if failure != nil && len(res.Waived)+len(res.Already)+len(res.Changed) == 0 {
 		return commandOutcome{}, failure
 	}
+	settled := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(ctx), renderSettleTimeout)
+	}
 	for _, r := range view.runs {
 		if ids, ok := rendered[r.ID]; ok {
-			s.renderQuiet(ctx, r.ID, renderOpts{stacks: ids})
+			rctx, cancel := settled()
+			s.renderQuiet(rctx, r.ID, renderOpts{stacks: ids})
+			cancel()
 		}
 	}
-	s.comment(ctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, res))
+	rctx, cancel := settled()
+	defer cancel()
+	s.comment(rctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, res))
 	switch {
 	case len(res.Waived) > 0:
 		return commandOutcome{accepted: true}, nil
