@@ -139,7 +139,7 @@ func (s *Service) withoutDeletedStacks(ctx context.Context, repo store.Repo, sha
 			continue
 		}
 		dir := stackDir(st)
-		if dir == "" || !changesUnder(changed, dir) {
+		if !slices.ContainsFunc(changed, func(p string) bool { return strings.HasPrefix(strings.TrimPrefix(p, "./"), dir+"/") }) {
 			kept = append(kept, st.Key)
 			continue
 		}

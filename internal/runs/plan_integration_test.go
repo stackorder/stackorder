@@ -391,30 +391,7 @@ func TestPullRequestCannotNarrowItsAffectedSet(t *testing.T) {
 
 func TestDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T) {
 	const dns = "legacy/dns"
-	for _, deletion := range []string{dns + "/main.tf", "legacy"} {
-		t.Run(deletion, func(t *testing.T) { testDefaultBranchConfigDoesNotBringBackADeletedStack(t, dns, deletion) })
-	}
-}
-
-func testDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T, dns, deletion string) {
-	cfg := baseConfig()
-	cfg.Stacks.Include = []string{dns}
-	e := newEnv(t, cfg)
-	onMain := testGraph(mainSHA)
-	onMain.Stacks = append(onMain.Stacks, v1.Stack{Key: dns, Path: dns, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: dns + ".tfstate"}})
-	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
-	require.NoError(t, err)
-	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
-	require.NoError(t, err)
-
-	e.openPull(7, headSHA)
-	job := e.planJob(7)
-	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
-	require.NoError(t, err)
-	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
-		Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml", deletion, "stacks/staging/vpc/main.tf"}, Config: baseConfig(),
-	})
-	require.NoError(t, err)
+	e, created, resp := uploadWithoutDefaultBranchStack(t, dns, dns+"/main.tf")
 
 	keys := make([]string, 0, len(resp.Affected))
 	for _, a := range resp.Affected {
@@ -430,6 +407,44 @@ func testDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T, dns, del
 	for _, st := range stored.Stacks {
 		assert.NotEqual(t, dns, st.Key, "the run's graph, which becomes the default-branch graph on merge, leaves the deleted stack out")
 	}
+}
+
+func TestDefaultBranchConfigPlansAStackInsideABumpedSubmodule(t *testing.T) {
+	const dns = "legacy/dns"
+	_, _, resp := uploadWithoutDefaultBranchStack(t, dns, "legacy")
+
+	keys := make([]string, 0, len(resp.Affected))
+	for _, a := range resp.Affected {
+		keys = append(keys, a.Key)
+	}
+	assert.ElementsMatch(t, []string{dns, staging}, keys,
+		"the parent repository's contents cannot show a directory inside a submodule, so a stack inside a bumped one is still planned")
+	for _, w := range resp.Warnings {
+		assert.NotContains(t, w, "is recorded as removed")
+	}
+}
+
+func uploadWithoutDefaultBranchStack(t *testing.T, dns, changed string) (*env, *v1.CreateRunResponse, *v1.ResolveResponse) {
+	t.Helper()
+	cfg := baseConfig()
+	cfg.Stacks.Include = []string{dns}
+	e := newEnv(t, cfg)
+	onMain := testGraph(mainSHA)
+	onMain.Stacks = append(onMain.Stacks, v1.Stack{Key: dns, Path: dns, Backend: &v1.Backend{Type: "s3", Bucket: "state", Key: dns + ".tfstate"}})
+	id, _, err := e.st.SaveGraph(e.ctx, repoID, &onMain)
+	require.NoError(t, err)
+	_, err = e.st.SetDefaultGraph(e.ctx, repoID, id)
+	require.NoError(t, err)
+
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
+	require.NoError(t, err)
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
+		Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml", changed, "stacks/staging/vpc/main.tf"}, Config: baseConfig(),
+	})
+	require.NoError(t, err)
+	return e, created, resp
 }
 
 func TestCreateRunBinding(t *testing.T) {
