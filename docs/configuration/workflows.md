@@ -440,6 +440,29 @@ stackorder check \
 
 As a `post-plan.sh` hook, this produces the check `stackorder/policy: stacks/prod/vpc` on every planned stack. The hook runs before `stackorder plan` reports the stack's result, which is what makes the verdict count: once every stack of a pull request's plan run has reported, the run is final and a later verdict from the pull request's jobs is refused. `--details-url` can link to a full report and `--details-file` attaches one. `stackorder check` needs a run id, so skip it when `STACKORDER_RUN_ID` is empty if the hook also runs locally. See the [CLI reference](/reference/cli#check).
 
+#### Waiving a failed check {#waive}
+
+Stackorder does not judge a verdict; the hook does. When the team answerable for a check has reviewed a failure and accepts it for one change, such as a temporary security group rule for a migration in `stacks/prod/vpc`, it can say so on the pull request instead of editing the policy or the hook to let the change through. Name the teams that own each check in the root `stackorder.yaml` on the default branch:
+
+```yaml
+apply:
+  check_owners:
+    policy: [acme/security]
+    cost: [platform-eng]
+```
+
+An active member of an owning team with push permission then comments, on a pull request they did not open:
+
+```text
+stackorder waive policy stacks/prod/vpc -- SEC-7: temporary rule for the migration, removed in #412
+```
+
+The reason follows a lone `--` or goes on the lines below the command, and is required, up to 500 characters. Without stack keys the command covers every stack whose `policy` verdict failed in the plan of the head commit. The server refuses it, in one comment, for a check `apply.check_owners` does not list, a commenter outside its teams, the pull request's author, a closed or merged pull request and a named stack whose plan of the head commit has no failed verdict of the check.
+
+A waived verdict is not rewritten: its status, summary and details stay as the hook reported them, and the waiver is recorded beside them, with who waived it, the reason and the verdict's summary then. The [apply gate](/guide/how-it-works#apply-gate) treats it as passing at layer 4, for `stackorder apply` and for an `on_merge` merge waived before it is merged; every other layer still applies, so a waiver gives no one the right to apply. The check run `stackorder/policy: stacks/prod/vpc` turns `neutral`, titled `Waived by <login>`, so a branch protection rule that requires it accepts it, and the stack's plan check, the sticky comment, the run page and the run's `checks` in the [API](/reference/api#get-run) show the waiver. Each waiver is audited as `waive_check` under the qualified stack key.
+
+A waiver belongs to one plan of one stack and one check. It lapses when the stack is planned again, after a push or a `stackorder plan`, and when the check reports a new verdict for that plan; a new failure has to be waived again. There are no standing exemptions, no waivers by path or by rule and no expiry dates. To apply past every failed check, approvals included, during an incident, see [break-glass applies](./environments-and-authorization#break-glass).
+
 ## Fork pull requests {#forks}
 
 The `pull_request` trigger gives workflows from forks a read-only `GITHUB_TOKEN` and no `id-token` permission. Neither the AWS role nor the Stackorder API is reachable from a fork.
