@@ -358,7 +358,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
-	s.submodules = readSubmodules(fsys)
+	s.submodules = readSubmodules(ctx, abs)
 	s.hcl = &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: s.warn, fail: s.fail, syntax: map[string][]ParseError{}}
 
 	if err := s.walk(ctx); err != nil {
