@@ -58,7 +58,7 @@ type Effective struct {
 	// instance, made repository relative by PlanFileGlob.
 	PlanFiles []string
 	// Watch lists the watch globs of the stack, then of the instance,
-	// cleaned and made repository relative by PlanFileGlob.
+	// cleaned outside their character classes and made repository relative.
 	Watch []string
 	// BackendConfig lists the -backend-config values for init, root first:
 	// "name=value", or a file relative to the repository root.
@@ -598,12 +598,48 @@ func PlanFileGlob(stackPath, pattern string) (string, error) {
 }
 
 func watchGlob(stackPath, pattern string) (string, error) {
-	g, err := PlanFileGlob(stackPath, path.Clean(pattern))
+	var literal, rest []string
+	for _, e := range globElements(pattern) {
+		switch {
+		case len(rest) == 0 && !strings.ContainsAny(e, globChars):
+			literal = append(literal, e)
+		case e != "." && e != "":
+			rest = append(rest, e)
+		}
+	}
+	base, err := PlanFileGlob(stackPath, path.Clean(strings.Join(literal, "/")))
 	if err != nil {
 		return "", fmt.Errorf("%q leaves the repository root", pattern)
 	}
-	return g, nil
+	if base != "." {
+		rest = append([]string{base}, rest...)
+	}
+	return strings.Join(rest, "/"), nil
 }
+
+// globElements splits a glob at the slashes outside its character classes.
+func globElements(pattern string) []string {
+	var out []string
+	start, class := 0, false
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++
+		case '[':
+			class = true
+		case ']':
+			class = false
+		case '/':
+			if !class {
+				out = append(out, pattern[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, pattern[start:])
+}
+
+const globChars = `*?[]{}\`
 
 var globEscaper = strings.NewReplacer("*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`, "{", `\{`, "}", `\}`)
 

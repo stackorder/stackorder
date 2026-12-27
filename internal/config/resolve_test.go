@@ -721,6 +721,14 @@ func TestResolveWatch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"config/users.yaml", "policies/*.json", "x.yaml"}, got.Watch)
 
+	got, err = Resolve(Default(), "stacks/a", &v1.StackConfig{Watch: []string{"../../config/[x/./y].yaml", "../.././config/*/./*.yaml", "*.yaml"}}, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"config/[x/./y].yaml", "config/*/*.yaml", "stacks/a/*.yaml"}, got.Watch)
+
+	got, err = Resolve(Default(), "", &v1.StackConfig{Watch: []string{"./*.yaml"}}, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"*.yaml"}, got.Watch)
+
 	got, err = Resolve(Default(), "stacks/[a]", &v1.StackConfig{Watch: []string{"*.yaml"}}, "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{`stacks/\[a\]/*.yaml`}, got.Watch)
