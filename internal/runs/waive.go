@@ -1,0 +1,149 @@
+package runs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/command"
+	"github.com/stackorder/stackorder/internal/gh"
+	"github.com/stackorder/stackorder/internal/report"
+	"github.com/stackorder/stackorder/internal/store"
+)
+
+const maxWaiverReason = 500
+
+type waiveTarget struct {
+	key   string
+	row   store.RunStack
+	check v1.Check
+}
+
+func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login string) (commandOutcome, error) {
+	refuse := func(reason string) (commandOutcome, error) {
+		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
+		return commandOutcome{reason: reason}, nil
+	}
+	teams := repoConfig(repo).Apply.CheckOwners[cmd.Check]
+	if len(teams) == 0 {
+		return refuse("This repository's default-branch `stackorder.yaml` names no owners of the `" + cmd.Check + "` check in `apply.check_owners`, so nobody can waive it.")
+	}
+	switch n := utf8.RuneCountInString(cmd.Reason); {
+	case n == 0:
+		return refuse("A waiver needs a reason: write it after `--` or on the lines below `" + cmd.String() + "`, in the same comment.")
+	case n > maxWaiverReason:
+		return refuse(fmt.Sprintf("The reason is %d characters long; keep it to %d.", n, maxWaiverReason))
+	}
+	pull, err := c.GetPull(ctx, repo.FullName, pr)
+	if err != nil {
+		return commandOutcome{}, fmt.Errorf("runs: pull request %s#%d: %w", repo.FullName, pr, err)
+	}
+	switch {
+	case pull.Merged || pull.MergedAt != nil:
+		return refuse("The pull request is already merged, so a waiver would change nothing.")
+	case pull.State != gh.IssueOpen:
+		return refuse("The pull request is closed; reopen it before waiving a check.")
+	case strings.EqualFold(login, pull.User.Login):
+		return refuse(login + " opened this pull request, and nobody may waive a check on their own pull request.")
+	}
+	owner, _, _ := strings.Cut(repo.FullName, "/")
+	member, err := s.inAnyTeam(ctx, c, owner, teams, login)
+	if err != nil {
+		var apiErr *gh.APIError
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && !apiErr.RateLimited() {
+			return refuse(membershipRefusal(apiErr, "apply.check_owners") + ".")
+		}
+		return commandOutcome{}, err
+	}
+	if !member {
+		return refuse(fmt.Sprintf("%s is not an active member of %s, which `apply.check_owners` names as the owners of the `%s` check.",
+			login, teamNames(owner, teams), cmd.Check))
+	}
+	view, err := planViewAt(ctx, s.st, repo.ID, pr, pull.HeadSHA)
+	if err != nil {
+		return commandOutcome{}, err
+	}
+	targets, already, refusal := waiveTargets(view, cmd, pull.HeadSHA)
+	if refusal != "" {
+		return refuse(refusal)
+	}
+	var waived, changed []string
+	rendered := map[uuid.UUID][]uuid.UUID{}
+	for _, t := range targets {
+		got, err := s.st.WaiveCheck(ctx, store.CheckWaiver{RunID: t.row.RunID, StackID: t.row.StackID, Name: cmd.Check,
+			WaivedBy: login, Reason: cmd.Reason, VerdictAt: t.check.UpdatedAt})
+		if errors.Is(err, store.ErrConflict) {
+			changed = append(changed, t.key)
+			continue
+		}
+		if err != nil {
+			return commandOutcome{}, storeErr(err, "waive %s on %s", cmd.Check, t.key)
+		}
+		waived = append(waived, t.key)
+		rendered[t.row.RunID] = append(rendered[t.row.RunID], t.row.StackID)
+		s.audit(ctx, login, "waive_check", v1.QualifiedStackKey(repo.FullName, t.key), map[string]any{
+			"repo": repo.FullName, "pr": pr, "sha": pull.HeadSHA, "stack": t.key, "stack_id": t.row.StackID.String(),
+			"run_id": t.row.RunID.String(), "check": cmd.Check, "reason": cmd.Reason, "summary": t.check.Summary,
+		})
+		if run, ok := viewRun(view, t.row.RunID); ok {
+			s.renderPolicyCheck(ctx, run, repo, got)
+		}
+	}
+	for _, r := range view.runs {
+		if ids, ok := rendered[r.ID]; ok {
+			s.renderQuiet(ctx, r.ID, renderOpts{stacks: ids})
+		}
+	}
+	s.comment(ctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, waived, already, changed))
+	if len(waived) == 0 && len(changed) > 0 {
+		return commandOutcome{reason: "the verdicts changed while they were waived: " + strings.Join(changed, ", ")}, nil
+	}
+	return commandOutcome{accepted: true}, nil
+}
+
+func waiveTargets(view planView, cmd *command.Command, head string) (targets []waiveTarget, already []string, refusal string) {
+	at := "the plan of the head commit " + shortSHA(head)
+	if len(view.runs) == 0 {
+		return nil, nil, "No plan exists for the head commit " + shortSHA(head) + ", so it has no verdict to waive; push a commit or comment `stackorder plan`."
+	}
+	keys := cmd.Stacks
+	if len(keys) == 0 {
+		keys = view.keys()
+	}
+	var missing []string
+	for _, key := range keys {
+		rs, ok := view.row(key)
+		i := slices.IndexFunc(rs.Checks, func(c v1.Check) bool { return c.Name == cmd.Check && c.Status == v1.CheckFail })
+		switch {
+		case !ok || i < 0:
+			missing = append(missing, "`"+key+"`")
+		case rs.Checks[i].Waiver != nil:
+			already = append(already, key)
+		default:
+			targets = append(targets, waiveTarget{key: key, row: view.stored[key], check: rs.Checks[i]})
+		}
+	}
+	switch {
+	case len(cmd.Stacks) > 0 && len(missing) > 0:
+		return nil, nil, strings.Join(missing, ", ") + " has no failed `" + cmd.Check + "` verdict in " + at + ", so there is nothing to waive."
+	case len(targets) == 0 && len(already) == 0:
+		return nil, nil, "No stack has a failed `" + cmd.Check + "` verdict in " + at + ", so there is nothing to waive."
+	}
+	return targets, already, ""
+}
+
+func viewRun(view planView, id uuid.UUID) (store.Run, bool) {
+	for _, r := range view.runs {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return store.Run{}, false
+}

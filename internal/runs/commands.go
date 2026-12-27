@@ -63,6 +63,9 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	if cmd.RefreshOnly {
 		details["refresh_only"] = true
 	}
+	if cmd.Check != "" {
+		details["check"] = cmd.Check
+	}
 	if bot {
 		self, err := c.Login(ctx)
 		if err != nil {
@@ -121,6 +124,8 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
 	case cmd.Verb == command.Apply, cmd.Verb == command.BreakGlass:
 		out, err = s.commandApply(ctx, repo, c, pr, cmd, login)
+	case cmd.Verb == command.Waive:
+		out, err = s.commandWaive(ctx, repo, c, pr, cmd, login)
 	case cmd.Verb == command.Cancel:
 		out, err = s.commandCancel(ctx, repo, pr, cmd, login)
 	case cmd.Verb == command.Unlock:
