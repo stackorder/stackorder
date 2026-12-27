@@ -81,13 +81,20 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 	for _, t := range targets {
 		if !t.waived {
 			err := s.waiveTarget(ctx, repo, pr, pull.HeadSHA, login, cmd, t)
-			switch {
-			case errors.Is(err, store.ErrConflict) && s.waivedMeanwhile(ctx, t, cmd.Check):
+			if errors.Is(err, store.ErrConflict) {
+				var meanwhile bool
+				if meanwhile, err = s.waivedMeanwhile(ctx, t, cmd.Check); err != nil {
+					s.log.WarnContext(ctx, "read a waived check", "repo", repo.FullName, "pr", pr, "stack", t.key, "check", cmd.Check, "error", err)
+					res.Unconfirmed = append(res.Unconfirmed, t.key)
+					continue
+				}
+				if !meanwhile {
+					res.Changed = append(res.Changed, t.key)
+					continue
+				}
 				t.waived = true
-			case errors.Is(err, store.ErrConflict):
-				res.Changed = append(res.Changed, t.key)
-				continue
-			case err != nil:
+			}
+			if err != nil {
 				err = storeErr(err, "waive %s on %s", cmd.Check, t.key)
 				s.log.ErrorContext(ctx, "waive check", "repo", repo.FullName, "pr", pr, "stack", t.key, "check", cmd.Check, "error", err)
 				res.Failed = append(res.Failed, t.key)
@@ -107,7 +114,7 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 			res.Unshown = append(res.Unshown, t.key)
 		}
 	}
-	if failure != nil && len(res.Waived)+len(res.Already)+len(res.Changed) == 0 {
+	if failure != nil && len(res.Waived)+len(res.Already)+len(res.Changed)+len(res.Unconfirmed) == 0 {
 		return commandOutcome{}, failure
 	}
 	settled := func() (context.Context, context.CancelFunc) {
@@ -128,6 +135,8 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 		return commandOutcome{accepted: true}, nil
 	case len(res.Failed) > 0:
 		return commandOutcome{reason: "the waivers could not be recorded: " + strings.Join(res.Failed, ", ")}, nil
+	case len(res.Unconfirmed) > 0:
+		return commandOutcome{reason: "the waivers could not be confirmed: " + strings.Join(res.Unconfirmed, ", ")}, nil
 	case len(res.Changed) > 0:
 		return commandOutcome{reason: "the verdicts changed while they were waived: " + strings.Join(res.Changed, ", ")}, nil
 	}
@@ -148,13 +157,12 @@ func (s *Service) waiveTarget(ctx context.Context, repo store.Repo, pr int, sha,
 	})
 }
 
-func (s *Service) waivedMeanwhile(ctx context.Context, t waiveTarget, check string) bool {
+func (s *Service) waivedMeanwhile(ctx context.Context, t waiveTarget, check string) (bool, error) {
 	c, err := s.st.GetCheck(ctx, t.row.RunID, t.row.StackID, check)
 	if err != nil {
-		s.log.WarnContext(ctx, "read a waived check", "stack", t.key, "check", check, "error", err)
-		return false
+		return false, storeErr(err, "read %s on %s", check, t.key)
 	}
-	return c.Waived() && c.UpdatedAt.Equal(t.check.UpdatedAt)
+	return c.Waived() && c.UpdatedAt.Equal(t.check.UpdatedAt), nil
 }
 
 func (s *Service) showWaiver(ctx context.Context, view planView, repo store.Repo, t waiveTarget, check string) bool {
