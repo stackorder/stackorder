@@ -180,7 +180,10 @@ dependencies.
   warning; an explicit `depends_on` to the same target replaces it.
 - Resolution rules the graph package fixes: a changed path belongs to the
   deepest enclosing stack directory only, and affects every workspace of that
-  directory; paths under `.terraform` are ignored; git and registry modules
+  directory; a changed path also changes every stack directory, local module
+  directory and watched file under it, which is how the gitlink path git
+  reports for a submodule bump reaches the modules inside the submodule;
+  paths under `.terraform` are ignored; git and registry modules
   never match changed paths; edge direction is `From` depends on `To`, so
   `To` applies first and `wave(To) < wave(From)`.
 - Server side primary keys are UUIDs (`runs.id`, `stacks.id`, `modules.id`);

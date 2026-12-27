@@ -171,6 +171,17 @@ func deepest(dirs map[string][]string, p string) []string {
 	}
 }
 
+// below lists the keys of the entries of dirs strictly under p, given dirs' sorted keys.
+func below(dirs map[string][]string, sorted []string, p string) []string {
+	prefix := p + "/"
+	var out []string
+	i, _ := slices.BinarySearch(sorted, prefix)
+	for ; i < len(sorted) && strings.HasPrefix(sorted[i], prefix); i++ {
+		out = append(out, dirs[sorted[i]]...)
+	}
+	return out
+}
+
 func uniqueSorted(keys []string) []string {
 	if len(keys) == 0 {
 		return nil

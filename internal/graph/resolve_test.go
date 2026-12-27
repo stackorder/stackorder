@@ -762,6 +762,83 @@ func TestResolveModuleInsideStack(t *testing.T) {
 	}, reasonsByKey(resp))
 }
 
+func TestResolveSubmodulePointer(t *testing.T) {
+	vpc, subnets := localKey("modules/shared/vpc"), localKey("modules/shared/vpc/subnets")
+	db, tool := localKey("vendor/infra/modules/db"), localKey("stacks/app/vendor/tool")
+	extra := localKey("modules/shared-extra")
+	cfg := config.Default()
+	cfg.Environments = map[string]string{"stacks/": "production", "vendor/": "production"}
+	g := newGraph().
+		stacks("stacks/prod/network", "stacks/dev/network", "stacks/app", "stacks/other", "vendor/infra", "vendor/infra/nested").
+		stack(v1.Stack{Key: "stacks/reader", Path: "stacks/reader", WatchPaths: []string{"config/shared/backend.hcl"}}).
+		local("modules/shared/vpc").local("modules/shared/vpc/subnets").local("vendor/infra/modules/db").
+		local("stacks/app/vendor/tool").local("modules/shared-extra").
+		uses("stacks/prod/network", vpc).uses(vpc, subnets).
+		uses("stacks/dev/network", subnets).
+		uses("stacks/other", db).uses("stacks/other", tool).
+		uses("stacks/reader", extra).
+		build()
+	tests := []struct {
+		name         string
+		paths        []string
+		want         map[string][]v1.Reason
+		wantVia      map[string][]string
+		wantWarnings []string
+	}{
+		{
+			name:    "gitlink with modules below it affects every stack that uses them",
+			paths:   []string{"modules/shared"},
+			want:    map[string][]v1.Reason{"stacks/prod/network": reasons(v1.ReasonModule), "stacks/dev/network": reasons(v1.ReasonModule)},
+			wantVia: map[string][]string{"stacks/prod/network": {vpc, subnets}, "stacks/dev/network": {subnets}},
+		},
+		{
+			name:         "gitlink with nothing below it still warns",
+			paths:        []string{"modules/empty"},
+			want:         map[string][]v1.Reason{},
+			wantVia:      map[string][]string{},
+			wantWarnings: []string{"changed path modules/empty is inside no stack or module"},
+		},
+		{
+			name:  "gitlink at a stack directory affects the stack, the stacks below it and the users of its modules",
+			paths: []string{"vendor/infra"},
+			want: map[string][]v1.Reason{
+				"vendor/infra":        reasons(v1.ReasonChanged),
+				"vendor/infra/nested": reasons(v1.ReasonChanged),
+				"stacks/other":        reasons(v1.ReasonModule),
+			},
+			wantVia: map[string][]string{"vendor/infra": nil, "vendor/infra/nested": nil, "stacks/other": {db}},
+		},
+		{
+			name:    "gitlink inside a stack also affects the users of modules below it",
+			paths:   []string{"stacks/app/vendor"},
+			want:    map[string][]v1.Reason{"stacks/app": reasons(v1.ReasonChanged), "stacks/other": reasons(v1.ReasonModule)},
+			wantVia: map[string][]string{"stacks/app": nil, "stacks/other": {tool}},
+		},
+		{
+			name:    "gitlink holding a watched file affects the stack watching it",
+			paths:   []string{"config/shared"},
+			want:    map[string][]v1.Reason{"stacks/reader": reasons(v1.ReasonWatchPath)},
+			wantVia: map[string][]string{"stacks/reader": nil},
+		},
+		{
+			name:         "a sibling whose name starts with the gitlink's is not below it",
+			paths:        []string{"modules/shared-extra/main.tf", "config/share"},
+			want:         map[string][]v1.Reason{"stacks/reader": reasons(v1.ReasonModule)},
+			wantVia:      map[string][]string{"stacks/reader": {extra}},
+			wantWarnings: []string{"changed path config/share is inside no stack or module"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := Resolve(g, Input{Config: cfg, ChangedPaths: tt.paths})
+			require.NoError(t, err)
+			require.Empty(t, cmp.Diff(tt.want, reasonsByKey(resp)), "reasons")
+			require.Empty(t, cmp.Diff(tt.wantVia, viaByKey(resp)), "via")
+			require.Empty(t, cmp.Diff(tt.wantWarnings, resp.Warnings), "warnings")
+		})
+	}
+}
+
 func TestResolveExternal(t *testing.T) {
 	tgw := "acme/network//stacks/prod/tgw"
 	app := "acme/apps//stacks/prod/web"
