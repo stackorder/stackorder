@@ -268,7 +268,7 @@ func cutReason(tokens []string) ([]string, string) {
 
 func checkName(tokens []string) (string, []string, string) {
 	usage := "`" + Waive.Usage() + "`"
-	if len(tokens) == 0 || strings.HasPrefix(tokens[0], "--") {
+	if len(tokens) == 0 {
 		return "", tokens, "Name the check to waive: " + usage + "."
 	}
 	name := strings.Trim(tokens[0], "`")
