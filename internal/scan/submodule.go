@@ -1,20 +1,45 @@
 package scan
 
 import (
+	"context"
 	"os"
 	"path"
 	"strings"
 )
 
-// readSubmodules lists the submodule paths the .gitmodules file at the root
-// declares, read with git's config syntax. It stops at the first syntax
-// error, where git would refuse the whole file.
-func readSubmodules(fsys *os.Root) []string {
+// readSubmodules lists, relative to root, the paths under root of the
+// submodules that the .gitmodules file at the top of root's git work tree
+// declares, or the .gitmodules file in root outside a work tree.
+func readSubmodules(ctx context.Context, root string) []string {
+	top, prefix := root, ""
+	if out, err := runGit(ctx, root, "rev-parse", "--show-toplevel", "--show-prefix"); err == nil {
+		if lines := strings.Split(string(out), "\n"); len(lines) == 3 {
+			top, prefix = lines[0], lines[1]
+		}
+	}
+	fsys, err := os.OpenRoot(top)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = fsys.Close() }()
 	data, err := fsys.ReadFile(".gitmodules")
 	if err != nil {
 		return nil
 	}
-	p := &gitConfig{s: strings.ReplaceAll(strings.TrimPrefix(string(data), "\ufeff"), "\r\n", "\n")}
+	var out []string
+	for _, p := range parseSubmodules(string(data)) {
+		if rel, ok := strings.CutPrefix(p, prefix); ok && rel != "" {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+// parseSubmodules lists the submodule paths a .gitmodules file declares, read
+// with git's config syntax. It stops at the first syntax error, where git
+// would refuse the whole file.
+func parseSubmodules(data string) []string {
+	p := &gitConfig{s: strings.ReplaceAll(strings.TrimPrefix(data, "\ufeff"), "\r\n", "\n")}
 	var out []string
 	section, comment := "", false
 	for {

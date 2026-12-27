@@ -3,8 +3,8 @@ package scan
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +23,11 @@ const (
 
 func newSubmoduleRepo(t *testing.T, calls string) (string, string) {
 	t.Helper()
+	return newSubmoduleRepoIn(t, "", calls)
+}
+
+func newSubmoduleRepoIn(t *testing.T, dir, calls string) (string, string) {
+	t.Helper()
 	isolateGit(t)
 	modules := t.TempDir()
 	gitRun(t, modules, "init", "-q", "-b", "main")
@@ -32,8 +37,8 @@ func newSubmoduleRepo(t *testing.T, calls string) (string, string) {
 
 	origin := t.TempDir()
 	gitRun(t, origin, "init", "-q", "-b", "main")
-	writeFile(t, origin, "stacks/prod/network/main.tf", s3Block("b", "network.tfstate")+calls)
-	gitRun(t, origin, "-c", "protocol.file.allow=always", "submodule", "add", "-q", modules, "modules/shared")
+	writeFile(t, origin, filepath.Join(dir, "stacks/prod/network/main.tf"), s3Block("b", "network.tfstate")+calls)
+	gitRun(t, origin, "-c", "protocol.file.allow=always", "submodule", "add", "-q", modules, path.Join(dir, "modules/shared"))
 	commitAll(t, origin, "add the shared modules")
 
 	clone := filepath.Join(t.TempDir(), "clone")
@@ -74,6 +79,38 @@ func TestScanModuleInsideSubmodule(t *testing.T) {
 	}
 }
 
+func TestScanModuleInsideSubmoduleFromNestedRoot(t *testing.T) {
+	root, _ := newSubmoduleRepoIn(t, "infra", vpcCall)
+	writeFile(t, root, "infra/.gitmodules", "[submodule \"decoy\"]\n\tpath = decoy\n")
+	g, err := Scan(context.Background(), filepath.Join(root, "infra"), Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`stacks/prod/network/main.tf:7: module "vpc": source "../../../modules/shared/vpc" is inside submodule modules/shared, which is not checked out; set submodules on the reusable workflows`}
+	if diff := cmp.Diff(want, g.Warnings); diff != "" {
+		t.Errorf("warnings (-want +got):\n%s", diff)
+	}
+}
+
+func TestReadSubmodulesUnderRoot(t *testing.T) {
+	isolateGit(t)
+	top := t.TempDir()
+	gitRun(t, top, "init", "-q")
+	writeFile(t, top, ".gitmodules", `[submodule "a"]
+	path = infra/modules/shared
+[submodule "b"]
+	path = infrastructure/vendor
+[submodule "c"]
+	path = infra
+[submodule "d"]
+	path = other/infra/x
+`)
+	writeFile(t, top, "infra/main.tf", "")
+	if diff := cmp.Diff([]string{"modules/shared"}, readSubmodules(context.Background(), filepath.Join(top, "infra"))); diff != "" {
+		t.Errorf("readSubmodules (-want +got):\n%s", diff)
+	}
+}
+
 func TestScanMissingModuleInCheckedOutSubmodule(t *testing.T) {
 	root, _ := newSubmoduleRepo(t, "")
 	gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
@@ -110,13 +147,8 @@ func TestReadSubmodules(t *testing.T) {
 [submodule "dot"]
 	path = ./vendor/dot/
 `)
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
 	want := []string{"modules/shared", "vendor/with space", "vendor/policy", "vendor/dot"}
-	if diff := cmp.Diff(want, readSubmodules(r)); diff != "" {
+	if diff := cmp.Diff(want, readSubmodules(context.Background(), root)); diff != "" {
 		t.Errorf("readSubmodules (-want +got):\n%s", diff)
 	}
 }
@@ -165,12 +197,7 @@ func TestReadSubmodulesAsGitReadsThem(t *testing.T) {
 			if len(want) == 0 {
 				t.Fatal("git read no submodule path")
 			}
-			r, err := os.OpenRoot(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = r.Close() }()
-			if diff := cmp.Diff(want, readSubmodules(r)); diff != "" {
+			if diff := cmp.Diff(want, readSubmodules(context.Background(), root)); diff != "" {
 				t.Errorf("readSubmodules (-git +got):\n%s", diff)
 			}
 		})
