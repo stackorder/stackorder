@@ -339,6 +339,8 @@ func migrationLoss(version uint) string {
 		return "drops run_stacks.variant; the checks, the sticky comment and the run page no longer say which plans were requested with stackorder plan --replace or --refresh-only, and the older release records the result of such a plan still in flight as an ordinary plan"
 	case 29:
 		return "drops run_stacks.state_lock; the checks, the sticky comment and the run page no longer say which plans, drift checks and applies failed on a held state lock, or which run probably holds it"
+	case 30:
+		return "no data dropped; drops the runs_open_idx and run_stacks_in_flight_idx indexes, which the older release does not use and the next upgrade re-creates"
 	default:
 		return "drops the tables, columns and indexes this migration added and the data in them; see the rollback table in the upgrades-and-backups guide"
 	}
