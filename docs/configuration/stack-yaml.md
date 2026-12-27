@@ -176,7 +176,7 @@ The file is parsed strictly. It is rejected when it has:
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;
 - an `apply.plan_files` entry that is empty, absolute or not a valid glob, that has a `..` element after its start, that ends in `/`, or that leaves the repository root;
-- a `watch` entry that is empty, absolute or not a valid glob, that has a `..` element after a glob character, that ends in `/`, or that leaves the repository root once cleaned;
+- a `watch` entry that is empty or null, absolute or not a valid glob, that has a `..` element after a glob character, that ends in `/`, or that leaves the repository root once cleaned;
 - an `outputs` or `outputs.readers` key with no value, here or in an instance, an empty `outputs.readers` item, or a reader that is not a valid glob, is not spelled as a stack key, or names a repository other than a literal `owner/repo`;
 - an `env` name that is not a valid variable name or is reserved in any letter case, a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
 - a `state_lock_timeout`, `state_lock` or `refresh` that the [root file refuses](./stackorder-yaml#validation), here or in an instance;

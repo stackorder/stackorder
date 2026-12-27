@@ -136,6 +136,8 @@ func TestYAMLNullsAreRefused(t *testing.T) {
 		{name: "empty reader item", yaml: "outputs:\n  readers:\n    -\n", want: "outputs.readers[0]: no value"},
 		{name: "missing instance outputs", yaml: "instances:\n  blue:\n    outputs:\n", want: "instances.blue.outputs: no value; write { readers: [] }"},
 		{name: "null instance outputs", yaml: "instances:\n  blue: { outputs: ~ }\n  green: {}\n", want: "instances.blue.outputs: no value"},
+		{name: "null watch glob", yaml: "watch: [null]\n", want: "watch[0]: no value"},
+		{name: "empty instance watch item", yaml: "instances:\n  blue:\n    watch:\n      - a.yaml\n      -\n", want: "watch[1]: no value"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

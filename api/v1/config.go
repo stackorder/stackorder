@@ -175,7 +175,7 @@ type StackConfig struct {
 	BackendConfig []string  `json:"backend_config,omitempty" yaml:"backend_config"`
 	VarFiles      []string  `json:"var_files,omitempty" yaml:"var_files"`
 	// Watch lists stack relative globs of other files the stack reads.
-	Watch []string  `json:"watch,omitempty" yaml:"watch"`
+	Watch WatchList `json:"watch,omitempty" yaml:"watch"`
 	Env   EnvConfig `json:"env,omitempty" yaml:"env"`
 	// StateLockTimeout and StateLock replace the root's per run mode.
 	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
@@ -203,7 +203,7 @@ type InstanceConfig struct {
 	Workspace      string            `json:"workspace,omitempty" yaml:"workspace"`
 	BackendConfig  []string          `json:"backend_config,omitempty" yaml:"backend_config"`
 	VarFiles       []string          `json:"var_files,omitempty" yaml:"var_files"`
-	Watch          []string          `json:"watch,omitempty" yaml:"watch"`
+	Watch          WatchList         `json:"watch,omitempty" yaml:"watch"`
 	Env            EnvConfig         `json:"env,omitempty" yaml:"env"`
 	PlanOutput     PlanOutput        `json:"plan_output,omitempty" yaml:"plan_output"`
 	Apply          *StackApplyConfig `json:"apply,omitempty" yaml:"apply"`
@@ -218,6 +218,27 @@ type InstanceConfig struct {
 	// Outputs shares the outputs of the instance; its readers replace
 	// those of the stack and the root.
 	Outputs *OutputsConfig `json:"outputs,omitempty" yaml:"outputs,omitempty"`
+}
+
+// WatchList is the watch setting of a stack or an instance.
+type WatchList []string
+
+// UnmarshalYAML refuses a null item, which yaml.v3 would drop.
+func (w *WatchList) UnmarshalYAML(unmarshal func(any) error) error {
+	var raw []any
+	if err := unmarshal(&raw); err == nil {
+		for i, item := range raw {
+			if item == nil {
+				return fmt.Errorf("watch[%d]: no value", i)
+			}
+		}
+	}
+	var list []string
+	if err := unmarshal(&list); err != nil {
+		return err
+	}
+	*w = list
+	return nil
 }
 
 // OutputsConfig names the stacks that may read the root module outputs of a
