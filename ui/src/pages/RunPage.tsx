@@ -305,13 +305,31 @@ function StackDetails({
             rowKey={(c) => c.name}
             columns={[
               { key: 'name', header: 'Check', render: (c) => c.name },
-              { key: 'status', header: 'Verdict', render: (c) => <StatusBadge status={c.status} /> },
+              {
+                key: 'status',
+                header: 'Verdict',
+                render: (c) => (
+                  <>
+                    <StatusBadge status={c.status} />
+                    {c.waiver && c.status === 'fail' && <span class="check-waiver__by"> waived by {c.waiver.waived_by}</span>}
+                  </>
+                ),
+              },
               {
                 key: 'summary',
                 header: 'Summary',
                 render: (c) => {
                   const href = safeUrl(c.details_url);
-                  return href ? <a href={href}>{c.summary ?? 'details'}</a> : c.summary;
+                  const summary = href ? <a href={href}>{c.summary ?? 'details'}</a> : c.summary;
+                  if (!c.waiver || c.status !== 'fail') return summary;
+                  return (
+                    <>
+                      {summary}
+                      <p class="check-waiver">
+                        Waived with <code>stackorder waive</code>: {c.waiver.reason}
+                      </p>
+                    </>
+                  );
                 },
               },
             ]}
