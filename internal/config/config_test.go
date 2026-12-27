@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -55,6 +56,9 @@ apply:
   break_glass:
     teams: [acme/sre-oncall]
   skip_empty_plans: true
+  check_owners:
+    policy: [acme/security]
+    cost: [platform-eng, finance]
 propagate:
   dependents: false
   cross_repo: plan
@@ -75,6 +79,9 @@ plan_output: summary
 	}
 	if c.Apply.BreakGlass == nil || len(c.Apply.BreakGlass.Teams) != 1 || c.Apply.BreakGlass.Teams[0] != "acme/sre-oncall" {
 		t.Fatalf("apply.break_glass = %+v", c.Apply.BreakGlass)
+	}
+	if want := map[string][]string{"policy": {"acme/security"}, "cost": {"platform-eng", "finance"}}; !reflect.DeepEqual(c.Apply.CheckOwners, want) {
+		t.Fatalf("apply.check_owners = %v, want %v", c.Apply.CheckOwners, want)
 	}
 	if c.Propagate.DependentsEnabled() || c.Propagate.CrossRepo != v1.CrossRepoPlan {
 		t.Fatalf("propagate = %+v", c.Propagate)
@@ -97,16 +104,22 @@ func TestParseErrors(t *testing.T) {
 		"version: 1\ntool: pulumi\n":         "tool",
 		"version: 1\napply:\n  mode: yolo\n": "apply.mode",
 		"version: 1\nplan_output: none\n":    "plan_output",
-		"version: 1\npropagate:\n  cross_repo: apply\n":           "propagate.cross_repo",
-		"version: 1\ndrift:\n  schedule: \"nope\"\n":              "drift.schedule",
-		"version: 1\nunknown_key: true\n":                         "unknown_key",
-		"version: 1\napply:\n  max_parallel: -1\n":                "max_parallel",
-		"version: 1\napply:\n  require_approvals: -1\n":           "require_approvals",
-		"version: 1\nenvironments:\n  \"\": prod\n":               "empty path prefix",
-		"version: 1\napply:\n  break_glass: {}\n":                 "apply.break_glass.teams: name at least one team",
-		"version: 1\napply:\n  break_glass:\n    teams: []\n":     "apply.break_glass.teams: name at least one team",
-		"version: 1\napply:\n  break_glass:\n    teams: [\"\"]\n": "apply.break_glass.teams[0]: empty team",
-		"version: 1\napply:\n  break_glass:\n    users: [a]\n":    "users",
+		"version: 1\npropagate:\n  cross_repo: apply\n":                "propagate.cross_repo",
+		"version: 1\ndrift:\n  schedule: \"nope\"\n":                   "drift.schedule",
+		"version: 1\nunknown_key: true\n":                              "unknown_key",
+		"version: 1\napply:\n  max_parallel: -1\n":                     "max_parallel",
+		"version: 1\napply:\n  require_approvals: -1\n":                "require_approvals",
+		"version: 1\nenvironments:\n  \"\": prod\n":                    "empty path prefix",
+		"version: 1\napply:\n  break_glass: {}\n":                      "apply.break_glass.teams: name at least one team",
+		"version: 1\napply:\n  break_glass:\n    teams: []\n":          "apply.break_glass.teams: name at least one team",
+		"version: 1\napply:\n  break_glass:\n    teams: [\"\"]\n":      "apply.break_glass.teams[0]: empty team",
+		"version: 1\napply:\n  break_glass:\n    users: [a]\n":         "users",
+		"version: 1\napply:\n  check_owners:\n    policy: []\n":        `apply.check_owners["policy"]: name at least one team`,
+		"version: 1\napply:\n  check_owners:\n    policy:\n":           `apply.check_owners["policy"]: name at least one team`,
+		"version: 1\napply:\n  check_owners:\n    policy: [\"\"]\n":    `apply.check_owners["policy"][0]: empty team`,
+		"version: 1\napply:\n  check_owners:\n    \"no space\": [a]\n": `apply.check_owners["no space"]: a check name is 1 to 64 letters`,
+		"version: 1\napply:\n  check_owners:\n    Plan: [a]\n":         `apply.check_owners["Plan"]: names one of the server's own check runs`,
+		"version: 1\napply:\n  check_owners: [a]\n":                    "cannot unmarshal !!seq into map",
 	}
 	for src, want := range cases {
 		_, err := Parse([]byte(src))
@@ -204,5 +217,18 @@ func TestStackKeyRoundTrip(t *testing.T) {
 	repo, key := v1.SplitQualifiedStackKey(v1.QualifiedStackKey("acme/infra", "stacks/a"))
 	if repo != "acme/infra" || key != "stacks/a" {
 		t.Fatal(repo, key)
+	}
+}
+
+func TestCheckNames(t *testing.T) {
+	for name, want := range map[string]bool{"policy": true, "cost.v2": true, "a_b-c": true, "": false, "no space": false, "a/b": false, strings.Repeat("a", 64): true, strings.Repeat("a", 65): false} {
+		if got := ValidCheckName(name); got != want {
+			t.Errorf("ValidCheckName(%q) = %v, want %v", name, got, want)
+		}
+	}
+	for name, want := range map[string]bool{"resolve": true, "PLAN": true, "Apply": true, "policy": false, "plans": false} {
+		if got := ReservedCheckName(name); got != want {
+			t.Errorf("ReservedCheckName(%q) = %v, want %v", name, got, want)
+		}
 	}
 }
