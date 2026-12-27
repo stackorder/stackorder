@@ -100,7 +100,8 @@ type Metrics interface {
 	RepoMark() uint64
 	SetDriftedStacks(byRepo map[string]int, mark uint64)
 	DriftCheckSkipped(reason string)
-	SetLocksHeld(n int)
+	LockMark() uint64
+	SetLocksHeld(n int, mark uint64)
 	SetPendingObjectDeletions(n int)
 	SetPendingRenders(n int)
 	SetRemovedWithResources(n int)
@@ -134,8 +135,11 @@ func (NopMetrics) SetDriftedStacks(map[string]int, uint64) {}
 // DriftCheckSkipped implements Metrics.
 func (NopMetrics) DriftCheckSkipped(string) {}
 
+// LockMark implements Metrics.
+func (NopMetrics) LockMark() uint64 { return 0 }
+
 // SetLocksHeld implements Metrics.
-func (NopMetrics) SetLocksHeld(int) {}
+func (NopMetrics) SetLocksHeld(int, uint64) {}
 
 // SetPendingObjectDeletions implements Metrics.
 func (NopMetrics) SetPendingObjectDeletions(int) {}
@@ -354,12 +358,13 @@ func permanentGitHubError(err error) bool {
 }
 
 func (s *Service) refreshLocksGauge(ctx context.Context) {
+	mark := s.m.LockMark()
 	locks, err := s.st.ListLocks(ctx, 0)
 	if err != nil {
 		s.log.WarnContext(ctx, "count locks", "error", err)
 		return
 	}
-	s.m.SetLocksHeld(len(locks))
+	s.m.SetLocksHeld(len(locks), mark)
 }
 
 func (s *Service) refreshDriftGauge(ctx context.Context) {

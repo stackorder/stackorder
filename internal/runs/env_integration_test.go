@@ -184,7 +184,9 @@ func (m *recMetrics) driftChecksSkipped() map[string]int {
 	return maps.Clone(m.driftSkipped)
 }
 
-func (m *recMetrics) SetLocksHeld(n int) {
+func (m *recMetrics) LockMark() uint64 { return 0 }
+
+func (m *recMetrics) SetLocksHeld(n int, _ uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.locks = n

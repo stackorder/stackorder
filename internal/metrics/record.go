@@ -110,11 +110,37 @@ func (r *Registry) DriftCheckSkipped(reason string) {
 	r.driftSkipped.WithLabelValues(reason).Inc()
 }
 
-// SetLocksHeld sets the number of orchestration locks held.
-func (r *Registry) SetLocksHeld(n int) {
+// LockMark returns a new mark, later than every mark returned before. A
+// caller takes it before counting the locks held and passes it with the
+// count to SetLocksHeld or SetBacklog, so that a count that began before
+// one already set does not overwrite it.
+func (r *Registry) LockMark() uint64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lockSeq++
+	return r.lockSeq
+}
+
+// SetLocksHeld sets the number of orchestration locks held, counted after
+// LockMark returned mark. It does nothing when a count that began later
+// was already set.
+func (r *Registry) SetLocksHeld(n int, mark uint64) {
 	if r == nil {
 		return
 	}
+	r.setLocksHeld(int64(n), mark)
+}
+
+func (r *Registry) setLocksHeld(n int64, mark uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if mark < r.locksSetMark {
+		return
+	}
+	r.locksSetMark = mark
 	r.locksHeld.Set(float64(n))
 }
 
@@ -143,9 +169,10 @@ type modeStatus struct {
 }
 
 // SetBacklog sets the open run, in-flight stack, open dispatch and lock
-// gauges, locks_held included, from one read of the unfinished work. Every
-// mode and status the read can list is set, at 0 when it lists none.
-func (r *Registry) SetBacklog(b Backlog) {
+// gauges from one read of the unfinished work, begun after LockMark
+// returned mark, and sets locks_held as SetLocksHeld does. Every mode and
+// status the read can list is set, at 0 when it lists none.
+func (r *Registry) SetBacklog(b Backlog, mark uint64) {
 	if r == nil {
 		return
 	}
@@ -172,7 +199,7 @@ func (r *Registry) SetBacklog(b Backlog) {
 		r.dispatchesOpen.WithLabelValues(string(mode)).Set(float64(u.Count))
 		r.dispatchOldest.WithLabelValues(string(mode)).Set(u.Oldest.Seconds())
 	}
-	r.locksHeld.Set(float64(b.Locks.Count))
+	r.setLocksHeld(b.Locks.Count, mark)
 	r.lockOldest.Set(b.Locks.Oldest.Seconds())
 }
 

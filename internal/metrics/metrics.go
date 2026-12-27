@@ -76,6 +76,8 @@ type Registry struct {
 	mu           sync.Mutex
 	mark         uint64
 	driftMark    uint64
+	lockSeq      uint64
+	locksSetMark uint64
 	repos        map[string]uint64
 	driftedRepos map[string]struct{}
 
