@@ -62,6 +62,29 @@ describe('RunPage', () => {
     ]);
   });
 
+  it('shows who waived a failed check, and why, beside the verdict', async () => {
+    const waived = clone(run);
+    const eks = waived.stacks?.find((s) => s.key === 'stacks/prod/eks');
+    if (!eks) throw new Error('fixture lacks stacks/prod/eks');
+    eks.checks = [
+      {
+        name: 'policy',
+        status: 'fail',
+        summary: '1 violation',
+        updated_at: '2026-09-28T08:41:12Z',
+        waiver: { waived_by: 'alice', reason: 'SEC-7: temporary rule', summary: '1 violation', waived_at: '2026-09-28T09:00:00Z' },
+      },
+      { name: 'cost', status: 'fail', summary: 'over budget', updated_at: '2026-09-28T08:41:12Z' },
+    ];
+    renderWithApp(page, { url, handler: (c) => (c.path === `/v1/runs/${ids.run}` ? json(waived) : undefined) });
+    fireEvent.click(await screen.findByRole('button', { name: 'Details of stacks/prod/eks' }));
+    const checks = within(screen.getByRole('dialog', { name: 'stacks/prod/eks' })).getByRole('table', { name: 'Checks on stacks/prod/eks' });
+    const [policy, cost] = within(checks).getAllByRole('row').slice(1);
+    expect(policy).toHaveTextContent('waived by alice');
+    expect(policy).toHaveTextContent('1 violationWaived with stackorder waive: SEC-7: temporary rule');
+    expect(cost).not.toHaveTextContent('waived');
+  });
+
   it('shows no break-glass section on an ordinary run', async () => {
     renderWithApp(page, { url });
     await screen.findByRole('heading', { level: 1 });

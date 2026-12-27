@@ -1421,3 +1421,13 @@ label {
   line-height: 1.45;
   white-space: pre;
 }
+
+.check-waiver {
+  margin: 0.25rem 0 0;
+  color: var(--text-muted);
+  white-space: pre-line;
+}
+
+.check-waiver__by {
+  color: var(--text-muted);
+}
