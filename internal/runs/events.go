@@ -421,14 +421,6 @@ func (s *Service) onClosedUnmerged(ctx context.Context, repo store.Repo, pr int,
 	return nil
 }
 
-// HandlePullRequestReview is subscribed so that approvals reach the server
-// promptly, but it changes no state: the apply gate reads reviews from
-// GitHub when a command asks for an apply, so there is nothing to refresh
-// and it returns nil.
-func (s *Service) HandlePullRequestReview(context.Context, *gh.PullRequestReviewEvent) error {
-	return nil
-}
-
 // HandleCheckSuite is subscribed for completeness; check suites carry
 // nothing the server acts on, so it returns nil.
 func (s *Service) HandleCheckSuite(context.Context, *gh.CheckSuiteEvent) error {

@@ -75,6 +75,10 @@ func (f *fakeRuns) HandlePullRequestReview(_ context.Context, ev *gh.PullRequest
 	return f.record("HandlePullRequestReview", ev)
 }
 
+func (f *fakeRuns) HandlePullRequestReviewComment(_ context.Context, ev *gh.PullRequestReviewCommentEvent) error {
+	return f.record("HandlePullRequestReviewComment", ev)
+}
+
 func (f *fakeRuns) HandleIssueComment(_ context.Context, ev *gh.IssueCommentEvent) error {
 	return f.record("HandleIssueComment", ev)
 }
@@ -150,6 +154,11 @@ func TestEveryEventKindHasItsHandler(t *testing.T) {
 		}},
 		{gh.EventPullRequestReview, `{"action":"submitted","review":{"state":"approved"}}`, "HandlePullRequestReview", func(t *testing.T, ev any) {
 			assert.Equal(t, "submitted", ev.(*gh.PullRequestReviewEvent).Action)
+		}},
+		{gh.EventPullRequestReviewComment, `{"action":"created","comment":{"id":4,"body":"stackorder apply"},"pull_request":{"number":12}}`, "HandlePullRequestReviewComment", func(t *testing.T, ev any) {
+			e := ev.(*gh.PullRequestReviewCommentEvent)
+			assert.Equal(t, "stackorder apply", e.Comment.Body)
+			assert.Equal(t, 12, e.PullRequest.Number)
 		}},
 		{gh.EventIssueComment, `{"action":"created","comment":{"body":"stackorder plan"}}`, "HandleIssueComment", func(t *testing.T, ev any) {
 			assert.Equal(t, "stackorder plan", ev.(*gh.IssueCommentEvent).Comment.Body)

@@ -19,6 +19,33 @@ import (
 	"github.com/stackorder/stackorder/internal/store"
 )
 
+const (
+	sourceComment       = "comment"
+	sourceReview        = "review"
+	sourceReviewComment = "review_comment"
+)
+
+type commandSource struct {
+	kind string
+	id   int64
+}
+
+func (src commandSource) claimTarget(repo store.Repo) string {
+	return src.kind + ":" + strconv.FormatInt(repo.ID, 10) + ":" + strconv.FormatInt(src.id, 10)
+}
+
+func (src commandSource) idDetail() string {
+	return src.kind + "_id"
+}
+
+type commandRequest struct {
+	ev     *gh.EventCommon
+	pr     int
+	body   string
+	author gh.User
+	source commandSource
+}
+
 // HandleIssueComment executes a "stackorder …" command posted on a pull
 // request. Commands from users without write access and from GitHub App
 // accounts are ignored and audited, each pull request may issue
@@ -33,15 +60,52 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	if ev.Action != "created" || !ev.IsPullRequest() {
 		return nil
 	}
-	bot := isBot(ev.Comment.User) || isBot(ev.Sender)
-	cmd, ok := command.Parse(ev.Comment.Body)
+	return s.runCommand(ctx, commandRequest{
+		ev: &ev.EventCommon, pr: ev.Issue.Number, body: ev.Comment.Body, author: ev.Comment.User,
+		source: commandSource{kind: sourceComment, id: ev.Comment.ID},
+	})
+}
+
+// HandlePullRequestReview executes a command in the body of a submitted
+// review exactly as HandleIssueComment executes one in a comment. A review
+// has no reactions, so its command gets none; its replies are posted on the
+// pull request as for a comment. Edited and dismissed reviews run nothing.
+// The apply gate reads reviews from GitHub when it runs, so an approving
+// review that asks for an apply counts towards its own gate.
+func (s *Service) HandlePullRequestReview(ctx context.Context, ev *gh.PullRequestReviewEvent) error {
+	if ev.Action != "submitted" {
+		return nil
+	}
+	return s.runCommand(ctx, commandRequest{
+		ev: &ev.EventCommon, pr: ev.PullRequest.Number, body: ev.Review.Body, author: ev.Review.User,
+		source: commandSource{kind: sourceReview, id: ev.Review.ID},
+	})
+}
+
+// HandlePullRequestReviewComment executes a command in a comment created on
+// a pull request's diff exactly as HandleIssueComment executes one in a
+// conversation comment.
+func (s *Service) HandlePullRequestReviewComment(ctx context.Context, ev *gh.PullRequestReviewCommentEvent) error {
+	if ev.Action != "created" {
+		return nil
+	}
+	return s.runCommand(ctx, commandRequest{
+		ev: &ev.EventCommon, pr: ev.PullRequest.Number, body: ev.Comment.Body, author: ev.Comment.User,
+		source: commandSource{kind: sourceReviewComment, id: ev.Comment.ID},
+	})
+}
+
+func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
+	ev, src := req.ev, req.source
+	bot := isBot(req.author) || isBot(ev.Sender)
+	cmd, ok := command.Parse(req.body)
 	if !ok {
-		if bot || !unknownCommand(ev.Comment.Body) {
+		if bot || !unknownCommand(req.body) {
 			return nil
 		}
 		cmd = &command.Command{Verb: command.Help, Raw: "stackorder help"}
 	}
-	repo, ok, err := s.eventRepo(ctx, &ev.EventCommon)
+	repo, ok, err := s.eventRepo(ctx, ev)
 	if err != nil || !ok {
 		return err
 	}
@@ -52,11 +116,11 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 	if err != nil {
 		return err
 	}
-	login := firstNonEmpty(ev.Comment.User.Login, ev.Sender.Login)
-	pr := ev.Issue.Number
+	login := firstNonEmpty(req.author.Login, ev.Sender.Login)
+	pr := req.pr
 	target := repo.FullName
 	prDetail := strconv.Itoa(pr)
-	details := map[string]any{"repo": repo.FullName, "pr": pr, "verb": string(cmd.Verb), "stacks": cmd.Stacks, "comment_id": ev.Comment.ID}
+	details := map[string]any{"repo": repo.FullName, "pr": pr, "verb": string(cmd.Verb), "stacks": cmd.Stacks, "source": src.kind, src.idDetail(): src.id}
 	if len(cmd.Replace) > 0 {
 		details["replace"] = cmd.Replace
 	}
@@ -71,7 +135,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		if err != nil {
 			return fmt.Errorf("runs: own login on %s: %w", repo.FullName, err)
 		}
-		if strings.EqualFold(ev.Comment.User.Login, self) || strings.EqualFold(ev.Sender.Login, self) {
+		if strings.EqualFold(req.author.Login, self) || strings.EqualFold(ev.Sender.Login, self) {
 			return nil
 		}
 		s.m.CommandReceived(string(cmd.Verb), false)
@@ -87,7 +151,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		s.audit(ctx, login, "command_ignored", target, withDetail(details, "reason", "no write permission"))
 		return nil
 	}
-	first, err := s.claimComment(ctx, repo, ev.Comment.ID)
+	first, err := s.claimCommand(ctx, repo, src)
 	if err != nil || !first {
 		return err
 	}
@@ -110,7 +174,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		}
 		return nil
 	}
-	s.react(ctx, c, repo, ev.Comment.ID, gh.ReactionEyes)
+	s.react(ctx, c, repo, src, gh.ReactionEyes)
 	var out commandOutcome
 	switch {
 	case cmd.Invalid != "":
@@ -139,7 +203,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		return nil
 	}
 	if out.dispatched {
-		s.react(ctx, c, repo, ev.Comment.ID, gh.ReactionRocket)
+		s.react(ctx, c, repo, src, gh.ReactionRocket)
 	}
 	s.m.CommandReceived(string(cmd.Verb), out.accepted)
 	details = withDetail(details, "accepted", out.accepted)
@@ -201,8 +265,8 @@ func unknownCommand(body string) bool {
 	return false
 }
 
-func (s *Service) claimComment(ctx context.Context, repo store.Repo, commentID int64) (bool, error) {
-	target := "comment:" + strconv.FormatInt(repo.ID, 10) + ":" + strconv.FormatInt(commentID, 10)
+func (s *Service) claimCommand(ctx context.Context, repo store.Repo, src commandSource) (bool, error) {
+	target := src.claimTarget(repo)
 	first := false
 	err := s.st.InTx(ctx, func(tx *store.Store) error {
 		if err := tx.LockKey(ctx, target); err != nil {
@@ -217,14 +281,23 @@ func (s *Service) claimComment(ctx context.Context, repo store.Repo, commentID i
 		return err
 	})
 	if err != nil {
-		return false, storeErr(err, "claim comment %d", commentID)
+		return false, storeErr(err, "claim %s %d", src.kind, src.id)
 	}
 	return first, nil
 }
 
-func (s *Service) react(ctx context.Context, c *gh.Client, repo store.Repo, commentID int64, content string) {
-	if err := c.CreateReaction(ctx, repo.FullName, commentID, content); err != nil {
-		s.log.WarnContext(ctx, "react to comment", "repo", repo.FullName, "comment_id", commentID, "error", err)
+func (s *Service) react(ctx context.Context, c *gh.Client, repo store.Repo, src commandSource, content string) {
+	var err error
+	switch src.kind {
+	case sourceComment:
+		err = c.CreateReaction(ctx, repo.FullName, src.id, content)
+	case sourceReviewComment:
+		err = c.CreateReviewCommentReaction(ctx, repo.FullName, src.id, content)
+	default:
+		return
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "react to command", "repo", repo.FullName, "source", src.kind, "id", src.id, "error", err)
 	}
 }
 

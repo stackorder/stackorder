@@ -15,6 +15,7 @@ var (
 		EventRepository,
 		EventPullRequest,
 		EventPullRequestReview,
+		EventPullRequestReviewComment,
 		EventIssueComment,
 		EventPush,
 		EventCheckRun,
