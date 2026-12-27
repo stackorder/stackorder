@@ -138,6 +138,7 @@ func TestReadSubmodulesAsGitReadsThem(t *testing.T) {
 		{name: "written by git config", write: written},
 		{name: "legacy section name", content: "[submodule.vendor]\n\tpath = vendor/legacy\n"},
 		{name: "variable on the section line", content: "[submodule \"inline\"] path = vendor/inline\n"},
+		{name: "literal whitespace inside an unquoted value", content: "[submodule \"w\"]\n\tpath = vendor/tab\there  and\t spaces \t\n"},
 		{name: "continued and partly quoted value", content: "[submodule \"x\"]\n\tpath = vendor/\\\n  \"part ly\"quoted  # comment\n"},
 		{name: "escaped quote in the subsection", content: "[submodule \"a \\\"b\\\" c\"]\n\tpath = vendor/sub\n"},
 		{name: "submodule section without a name", content: "[submodule]\n\tpath = vendor/none\n[submodule \"y\"]\n\tPATH=vendor/y\n"},
