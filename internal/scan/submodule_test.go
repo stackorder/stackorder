@@ -127,34 +127,43 @@ func moduleKeys(g *v1.Graph) []string {
 }
 
 func TestSubmoduleBumpAffectsTheStacksUsingItsModules(t *testing.T) {
-	root, modules := newSubmoduleRepo(t, vpcCall)
-	gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
-	writeFile(t, modules, "vpc/main.tf", "# vpc changed\n")
-	commitAll(t, modules, "change the vpc module")
-	gitRun(t, root, "checkout", "-q", "-b", "bump")
-	gitRun(t, filepath.Join(root, "modules", "shared"), "-c", "protocol.file.allow=always", "pull", "-q", "--ff-only", "origin", "main")
-	commitAll(t, root, "bump the shared modules")
+	for _, ignore := range []string{"", "all"} {
+		t.Run("ignore="+ignore, func(t *testing.T) {
+			root, modules := newSubmoduleRepo(t, vpcCall)
+			gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+			if ignore != "" {
+				gitRun(t, root, "config", "-f", ".gitmodules", "submodule.modules/shared.ignore", ignore)
+				commitAll(t, root, "ignore the shared modules")
+			}
+			writeFile(t, modules, "vpc/main.tf", "# vpc changed\n")
+			commitAll(t, modules, "change the vpc module")
+			gitRun(t, root, "checkout", "-q", "-b", "bump")
+			gitRun(t, filepath.Join(root, "modules", "shared"), "-c", "protocol.file.allow=always", "pull", "-q", "--ff-only", "origin", "main")
+			gitRun(t, root, "add", "-f", "modules/shared")
+			gitRun(t, root, "commit", "-q", "--no-gpg-sign", "-m", "bump the shared modules")
 
-	got, err := ChangedPaths(context.Background(), root, "main", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if diff := cmp.Diff([]string{"modules/shared"}, got); diff != "" {
-		t.Errorf("ChangedPaths (-want +got):\n%s", diff)
-	}
-	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := graph.Resolve(g, graph.Input{ChangedPaths: got})
-	if err != nil {
-		t.Fatal(err)
-	}
-	affected := map[string][]v1.Reason{}
-	for _, a := range res.Affected {
-		affected[a.Key] = a.Reasons
-	}
-	if diff := cmp.Diff(map[string][]v1.Reason{"stacks/prod/network": {v1.ReasonModule}}, affected); diff != "" {
-		t.Errorf("affected (-want +got):\n%s", diff)
+			got, err := ChangedPaths(context.Background(), root, "main", "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if diff := cmp.Diff([]string{"modules/shared"}, got); diff != "" {
+				t.Errorf("ChangedPaths (-want +got):\n%s", diff)
+			}
+			g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := graph.Resolve(g, graph.Input{ChangedPaths: got})
+			if err != nil {
+				t.Fatal(err)
+			}
+			affected := map[string][]v1.Reason{}
+			for _, a := range res.Affected {
+				affected[a.Key] = a.Reasons
+			}
+			if diff := cmp.Diff(map[string][]v1.Reason{"stacks/prod/network": {v1.ReasonModule}}, affected); diff != "" {
+				t.Errorf("affected (-want +got):\n%s", diff)
+			}
+		})
 	}
 }

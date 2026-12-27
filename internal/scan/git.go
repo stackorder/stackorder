@@ -21,12 +21,14 @@ var diffArgs = []string{"diff", "--name-only", "--no-renames", "--no-color", "--
 // ChangedPaths lists the repository relative paths that changed between the
 // merge base of base and head and head itself, as "git diff base...head"
 // reports them. A rename reports both the old and the new path. The result is
-// sorted, de-duplicated and slash separated.
+// sorted, de-duplicated and slash separated. A submodule moved to another
+// commit is reported by its path even when the submodule's ignore setting
+// would hide it from "git diff".
 func ChangedPaths(ctx context.Context, root, base, head string) ([]string, error) {
 	if err := checkRevisions(base, head); err != nil {
 		return nil, err
 	}
-	out, err := runGit(ctx, root, append(slices.Clone(diffArgs), base+"..."+head, "--")...)
+	out, err := runGit(ctx, root, append(slices.Clone(diffArgs), "--ignore-submodules=none", base+"..."+head, "--")...)
 	if err != nil {
 		return nil, err
 	}
