@@ -18,6 +18,7 @@ apply:
   allowed_teams: [platform-prod]          # replaces the root list for this stack
   plan_files: [build/*.zip]               # files the plan job builds that the apply needs
 plan_output: summary                      # this stack's plans hold secrets
+watch: [../../config/users.yaml]          # a file the stack reads with file()
 ignore_inferred: [stacks/legacy/dns]      # suppress a remote_state edge
 outputs:
   readers: [stacks/prod/eks]              # stacks that may read this stack's outputs
@@ -48,6 +49,7 @@ instances:
 | `workspace` | string | none | The Terraform workspace the CLI selects after `init`. On a stack with instances it is a template, such as `"{{ .Instance }}"`. On a stack without instances, a workspace other than `default` makes the stack one instance of that name; `default`, or a value that renders empty, is the same as none. |
 | `backend_config` | list of strings | `[]` | `-backend-config` values for `init`, after the root's: `name=value`, or a file relative to the repository root. See [`backend_config`](./instances#backend-config). |
 | `var_files` | list of paths | `[]` | `-var-file` values for plans, after the root's, relative to the stack directory. See [`var_files`](./instances#var-files). |
+| `watch` | list of globs | `[]` | Other files the stack reads, such as the argument of a `file()`, `templatefile()` or `fileset()` call outside its directory, relative to the stack directory. A change to a matching file affects the stack. See [Watching other files](#watch). |
 | `env` | map of name to string or `{plan, apply, drift}` | `{}` | Environment variables for the tool and the hooks, over the root's. See [`env`](./instances#env). |
 | `tool` | `terraform` or `tofu` | root `tool` | The binary this stack runs with, and the files the scanner reads in its directory and its local modules: see [`tool`](./stackorder-yaml#top-level). |
 | `tool_version` | string | root `tool_version`, else the version the stack declares | The tool version for this stack's plans and drift checks. Without it, and without a root `tool_version`, the stack plans with the version its nearest `.terraform-version` (`.opentofu-version`) or `.tool-versions` names, else with its `required_version`, else with the workflow's `tool-version`; see the [order of precedence](/guide/how-it-works#tool-version). An apply installs the [version that made the plan](/guide/how-it-works#tool-version). |
@@ -61,7 +63,7 @@ instances:
 | `ignore_inferred` | list of stack keys | `[]` | Inferred `reads_state` edges to suppress. Each suppressed edge is reported as a warning by the scan. Entries may be templates. |
 | `outputs` | `readers` and `sensitive` | root `outputs` | The stacks that may read this stack's root-module outputs through the server, and whether sensitive outputs are served. `readers` set here, `[]` included, replaces the root list. The server reads it from the default branch. See [Shared outputs](./outputs). |
 
-An entry of the `instances` map may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs` for that instance.
+An entry of the `instances` map may set `environment`, `workspace`, `backend_config`, `var_files`, `watch`, `env`, `plan_output`, `apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs` for that instance.
 
 ## `depends_on` entries {#depends-on}
 
@@ -97,11 +99,31 @@ For each stack, and for each instance of a stack with instances, the effective s
 | `env` | Per variable name, the instance's value, else the stack's, else the root's. |
 | `state_lock_timeout`, `state_lock` | Per mode, the instance's value, else the stack's, else the root's, else `5m` and `true`. In the object form `drift` falls back to the `plan` value of the same level. |
 | `refresh` | The instance's, else the stack's, else the root's, else `true`; drift checks always refresh. |
-| `depends_on`, `ignore_inferred`, `apply.plan_files` | The stack's list followed by the instance's; the root file has no equivalent. |
+| `depends_on`, `ignore_inferred`, `apply.plan_files`, `watch` | The stack's list followed by the instance's; the root file has no equivalent. |
 | `outputs.readers` | The list of the most specific level that sets one, `[]` included: the instance's, else the stack's, else the root list. Unset everywhere, the outputs are not shared. |
 | `outputs.sensitive` | The instance's value, else the stack's, else the root value, else `withhold`. |
 
 A run that touches several stacks requires the commenter to satisfy **every** affected stack's `allowed_teams`. To apply a subset, name it: `stackorder apply stacks/staging/vpc`. A subset still follows the dependency order of the affected stacks, so when teams split an apply, the team allowed to apply a stack applies it before the stacks that depend on it. For a directory with [instances](./instances), name each instance, as in `stackorder apply infra/app:production`: a bare directory path names no stack, and the apply is refused.
+
+## Watching other files {#watch}
+
+A stack is affected by a change in its directory, in a local module it uses, and in the [files it reads](./instances#change-detection) through `backend_config`, `var_files`, its version file and symbolic links. Stackorder does not read the arguments of `file()`, `templatefile()` or `fileset()` from the code, because a path built from `path.module` and variables cannot be known without evaluating it. A stack that reads such a file outside its directory lists it in `watch`:
+
+```hcl
+locals {
+  users = yamldecode(file("${path.module}/../../config/users.yaml"))
+}
+```
+
+```yaml
+watch:
+  - ../../config/users.yaml
+  - ../../policies/**/*.json
+```
+
+A changed path that matches a `watch` glob affects the stack with the reason `watch_path`, as a changed var file does, and so does a matching file the pull request adds or deletes. A file inside another stack's directory, such as `stacks/shared/users.yaml`, affects both that stack and the stack that watches it. A file in the stack's own directory already affects it, and `stacks.ignore` applies first, so a watched `README.md` is still ignored. Git reports a submodule moved to another commit by the submodule's path alone, so the stack is affected when that path is one of the glob's leading directories without glob characters, such as a submodule at `config` for `../../config/*.yaml` in `stacks/prod/iam`. When a wildcard comes first, as in `../../vendor/*/users.yaml` with a submodule at `vendor/shared`, also list the submodule's path, `../../vendor/shared`.
+
+A glob is relative to the stack directory and uses the [glob syntax](./stackorder-yaml#globs) of the root file, with `**` for any number of directories. It may start with `..` elements, but not leave the repository root or end in `/`, and it is not a template; an instance adds its own globs to the stack's. A local module that reads a file outside its directory is covered by listing the file in the `watch` of each stack that uses the module. The API lists the repository-relative globs as the stack's `watch_globs`.
 
 ## Files the apply needs {#plan-files}
 
@@ -152,7 +174,7 @@ The file is parsed strictly. It is rejected when it has:
 - an instance name that is not a letter or digit followed by letters, digits, `.`, `_` and `-`, is longer than 64 characters, or is `default` in any letter case, a null item in the `instances` list, or an instance listed twice;
 - a `backend_config` entry that is empty, has no name before `=`, or is an absolute file;
 - a `var_files` entry that is empty or absolute;
-- an `apply.plan_files` entry that is empty, absolute or not a valid glob, that has a `..` element after its start, that ends in `/`, or that leaves the repository root;
+- an `apply.plan_files` or `watch` entry that is empty, absolute or not a valid glob, that has a `..` element after its start, that ends in `/`, or that leaves the repository root;
 - an `outputs` or `outputs.readers` key with no value, here or in an instance, an empty `outputs.readers` item, or a reader that is not a valid glob, is not spelled as a stack key, or names a repository other than a literal `owner/repo`;
 - an `env` name that is not a valid variable name or is reserved in any letter case, a null `env` value, an `env` object with a key other than `plan`, `apply` and `drift`, or one with none of them;
 - a `state_lock_timeout`, `state_lock` or `refresh` that the [root file refuses](./stackorder-yaml#validation), here or in an instance;
