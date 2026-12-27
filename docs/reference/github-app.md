@@ -115,6 +115,7 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 - Each pull request may send 10 commands a minute, counted from the audit log. The first command over the limit gets a comment asking to wait.
 - The App adds an eyes reaction when it accepts a command and a rocket when it dispatches, so a dropped command is visible. For an apply it then posts the apply comment under the command, edits it as the apply runs, and replies when the apply finishes, whether it succeeded or failed. Every refusal is a comment with the reason. GitHub has no reactions on a review, so a command in a review body gets none, only these comments.
 - An approving review that carries `stackorder apply` counts towards [`apply.require_approvals`](/configuration/stackorder-yaml#apply) and `apply.require_codeowner_review` for the commit it approves, since the gate reads the reviews from GitHub when it runs; `apply.four_eyes` still refuses the command when the reviewer opened the pull request.
+- A review and a comment on the diff are written on a commit. `stackorder apply` or `stackorder break-glass` in one written on a commit other than the pull request's head is refused, naming both commits, so a push after the review cannot be deployed on the reviewer's command; review the head commit and ask again.
 - A comment or review runs at most once, however often GitHub delivers it. A command that fails part way is answered with a comment asking for it to be posted again.
 
 ### Plan variants {#plan-variants}
