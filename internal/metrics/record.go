@@ -64,11 +64,18 @@ func (r *Registry) Dispatched(repo string, mode v1.RunMode, ok bool) {
 // repository, read after RepoMark returned mark: a repository it leaves out
 // stops being exported, by the drifted gauge and, unless recorded after
 // mark, by the run, stack and dispatch metrics, until it is recorded again.
-// Without the repo label it sets their sum.
+// It does nothing when a read that began later, with a later mark, was
+// already set. Without the repo label it sets their sum.
 func (r *Registry) SetDriftedStacks(byRepo map[string]int, mark uint64) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if mark < r.driftMark {
+		return
+	}
+	r.driftMark = mark
 	if !r.repoLabel {
 		total := 0
 		for _, n := range byRepo {
@@ -77,8 +84,6 @@ func (r *Registry) SetDriftedStacks(byRepo map[string]int, mark uint64) {
 		r.driftedStacks.WithLabelValues("").Set(float64(total))
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	for repo := range r.driftedRepos {
 		if _, ok := byRepo[repo]; !ok {
 			r.driftedStacks.DeleteLabelValues(repo)

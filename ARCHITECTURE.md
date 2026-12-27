@@ -2079,7 +2079,8 @@ belongs to, never a value from a webhook or a runner, so it is bounded by the
 repositories the server stores; `drifted_stacks` is set per repository from
 `Store.RepoSummaries`, and a repository a later read no longer lists is
 deleted from it and from the run, stack and dispatch vectors; a rename reads
-it again. `STACKORDER_METRICS_REPO_LABEL=false` records `repo`
+it again, and a read that began before one already set is discarded, so an
+overlapping older read cannot restore the old name. `STACKORDER_METRICS_REPO_LABEL=false` records `repo`
 as the empty string. Counters with a closed label set are exported at `0` from
 start-up so `increase()` sees the first failure after the first scrape:
 `metrics.New` creates the command series, the server's start-up has

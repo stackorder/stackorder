@@ -73,6 +73,7 @@ type Registry struct {
 	repoLabel    bool
 	mu           sync.Mutex
 	mark         uint64
+	driftMark    uint64
 	repos        map[string]uint64
 	driftedRepos map[string]struct{}
 
@@ -334,16 +335,19 @@ func (r *Registry) withRepo(name string, record func(label string)) {
 	record(name)
 }
 
-// RepoMark returns a mark of the repositories recorded so far. A caller
-// takes it before reading the stored repositories and passes it with what
-// it read to SetDriftedStacks, so that a repository recorded after the read
-// began is not retired for being missing from it.
+// RepoMark returns a new mark, later than every repository recorded so far
+// and every mark returned before. A caller takes it before reading the
+// stored repositories and passes it with what it read to SetDriftedStacks,
+// so that a repository recorded after the read began is not retired for
+// being missing from it, and a read that began before one already set is
+// discarded.
 func (r *Registry) RepoMark() uint64 {
-	if r == nil || !r.repoLabel {
+	if r == nil {
 		return 0
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.mark++
 	return r.mark
 }
 
