@@ -69,8 +69,11 @@ func TestReviewBodyCommandCountsItsOwnApproval(t *testing.T) {
 	assert.NotContains(t, accepted[0].Details, "comment_id")
 	assert.Empty(t, e.gh.Reactions(ev.Review.ID), "a review has no reactions")
 
+	audited, replies := len(e.audit("command")), len(e.comments(7))
 	require.NoError(t, e.svc.HandlePullRequestReview(e.ctx, ev))
 	assert.Equal(t, 1, e.applyRunCount(7), "a redelivered review runs its command once")
+	assert.Len(t, e.audit("command"), audited, "a redelivered review is not audited again")
+	assert.Len(t, e.comments(7), replies, "a redelivered review gets no reply")
 }
 
 func TestReviewApplyOnStaleCommitRefused(t *testing.T) {
