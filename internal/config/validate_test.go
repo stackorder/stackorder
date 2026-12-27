@@ -188,6 +188,11 @@ func TestParseStackValidation(t *testing.T) {
 		{name: "invalid plan_files glob", src: "apply: { plan_files: [\"build/[a.zip\"] }\n", want: []string{`apply.plan_files[0]: "build/[a.zip" is not a valid glob`}},
 		{name: "plan_files glob with an inner ..", src: "apply: { plan_files: [build/../../x] }\n", want: []string{`apply.plan_files[0]: "build/../../x" may use .. only at its start`}},
 		{name: "directory-only plan_files glob", src: "apply: { plan_files: [build/*/] }\n", want: []string{`apply.plan_files[0]: "build/*/" matches only directories, and only files are archived`}},
+		{name: "empty watch glob", src: "watch: [\"\"]\n", want: []string{"watch[0]: empty glob"}},
+		{name: "absolute watch glob", src: "watch: [/etc/users.yaml]\n", want: []string{`watch[0]: "/etc/users.yaml" must be a stack relative glob`}},
+		{name: "invalid watch glob", src: "watch: [\"../config/[a.yaml\"]\n", want: []string{`watch[0]: "../config/[a.yaml" is not a valid glob`}},
+		{name: "watch glob with an inner ..", src: "watch: [config/../../x]\n", want: []string{`watch[0]: "config/../../x" may use .. only at its start`}},
+		{name: "directory-only watch glob", src: "watch: [../config/]\n", want: []string{`watch[0]: "../config/" matches only directories, and only changed files are matched`}},
 		{
 			name: "instance overrides are validated with their key",
 			src: `instances:
@@ -196,6 +201,7 @@ func TestParseStackValidation(t *testing.T) {
     workspace: "a b"
     backend_config: [""]
     var_files: [/abs.tfvars]
+    watch: [/abs.yaml]
     env: { ACTIONS_X: y }
     plan_output: none
     apply: { allowed_teams: [""], plan_files: [""] }
@@ -209,6 +215,7 @@ func TestParseStackValidation(t *testing.T) {
 				`instances.prod.workspace: "a b" contains invalid characters`,
 				"instances.prod.backend_config[0]: empty entry",
 				"instances.prod.var_files[0]:",
+				`instances.prod.watch[0]: "/abs.yaml" must be a stack relative glob`,
 				"instances.prod.env.ACTIONS_X:",
 				`instances.prod.plan_output: "none"`,
 				"instances.prod.apply.allowed_teams[0]: empty team",
@@ -242,6 +249,7 @@ func TestParseStackAccepts(t *testing.T) {
 		"env string and object":              "env:\n  TF_VAR_a: \"{{ upper .Instance }}\"\n  _b: { plan: x, drift: \"\" }\n",
 		"state lock settings":                "state_lock_timeout: { plan: 90s, apply: 0 }\nstate_lock: false\ninstances:\n  a: { state_lock_timeout: 1h, state_lock: { drift: true, apply: true } }\n",
 		"plan_files globs":                   "apply:\n  plan_files: [build/*.zip, \"../shared/**/*.zip\", ./out.json]\n",
+		"watch globs":                        "watch: [../../config/users.yaml, \"../../policies/**/*.json\", ./templates/*.tftpl]\ninstances:\n  prod: { watch: [../prod.yaml] }\n",
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {

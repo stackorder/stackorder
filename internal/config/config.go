@@ -302,6 +302,7 @@ func ValidateStack(s *v1.StackConfig) error {
 	}
 	validateBackendConfig(add, "backend_config", s.BackendConfig)
 	validateVarFiles(add, "var_files", s.VarFiles)
+	validateWatch(add, "watch", s.Watch)
 	validateEnv(add, "env", s.Env)
 	validateStateLock(add, "", s.StateLockTimeout, s.StateLock)
 	validateOutputs(add, "outputs.", s.Outputs)

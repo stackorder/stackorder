@@ -192,6 +192,14 @@ func validateVarFiles(add addFunc, key string, values []string) {
 }
 
 func validatePlanFiles(add addFunc, key string, patterns []string) {
+	validateStackGlobs(add, key, patterns, "only files are archived")
+}
+
+func validateWatch(add addFunc, key string, patterns []string) {
+	validateStackGlobs(add, key, patterns, "only changed files are matched")
+}
+
+func validateStackGlobs(add addFunc, key string, patterns []string, filesOnly string) {
 	for i, p := range patterns {
 		k := fmt.Sprintf("%s[%d]", key, i)
 		switch {
@@ -204,7 +212,7 @@ func validatePlanFiles(add addFunc, key string, patterns []string) {
 		case innerParent(p):
 			add("%s: %q may use .. only at its start", k, p)
 		case strings.HasSuffix(p, "/"):
-			add("%s: %q matches only directories, and only files are archived", k, p)
+			add("%s: %q matches only directories, and %s", k, p, filesOnly)
 		}
 	}
 }
@@ -243,6 +251,7 @@ func validateInstance(add addFunc, prefix string, ic v1.InstanceConfig) {
 	validateWorkspace(add, prefix+"workspace", ic.Workspace)
 	validateBackendConfig(add, prefix+"backend_config", ic.BackendConfig)
 	validateVarFiles(add, prefix+"var_files", ic.VarFiles)
+	validateWatch(add, prefix+"watch", ic.Watch)
 	validateEnv(add, prefix+"env", ic.Env)
 	validateStateLock(add, prefix, ic.StateLockTimeout, ic.StateLock)
 	if ic.PlanOutput != "" && !validPlanOutput(ic.PlanOutput) {
