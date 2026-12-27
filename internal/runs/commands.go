@@ -164,22 +164,25 @@ func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
 		s.audit(ctx, login, "command_ignored", target, withDetail(details, "reason", "no write permission"))
 		return nil
 	}
-	first, err := s.claimCommand(ctx, repo, src)
-	if err != nil || !first {
-		return err
-	}
 	since := s.now().Add(-commentWindow)
 	n, err := s.st.CountAuditDetail(ctx, "command", target, "pr", prDetail, since)
 	if err != nil {
 		return storeErr(err, "count commands on %s#%d", target, pr)
 	}
-	if n >= s.cfg.CommentRateLimit {
-		s.m.CommandReceived(string(cmd.Verb), false)
-		s.audit(ctx, login, "command", target, withDetail(withDetail(details, "accepted", false), "reason", "rate limited"))
-		warned, err := s.st.CountAuditDetail(ctx, "command_rate_limited", target, "pr", prDetail, since)
-		if err != nil {
+	limited := n >= s.cfg.CommentRateLimit
+	warned := 0
+	if limited {
+		if warned, err = s.st.CountAuditDetail(ctx, "command_rate_limited", target, "pr", prDetail, since); err != nil {
 			return storeErr(err, "count rate limit notices on %s#%d", target, pr)
 		}
+	}
+	first, err := s.claimCommand(ctx, repo, src)
+	if err != nil || !first {
+		return err
+	}
+	if limited {
+		s.m.CommandReceived(string(cmd.Verb), false)
+		s.audit(ctx, login, "command", target, withDetail(withDetail(details, "accepted", false), "reason", "rate limited"))
 		if warned == 0 {
 			s.audit(ctx, login, "command_rate_limited", target, map[string]any{"repo": repo.FullName, "pr": pr})
 			s.comment(ctx, repo, pr, fmt.Sprintf("**`%s` was refused.** This pull request sent more than %d Stackorder commands in the last minute; wait a minute and comment again.\n",
