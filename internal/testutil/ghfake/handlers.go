@@ -74,6 +74,7 @@ func (s *Server) routes() {
 	s.handle("PATCH /repos/{owner}/{repo}/issues/comments/{comment_id}", authToken, s.updateComment)
 	s.handle("DELETE /repos/{owner}/{repo}/issues/comments/{comment_id}", authToken, s.deleteComment)
 	s.handle("POST /repos/{owner}/{repo}/issues/comments/{comment_id}/reactions", authToken, s.createReaction)
+	s.handle("POST /repos/{owner}/{repo}/pulls/comments/{comment_id}/reactions", authToken, s.createReviewCommentReaction)
 	s.handle("GET /repos/{owner}/{repo}/issues", authToken, s.listIssues)
 	s.handle("POST /repos/{owner}/{repo}/issues", authToken, s.createIssue)
 	s.handle("GET /repos/{owner}/{repo}/issues/{issue_number}", authToken, s.getIssue)
@@ -823,6 +824,18 @@ func (s *Server) deleteComment(w http.ResponseWriter, r *http.Request, c *caller
 var reactionContents = map[string]bool{"+1": true, "-1": true, "laugh": true, "confused": true, "heart": true, "hooray": true, "rocket": true, "eyes": true}
 
 func (s *Server) createReaction(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.react(w, r, c, s.reactions, func(rs *repoState, id int64) bool {
+		return slices.ContainsFunc(rs.comments, func(cm *storedComment) bool { return cm.comment.ID == id })
+	})
+}
+
+func (s *Server) createReviewCommentReaction(w http.ResponseWriter, r *http.Request, c *caller) {
+	s.react(w, r, c, s.reviewReacts, func(rs *repoState, id int64) bool {
+		return slices.ContainsFunc(rs.diffComments, func(cm gh.ReviewComment) bool { return cm.ID == id })
+	})
+}
+
+func (s *Server) react(w http.ResponseWriter, r *http.Request, c *caller, reactions map[int64][]reaction, exists func(*repoState, int64) bool) {
 	var body struct {
 		Content string `json:"content"`
 	}
@@ -831,24 +844,28 @@ func (s *Server) createReaction(w http.ResponseWriter, r *http.Request, c *calle
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rs, i, ok := s.commentFor(w, r, c)
+	rs, ok := s.repoFor(w, r, c)
 	if !ok {
+		return
+	}
+	id := pathInt(r, "comment_id")
+	if !exists(rs, id) {
+		writeError(w, http.StatusNotFound, "Not Found")
 		return
 	}
 	if !reactionContents[body.Content] {
 		writeValidation(w, "content is not included in the list")
 		return
 	}
-	id := rs.comments[i].comment.ID
 	u := s.actor(c)
 	resp := map[string]any{"id": s.id(), "content": body.Content, "user": u}
-	for _, re := range s.reactions[id] {
+	for _, re := range reactions[id] {
 		if re.content == body.Content && re.login == u.Login {
 			writeJSON(w, http.StatusOK, resp)
 			return
 		}
 	}
-	s.reactions[id] = append(s.reactions[id], reaction{content: body.Content, login: u.Login})
+	reactions[id] = append(reactions[id], reaction{content: body.Content, login: u.Login})
 	writeJSON(w, http.StatusCreated, resp)
 }
 

@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// Reaction contents accepted by CreateReaction.
+// Reaction contents accepted by CreateReaction and
+// CreateReviewCommentReaction.
 const (
 	ReactionPlusOne  = "+1"
 	ReactionMinusOne = "-1"
@@ -189,6 +190,19 @@ func (c *Client) CreateReaction(ctx context.Context, repo string, commentID int6
 		Content string `json:"content"`
 	}{Content: content}
 	return c.callIdempotent(ctx, http.MethodPost, "/repos/{owner}/{repo}/issues/comments/{comment_id}/reactions", rp+"/issues/comments/"+i64(commentID)+"/reactions", body, nil)
+}
+
+// CreateReviewCommentReaction adds a reaction to a comment on a pull
+// request's diff.
+func (c *Client) CreateReviewCommentReaction(ctx context.Context, repo string, commentID int64, content string) error {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return err
+	}
+	body := struct {
+		Content string `json:"content"`
+	}{Content: content}
+	return c.callIdempotent(ctx, http.MethodPost, "/repos/{owner}/{repo}/pulls/comments/{comment_id}/reactions", rp+"/pulls/comments/"+i64(commentID)+"/reactions", body, nil)
 }
 
 // CreateIssue opens an issue.

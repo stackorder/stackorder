@@ -147,6 +147,20 @@ type Review struct {
 	HTMLURL     string    `json:"html_url,omitempty"`
 }
 
+// ReviewComment is a comment on a pull request's diff, posted alone or as
+// part of a review.
+type ReviewComment struct {
+	ID                  int64     `json:"id"`
+	PullRequestReviewID int64     `json:"pull_request_review_id,omitempty"`
+	InReplyToID         int64     `json:"in_reply_to_id,omitempty"`
+	User                User      `json:"user"`
+	Body                string    `json:"body"`
+	Path                string    `json:"path,omitempty"`
+	CommitID            string    `json:"commit_id,omitempty"`
+	HTMLURL             string    `json:"html_url,omitempty"`
+	CreatedAt           time.Time `json:"created_at,omitzero"`
+}
+
 // Approved reports whether the review approves the pull request.
 func (r Review) Approved() bool { return strings.EqualFold(r.State, ReviewApproved) }
 

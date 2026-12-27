@@ -92,6 +92,33 @@ func (s *Server) IssueCommentEvent(repo string, number int, body, login string) 
 	return &gh.IssueCommentEvent{EventCommon: s.common("created", repo, login), Issue: issue, Comment: cm}
 }
 
+// PullRequestReviewCommentEvent builds a pull_request_review_comment
+// "created" payload for a comment by login on the diff of pull request
+// number, and stores the comment so reactions to it work.
+func (s *Server) PullRequestReviewCommentEvent(repo string, number int, body, login string) *gh.PullRequestReviewCommentEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs := s.ensureRepo(repo)
+	var pr gh.PullRequest
+	if p, ok := rs.pulls[number]; ok {
+		pr = *p
+	} else {
+		pr = gh.PullRequest{Number: number, State: gh.IssueOpen}
+	}
+	id := s.id()
+	cm := gh.ReviewComment{
+		ID:        id,
+		User:      s.user(login),
+		Body:      body,
+		Path:      "main.tf",
+		CommitID:  pr.HeadSHA,
+		HTMLURL:   fmt.Sprintf("https://github.com/%s/pull/%d#discussion_r%d", rs.repo.FullName, number, id),
+		CreatedAt: s.now(),
+	}
+	rs.diffComments = append(rs.diffComments, cm)
+	return &gh.PullRequestReviewCommentEvent{EventCommon: s.common("created", repo, login), Comment: cm, PullRequest: pr}
+}
+
 // PushEvent builds a push payload moving ref (refs/heads/... or
 // refs/tags/...) to after with one commit touching paths, and updates the
 // fake's refs and tags accordingly.

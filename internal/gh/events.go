@@ -15,6 +15,7 @@ const (
 	EventRepository               = "repository"
 	EventPullRequest              = "pull_request"
 	EventPullRequestReview        = "pull_request_review"
+	EventPullRequestReviewComment = "pull_request_review_comment"
 	EventIssueComment             = "issue_comment"
 	EventPush                     = "push"
 	EventCheckRun                 = "check_run"
@@ -106,6 +107,14 @@ type PullRequestReviewEvent struct {
 	EventCommon
 	Review      Review      `json:"review"`
 	PullRequest PullRequest `json:"pull_request"`
+}
+
+// PullRequestReviewCommentEvent reports a comment on a pull request's
+// diff created, edited or deleted.
+type PullRequestReviewCommentEvent struct {
+	EventCommon
+	Comment     ReviewComment `json:"comment"`
+	PullRequest PullRequest   `json:"pull_request"`
 }
 
 // IssueCommentEvent reports a comment on an issue or pull request.
@@ -286,6 +295,8 @@ func ParseEvent(name string, body []byte) (any, error) {
 		ev = &PullRequestEvent{}
 	case EventPullRequestReview:
 		ev = &PullRequestReviewEvent{}
+	case EventPullRequestReviewComment:
+		ev = &PullRequestReviewCommentEvent{}
 	case EventIssueComment:
 		ev = &IssueCommentEvent{}
 	case EventPush:
