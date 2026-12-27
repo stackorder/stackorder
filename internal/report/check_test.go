@@ -35,6 +35,8 @@ func TestStackCheckGolden(t *testing.T) {
 	checked.Checks = []v1.Check{
 		{Name: "policy", Status: v1.CheckPass, Summary: "12 rules passed", DetailsURL: "https://github.com/acme/infra/actions/runs/1/job/9", UpdatedAt: t0},
 		{Name: "cost", Status: v1.CheckWarn, Summary: "+$41.20 per month | over budget", UpdatedAt: t0},
+		{Name: "conftest", Status: v1.CheckFail, Summary: "1 violation", UpdatedAt: t0,
+			Waiver: &v1.CheckWaiver{WaivedBy: "alice", Reason: "Temporary rule for the\nmigration | ticket SEC-7", Summary: "1 violation", WaivedAt: t0}},
 	}
 	noRefresh := stacks[0]
 	noRefresh.NoRefresh = true

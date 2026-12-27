@@ -248,7 +248,7 @@ func checksTable(checks []v1.Check) string {
 	var b strings.Builder
 	b.WriteString("| Check | Status | Summary |\n| --- | --- | --- |\n")
 	for _, c := range sorted {
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", link(Escape(c.Name), c.DetailsURL), Escape(string(c.Status)), Escape(clip(c.Summary, maxItemBytes)))
+		fmt.Fprintf(&b, "| %s | %s | %s |\n", link(Escape(c.Name), c.DetailsURL), checkStatusCell(c), checkSummaryCell(c))
 	}
 	return b.String()
 }

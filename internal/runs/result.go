@@ -536,22 +536,7 @@ func (s *Service) renderPolicyCheck(ctx context.Context, run store.Run, repo sto
 	if run.Trigger == v1.TriggerManual {
 		return
 	}
-	conclusion := report.ConclusionSuccess
-	switch c.Status {
-	case v1.CheckFail:
-		conclusion = report.ConclusionFailure
-	case v1.CheckWarn:
-		conclusion = report.ConclusionNeutral
-	}
-	title := string(c.Status)
-	if c.Summary != "" {
-		title += ": " + c.Summary
-	}
-	summary := "Verdict of the `" + report.Escape(c.Name) + "` check on `" + report.Escape(c.StackKey) + "`: **" + string(c.Status) + "**."
-	if c.DetailsURL != "" {
-		summary += " [Details](" + c.DetailsURL + ")"
-	}
-	out := report.CheckOutput{Title: title, Summary: summary, Text: c.Details, Status: report.StatusCompleted, Conclusion: conclusion}
+	out := report.PolicyCheck(c.StackKey, c.ToV1(), c.Details)
 	name := report.PolicyCheckName(c.Name, c.StackKey)
 	cl, err := s.client(ctx, repo)
 	if err != nil {
