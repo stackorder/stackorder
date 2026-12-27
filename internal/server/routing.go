@@ -19,6 +19,7 @@ type eventService interface {
 	HandleRepository(ctx context.Context, ev *gh.RepositoryEvent) error
 	HandlePullRequest(ctx context.Context, ev *gh.PullRequestEvent) error
 	HandlePullRequestReview(ctx context.Context, ev *gh.PullRequestReviewEvent) error
+	HandlePullRequestReviewComment(ctx context.Context, ev *gh.PullRequestReviewCommentEvent) error
 	HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEvent) error
 	HandlePush(ctx context.Context, ev *gh.PushEvent) error
 	HandleCheckRun(ctx context.Context, ev *gh.CheckRunEvent) error
@@ -65,6 +66,7 @@ func eventRoutes(svc eventService) map[string]eventRoute {
 		gh.EventRepository:               route(svc.HandleRepository),
 		gh.EventPullRequest:              route(svc.HandlePullRequest),
 		gh.EventPullRequestReview:        route(svc.HandlePullRequestReview),
+		gh.EventPullRequestReviewComment: route(svc.HandlePullRequestReviewComment),
 		gh.EventIssueComment:             route(svc.HandleIssueComment),
 		gh.EventPush:                     route(svc.HandlePush),
 		gh.EventCheckRun:                 route(svc.HandleCheckRun),

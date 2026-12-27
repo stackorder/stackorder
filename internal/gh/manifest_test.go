@@ -41,6 +41,7 @@ func TestManifest(t *testing.T) {
 			"repository",
 			"pull_request",
 			"pull_request_review",
+			"pull_request_review_comment",
 			"issue_comment",
 			"push",
 			"check_run",
@@ -64,7 +65,7 @@ func TestManifestForEnterpriseServer(t *testing.T) {
 	assert.Contains(t, events, gh.EventWorkflowJob)
 	assert.Contains(t, events, gh.EventRepository)
 	assert.Equal(t, "https://stackorder.corp.example/webhooks/github", got["hook_attributes"].(map[string]any)["url"])
-	assert.Len(t, gh.DefaultEvents, 10)
+	assert.Len(t, gh.DefaultEvents, 11)
 	assert.Len(t, gh.DefaultPermissions, 8)
 }
 
