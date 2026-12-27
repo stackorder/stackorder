@@ -54,10 +54,11 @@ func (r *Registry) Dispatched(repo string, mode v1.RunMode, ok bool) {
 
 // SetDriftedStacks sets, for each repository, the number of its stacks
 // whose latest drift check found drift. byRepo lists every stored
-// repository: a repository it leaves out stops being exported, by the
-// drifted gauge and by the run, stack and dispatch metrics, until it is
-// recorded again. Without the repo label it sets their sum.
-func (r *Registry) SetDriftedStacks(byRepo map[string]int) {
+// repository, read after RepoMark returned mark: a repository it leaves out
+// stops being exported, by the drifted gauge and, unless recorded after
+// mark, by the run, stack and dispatch metrics, until it is recorded again.
+// Without the repo label it sets their sum.
+func (r *Registry) SetDriftedStacks(byRepo map[string]int, mark uint64) {
 	if r == nil {
 		return
 	}
@@ -81,8 +82,8 @@ func (r *Registry) SetDriftedStacks(byRepo map[string]int) {
 		r.driftedStacks.WithLabelValues(repo).Set(float64(n))
 		r.driftedRepos[repo] = struct{}{}
 	}
-	for repo := range r.repos {
-		if _, ok := byRepo[repo]; !ok {
+	for repo, recorded := range r.repos {
+		if _, ok := byRepo[repo]; !ok && recorded <= mark {
 			r.retireRepo(repo)
 		}
 	}

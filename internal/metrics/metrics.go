@@ -72,7 +72,8 @@ type Registry struct {
 
 	repoLabel    bool
 	mu           sync.Mutex
-	repos        map[string]struct{}
+	mark         uint64
+	repos        map[string]uint64
 	driftedRepos map[string]struct{}
 
 	runs             *prometheus.CounterVec
@@ -127,7 +128,7 @@ func New(opts ...Option) *Registry {
 	r := &Registry{
 		reg:          prometheus.NewRegistry(),
 		repoLabel:    true,
-		repos:        map[string]struct{}{},
+		repos:        map[string]uint64{},
 		driftedRepos: map[string]struct{}{},
 		runs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: Namespace, Name: "runs_total",
@@ -324,10 +325,24 @@ func (r *Registry) repo(name string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.repos[name]; !ok {
-		r.repos[name] = struct{}{}
 		r.initRepoSeries(name)
 	}
+	r.mark++
+	r.repos[name] = r.mark
 	return name
+}
+
+// RepoMark returns a mark of the repositories recorded so far. A caller
+// takes it before reading the stored repositories and passes it with what
+// it read to SetDriftedStacks, so that a repository recorded after the read
+// began is not retired for being missing from it.
+func (r *Registry) RepoMark() uint64 {
+	if r == nil || !r.repoLabel {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.mark
 }
 
 func (r *Registry) retireRepo(name string) {
