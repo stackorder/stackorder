@@ -1453,9 +1453,9 @@ func TestResolveWatchGlobs(t *testing.T) {
 			},
 		},
 		{
-			name:        "a file of the stack's own directory carries only the reason changed",
+			name:        "a watched file of the stack's own directory carries both reasons",
 			paths:       []string{"stacks/prod/lambda/policy.tftpl"},
-			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonChanged)},
+			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonChanged, v1.ReasonWatchPath)},
 		},
 		{
 			name:        "ignore globs apply before watch globs",

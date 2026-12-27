@@ -297,7 +297,7 @@ policy from the default branch with the same pure functions.
   stack that reads it. `v1.Stack.WatchGlobs` holds `Effective.Watch`,
   sorted and unique; the resolver matches them against changed paths
   itself, because a file the change deletes is not at the head commit, and
-  a match inside the stack's own directory adds no `watch_path` reason. A
+  a match inside the stack's own directory adds `watch_path` to `changed`. A
   gitlink path matches a glob whose leading literal directories hold it.
 - Compatibility: an object whose `Instance` is empty but whose `Workspace`
   is set came from a CLI older than this contract; readers treat the
