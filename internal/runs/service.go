@@ -97,7 +97,8 @@ type Metrics interface {
 	RunCreated(repo string, trigger v1.Trigger, mode v1.RunMode)
 	StackFinished(repo string, mode v1.RunMode, status v1.StackStatus, d time.Duration)
 	Dispatched(repo string, mode v1.RunMode, ok bool)
-	SetDriftedStacks(byRepo map[string]int)
+	RepoMark() uint64
+	SetDriftedStacks(byRepo map[string]int, mark uint64)
 	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
@@ -124,8 +125,11 @@ func (NopMetrics) StackFinished(string, v1.RunMode, v1.StackStatus, time.Duratio
 // Dispatched implements Metrics.
 func (NopMetrics) Dispatched(string, v1.RunMode, bool) {}
 
+// RepoMark implements Metrics.
+func (NopMetrics) RepoMark() uint64 { return 0 }
+
 // SetDriftedStacks implements Metrics.
-func (NopMetrics) SetDriftedStacks(map[string]int) {}
+func (NopMetrics) SetDriftedStacks(map[string]int, uint64) {}
 
 // DriftCheckSkipped implements Metrics.
 func (NopMetrics) DriftCheckSkipped(string) {}
@@ -359,6 +363,7 @@ func (s *Service) refreshLocksGauge(ctx context.Context) {
 }
 
 func (s *Service) refreshDriftGauge(ctx context.Context) {
+	mark := s.m.RepoMark()
 	repos, err := s.st.RepoSummaries(ctx)
 	if err != nil {
 		s.log.WarnContext(ctx, "count drifted stacks", "error", err)
@@ -368,7 +373,7 @@ func (s *Service) refreshDriftGauge(ctx context.Context) {
 	for _, r := range repos {
 		byRepo[r.FullName] = r.Drifted
 	}
-	s.m.SetDriftedStacks(byRepo)
+	s.m.SetDriftedStacks(byRepo, mark)
 }
 
 func (s *Service) refreshRemovedGauge(ctx context.Context) error {

@@ -145,7 +145,9 @@ func (m *recMetrics) Dispatched(repo string, _ v1.RunMode, ok bool) {
 	m.dispatched[ok]++
 }
 
-func (m *recMetrics) SetDriftedStacks(byRepo map[string]int) {
+func (*recMetrics) RepoMark() uint64 { return 0 }
+
+func (m *recMetrics) SetDriftedStacks(byRepo map[string]int, _ uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.drifted = maps.Clone(byRepo)

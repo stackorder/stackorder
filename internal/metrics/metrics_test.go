@@ -24,7 +24,8 @@ type runsMetrics interface {
 	RunCreated(repo string, trigger v1.Trigger, mode v1.RunMode)
 	StackFinished(repo string, mode v1.RunMode, status v1.StackStatus, d time.Duration)
 	Dispatched(repo string, mode v1.RunMode, ok bool)
-	SetDriftedStacks(byRepo map[string]int)
+	RepoMark() uint64
+	SetDriftedStacks(byRepo map[string]int, mark uint64)
 	DriftCheckSkipped(reason string)
 	SetLocksHeld(n int)
 	SetPendingObjectDeletions(n int)
@@ -46,7 +47,7 @@ func touchAll(r *metrics.Registry) {
 	r.RunCreated("acme/infra", v1.TriggerPullRequest, v1.ModePlan)
 	r.StackFinished("acme/infra", v1.ModeApply, v1.StackApplied, 42*time.Second)
 	r.Dispatched("acme/infra", v1.ModeApply, true)
-	r.SetDriftedStacks(map[string]int{"acme/infra": 3})
+	r.SetDriftedStacks(map[string]int{"acme/infra": 3}, r.RepoMark())
 	r.InitRepos("acme/dns")
 	r.DriftCheckSkipped("locked")
 	r.SetLocksHeld(2)
@@ -211,7 +212,7 @@ func TestRepoLabelSets(t *testing.T) {
 			r.RunCreated("acme/infra-network", v1.TriggerComment, v1.ModeApply)
 			r.StackFinished("acme/infra-network", v1.ModeApply, v1.StackFailed, time.Minute)
 			r.Dispatched("acme/infra-network", v1.ModeApply, false)
-			r.SetDriftedStacks(map[string]int{"acme/infra-network": 2})
+			r.SetDriftedStacks(map[string]int{"acme/infra-network": 2}, r.RepoMark())
 
 			want := map[string][]string{
 				"stackorder_runs_total":             {"mode", "repo", "status", "trigger"},
@@ -269,8 +270,8 @@ func TestRepositoriesAreCountedApart(t *testing.T) {
 
 func TestDriftedStacksByRepository(t *testing.T) {
 	r := metrics.New()
-	r.SetDriftedStacks(map[string]int{"acme/infra-network": 3, "acme/dns": 1, "acme/legacy": 0})
-	r.SetDriftedStacks(map[string]int{"acme/infra-network": 2, "acme/legacy": 0})
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 3, "acme/dns": 1, "acme/legacy": 0}, r.RepoMark())
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 2, "acme/legacy": 0}, r.RepoMark())
 
 	samples := metricstest.Scrape(t, r)
 	assert.InDelta(t, 2, samples[`stackorder_drifted_stacks{repo="acme/infra-network"}`], 0)
@@ -280,7 +281,7 @@ func TestDriftedStacksByRepository(t *testing.T) {
 	_, ok = samples[`stackorder_drifted_stacks{repo="acme/dns"}`]
 	assert.False(t, ok, "a repository the last read left out is no longer exported")
 
-	r.SetDriftedStacks(map[string]int{})
+	r.SetDriftedStacks(map[string]int{}, r.RepoMark())
 	for series := range metricstest.Scrape(t, r) {
 		assert.NotContains(t, series, "stackorder_drifted_stacks")
 	}
@@ -293,7 +294,7 @@ func TestRepositoryLeftOutOfTheDriftReadIsRetired(t *testing.T) {
 	r.RunStatusChanged("acme/legacy", v1.RunApplied, v1.TriggerComment, v1.ModeApply)
 	r.StackFinished("acme/infra-network", v1.ModeApply, v1.StackFailed, 0)
 
-	r.SetDriftedStacks(map[string]int{"acme/infra-network": 0})
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 0}, r.RepoMark())
 
 	samples := metricstest.Scrape(t, r)
 	for series := range samples {
@@ -311,12 +312,36 @@ func TestRepositoryLeftOutOfTheDriftReadIsRetired(t *testing.T) {
 	assert.Zero(t, value)
 }
 
+func TestRepositoryRecordedAfterTheDriftReadBeganIsKept(t *testing.T) {
+	r := metrics.New()
+	r.InitRepos("acme/infra-network", "acme/legacy")
+	mark := r.RepoMark()
+	r.InitRepos("acme/dns")
+	r.Dispatched("acme/dns", v1.ModeApply, false)
+	r.StackFinished("acme/dns", v1.ModeApply, v1.StackFailed, time.Minute)
+
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 0}, mark)
+
+	samples := metricstest.Scrape(t, r)
+	assert.InDelta(t, 1, samples[`stackorder_dispatches_total{mode="apply",repo="acme/dns",result="error"}`], 0)
+	assert.InDelta(t, 1, samples[`stackorder_stack_finished_total{mode="apply",repo="acme/dns",status="failed"}`], 0)
+	assert.InDelta(t, 1, samples[`stackorder_stack_duration_seconds_count{mode="apply",repo="acme/dns"}`], 0)
+	for series := range samples {
+		assert.NotContains(t, series, `repo="acme/legacy"`, "a repository missing from the read and not recorded since is retired")
+	}
+
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 0}, r.RepoMark())
+	for series := range metricstest.Scrape(t, r) {
+		assert.NotContains(t, series, `repo="acme/dns"`, "a later read that still leaves it out retires it")
+	}
+}
+
 func TestDriftedStacksWithoutRepoLabelSumsRepositories(t *testing.T) {
 	r := metrics.New(metrics.WithoutRepoLabel())
 	assert.Zero(t, sample(t, r, `stackorder_drifted_stacks{repo=""}`), "exported at 0 from start-up, as before the label")
-	r.SetDriftedStacks(map[string]int{"acme/infra-network": 3, "acme/dns": 1})
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 3, "acme/dns": 1}, r.RepoMark())
 	assert.InDelta(t, 4, sample(t, r, `stackorder_drifted_stacks{repo=""}`), 0)
-	r.SetDriftedStacks(map[string]int{"acme/dns": 1})
+	r.SetDriftedStacks(map[string]int{"acme/dns": 1}, r.RepoMark())
 	assert.InDelta(t, 1, sample(t, r, `stackorder_drifted_stacks{repo=""}`), 0)
 }
 
@@ -409,8 +434,8 @@ func TestRecording(t *testing.T) {
 		{
 			name: "drifted stacks",
 			record: func(r *metrics.Registry) {
-				r.SetDriftedStacks(map[string]int{"acme/infra": 5})
-				r.SetDriftedStacks(map[string]int{"acme/infra": 4})
+				r.SetDriftedStacks(map[string]int{"acme/infra": 5}, r.RepoMark())
+				r.SetDriftedStacks(map[string]int{"acme/infra": 4}, r.RepoMark())
 			},
 			series: `stackorder_drifted_stacks{repo="acme/infra"}`,
 			want:   4,
