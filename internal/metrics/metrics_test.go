@@ -27,7 +27,8 @@ type runsMetrics interface {
 	RepoMark() uint64
 	SetDriftedStacks(byRepo map[string]int, mark uint64)
 	DriftCheckSkipped(reason string)
-	SetLocksHeld(n int)
+	LockMark() uint64
+	SetLocksHeld(n int, mark uint64)
 	SetPendingObjectDeletions(n int)
 	SetPendingRenders(n int)
 	SetRemovedWithResources(n int)
@@ -50,7 +51,7 @@ func touchAll(r *metrics.Registry) {
 	r.SetDriftedStacks(map[string]int{"acme/infra": 3}, r.RepoMark())
 	r.InitRepos("acme/dns")
 	r.DriftCheckSkipped("locked")
-	r.SetLocksHeld(2)
+	r.SetLocksHeld(2, r.LockMark())
 	r.SetPendingObjectDeletions(5)
 	r.SetPendingRenders(1)
 	r.SetRemovedWithResources(2)
@@ -63,7 +64,7 @@ func touchAll(r *metrics.Registry) {
 	r.EventProcessed("push", metrics.ResultDead)
 	r.JobProcessed("reconcile", metrics.ResultOK)
 	r.SetQueueDepth(metrics.QueueEvents, 7)
-	r.SetBacklog(metrics.Backlog{Locks: metrics.Unfinished{Count: 1, Oldest: time.Hour}})
+	r.SetBacklog(metrics.Backlog{Locks: metrics.Unfinished{Count: 1, Oldest: time.Hour}}, r.LockMark())
 	r.SetSchedulerLeader(true)
 	r.ArtifactWrite(true)
 	r.ArtifactRead(false)
@@ -491,7 +492,7 @@ func TestRecording(t *testing.T) {
 		},
 		{
 			name:   "locks held",
-			record: func(r *metrics.Registry) { r.SetLocksHeld(9) },
+			record: func(r *metrics.Registry) { r.SetLocksHeld(9, r.LockMark()) },
 			series: "stackorder_locks_held",
 			want:   9,
 		},
@@ -681,7 +682,7 @@ func TestSetBacklog(t *testing.T) {
 			{Mode: v1.ModeApply, Count: 1, Oldest: 40 * time.Minute},
 		},
 		Locks: metrics.Unfinished{Count: 3, Oldest: 72 * time.Hour},
-	})
+	}, r.LockMark())
 	want := map[string]float64{
 		"stackorder_locks_held":               3,
 		"stackorder_lock_oldest_held_seconds": 72 * 3600,
@@ -715,9 +716,25 @@ func TestSetBacklog(t *testing.T) {
 	want[`stackorder_dispatch_oldest_open_seconds{mode="apply"}`] = 40 * 60
 	assert.Equal(t, want, backlogSeries(t, r), "every mode and status the read can list is set, at 0 when it lists none")
 
-	r.SetBacklog(metrics.Backlog{})
+	r.SetBacklog(metrics.Backlog{}, r.LockMark())
 	zero["stackorder_locks_held"], zero["stackorder_lock_oldest_held_seconds"] = 0, 0
 	assert.Equal(t, zero, backlogSeries(t, r), "work that finished drops to 0 rather than going stale")
+}
+
+func TestLockCountThatBeganBeforeOneAlreadySetIsDiscarded(t *testing.T) {
+	r := metrics.New()
+	tick := r.LockMark()
+	refresh := r.LockMark()
+	r.SetLocksHeld(3, refresh)
+	r.SetBacklog(metrics.Backlog{Locks: metrics.Unfinished{Count: 2, Oldest: time.Hour}}, tick)
+	assert.InDelta(t, 3, metricstest.Value(t, r, "stackorder_locks_held"), 0,
+		"a tick that counted before a lock was taken does not undo the count taken after it")
+	assert.InDelta(t, 3600, metricstest.Value(t, r, "stackorder_lock_oldest_held_seconds"), 0)
+
+	r.SetBacklog(metrics.Backlog{Locks: metrics.Unfinished{Count: 4}}, r.LockMark())
+	assert.InDelta(t, 4, metricstest.Value(t, r, "stackorder_locks_held"), 0, "a later tick sets it")
+	r.SetLocksHeld(1, refresh)
+	assert.InDelta(t, 4, metricstest.Value(t, r, "stackorder_locks_held"), 0, "nor does an older refresh")
 }
 
 func TestNilRegistryDiscards(t *testing.T) {

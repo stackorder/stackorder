@@ -546,13 +546,14 @@ func (p *Pool) maintenance(ctx context.Context) {
 	case ctx.Err() == nil:
 		p.log.WarnContext(ctx, "queue depth failed", "error", err)
 	}
+	mark := p.metrics.LockMark()
 	backlog, err := p.q.Backlog(ctx)
 	switch {
 	case err == nil:
 		p.metrics.SetBacklog(metrics.Backlog{
 			Runs: unfinished(backlog.Runs), Stacks: unfinished(backlog.Stacks), Dispatches: unfinished(backlog.Dispatches),
 			Locks: metrics.Unfinished(backlog.Locks),
-		})
+		}, mark)
 	case ctx.Err() == nil:
 		p.log.WarnContext(ctx, "read unfinished work failed", "error", err)
 	}

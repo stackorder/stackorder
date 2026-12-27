@@ -15,7 +15,7 @@ func TestScrapeAndValue(t *testing.T) {
 	r := metrics.New()
 	r.RunStatusChanged("acme/infra", v1.RunPlanned, v1.TriggerPush, v1.ModePlan)
 	r.StackFinished("acme/infra", v1.ModeApply, v1.StackApplied, 3*time.Second)
-	r.SetLocksHeld(4)
+	r.SetLocksHeld(4, r.LockMark())
 
 	samples := metricstest.Scrape(t, r)
 	assert.InDelta(t, 1, samples[`stackorder_runs_total{mode="plan",repo="acme/infra",status="planned",trigger="push"}`], 0)
