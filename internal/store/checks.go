@@ -121,7 +121,8 @@ type CheckWaiver struct {
 // check reported at w.VerdictAt, keeping the verdict's summary beside the
 // waiver, and returns the check with its waiver. It returns ErrConflict
 // when the check's verdict is no longer that failed one, or is already
-// waived.
+// waived. It locks the check's row, so a verdict reported, and waived, while
+// it waits is not replaced by the earlier verdict's waiver.
 func (s *Store) WaiveCheck(ctx context.Context, w CheckWaiver) (Check, error) {
 	const op = "waive check"
 	if w.Name == "" || w.WaivedBy == "" {
@@ -132,6 +133,7 @@ func (s *Store) WaiveCheck(ctx context.Context, w CheckWaiver) (Check, error) {
 			INSERT INTO check_waivers (run_id, stack_id, name, waived_by, reason, summary, verdict_at)
 			SELECT c.run_id, c.stack_id, c.name, $4, $5, c.summary, c.updated_at FROM checks c
 			WHERE c.run_id = $1 AND c.stack_id = $2 AND c.name = $3 AND c.status = 'fail' AND c.updated_at = $6
+			FOR UPDATE OF c
 			ON CONFLICT (run_id, stack_id, name) DO UPDATE SET
 				waived_by = EXCLUDED.waived_by,
 				reason = EXCLUDED.reason,

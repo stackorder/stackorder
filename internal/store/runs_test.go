@@ -1048,3 +1048,38 @@ func TestWaiveCheck(t *testing.T) {
 	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", VerdictAt: again.UpdatedAt})
 	require.ErrorIs(t, err, store.ErrInvalid)
 }
+
+func TestWaiveCheckWaitsForANewerVerdict(t *testing.T) {
+	f := newFixture(t)
+	a := f.stacks("stacks/a")["stacks/a"]
+	r := f.run(store.CreateRunParams{SHA: "s1", PRNumber: 9})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, r.ID, []store.RunStack{{StackID: a}}))
+	first, err := f.s.UpsertCheck(f.ctx, store.Check{RunID: r.ID, StackID: a, Name: "policy", Status: v1.CheckFail, Summary: "2 violations"})
+	require.NoError(t, err)
+
+	conn, err := f.s.Pool().Acquire(f.ctx)
+	require.NoError(t, err)
+	defer conn.Release()
+	tx, err := conn.Begin(f.ctx)
+	require.NoError(t, err)
+	var newer time.Time
+	require.NoError(t, tx.QueryRow(f.ctx, `UPDATE checks SET summary = '3 violations', updated_at = now()
+		WHERE run_id = $1 AND stack_id = $2 AND name = 'policy' RETURNING updated_at`, r.ID, a).Scan(&newer))
+	_, err = tx.Exec(f.ctx, `INSERT INTO check_waivers (run_id, stack_id, name, waived_by, reason, summary, verdict_at)
+		VALUES ($1, $2, 'policy', 'bob', 'accepted', '3 violations', $3)`, r.ID, a, newer)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "alice", Reason: "old", VerdictAt: first.UpdatedAt})
+		done <- err
+	}()
+	f.waitBlockedBy(tx, "the waiver of the earlier verdict should wait for the newer verdict")
+	require.NoError(t, tx.Commit(f.ctx))
+
+	require.ErrorIs(t, <-done, store.ErrConflict, "the earlier verdict is no longer the one to waive")
+	got, err := f.s.GetCheck(f.ctx, r.ID, a, "policy")
+	require.NoError(t, err)
+	require.True(t, got.Waived(), "the newer verdict keeps its waiver")
+	assert.Equal(t, "bob", *got.WaivedBy)
+}
