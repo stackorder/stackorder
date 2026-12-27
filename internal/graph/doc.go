@@ -32,8 +32,8 @@
 //     the stack's VersionFile, its nearest version file even when that names
 //     no version, is nearer (config.VersionFileAffects). A changed path that
 //     matches one of a stack's WatchGlobs, the doublestar globs of its watch
-//     setting, affects that stack unless the path is in its own directory,
-//     even a path the head commit deletes. All of these carry the reason
+//     setting, affects that stack, even a path the head commit deletes or
+//     one in its own directory. All of these carry the reason
 //     watch_path. Paths
 //     with a ".terraform" segment are ignored. A changed path is also taken
 //     to change everything under it, so the gitlink path git reports for a

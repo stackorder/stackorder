@@ -206,7 +206,7 @@ func (r *resolver) classifyPaths() []string {
 		modules := append(deepest(moduleDirs, p), below(moduleDirs, moduleOrder, p)...)
 		watching := append(slices.Clone(watchers[p]), r.versionFileReaders(p)...)
 		watching = append(watching, below(watchers, watchOrder, p)...)
-		watching = append(watching, globWatchers(watchGlobs, stacks, p)...)
+		watching = append(watching, globWatchers(watchGlobs, p)...)
 		if len(stacks) == 0 && len(modules) == 0 && len(watching) == 0 {
 			r.warn("changed path %s is inside no stack or module", p)
 			continue
@@ -244,20 +244,17 @@ func (r *resolver) watchGlobs() []watchGlob {
 	return out
 }
 
-// globWatchers lists the stacks other than owners with a watch glob that
-// matches p or whose literal leading directories hold p, a submodule's gitlink.
-func globWatchers(globs []watchGlob, owners []string, p string) []string {
-	skip := make(map[string]bool, len(owners))
-	for _, key := range owners {
-		skip[key] = true
-	}
+// globWatchers lists the stacks with a watch glob that matches p or whose
+// literal leading directories hold p, a submodule's gitlink.
+func globWatchers(globs []watchGlob, p string) []string {
+	seen := map[string]bool{}
 	var out []string
 	for _, w := range globs {
-		if skip[w.key] {
+		if seen[w.key] {
 			continue
 		}
 		if ok, _ := doublestar.Match(w.glob, p); ok || literalParent(w.glob, p) {
-			skip[w.key] = true
+			seen[w.key] = true
 			out = append(out, w.key)
 		}
 	}
