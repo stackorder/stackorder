@@ -18,7 +18,7 @@ apply:
   allowed_teams: [platform-prod]          # replaces the root list for this stack
   plan_files: [build/*.zip]               # files the plan job builds that the apply needs
 plan_output: summary                      # this stack's plans hold secrets
-watch: [../../config/users.yaml]          # a file the stack reads with file()
+watch: [../../../config/users.yaml]       # a file the stack reads with file()
 ignore_inferred: [stacks/legacy/dns]      # suppress a remote_state edge
 outputs:
   readers: [stacks/prod/eks]              # stacks that may read this stack's outputs
@@ -107,21 +107,22 @@ A run that touches several stacks requires the commenter to satisfy **every** af
 
 ## Watching other files {#watch}
 
-A stack is affected by a change in its directory, in a local module it uses, and in the [files it reads](./instances#change-detection) through `backend_config`, `var_files`, its version file and symbolic links. Stackorder does not read the arguments of `file()`, `templatefile()` or `fileset()` from the code, because a path built from `path.module` and variables cannot be known without evaluating it. A stack that reads such a file outside its directory lists it in `watch`:
+A stack is affected by a change in its directory, in a local module it uses, and in the [files it reads](./instances#change-detection) through `backend_config`, `var_files`, its version file and symbolic links. Stackorder does not read the arguments of `file()`, `templatefile()` or `fileset()` from the code, because a path built from `path.module` and variables cannot be known without evaluating it. A stack that reads such a file outside its directory lists it in `watch`, as `stacks/prod/iam` does here with `config/users.yaml` and the JSON files under `policies`:
 
 ```hcl
 locals {
-  users = yamldecode(file("${path.module}/../../config/users.yaml"))
+  users = yamldecode(file("${path.module}/../../../config/users.yaml"))
 }
 ```
 
 ```yaml
+# stacks/prod/iam/.stackorder.yaml
 watch:
-  - ../../config/users.yaml
-  - ../../policies/**/*.json
+  - ../../../config/users.yaml
+  - ../../../policies/**/*.json
 ```
 
-A changed path that matches a `watch` glob affects the stack with the reason `watch_path`, as a changed var file does, and so does a matching file the pull request adds or deletes. A file inside another stack's directory, such as `stacks/shared/users.yaml`, affects both that stack and the stack that watches it. A file in the stack's own directory already affects it, and `stacks.ignore` applies first, so a watched `README.md` is still ignored. Git reports a submodule moved to another commit by the submodule's path alone, so the stack is affected when that path is one of the glob's leading directories without glob characters, such as a submodule at `config` for `../../config/*.yaml` in `stacks/prod/iam`. When a wildcard comes first, as in `../../vendor/*/users.yaml` with a submodule at `vendor/shared`, also list the submodule's path, `../../vendor/shared`.
+A changed path that matches a `watch` glob affects the stack with the reason `watch_path`, as a changed var file does, and so does a matching file the pull request adds or deletes. A file inside another stack's directory, such as `stacks/shared/users.yaml`, affects both that stack and the stack that watches it. A file in the stack's own directory already affects it, and `stacks.ignore` applies first, so a watched `README.md` is still ignored. Git reports a submodule moved to another commit by the submodule's path alone, so the stack is affected when that path is one of the glob's leading directories without glob characters, such as a submodule at `config` for `../../../config/*.yaml` in `stacks/prod/iam`. When a wildcard comes first, as in `../../../vendor/*/users.yaml` with a submodule at `vendor/shared`, also list the submodule's path, `../../../vendor/shared`.
 
 A glob is relative to the stack directory and uses the [glob syntax](./stackorder-yaml#globs) of the root file, with `**` for any number of directories. It may start with `..` elements, but not leave the repository root or end in `/`, and it is not a template; an instance adds its own globs to the stack's. A local module that reads a file outside its directory is covered by listing the file in the `watch` of each stack that uses the module. The API lists the repository-relative globs as the stack's `watch_globs`.
 
