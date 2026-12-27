@@ -255,6 +255,7 @@ func TestParseStackAccepts(t *testing.T) {
 		"watch globs cleaned":                "watch: [./../../config/users.yaml, \"../../config/../policies/*.json\", templates/../x.yaml]\n",
 		"watch glob with .. in a class":      "watch: [\"../../config/[x/../y].yaml\"]\n",
 		"watch glob with dots in braces":     "watch: [\"../../{a..b,.c,[{./}],\\\\./x}/*.yaml\"]\n",
+		"watch glob with a leading escape":   "watch: ['\\[users\\].yaml']\n",
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {

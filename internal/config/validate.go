@@ -215,7 +215,7 @@ func validateWatch(add addFunc, key string, patterns []string) {
 		switch {
 		case strings.TrimSpace(p) == "":
 			add("%s: empty glob", k)
-		case isAbsPath(p):
+		case strings.HasPrefix(p, "/") || filepath.IsAbs(p):
 			add("%s: %q must be a stack relative glob", k, p)
 		case !doublestar.ValidatePattern(p):
 			add("%s: %q is not a valid glob", k, p)
