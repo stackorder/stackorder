@@ -2061,6 +2061,13 @@ All names carry the `stackorder_` prefix: `runs_total{repo,status,trigger,mode}`
 `stack_finished_total{repo,mode,status}`, `stack_duration_seconds{repo,mode}`,
 `dispatches_total{repo,mode,result}`, `drifted_stacks{repo}`,
 `drift_checks_skipped_total{reason}` (`locked` or `applied`), `locks_held`,
+`runs_open{mode,status}`, `run_oldest_open_seconds{mode,status}`,
+`stacks_in_flight{mode,status}`, `stack_oldest_in_flight_seconds{mode,status}`,
+`dispatches_open{mode}`, `dispatch_oldest_open_seconds{mode}`,
+`lock_oldest_held_seconds` (the unfinished work, set for every mode and status
+on each read so finished work drops to `0`; `locks_held` is set by the tick
+and after each lock change from a count begun after `Registry.LockMark`, and
+a count begun before one already set is discarded),
 `commands_total{verb,accepted}`, `webhook_received_total{event}`,
 `webhook_duplicates_total`, `webhook_lag_seconds` (received to a worker
 starting on the event), `events_processed_total{kind,result}`,
@@ -2258,7 +2265,10 @@ Queue: worker ids are `host:pid:n`; a failed row retries after 1 m, 5 m,
 30 m and 2 h and becomes a dead letter after 5 attempts; shutdown hands
 unstarted claims back through `store.ReleaseClaims` and cancels handlers
 after a 30 s drain; the stale claim age (10 m) exceeds the handler timeout
-(5 m); `store.QueueDepth` feeds the gauges. Scheduler: cron runs in UTC
+(5 m); every pool's maintenance tick, once a minute, feeds the queue gauges
+from `store.QueueDepth` and the unfinished-work gauges and `locks_held` from
+`store.Backlog`, one query aged on the database clock that reads the partial
+indexes `runs_open_idx` and `run_stacks_in_flight_idx`. Scheduler: cron runs in UTC
 unless the expression carries a `CRON_TZ=` prefix; a new leader catches up
 over `STACKORDER_SCHEDULER_CATCH_UP` (`1h` by default, at most `168h`),
 keeping the latest fire per window; dedupe keys are

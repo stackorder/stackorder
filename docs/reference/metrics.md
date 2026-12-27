@@ -22,14 +22,30 @@ Every metric is defined in `internal/metrics` and carries the `stackorder_` pref
 | `stackorder_drifted_stacks` | gauge | `repo` | Stacks still on the default branch whose latest drift check found drift, per repository the server stores; an archived repository is exported at `0`, and a repository the server forgets stops being exported |
 | `stackorder_drift_checks_skipped_total` | counter | `reason` | [Drift checks](/configuration/drift#applied) not dispatched, or drift results not recorded as drift, because Stackorder applied the stack or a freeze stops drift checks; `reason` is `locked` (the stack holds a lock), `applied` (an apply of the stack succeeded after the drift run was created) or `frozen` (a [freeze](/operations/freezes) with `include_drift` covers the repository when a stack's queued check runs; the repositories a scheduled pass skips under such a freeze are not counted) |
 | `stackorder_freezes_active` | gauge | `scope` | Active [freezes](/operations/freezes): `scope` `repository` counts the repositories frozen on their own, `server` is `1` while a server-wide freeze holds |
-| `stackorder_locks_held` | gauge | | Orchestration locks held |
+| `stackorder_locks_held` | gauge | | Orchestration locks held; read with the [unfinished work](#unfinished) once a minute, and again by the instance that takes or releases a lock |
 | `stackorder_pending_renders` | gauge | | Finished runs whose check runs, apply comment and sticky comment on GitHub wait to be written again with their final status, because the update after the run's last change failed or never ran; the [reconcile job](/operations/troubleshooting#lost-webhooks) retries them every minute, and runs of suspended installations are not counted |
 | `stackorder_stacks_removed_with_resources` | gauge | | Stacks [removed](/guide/concepts#removing-a-stack) from the default branch whose last recorded resource list was not empty and whose removal nobody has acknowledged |
 | `stackorder_pending_object_deletions` | gauge | | Plan objects waiting to be removed from the [artifact bucket](/reference/server-configuration#artifact-bucket) after the last prune; stays above zero when the server's role lacks `s3:DeleteObject` |
 | `stackorder_commands_total` | counter | `verb`, `accepted` | Pull request comment commands; `verb` is `plan`, `apply`, `break-glass`, `cancel`, `unlock`, `help` or `other`, `accepted` is `true` or `false` |
 | `stackorder_break_glass_applies_total` | counter | `repo` | Applies started with [`stackorder break-glass`](/configuration/environments-and-authorization#break-glass) past apply gate failures, by repository (`owner/name`); a series appears with a repository's first one |
 
-`stackorder_drifted_stacks`, `stackorder_locks_held`, `stackorder_pending_object_deletions`, `stackorder_pending_renders`, `stackorder_stacks_removed_with_resources` and `stackorder_freezes_active` are read from the database by the instance that records a drift result, sets or lifts a freeze, records a default-branch graph that removes or restores a stack, records a repository's archival, unarchival, rename, transfer to a new name, deletion or removal from its installation or an installation's deletion, runs the daily installation sync, takes or releases a lock, acknowledges a stack's removal, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, and, with [the repository label](#repo) on, no `stackorder_drifted_stacks` series at all, so aggregate them with `max()` across instances, and `stackorder_drifted_stacks` with `max by (repo)`. An instance keeps the value it last read until it does so again, and the reconcile job runs on any instance, so after one instance lifts a freeze, `max()` of `stackorder_freezes_active` can still count it until every instance that read it has run the reconcile job again; [`GET /v1/freezes`](/reference/api#list-freezes) is authoritative.
+`stackorder_drifted_stacks`, `stackorder_pending_object_deletions`, `stackorder_pending_renders`, `stackorder_stacks_removed_with_resources` and `stackorder_freezes_active` are read from the database by the instance that records a drift result, sets or lifts a freeze, records a default-branch graph that removes or restores a stack, records a repository's archival, unarchival, rename, transfer to a new name, deletion or removal from its installation or an installation's deletion, runs the daily installation sync, acknowledges a stack's removal, last ran the prune job, or last ran the reconcile job. An instance that has not done so since it started reports `0`, and, with [the repository label](#repo) on, no `stackorder_drifted_stacks` series at all, so aggregate them with `max()` across instances, and `stackorder_drifted_stacks` with `max by (repo)`. An instance keeps the value it last read until it does so again, and the reconcile job runs on any instance, so after one instance lifts a freeze, `max()` of `stackorder_freezes_active` can still count it until every instance that read it has run the reconcile job again; [`GET /v1/freezes`](/reference/api#list-freezes) is authoritative.
+
+### Unfinished work {#unfinished}
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `stackorder_runs_open` | gauge | `mode`, `status` | Runs that have not finished: `status` is `pending`, `planning` or `applying` for every `mode`, and also `planned` for `apply`, which the server treats as an apply still in progress |
+| `stackorder_run_oldest_open_seconds` | gauge | `mode`, `status` | Age of the oldest such run, from its creation; `0` when there is none |
+| `stackorder_stacks_in_flight` | gauge | `mode`, `status` | Run stacks `planning` or `applying` whose run still takes their results: a run `pending`, `planning` or `applying`, or an apply run of any other status but `superseded`, so a stack still applying in a cancelled apply counts |
+| `stackorder_stack_oldest_in_flight_seconds` | gauge | `mode`, `status` | Age of the oldest such run stack, from when it started planning or applying, or from its last change when no start was recorded; `0` when there is none |
+| `stackorder_dispatches_open` | gauge | `mode` | Dispatches of `stackorder-run.yml` whose workflow run the server has not seen complete, those not yet bound to a workflow run included |
+| `stackorder_dispatch_oldest_open_seconds` | gauge | `mode` | Age of the oldest open dispatch, from its creation; `0` when there is none |
+| `stackorder_lock_oldest_held_seconds` | gauge | | Age of the oldest [orchestration lock](/guide/concepts#locks), from when it was taken, whether its pull request is open or closed; `0` when none is held |
+
+A counter shows that work started, and `stackorder_stack_duration_seconds` is observed only when a stack finishes, so neither shows work that never finishes. These gauges do. Every instance reads them, with `stackorder_locks_held`, in one query once a minute on its worker pool's maintenance tick, the first when the pool starts, and measures every age against the database clock, so all instances report the same values and `max()` across instances is correct whichever instance last handled a lock. Each read sets every `mode` and `status` listed above, at `0` when it finds none, so a series drops to `0` when its work finishes rather than going stale; the label values are fixed, so the series count does not grow. An instance whose read fails logs `read unfinished work failed` and keeps the values it last read.
+
+A plan or drift run that finished planning is `planned` and is not counted: it waits for `stackorder apply` or a merge by design. A superseded run is not counted either, nor are its stacks, since the server refuses their results. Some unfinished work also waits by design, so set thresholds per `mode` and `status`: an apply dispatch stays open while its workflow run waits for an environment's reviewers, and a lock of a `before_merge` apply stays held from the apply until its pull request merges. The server never times out a dispatch bound to a workflow run, so a workflow run queued with no runner to take it, waiting for reviewers, or with a job that hangs keeps its stacks `applying` and their locks held until someone acts; see [Runner died mid-apply](/operations/troubleshooting#force-state).
 
 ### The repository label {#repo}
 
@@ -101,6 +117,8 @@ Counters whose label values form a closed set are exported at `0` from start-up,
 
 The dispatch, stack-finished, run-created and failed-run counters above are exported for each `repo`: at start-up for every repository the server stores, and for a repository added later when it is first recorded, so the first failure of a repository the App was just installed on can still be missed until the next start. With [the repository label](#repo) off they are exported once, with an empty `repo`, from start-up.
 
+The [unfinished-work gauges](#unfinished) are not counters and are not exported at start-up: each `mode` and `status` appears, at its value or at `0`, with the instance's first read of them, as soon as its worker pool starts.
+
 Every other labelled series, including the other `stackorder_runs_total` statuses, `stackorder_webhook_received_total`, `stackorder_drift_checks_skipped_total`, the GitHub API and HTTP metrics, `github_rate_limit_remaining` and the histograms, appears only once a value has been observed for its label set, as their label values come from outside the server or are not a closed set.
 
 ## Scraping {#scraping}
@@ -148,7 +166,14 @@ groups:
       - alert: StackorderPendingRenders
         expr: max(stackorder_pending_renders) > 0
         for: 15m
+      - alert: StackorderApplyStuck
+        expr: max(stackorder_stack_oldest_in_flight_seconds{mode="apply",status="applying"}) > 4 * 3600
+        for: 10m
+      - alert: StackorderLockHeldLong
+        expr: max(stackorder_lock_oldest_held_seconds) > 3 * 86400
 ```
+
+`StackorderApplyStuck` fires when a stack has been `applying` for longer than any apply should take, four hours here; raise it above your slowest apply and the time your environments' reviewers take to approve. `StackorderLockHeldLong` fires on a lock held for three days, whether its pull request is open, closed or its apply never finished; a `before_merge` pull request that stays open for days after its apply holds its locks that long by design. See [Runner died mid-apply](/operations/troubleshooting#force-state) and [Locks after a closed PR](/operations/troubleshooting#locks-after-close).
 
 `StackorderStacksDrifted`, `StackorderDispatchErrors` and `StackorderApplyFailures` fire once per repository and carry its `repo` label, so an alert can name `acme/infra-network` and be routed to the team that owns it. The `increase()` rules fire on the first dead letter, failed dispatch or failed plan-object write of an instance, including soon after a restart or deploy, because those series are [exported at `0`](#zero) from start-up. The rule needs a sample from before the failure in its window, so a failure before Prometheus first scrapes the new instance is missed. A replica of v0.6.0 or earlier still running during a rolling upgrade creates them on first use and misses its first failure of each kind.
 
