@@ -1666,8 +1666,11 @@ handlers share `runCommand`, which claims each command once under
 three id spaces are separate, and reacts only to comments, as a review has
 no reactions. A review carries its `commit_id` and a diff comment its
 `original_commit_id`, as GitHub moves a pending diff comment's `commit_id`
-to the head on submission, and `commandApply` refuses an apply or
-break-glass whose commit is not the head the gate read. They are accepted only from users with push permission, then
+to the head on submission. A reply in a thread carries the thread's
+`original_commit_id`, so an apply, break-glass or waiver in one is judged
+by the `commit_id` of its own review, read with `ListReviews`.
+`commandApply` refuses an apply or break-glass whose commit is not the head
+the gate read. They are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
 A command from a GitHub App (`[bot]`) account is audited as
