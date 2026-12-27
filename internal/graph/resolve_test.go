@@ -1401,6 +1401,120 @@ func TestResolveWatchPaths(t *testing.T) {
 	}
 }
 
+func TestResolveWatchGlobs(t *testing.T) {
+	const (
+		iamProd    = "stacks/prod/iam:production"
+		iamStaging = "stacks/prod/iam:staging"
+		lambda     = "stacks/prod/lambda"
+		consumer   = "stacks/prod/consumer"
+	)
+	cfg := config.Default()
+	cfg.Environments = map[string]string{"stacks/": "production"}
+	g := newGraph().
+		stack(v1.Stack{Key: iamProd, Path: "stacks/prod/iam", Instance: "production", WatchGlobs: []string{"config/users.yaml", "policies/**/*.json", "stacks/shared/users.yaml"}}).
+		stack(v1.Stack{Key: iamStaging, Path: "stacks/prod/iam", Instance: "staging", WatchGlobs: []string{"config/users.yaml"}}).
+		stack(v1.Stack{Key: lambda, Path: "stacks/prod/lambda", WatchGlobs: []string{"lambda/src/**", "stacks/prod/lambda/*.tftpl", "vendor/cfg/*.json", "build/[x"}}).
+		stack(v1.Stack{Key: "stacks/shared", Path: "stacks/shared"}).
+		stack(v1.Stack{Key: consumer, Path: "stacks/prod/consumer"}).
+		stack(v1.Stack{Key: "acme/net//stacks/edge", Path: "stacks/edge", Repo: "acme/net", External: true, WatchGlobs: []string{"config/**"}}).
+		dep(consumer, iamProd).
+		build()
+	invalid := `stack stacks/prod/lambda watch glob "build/[x" is invalid and was skipped`
+	tests := []struct {
+		name         string
+		paths        []string
+		wantReasons  map[string][]v1.Reason
+		wantWarnings []string
+	}{
+		{
+			name:  "a file matching a literal watch glob affects every instance declaring it",
+			paths: []string{"config/users.yaml"},
+			wantReasons: map[string][]v1.Reason{
+				iamProd:    reasons(v1.ReasonWatchPath),
+				iamStaging: reasons(v1.ReasonWatchPath),
+				consumer:   reasons(v1.ReasonDependent),
+			},
+		},
+		{
+			name:  "a nested file matching a doublestar glob affects the stack",
+			paths: []string{"policies/s3/read/bucket.json"},
+			wantReasons: map[string][]v1.Reason{
+				iamProd:  reasons(v1.ReasonWatchPath),
+				consumer: reasons(v1.ReasonDependent),
+			},
+		},
+		{
+			name:  "a file inside another stack's directory affects that stack and the stack watching it",
+			paths: []string{"stacks/shared/users.yaml"},
+			wantReasons: map[string][]v1.Reason{
+				"stacks/shared": reasons(v1.ReasonChanged),
+				iamProd:         reasons(v1.ReasonWatchPath),
+				consumer:        reasons(v1.ReasonDependent),
+			},
+		},
+		{
+			name:        "a file of the stack's own directory carries only the reason changed",
+			paths:       []string{"stacks/prod/lambda/policy.tftpl"},
+			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonChanged)},
+		},
+		{
+			name:        "ignore globs apply before watch globs",
+			paths:       []string{"lambda/src/README.md"},
+			wantReasons: map[string][]v1.Reason{},
+		},
+		{
+			name:        "a submodule gitlink holding watched files affects the stack",
+			paths:       []string{"lambda"},
+			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonWatchPath)},
+		},
+		{
+			name:        "a gitlink holding the literal directories of a glob affects the stack",
+			paths:       []string{"vendor/cfg"},
+			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonWatchPath)},
+		},
+		{
+			name:        "a gitlink beside the watched files does not affect the stack",
+			paths:       []string{"vendor/other"},
+			wantReasons: map[string][]v1.Reason{},
+			wantWarnings: []string{
+				"changed path vendor/other is inside no stack or module",
+				invalid,
+			},
+		},
+		{
+			name:        "a file under the wildcard part of a glob that does not match it affects nothing",
+			paths:       []string{"policies/s3/readme.txt", "vendor/cfg/x.yaml"},
+			wantReasons: map[string][]v1.Reason{},
+			wantWarnings: []string{
+				"changed path policies/s3/readme.txt is inside no stack or module",
+				"changed path vendor/cfg/x.yaml is inside no stack or module",
+				invalid,
+			},
+		},
+		{
+			name:        "watch globs of external stacks are not followed",
+			paths:       []string{"config/other.yaml"},
+			wantReasons: map[string][]v1.Reason{},
+			wantWarnings: []string{
+				"changed path config/other.yaml is inside no stack or module",
+				invalid,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := Resolve(g, Input{Config: cfg, ChangedPaths: tt.paths})
+			require.NoError(t, err)
+			require.Empty(t, cmp.Diff(tt.wantReasons, reasonsByKey(resp)))
+			want := tt.wantWarnings
+			if want == nil {
+				want = []string{invalid}
+			}
+			require.Empty(t, cmp.Diff(want, resp.Warnings))
+		})
+	}
+}
+
 func TestResolveVersionFiles(t *testing.T) {
 	g := newGraph().
 		stack(v1.Stack{Key: "stacks/app", Path: "stacks/app", Tool: v1.ToolTerraform, ToolVersion: "1.9.8", ToolVersionSource: "stacks/.terraform-version", VersionFile: "stacks/.terraform-version"}).
