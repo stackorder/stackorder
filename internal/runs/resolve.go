@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -433,13 +434,13 @@ func (s *Service) storeGraph(ctx context.Context, repo store.Repo, g *v1.Graph) 
 	if g.TreeHash != "" {
 		found, id, err := s.st.FindGraphByTreeHash(ctx, repo.ID, g.TreeHash)
 		switch {
-		case err == nil:
+		case err == nil && maps.EqualFunc(watchGlobs(found), watchGlobs(g), slices.Equal):
 			ids, err := s.st.GraphStackIDs(ctx, id)
 			if err != nil {
 				return nil, uuid.Nil, nil, false, storeErr(err, "stacks of graph %s", id)
 			}
 			return found, id, ids, true, nil
-		case !errors.Is(err, store.ErrNotFound):
+		case err != nil && !errors.Is(err, store.ErrNotFound):
 			return nil, uuid.Nil, nil, false, storeErr(err, "graph by tree hash")
 		}
 	}
@@ -448,6 +449,17 @@ func (s *Service) storeGraph(ctx context.Context, repo store.Repo, g *v1.Graph) 
 		return nil, uuid.Nil, nil, false, storeErr(err, "save graph of %s at %s", repo.FullName, shortSHA(g.SHA))
 	}
 	return g, id, ids, false, nil
+}
+
+// A server older than watch_globs stored graphs without them under the same tree hash.
+func watchGlobs(g *v1.Graph) map[string][]string {
+	out := map[string][]string{}
+	for _, st := range g.Stacks {
+		if len(st.WatchGlobs) > 0 {
+			out[st.Key] = st.WatchGlobs
+		}
+	}
+	return out
 }
 
 func (s *Service) lockMap(ctx context.Context, repoID int64, pr int) (map[string]v1.LockInfo, error) {

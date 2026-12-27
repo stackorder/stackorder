@@ -514,6 +514,40 @@ func TestCacheHitAndRerunAttempt(t *testing.T) {
 	assert.NotEqual(t, first, again.RunID)
 }
 
+func TestCachedGraphWithoutWatchGlobsIsNotReused(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	stripped := testGraph(strings.Repeat("6", 40))
+	stripped.TreeHash = "tree-" + headSHA
+	_, _, err := e.st.SaveGraph(e.ctx, repoID, &stripped)
+	require.NoError(t, err)
+
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7})
+	require.NoError(t, err)
+	g := testGraph(headSHA)
+	g.Stacks[0].WatchGlobs = []string{"config/users.yaml"}
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: g, ChangedPaths: []string{"config/users.yaml"}})
+	require.NoError(t, err)
+	assert.False(t, resp.Cached, "a stored graph that lost the watch globs of the same tree is not reused")
+	reasons := map[string][]v1.Reason{}
+	for _, a := range resp.Affected {
+		reasons[a.Key] = a.Reasons
+	}
+	assert.Equal(t, []v1.Reason{v1.ReasonWatchPath}, reasons[vpc])
+
+	e.openPull(8, newHeadSHA)
+	again := e.planJob(8)
+	next, err := e.svc.CreateRun(e.ctx, again.p, v1.CreateRunRequest{Repo: repoName, SHA: newHeadSHA, PRNumber: 8})
+	require.NoError(t, err)
+	g = testGraph(newHeadSHA)
+	g.TreeHash = "tree-" + headSHA
+	g.Stacks[0].WatchGlobs = []string{"config/users.yaml"}
+	resp, err = e.svc.UploadGraph(e.ctx, again.p, next.RunID, v1.GraphUploadRequest{Graph: g, ChangedPaths: []string{"config/users.yaml"}})
+	require.NoError(t, err)
+	assert.True(t, resp.Cached, "the graph stored with the watch globs is reused")
+}
+
 func TestCycleFailsResolve(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)
