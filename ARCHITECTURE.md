@@ -1659,7 +1659,12 @@ pull request and, while it is open at the planned head, recomputes the
 notice of that head's plan. Nothing is stored:
 every render recomputes it, so planning the same head again keeps the
 notice, and a new head that contains the commits clears it.
-Comment commands are accepted only from users with push permission, then
+Comment commands come from `issue_comment`, a submitted review's body
+(`pull_request_review`) and `pull_request_review_comment`; the three
+handlers share `runCommand`, which claims each command once under
+`<source>:<repo id>:<id>` (`comment`, `review`, `review_comment`), since the
+three id spaces are separate, and reacts only to comments, as a review has
+no reactions. They are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
 A command from a GitHub App (`[bot]`) account is audited as

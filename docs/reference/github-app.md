@@ -38,7 +38,8 @@ The manifest subscribes to these events. GitHub delivers `installation` and `ins
 | `installation`, `installation_repositories` | Tracking installations, suspensions and the repositories they cover |
 | `repository` | Recording that a repository was archived or unarchived, which stops or resumes its [drift checks](/configuration/drift#archived), recording the new name of a renamed repository and the new name and installation of a transferred one, and forgetting a deleted repository |
 | `pull_request` | Superseding plans on a new head; on merge, recording the default-branch graph, releasing locks (`before_merge`) or starting the apply (`on_merge`); on close without merge, warning about held locks |
-| `pull_request_review` | Subscribed so approvals reach the server; the gate reads reviews from GitHub when it runs |
+| `pull_request_review` | [Commands](#commands) in the body of a submitted review; the apply gate itself reads reviews from GitHub when it runs |
+| `pull_request_review_comment` | [Commands](#commands) in a comment on the pull request's diff |
 | `issue_comment` | [Comment commands](#commands) |
 | `push` | Refreshing `stackorder.yaml` and the default branch name on default-branch pushes; semver tags on module repositories |
 | `check_run` | Re-runs requested from the checks UI (`rerequested`) |
@@ -46,6 +47,8 @@ The manifest subscribes to these events. GitHub delivers `installation` and `ins
 | `workflow_run` | Binding dispatches to workflow runs and closing each wave; the completion of a pull request's plan workflow run closes the plan run it registered, marking the stacks that never reported `unknown` |
 | `workflow_job` | Recording a stack's job and moving the stack to `planning` or `applying` when the job starts; when a plan job ends without success, other than `skipped`, after its stack reported a plan, marking that stack `failed`. The server finds the stack in the job's name: `plan <key>` and `<mode> wave <n> <key>`, as the reusable workflows name their jobs, or GitHub's default matrix form, `<job> (<stack>, …)` |
 | `deployment_protection_rule` | Approving or rejecting deployments as a custom protection rule; not on Enterprise Server |
+
+An App created from the manifest before the server subscribed to `pull_request_review_comment` does not receive it, so a command in a comment on the diff is ignored, until the event is turned on: open the App's settings on GitHub, then **Permissions & events**, tick **Pull request review comment** under **Subscribe to events** and save. The event needs no new permission, so installations do not have to approve anything. Commands in a review body work without it.
 
 An App created from the manifest before the server subscribed to `repository` does not receive it until the event is turned on: open the App's settings on GitHub, then **Permissions & events**, tick **Repository** under **Subscribe to events** and save. Until then the daily installation sync below records archivals and unarchivals within a day, the `installation_repositories` `removed` webhook or the sync forgets deleted repositories, and the first webhook or runner call that carries a renamed repository's new name has the server read that name back from GitHub and record it; see [Renamed, transferred or recreated repository](/operations/troubleshooting#renamed-repo).
 
@@ -91,7 +94,7 @@ Rotating anything means rotating the App's private key, which runners never see.
 
 ## Comment commands {#commands}
 
-Commands are pull request comments. The first line whose first two words are `stackorder` and a known verb, both case insensitive, is the command; lines in code blocks, indented by four spaces or quoted with `>` are ignored. Stack keys follow the verb, separated by spaces or commas, with or without backticks. A word starting with `--` is an option: `stackorder plan` takes the two [plan variant](#plan-variants) options, and any other option, or one of them after another verb, is refused with the reason. `stackorder` followed by an unknown word gets the help text.
+Commands are pull request comments. A command is read from a comment on the pull request's conversation, from the body of a submitted review, so a reviewer can approve and ask for the apply in one step, and from a comment on the pull request's diff, posted alone or as part of a review; each is handled the same way, with the same permission check, rate limit and replies. An edited comment or review runs nothing. The first line whose first two words are `stackorder` and a known verb, both case insensitive, is the command; lines in code blocks, indented by four spaces or quoted with `>` are ignored. Stack keys follow the verb, separated by spaces or commas, with or without backticks. A word starting with `--` is an option: `stackorder plan` takes the two [plan variant](#plan-variants) options, and any other option, or one of them after another verb, is refused with the reason. `stackorder` followed by an unknown word gets the help text.
 
 | Command | Effect |
 | --- | --- |
@@ -110,8 +113,9 @@ stackorder apply stacks/prod/vpc stacks/prod/apps
 - Commands are accepted only from users with push permission on the repository; others are ignored, and audited as `command_ignored`.
 - Commands from GitHub App accounts, whose login ends in `[bot]`, are not accepted: a command acts for the person who posts it, and an App has no push permission or team membership to check. They get no reaction or reply, so two Apps cannot answer each other, and are audited as `command_ignored` with the reason `bot sender`. The App's own comments, and other bots' comments that hold no command, are not audited.
 - Each pull request may send 10 commands a minute, counted from the audit log. The first command over the limit gets a comment asking to wait.
-- The App adds an eyes reaction when it accepts a command and a rocket when it dispatches, so a dropped command is visible. For an apply it then posts the apply comment under the command, edits it as the apply runs, and replies when the apply finishes, whether it succeeded or failed. Every refusal is a comment with the reason.
-- A comment runs at most once, however often GitHub delivers it. A command that fails part way is answered with a comment asking for it to be posted again.
+- The App adds an eyes reaction when it accepts a command and a rocket when it dispatches, so a dropped command is visible. For an apply it then posts the apply comment under the command, edits it as the apply runs, and replies when the apply finishes, whether it succeeded or failed. Every refusal is a comment with the reason. GitHub has no reactions on a review, so a command in a review body gets none, only these comments.
+- An approving review that carries `stackorder apply` counts towards [`apply.require_approvals`](/configuration/stackorder-yaml#apply) and `apply.require_codeowner_review` for the commit it approves, since the gate reads the reviews from GitHub when it runs; `apply.four_eyes` still refuses the command when the reviewer opened the pull request.
+- A comment or review runs at most once, however often GitHub delivers it. A command that fails part way is answered with a comment asking for it to be posted again.
 
 ### Plan variants {#plan-variants}
 
