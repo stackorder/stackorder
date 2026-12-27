@@ -157,6 +157,7 @@ type ReviewComment struct {
 	Body                string    `json:"body"`
 	Path                string    `json:"path,omitempty"`
 	CommitID            string    `json:"commit_id,omitempty"`
+	OriginalCommitID    string    `json:"original_commit_id,omitempty"`
 	HTMLURL             string    `json:"html_url,omitempty"`
 	CreatedAt           time.Time `json:"created_at,omitzero"`
 }

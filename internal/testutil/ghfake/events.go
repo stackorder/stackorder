@@ -107,13 +107,14 @@ func (s *Server) PullRequestReviewCommentEvent(repo string, number int, body, lo
 	}
 	id := s.id()
 	cm := gh.ReviewComment{
-		ID:        id,
-		User:      s.user(login),
-		Body:      body,
-		Path:      "main.tf",
-		CommitID:  pr.HeadSHA,
-		HTMLURL:   fmt.Sprintf("https://github.com/%s/pull/%d#discussion_r%d", rs.repo.FullName, number, id),
-		CreatedAt: s.now(),
+		ID:               id,
+		User:             s.user(login),
+		Body:             body,
+		Path:             "main.tf",
+		CommitID:         pr.HeadSHA,
+		OriginalCommitID: pr.HeadSHA,
+		HTMLURL:          fmt.Sprintf("https://github.com/%s/pull/%d#discussion_r%d", rs.repo.FullName, number, id),
+		CreatedAt:        s.now(),
 	}
 	rs.diffComments = append(rs.diffComments, cm)
 	return &gh.PullRequestReviewCommentEvent{EventCommon: s.common("created", repo, login), Comment: cm, PullRequest: pr}

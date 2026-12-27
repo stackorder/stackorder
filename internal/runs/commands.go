@@ -88,14 +88,16 @@ func (s *Service) HandlePullRequestReview(ctx context.Context, ev *gh.PullReques
 // HandlePullRequestReviewComment executes a command in a comment created on
 // a pull request's diff exactly as HandleIssueComment executes one in a
 // conversation comment. An apply or waiver asked for on the diff of a commit
-// other than the pull request's head is refused.
+// other than the pull request's head is refused, judged by the commit the
+// comment was written on, since GitHub can move a pending comment forward
+// to a newer commit when its review is submitted.
 func (s *Service) HandlePullRequestReviewComment(ctx context.Context, ev *gh.PullRequestReviewCommentEvent) error {
 	if ev.Action != "created" {
 		return nil
 	}
 	return s.runCommand(ctx, commandRequest{
 		ev: &ev.EventCommon, pr: ev.PullRequest.Number, body: ev.Comment.Body, author: ev.Comment.User,
-		source: commandSource{kind: sourceReviewComment, id: ev.Comment.ID}, commit: ev.Comment.CommitID,
+		source: commandSource{kind: sourceReviewComment, id: ev.Comment.ID}, commit: firstNonEmpty(ev.Comment.OriginalCommitID, ev.Comment.CommitID),
 	})
 }
 
