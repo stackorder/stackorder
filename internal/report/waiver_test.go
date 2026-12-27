@@ -63,8 +63,9 @@ func TestStickyListsWaivedChecks(t *testing.T) {
 func TestWaiveReply(t *testing.T) {
 	assert.Equal(t, "**`policy` waived** by @alice on `stacks/a`, `stacks/b` at `3333333`. The apply gate treats these failed verdicts as passing until the stacks are planned again.\n\n"+
 		"The failed `policy` verdict of `stacks/c` at `3333333` was already waived.\n\n"+
-		"The `policy` verdict of `stacks/d` changed while it was being waived, so it is not waived; review the new verdict and comment the command again.\n",
-		WaiveReply("policy", "3333333", "alice", []string{"stacks/a", "stacks/b"}, []string{"stacks/c"}, []string{"stacks/d"}))
+		"The `policy` verdict of `stacks/d` changed while it was being waived, so it is not waived; review the new verdict and comment the command again.\n\n"+
+		"The `policy` check run of `stacks/b` could not be updated on GitHub, so it may still show the failure; comment the command again to show the waiver there.\n",
+		WaiveReply("policy", "3333333", "alice", []string{"stacks/a", "stacks/b"}, []string{"stacks/c"}, []string{"stacks/d"}, []string{"stacks/b"}))
 	assert.Equal(t, "The `policy` verdict of `stacks/d` changed while it was being waived, so it is not waived; review the new verdict and comment the command again.\n",
-		WaiveReply("policy", "3333333", "alice", nil, nil, []string{"stacks/d"}))
+		WaiveReply("policy", "3333333", "alice", nil, nil, []string{"stacks/d"}, nil))
 }

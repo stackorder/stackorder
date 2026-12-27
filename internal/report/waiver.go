@@ -93,9 +93,10 @@ func waivedSection(run v1.Run, stacks []v1.RunStack) string {
 }
 
 // WaiveReply renders the reply to "stackorder waive <check>" by login on the
-// head commit sha: the stacks whose verdict it waived, those already waived
-// and those whose verdict changed before it could be waived.
-func WaiveReply(check, sha, login string, waived, already, changed []string) string {
+// head commit sha: the stacks whose verdict it waived, those already waived,
+// those whose verdict changed before it could be waived and those whose
+// check run GitHub did not update.
+func WaiveReply(check, sha, login string, waived, already, changed, unshown []string) string {
 	var b strings.Builder
 	name := code(check)
 	if len(waived) > 0 {
@@ -114,6 +115,13 @@ func WaiveReply(check, sha, login string, waived, already, changed []string) str
 		}
 		b.WriteString("The " + name + " verdict of " + codeList(changed, maxListItems) + " changed while it was being waived, so it is not waived; " +
 			"review the new verdict and comment the command again.\n")
+	}
+	if len(unshown) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("The " + name + " check run of " + codeList(unshown, maxListItems) + " could not be updated on GitHub, so it may still show the failure; " +
+			"comment the command again to show the waiver there.\n")
 	}
 	return b.String()
 }

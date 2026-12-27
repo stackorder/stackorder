@@ -21,9 +21,10 @@ import (
 const maxWaiverReason = 500
 
 type waiveTarget struct {
-	key   string
-	row   store.RunStack
-	check v1.Check
+	key    string
+	row    store.RunStack
+	check  v1.Check
+	waived bool
 }
 
 func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login string) (commandOutcome, error) {
@@ -70,13 +71,21 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	targets, already, refusal := waiveTargets(view, cmd, pull.HeadSHA)
+	targets, refusal := waiveTargets(view, cmd, pull.HeadSHA)
 	if refusal != "" {
 		return refuse(refusal)
 	}
-	var waived, changed []string
+	var waived, already, changed, unshown []string
 	rendered := map[uuid.UUID][]uuid.UUID{}
 	for _, t := range targets {
+		if t.waived {
+			already = append(already, t.key)
+			rendered[t.row.RunID] = append(rendered[t.row.RunID], t.row.StackID)
+			if !s.showWaiver(ctx, view, repo, t, cmd.Check) {
+				unshown = append(unshown, t.key)
+			}
+			continue
+		}
 		err := s.st.InTx(ctx, func(tx *store.Store) error {
 			if _, err := tx.WaiveCheck(ctx, store.CheckWaiver{RunID: t.row.RunID, StackID: t.row.StackID, Name: cmd.Check,
 				WaivedBy: login, Reason: cmd.Reason, VerdictAt: t.check.UpdatedAt}); err != nil {
@@ -97,8 +106,8 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 		}
 		waived = append(waived, t.key)
 		rendered[t.row.RunID] = append(rendered[t.row.RunID], t.row.StackID)
-		if run, ok := viewRun(view, t.row.RunID); ok {
-			_ = s.renderPolicyCheck(ctx, run, repo, t.row.StackID, cmd.Check)
+		if !s.showWaiver(ctx, view, repo, t, cmd.Check) {
+			unshown = append(unshown, t.key)
 		}
 	}
 	for _, r := range view.runs {
@@ -106,17 +115,22 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 			s.renderQuiet(ctx, r.ID, renderOpts{stacks: ids})
 		}
 	}
-	s.comment(ctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, waived, already, changed))
+	s.comment(ctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, waived, already, changed, unshown))
 	if len(waived) == 0 && len(changed) > 0 {
 		return commandOutcome{reason: "the verdicts changed while they were waived: " + strings.Join(changed, ", ")}, nil
 	}
 	return commandOutcome{accepted: true}, nil
 }
 
-func waiveTargets(view planView, cmd *command.Command, head string) (targets []waiveTarget, already []string, refusal string) {
+func (s *Service) showWaiver(ctx context.Context, view planView, repo store.Repo, t waiveTarget, check string) bool {
+	run, ok := viewRun(view, t.row.RunID)
+	return !ok || s.renderPolicyCheck(ctx, run, repo, t.row.StackID, check) == nil
+}
+
+func waiveTargets(view planView, cmd *command.Command, head string) (targets []waiveTarget, refusal string) {
 	at := "the plan of the head commit " + shortSHA(head)
 	if len(view.runs) == 0 {
-		return nil, nil, "No plan exists for the head commit " + shortSHA(head) + ", so it has no verdict to waive; push a commit or comment `stackorder plan`."
+		return nil, "No plan exists for the head commit " + shortSHA(head) + ", so it has no verdict to waive; push a commit or comment `stackorder plan`."
 	}
 	keys := cmd.Stacks
 	if len(keys) == 0 {
@@ -129,19 +143,17 @@ func waiveTargets(view planView, cmd *command.Command, head string) (targets []w
 		switch {
 		case !ok || i < 0:
 			missing = append(missing, "`"+key+"`")
-		case rs.Checks[i].Waiver != nil:
-			already = append(already, key)
 		default:
-			targets = append(targets, waiveTarget{key: key, row: view.stored[key], check: rs.Checks[i]})
+			targets = append(targets, waiveTarget{key: key, row: view.stored[key], check: rs.Checks[i], waived: rs.Checks[i].Waiver != nil})
 		}
 	}
 	switch {
 	case len(cmd.Stacks) > 0 && len(missing) > 0:
-		return nil, nil, strings.Join(missing, ", ") + " has no failed `" + cmd.Check + "` verdict in " + at + ", so there is nothing to waive."
-	case len(targets) == 0 && len(already) == 0:
-		return nil, nil, "No stack has a failed `" + cmd.Check + "` verdict in " + at + ", so there is nothing to waive."
+		return nil, strings.Join(missing, ", ") + " has no failed `" + cmd.Check + "` verdict in " + at + ", so there is nothing to waive."
+	case len(targets) == 0:
+		return nil, "No stack has a failed `" + cmd.Check + "` verdict in " + at + ", so there is nothing to waive."
 	}
-	return targets, already, ""
+	return targets, ""
 }
 
 func viewRun(view planView, id uuid.UUID) (store.Run, bool) {
