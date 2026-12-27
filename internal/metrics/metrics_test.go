@@ -336,6 +336,37 @@ func TestRepositoryRecordedAfterTheDriftReadBeganIsKept(t *testing.T) {
 	}
 }
 
+func TestDriftReadThatBeganBeforeOneAlreadySetIsDiscarded(t *testing.T) {
+	r := metrics.New()
+	r.InitRepos("acme/infra", "acme/dns")
+	older := r.RepoMark()
+	newer := r.RepoMark()
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 2, "acme/dns": 0}, newer)
+
+	r.SetDriftedStacks(map[string]int{"acme/infra": 3}, older)
+
+	samples := metricstest.Scrape(t, r)
+	assert.InDelta(t, 2, samples[`stackorder_drifted_stacks{repo="acme/infra-network"}`], 0, "the newer read stays set")
+	_, ok := samples[`stackorder_drifted_stacks{repo="acme/dns"}`]
+	assert.True(t, ok, "the older read does not unset a repository the newer one set")
+	_, ok = samples[`stackorder_dispatches_total{mode="plan",repo="acme/dns",result="error"}`]
+	assert.True(t, ok, "the older read does not retire a repository")
+	for series := range samples {
+		assert.NotContains(t, series, `repo="acme/infra"`, "the older read does not export a repository the newer one left out")
+	}
+
+	r.SetDriftedStacks(map[string]int{"acme/infra": 1}, r.RepoMark())
+	assert.InDelta(t, 1, sample(t, r, `stackorder_drifted_stacks{repo="acme/infra"}`), 0, "a read that began later is set")
+}
+
+func TestDriftReadWithoutRepoLabelThatBeganBeforeOneAlreadySetIsDiscarded(t *testing.T) {
+	r := metrics.New(metrics.WithoutRepoLabel())
+	older := r.RepoMark()
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 1}, r.RepoMark())
+	r.SetDriftedStacks(map[string]int{"acme/infra-network": 4}, older)
+	assert.InDelta(t, 1, sample(t, r, `stackorder_drifted_stacks{repo=""}`), 0)
+}
+
 func TestDriftedStacksWithoutRepoLabelSumsRepositories(t *testing.T) {
 	r := metrics.New(metrics.WithoutRepoLabel())
 	assert.Zero(t, sample(t, r, `stackorder_drifted_stacks{repo=""}`), "exported at 0 from start-up, as before the label")
