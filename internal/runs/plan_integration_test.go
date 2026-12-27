@@ -391,6 +391,12 @@ func TestPullRequestCannotNarrowItsAffectedSet(t *testing.T) {
 
 func TestDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T) {
 	const dns = "legacy/dns"
+	for _, deletion := range []string{dns + "/main.tf", "legacy"} {
+		t.Run(deletion, func(t *testing.T) { testDefaultBranchConfigDoesNotBringBackADeletedStack(t, dns, deletion) })
+	}
+}
+
+func testDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T, dns, deletion string) {
 	cfg := baseConfig()
 	cfg.Stacks.Include = []string{dns}
 	e := newEnv(t, cfg)
@@ -406,7 +412,7 @@ func TestDefaultBranchConfigDoesNotBringBackADeletedStack(t *testing.T) {
 	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: v1.ModePlan})
 	require.NoError(t, err)
 	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{
-		Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml", dns + "/main.tf", "stacks/staging/vpc/main.tf"}, Config: baseConfig(),
+		Graph: testGraph(headSHA), ChangedPaths: []string{"stackorder.yaml", deletion, "stacks/staging/vpc/main.tf"}, Config: baseConfig(),
 	})
 	require.NoError(t, err)
 
