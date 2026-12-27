@@ -190,6 +190,7 @@ func (r *resolver) classifyPaths() []string {
 	stackDirs := r.ix.stackDirs()
 	moduleDirs := r.ix.moduleDirs()
 	watchers := r.ix.watchers()
+	watchGlobs := r.watchGlobs()
 	stackOrder, moduleOrder, watchOrder := keysOf(stackDirs), keysOf(moduleDirs), keysOf(watchers)
 	var changedModules []string
 	for _, raw := range r.in.ChangedPaths {
@@ -205,6 +206,7 @@ func (r *resolver) classifyPaths() []string {
 		modules := append(deepest(moduleDirs, p), below(moduleDirs, moduleOrder, p)...)
 		watching := append(slices.Clone(watchers[p]), r.versionFileReaders(p)...)
 		watching = append(watching, below(watchers, watchOrder, p)...)
+		watching = append(watching, globWatchers(watchGlobs, stacks, p)...)
 		if len(stacks) == 0 && len(modules) == 0 && len(watching) == 0 {
 			r.warn("changed path %s is inside no stack or module", p)
 			continue
@@ -218,6 +220,56 @@ func (r *resolver) classifyPaths() []string {
 		changedModules = append(changedModules, modules...)
 	}
 	return uniqueSorted(changedModules)
+}
+
+type watchGlob struct {
+	key, glob string
+}
+
+func (r *resolver) watchGlobs() []watchGlob {
+	var out []watchGlob
+	for _, key := range keysOf(r.ix.stacks) {
+		s := r.ix.stacks[key]
+		if !schedulable(s) {
+			continue
+		}
+		for _, glob := range s.WatchGlobs {
+			if !doublestar.ValidatePattern(glob) {
+				r.warn("stack %s watch glob %q is invalid and was skipped", key, glob)
+				continue
+			}
+			out = append(out, watchGlob{key, glob})
+		}
+	}
+	return out
+}
+
+// globWatchers lists the stacks other than owners with a watch glob that
+// matches p or whose literal leading directories hold p, a submodule's gitlink.
+func globWatchers(globs []watchGlob, owners []string, p string) []string {
+	var out []string
+	for _, w := range globs {
+		if slices.Contains(owners, w.key) || slices.Contains(out, w.key) {
+			continue
+		}
+		if ok, _ := doublestar.Match(w.glob, p); ok || literalParent(w.glob, p) {
+			out = append(out, w.key)
+		}
+	}
+	return out
+}
+
+func literalParent(glob, dir string) bool {
+	segments, dirs := strings.Split(glob, "/"), strings.Split(dir, "/")
+	if len(dirs) >= len(segments) {
+		return false
+	}
+	for i, d := range dirs {
+		if segments[i] != d || strings.ContainsAny(d, `*?[]{}\`) {
+			return false
+		}
+	}
+	return true
 }
 
 // versionFileReaders lists the stacks that configure no tool_version and

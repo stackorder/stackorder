@@ -30,12 +30,16 @@
 //     (.terraform-version, .opentofu-version or .tool-versions) in a parent
 //     of a stack directory whose stack configures no tool_version, unless
 //     the stack's VersionFile, its nearest version file even when that names
-//     no version, is nearer (config.VersionFileAffects); both carry the
-//     reason watch_path. Paths
+//     no version, is nearer (config.VersionFileAffects). A changed path that
+//     matches one of a stack's WatchGlobs, the doublestar globs of its watch
+//     setting, affects that stack unless the path is in its own directory,
+//     even a path the head commit deletes. All of these carry the reason
+//     watch_path. Paths
 //     with a ".terraform" segment are ignored. A changed path is also taken
 //     to change everything under it, so the gitlink path git reports for a
 //     submodule whose commit changed affects every stack directory and
-//     watched file inside the submodule.
+//     watched file inside the submodule, and every stack with a watch glob
+//     whose leading directories without glob characters hold the gitlink.
 //  2. Module-affected stacks. Each changed path also belongs to the deepest
 //     local module directory enclosing it, and changes every local module
 //     directory under it; every stack that reaches such a module over
