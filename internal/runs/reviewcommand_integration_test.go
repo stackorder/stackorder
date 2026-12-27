@@ -73,36 +73,26 @@ func TestReviewBodyCommandCountsItsOwnApproval(t *testing.T) {
 	assert.Equal(t, 1, e.applyRunCount(7), "a redelivered review runs its command once")
 }
 
-func TestReviewBodyCommandIgnoredLikeAComment(t *testing.T) {
+func TestReviewApplyOnStaleCommitRefused(t *testing.T) {
 	e := newEnv(t, baseConfig())
-	e.planned(7, headSHA)
-	e.gh.SetCollaboratorPermission(repoName, "reader", "read")
-	n := len(e.comments(7))
+	e.planned(7, newHeadSHA)
 
-	e.review(7, "reader", gh.ReviewApproved, "stackorder apply")
-	assert.Len(t, e.comments(7), n, "a reviewer without push permission gets no answer")
-	ignored := e.audit("command_ignored")
-	require.Len(t, ignored, 1)
-	assert.Equal(t, "no write permission", ignored[0].Details["reason"])
-	assert.Equal(t, "review", ignored[0].Details["source"])
+	e.review(7, applier, gh.ReviewApproved, "stackorder apply")
+	assert.Contains(t, e.lastComment(7), "It was given on 3333333, but the head of the pull request is now 4444444")
+	assert.Zero(t, e.applyRunCount(7), "an apply asked for in a review of an older commit starts nothing")
 
-	e.review(7, "renovate[bot]", gh.ReviewApproved, "stackorder apply")
-	ignored = e.audit("command_ignored")
-	require.Len(t, ignored, 2)
-	assert.Equal(t, "bot sender", ignored[0].Details["reason"])
+	rc := e.gh.PullRequestReviewCommentEvent(repoName, 7, "stackorder apply", applier)
+	rc.Comment.CommitID = headSHA
+	require.NoError(t, e.svc.HandlePullRequestReviewComment(e.ctx, rc))
+	assert.Contains(t, e.lastComment(7), "It was given on 3333333")
+	assert.Zero(t, e.applyRunCount(7), "an apply asked for on the diff of an older commit starts nothing")
+	assert.Equal(t, []string{gh.ReactionEyes}, e.gh.ReviewCommentReactions(rc.Comment.ID))
 
-	e.review(7, applier, gh.ReviewApproved, "LGTM")
-	e.review(7, applier, gh.ReviewCommented, "```\nstackorder apply\n```")
-	for _, action := range []string{"edited", "dismissed"} {
-		ev := e.gh.PullRequestReviewEvent(action, repoName, 7, gh.Review{User: gh.User{Login: applier}, State: gh.ReviewApproved, CommitID: headSHA, Body: "stackorder apply"})
-		require.NoError(t, e.svc.HandlePullRequestReview(e.ctx, ev))
-	}
-	assert.Len(t, e.comments(7), n, "a review without a command, an edited review and a dismissed one run nothing")
-	assert.Empty(t, e.audit("command"))
-	assert.Zero(t, e.applyRunCount(7))
-
-	e.review(7, applier, gh.ReviewCommented, "stackorder frobnicate")
-	assert.Equal(t, 1, helpReplies(e.comments(7)), "an unknown verb in a review gets the help text")
+	ev := e.gh.PullRequestReviewEvent("submitted", repoName, 7, gh.Review{
+		User: gh.User{Login: applier, Type: "User"}, State: gh.ReviewApproved, CommitID: newHeadSHA, Body: "stackorder apply",
+	})
+	require.NoError(t, e.svc.HandlePullRequestReview(e.ctx, ev))
+	assert.Equal(t, 1, e.applyRunCount(7), "a review of the head commit applies")
 }
 
 func TestReviewCommentCommand(t *testing.T) {

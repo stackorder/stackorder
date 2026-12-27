@@ -44,6 +44,7 @@ type commandRequest struct {
 	body   string
 	author gh.User
 	source commandSource
+	commit string
 }
 
 // HandleIssueComment executes a "stackorder …" command posted on a pull
@@ -71,27 +72,29 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 // has no reactions, so its command gets none; its replies are posted on the
 // pull request as for a comment. Edited and dismissed reviews run nothing.
 // The apply gate reads reviews from GitHub when it runs, so an approving
-// review that asks for an apply counts towards its own gate.
+// review that asks for an apply counts towards its own gate. An apply asked
+// for in a review of a commit other than the pull request's head is refused.
 func (s *Service) HandlePullRequestReview(ctx context.Context, ev *gh.PullRequestReviewEvent) error {
 	if ev.Action != "submitted" {
 		return nil
 	}
 	return s.runCommand(ctx, commandRequest{
 		ev: &ev.EventCommon, pr: ev.PullRequest.Number, body: ev.Review.Body, author: ev.Review.User,
-		source: commandSource{kind: sourceReview, id: ev.Review.ID},
+		source: commandSource{kind: sourceReview, id: ev.Review.ID}, commit: ev.Review.CommitID,
 	})
 }
 
 // HandlePullRequestReviewComment executes a command in a comment created on
 // a pull request's diff exactly as HandleIssueComment executes one in a
-// conversation comment.
+// conversation comment. An apply asked for on the diff of a commit other
+// than the pull request's head is refused.
 func (s *Service) HandlePullRequestReviewComment(ctx context.Context, ev *gh.PullRequestReviewCommentEvent) error {
 	if ev.Action != "created" {
 		return nil
 	}
 	return s.runCommand(ctx, commandRequest{
 		ev: &ev.EventCommon, pr: ev.PullRequest.Number, body: ev.Comment.Body, author: ev.Comment.User,
-		source: commandSource{kind: sourceReviewComment, id: ev.Comment.ID},
+		source: commandSource{kind: sourceReviewComment, id: ev.Comment.ID}, commit: ev.Comment.CommitID,
 	})
 }
 
@@ -187,7 +190,7 @@ func (s *Service) runCommand(ctx context.Context, req commandRequest) error {
 	case cmd.Verb == command.Plan:
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
 	case cmd.Verb == command.Apply, cmd.Verb == command.BreakGlass:
-		out, err = s.commandApply(ctx, repo, c, pr, cmd, login)
+		out, err = s.commandApply(ctx, repo, c, pr, cmd, login, req.commit)
 	case cmd.Verb == command.Waive:
 		out, err = s.commandWaive(ctx, repo, c, pr, cmd, login)
 	case cmd.Verb == command.Cancel:
@@ -546,7 +549,7 @@ func planRefusal(resp *v1.ResolveResponse, rerr error, req serverPlan) string {
 	return ""
 }
 
-func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login string) (commandOutcome, error) {
+func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Client, pr int, cmd *command.Command, login, commit string) (commandOutcome, error) {
 	cfg := repoConfig(repo)
 	if cfg.Apply.Mode == v1.ApplyOnMerge {
 		reason := "This repository applies on merge (`apply.mode: on_merge`), so the apply starts when the pull request is merged."
@@ -570,6 +573,11 @@ func (s *Service) commandApply(ctx context.Context, repo store.Repo, c *gh.Clien
 	res, err := s.gate(ctx, gateInput{repo: repo, client: c, pr: pr, requester: login, keys: cmd.Stacks, layers: layersAll, unapplied: true, breakGlass: breakGlass})
 	if err != nil {
 		return commandOutcome{}, err
+	}
+	if commit != "" && commit != res.pull.HeadSHA {
+		reason := "It was given on " + shortSHA(commit) + ", but the head of the pull request is now " + shortSHA(res.pull.HeadSHA) + ". Review the head commit and ask for the apply again."
+		s.comment(ctx, repo, pr, refusalText(cmd.String(), reason))
+		return commandOutcome{reason: reason}, nil
 	}
 	if res.allApplied {
 		reason := "Every stack planned at " + shortSHA(res.pull.HeadSHA) + " is already applied, so there is nothing to apply. Name a stack to apply it again."
