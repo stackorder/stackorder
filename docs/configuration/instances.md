@@ -397,6 +397,16 @@ aws-role-session-name: '{"plan": "stackorder-plan", "drift": "stackorder-drift",
 
 Every character outside `[A-Za-z0-9_+=,.@-]` becomes `-`, and the name is cut at 64 characters. Nothing is added to it, so every stack of a job's mode gets the same name. Empty, or an object with no value for the mode, keeps the credentials action's default, `GitHubActions`. A session name is chosen by the workflow, so it is a label, not a security boundary.
 
+### Long applies {#session-duration}
+
+The session the job assumes lasts one hour by default, and an apply that runs longer, such as a large first apply, a database or cluster upgrade, or a stack that waits on slow resources, fails part way with expired credentials (see [Apply failed with expired credentials](/operations/troubleshooting#expired-credentials)). From `stackorder/actions` v1.6.0, `aws-role-duration-seconds` asks for a longer session, from `900` to `43200` seconds. It takes a number, or a JSON object with a value per mode like `aws-role-session-name`; `drift` falls back to `plan`, and `plan.yml` always uses `plan`:
+
+```yaml
+aws-role-duration-seconds: '{"apply": 10800}'
+```
+
+The role's maximum session duration, `MaxSessionDuration`, must be at least the value, or the job fails to assume the role; raise it on the role first. Any value that is not a whole number from `900` to `43200` fails the job before it assumes the role. Empty, or an object with no value for the mode, keeps the one-hour default. Only the session the workflow assumes gets longer: a role chained from it, such as the provider role of [One bootstrap role and a provider role per account](#bootstrap-roles), stays capped at one hour by AWS (see [Limits](#bootstrap-limits)). A longer session keeps a leaked credential usable for longer, so lengthen the apply session only, not the plan session that pull request code runs under.
+
 See [Reusable workflow inputs](./workflows#inputs).
 
 ## One bootstrap role and a provider role per account {#bootstrap-roles}
@@ -523,7 +533,7 @@ The rest of `stackorder-run.yml`, its `run-name` and its dispatch inputs, is on 
 
 ### Limits {#bootstrap-limits}
 
-- **One hour.** A session obtained with another role's session is role chaining, and AWS limits a chained session to one hour whatever the role's maximum session duration. The bootstrap session from `configure-aws-credentials` also lasts one hour by default. An apply that runs longer fails with expired credentials; split stacks that take that long.
+- **One hour.** A session obtained with another role's session is role chaining, and AWS limits a chained session to one hour whatever the role's maximum session duration, so the provider's session ends an hour after the provider assumed the role. The bootstrap session from `configure-aws-credentials` also lasts one hour by default; [`aws-role-duration-seconds`](#session-duration) can lengthen it, up to the bootstrap role's `MaxSessionDuration`. That keeps the backend's credentials valid for the final state write and the lock release of a long apply, since the S3 backend uses the bootstrap credentials, but the provider's chained session does not grow. An apply whose provider work runs past an hour still fails with expired credentials; split stacks that take that long.
 - **Plans cannot use the apply environments' secrets.** Pull request plans have no GitHub environment and dispatched plans run under `default`, so the provider role, like everything else a plan needs, must come from configuration, from the `env` secret the calling workflow passes, or from the `ENV` secret of `default` (see [Provider credentials](./workflows#env)).
 
 ## Migrating from Stategraph (formerly Terrateam) {#terrateam}

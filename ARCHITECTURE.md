@@ -816,8 +816,8 @@ outputs `matrix`, `waves`, `affected` (JSON array of stack keys), `count`,
 `run-id`, `unconfirmed`, `stackorder-version`.
 
 Reusable `plan.yml` inputs: `server-url` (required), `aws-role-arn`,
-`aws-role-arn-map`, `aws-role-session-name`, `aws-region` (us-east-1),
-`tool`, `tool-version`,
+`aws-role-arn-map`, `aws-role-session-name`, `aws-role-duration-seconds`,
+`aws-region` (us-east-1), `tool`, `tool-version`,
 `stackorder-version`, `runner`, `max-parallel`, `working-directory`,
 `base-ref`, `stacks`. Its `resolve` job needs `pull-requests: read` in
 addition to the design's four permissions; the caller's job must carry the
@@ -826,9 +826,9 @@ requests are skipped with a step summary; the server posts the neutral check.
 
 Reusable `run.yml` inputs: `run-id`, `mode`, `wave`, `sha`, `stacks`
 (required), `server-url` (required), `aws-role-arn-map`, `aws-role-arn`,
-`aws-plan-role-arn`, `aws-role-session-name`, `aws-region`, `tool`,
-`tool-version`, `stackorder-version`, `runner`, `max-parallel`,
-`working-directory`. Every job runs under
+`aws-plan-role-arn`, `aws-role-session-name`, `aws-role-duration-seconds`,
+`aws-region`, `tool`, `tool-version`, `stackorder-version`, `runner`,
+`max-parallel`, `working-directory`. Every job runs under
 `environment: ${{ matrix.environment }}` and in concurrency group
 `stackorder-stack-<key>` without cancel-in-progress, with `queue: max`
 from `stackorder/actions` v1.4.0 so that a later job
@@ -841,7 +841,11 @@ back to `aws-role-arn`. `plan.yml` selects from the map the same way.
 `drift` keys (`drift` falls back to `plan`; `plan.yml` uses `plan`),
 sanitised to `[\w+=,.@-]` and 64 characters and passed as
 `role-session-name`; empty keeps `GitHubActions`. The key forms and the session name ship in
-`stackorder/actions` v1.0.0.
+`stackorder/actions` v1.0.0. From v1.6.0 `aws-role-duration-seconds` takes
+the same two forms, must resolve to an integer from 900 to 43200 (anything
+else fails the job before the role is assumed) and is passed as
+`role-duration-seconds`; empty keeps the action's one hour. It lengthens
+only the session the job assumes, never a role chained from it.
 
 From `stackorder/actions` v1.5.0 each `run` job ends, whatever its result,
 by uploading its stack's result (key, environment, mode, wave, job status,
