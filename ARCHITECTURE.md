@@ -1527,7 +1527,8 @@ refreshed on each change and reconcile pass.
    checks it again under the `apply:<repo>:<pr>` lock that guards layer 5,
    so an apply of such a stack that fails while the comment is gated still
    refuses it.
-4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses).
+4. Every named check on those stacks is `pass` (`warn` passes, `fail` refuses
+   unless it is waived: `gateChecks` skips a `fail` whose `Check.Waiver` is set).
 5. No stack the apply would lock is locked by another PR, and no other
    apply of this PR is in flight. `startApply` locks only the rows `markReplans` left
    `planned`: a `noop` row is never dispatched, so it takes no lock, and
@@ -1560,6 +1561,25 @@ break-glass run even once it is terminal.
 `gateInput.recorded`, which skips `gateReviews` and layer 4, so layers 1
 and 2 as rechecked there need the break-glass team and the pull
 request's state only, and read no reviews.
+`stackorder waive <check> [stack…]` (`Service.commandWaive`) records that a
+check owner accepts failed verdicts of one named check. It needs a team
+that `apply.check_owners[<check>]` of the default-branch configuration
+names, `active` membership of it (`inAnyTeam`, as `allowed_teams`), a
+reason, an open pull request and a commenter other than its author. It
+reads the plan view of the head SHA, takes the `fail` verdicts of the
+check on the named stacks, or every stack, and refuses a named stack
+without one. `Store.WaiveCheck` inserts one `check_waivers` row (migration
+0031) per verdict, keyed like `checks` and deleted with it, holding who,
+why, the verdict's summary and its `updated_at` as `verdict_at`; the
+insert selects the `checks` row with that `updated_at` and `fail` status,
+so a verdict that changed meanwhile is not waived. `ListChecks`, and with
+it `RunDetail` and the plan view, join a waiver only while `verdict_at`
+equals the check's `updated_at`, so a verdict reported again, which
+`UpsertCheck` stamps with a new `updated_at`, is no longer waived, and a
+new plan run starts with none. Each waiver re-renders the policy check run
+(`report.PolicyCheck`, neutral for a waived failure), audits `waive_check`
+under the qualified stack key and re-renders the plan run; the command
+answers with `report.WaiveReply`.
 In `on_merge` repositories `stackorder apply` comments are refused; the
 merge evaluates layers 1 (with the merger), 3, 4 and 5, applies the merge
 commit with the head commit's plans, and releases the locks on completion.

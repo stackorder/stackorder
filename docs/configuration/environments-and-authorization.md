@@ -206,7 +206,7 @@ Now the only path to production credentials runs through the environment gate, w
 
 ## Break-glass applies {#break-glass}
 
-During an incident the people at hand may not meet the review rules: the on-call engineer at acme who opened the fix is its only reviewer, or the code owners of the stack it touches are asleep. Name the teams that may then apply past those rules in the root `stackorder.yaml` of the default branch:
+During an incident the people at hand may not meet the review rules: the on-call engineer at acme who opened the fix is its only reviewer, or the code owners of the stack it touches are asleep. Name the teams that may then apply past those rules in the root `stackorder.yaml` of the default branch (to accept one failed check outside an incident, with every other rule still applied, have its owners [waive it](./workflows#waive) instead):
 
 ```yaml
 apply:
