@@ -223,6 +223,8 @@ func validateWatch(add addFunc, key string, patterns []string) {
 			add("%s: %q may use .. only before its glob characters", k, p)
 		case dotInBraces(p):
 			add("%s: %q may not use . or .. elements inside braces", k, p)
+		case escapedDot(p):
+			add("%s: %q may not escape the dots of a . or .. element", k, p)
 		case strings.HasSuffix(p, "/"):
 			add("%s: %q matches only directories, and only changed files are matched", k, p)
 		}
@@ -246,7 +248,7 @@ func dotInBraces(pattern string) bool {
 		case c != '/' && c != '{' && (depth == 0 || c != ',' && c != '}'):
 			continue
 		}
-		if e := pattern[start:i]; depth > 0 && (e == "." || e == "..") {
+		if e := unescapeGlob(pattern[start:i]); depth > 0 && (e == "." || e == "..") {
 			return true
 		}
 		start = i + 1
@@ -258,6 +260,26 @@ func dotInBraces(pattern string) bool {
 		}
 	}
 	return false
+}
+
+func escapedDot(pattern string) bool {
+	for _, e := range globElements(pattern) {
+		if u := unescapeGlob(e); u != e && (u == "." || u == "..") {
+			return true
+		}
+	}
+	return false
+}
+
+func unescapeGlob(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func parentAfterWildcard(pattern string) bool {
