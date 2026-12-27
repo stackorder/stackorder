@@ -2,6 +2,7 @@ package report
 
 import (
 	"sort"
+	"strings"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
@@ -89,4 +90,30 @@ func waivedSection(run v1.Run, stacks []v1.RunStack) string {
 	return "**Waived checks**\n\nThe owners of these checks accepted their failed verdicts for this plan with " + code("stackorder waive") +
 		", so the apply gate treats them as passing. A new plan of a stack has to be waived again if its check still fails.\n\n" +
 		bulletList(items, maxListItems) + "\n"
+}
+
+// WaiveReply renders the reply to "stackorder waive <check>" by login on the
+// head commit sha: the stacks whose verdict it waived, those already waived
+// and those whose verdict changed before it could be waived.
+func WaiveReply(check, sha, login string, waived, already, changed []string) string {
+	var b strings.Builder
+	name := code(check)
+	if len(waived) > 0 {
+		b.WriteString("**" + name + " waived** by " + mention(login) + " on " + codeList(waived, maxListItems) + " at " + code(sha) +
+			". The apply gate treats these failed verdicts as passing until the stacks are planned again.\n")
+	}
+	if len(already) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("The failed " + name + " verdict of " + codeList(already, maxListItems) + " at " + code(sha) + " was already waived.\n")
+	}
+	if len(changed) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("The " + name + " verdict of " + codeList(changed, maxListItems) + " changed while it was being waived, so it is not waived; " +
+			"review the new verdict and comment the command again.\n")
+	}
+	return b.String()
 }

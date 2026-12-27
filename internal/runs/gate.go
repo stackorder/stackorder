@@ -918,7 +918,7 @@ func gateChecks(view planView, keys []string) []report.GateFailure {
 			continue
 		}
 		for _, c := range rs.Checks {
-			if c.Status == v1.CheckFail {
+			if c.Status == v1.CheckFail && c.Waiver == nil {
 				reason := fmt.Sprintf("check `%s` failed", c.Name)
 				if c.Summary != "" {
 					reason += ": " + report.Escape(c.Summary)

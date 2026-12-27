@@ -59,3 +59,12 @@ func TestStickyListsWaivedChecks(t *testing.T) {
 	assert.NotContains(t, StickyComment(baseRun(v1.RunSuperseded, stacks...), testOpts), "Waived checks")
 	assert.NotContains(t, StickyComment(baseRun(v1.RunPlanned, plannedStacks()...), testOpts), "Waived checks")
 }
+
+func TestWaiveReply(t *testing.T) {
+	assert.Equal(t, "**`policy` waived** by @alice on `stacks/a`, `stacks/b` at `3333333`. The apply gate treats these failed verdicts as passing until the stacks are planned again.\n\n"+
+		"The failed `policy` verdict of `stacks/c` at `3333333` was already waived.\n\n"+
+		"The `policy` verdict of `stacks/d` changed while it was being waived, so it is not waived; review the new verdict and comment the command again.\n",
+		WaiveReply("policy", "3333333", "alice", []string{"stacks/a", "stacks/b"}, []string{"stacks/c"}, []string{"stacks/d"}))
+	assert.Equal(t, "The `policy` verdict of `stacks/d` changed while it was being waived, so it is not waived; review the new verdict and comment the command again.\n",
+		WaiveReply("policy", "3333333", "alice", nil, nil, []string{"stacks/d"}))
+}
