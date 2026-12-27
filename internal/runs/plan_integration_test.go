@@ -548,6 +548,26 @@ func TestCachedGraphWithoutWatchGlobsIsNotReused(t *testing.T) {
 	assert.True(t, resp.Cached, "the graph stored with the watch globs is reused")
 }
 
+func TestCachedGraphWithDefaultBranchStacksIsReused(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	extended := testGraph(strings.Repeat("6", 40))
+	extended.TreeHash = "tree-" + headSHA
+	extended.Stacks[0].WatchGlobs = []string{"config/users.yaml"}
+	extended.Stacks = append(extended.Stacks, v1.Stack{Key: "stacks/legacy/iam", Path: "stacks/legacy/iam", WatchGlobs: []string{"policies/*.json"}})
+	_, _, err := e.st.SaveGraph(e.ctx, repoID, &extended)
+	require.NoError(t, err)
+
+	e.openPull(7, headSHA)
+	job := e.planJob(7)
+	created, err := e.svc.CreateRun(e.ctx, job.p, v1.CreateRunRequest{Repo: repoName, SHA: headSHA, PRNumber: 7})
+	require.NoError(t, err)
+	g := testGraph(headSHA)
+	g.Stacks[0].WatchGlobs = []string{"config/users.yaml"}
+	resp, err := e.svc.UploadGraph(e.ctx, job.p, created.RunID, v1.GraphUploadRequest{Graph: g, ChangedPaths: []string{"config/users.yaml"}})
+	require.NoError(t, err)
+	assert.True(t, resp.Cached, "a stack only the stored graph has does not make the same tree a miss")
+}
+
 func TestCycleFailsResolve(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.openPull(7, headSHA)

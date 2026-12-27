@@ -231,7 +231,7 @@ The response always embeds the run:
 
 ### `POST /v1/runs/{id}/graph` {#upload-graph}
 
-Uploads the scanned graph and the changed paths, and answers with the affected stacks, their waves, warnings and the matrix. Only the resolve job of the pull request that created the run may upload, and only while the run is `pending` or `planning`; `graph.repo` and `graph.sha` must match the run. A `tree_hash` equal to that of a stored graph is a cache hit, reported as `cached: true`, unless the stored graph's stacks carry other `watch_globs` than the uploaded ones, as in a graph that a server older than `watch` stored without them. The body limit is 8 MB.
+Uploads the scanned graph and the changed paths, and answers with the affected stacks, their waves, warnings and the matrix. Only the resolve job of the pull request that created the run may upload, and only while the run is `pending` or `planning`; `graph.repo` and `graph.sha` must match the run. A `tree_hash` equal to that of a stored graph is a cache hit, reported as `cached: true`, unless a stack of the uploaded graph carries other `watch_globs` than the same stack of the stored graph, as in a graph that a server older than `watch` stored without them. The body limit is 8 MB.
 
 ```json
 {
