@@ -42,6 +42,7 @@ func TestParseEventCommonFields(t *testing.T) {
 		{gh.EventPullRequest, "pull_request_fork", "opened", "acme/infra", "mallory", 51234567},
 		{gh.EventPullRequest, "pull_request_closed", "closed", "acme/infra", "bob", 51234567},
 		{gh.EventPullRequestReview, "pull_request_review", "submitted", "acme/infra", "bob", 51234567},
+		{gh.EventPullRequestReviewComment, "pull_request_review_comment", "created", "acme/infra", "bob", 51234567},
 		{gh.EventIssueComment, "issue_comment", "created", "acme/infra", "bob", 51234567},
 		{gh.EventIssueComment, "issue_comment_issue", "created", "acme/infra", "carol", 51234567},
 		{gh.EventPush, "push", "", "acme/infra", "alice", 51234567},
@@ -139,6 +140,16 @@ func TestParseReviewAndCommentEvents(t *testing.T) {
 	assert.Equal(t, "6dcb09b5b57875f334f61aebed695e2e4193db5e", rev.Review.CommitID)
 	assert.Equal(t, time.Date(2026, 9, 28, 8, 5, 44, 0, time.UTC), rev.Review.SubmittedAt)
 	assert.Equal(t, 42, rev.PullRequest.Number)
+	assert.Equal(t, "LGTM for prod.", rev.Review.Body)
+
+	rc := parse[gh.PullRequestReviewCommentEvent](t, gh.EventPullRequestReviewComment, "pull_request_review_comment")
+	assert.Equal(t, int64(1876543210), rc.Comment.ID)
+	assert.Equal(t, int64(2233445567), rc.Comment.PullRequestReviewID)
+	assert.Equal(t, int64(1876543200), rc.Comment.InReplyToID)
+	assert.Equal(t, "stackorder apply stacks/prod/vpc", rc.Comment.Body)
+	assert.Equal(t, "bob", rc.Comment.User.Login)
+	assert.Equal(t, "stacks/prod/vpc/main.tf", rc.Comment.Path)
+	assert.Equal(t, 42, rc.PullRequest.Number)
 
 	cm := parse[gh.IssueCommentEvent](t, gh.EventIssueComment, "issue_comment")
 	assert.True(t, cm.IsPullRequest())

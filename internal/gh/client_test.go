@@ -60,6 +60,7 @@ func TestInvalidRepositoryNameEveryMethod(t *testing.T) {
 		"OwnComments":    func() error { _, err := c.OwnComments(ctx, bad, 1, "<!-- m -->"); return err },
 		"Sticky":         func() error { _, err := c.UpsertStickyComment(ctx, bad, 1, "<!-- m -->", "x"); return err },
 		"Reaction":       func() error { return c.CreateReaction(ctx, bad, 1, gh.ReactionEyes) },
+		"ReviewReaction": func() error { return c.CreateReviewCommentReaction(ctx, bad, 1, gh.ReactionEyes) },
 		"CreateIssue":    func() error { _, err := c.CreateIssue(ctx, bad, gh.IssueParams{}); return err },
 		"GetIssue":       func() error { _, err := c.GetIssue(ctx, bad, 1); return err },
 		"UpdateIssue":    func() error { _, err := c.UpdateIssue(ctx, bad, 1, gh.IssueParams{}); return err },
@@ -525,6 +526,23 @@ func TestComments(t *testing.T) {
 	_, err = c.UpdateIssueComment(ctx, repo, cm.ID, "x")
 	require.ErrorIs(t, err, gh.ErrNotFound)
 	require.ErrorIs(t, c.CreateReaction(ctx, repo, cm.ID, gh.ReactionEyes), gh.ErrNotFound)
+}
+
+func TestReviewCommentReactions(t *testing.T) {
+	fake, c := setup(t)
+	ctx := context.Background()
+	rc := fake.PullRequestReviewCommentEvent(repo, 3, "stackorder apply", "bob").Comment
+
+	require.NoError(t, c.CreateReviewCommentReaction(ctx, repo, rc.ID, gh.ReactionEyes))
+	require.NoError(t, c.CreateReviewCommentReaction(ctx, repo, rc.ID, gh.ReactionRocket))
+	require.NoError(t, c.CreateReviewCommentReaction(ctx, repo, rc.ID, gh.ReactionEyes))
+	assert.Equal(t, []string{"eyes", "rocket"}, fake.ReviewCommentReactions(rc.ID))
+	assert.Empty(t, fake.Reactions(rc.ID), "a review comment's reactions are not an issue comment's")
+	var apiErr *gh.APIError
+	require.ErrorAs(t, c.CreateReviewCommentReaction(ctx, repo, rc.ID, "thumbs"), &apiErr)
+	assert.Equal(t, 422, apiErr.Status)
+	require.ErrorIs(t, c.CreateReaction(ctx, repo, rc.ID, gh.ReactionEyes), gh.ErrNotFound, "a review comment is not an issue comment")
+	require.ErrorIs(t, c.CreateReviewCommentReaction(ctx, repo, rc.ID+1, gh.ReactionEyes), gh.ErrNotFound)
 }
 
 func TestNonIdempotentCreateNotRetriedOn5xx(t *testing.T) {

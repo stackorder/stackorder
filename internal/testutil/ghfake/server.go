@@ -109,6 +109,7 @@ type Server struct {
 	manifests      map[string]gh.AppCredentials
 	teams          map[string]string
 	reactions      map[int64][]reaction
+	reviewReacts   map[int64][]reaction
 	dispatches     []Dispatch
 	decisions      []ProtectionRuleDecision
 	requests       []Request
@@ -171,6 +172,7 @@ type repoState struct {
 	files         map[int][]string
 	compares      map[string]gh.Comparison
 	comments      []*storedComment
+	diffComments  []gh.ReviewComment
 	collaborators map[string]string
 	contents      map[string]map[string][]byte
 	tags          []gh.Tag
@@ -215,6 +217,7 @@ func New(t testing.TB) *Server {
 		manifests:      map[string]gh.AppCredentials{},
 		teams:          map[string]string{},
 		reactions:      map[int64][]reaction{},
+		reviewReacts:   map[int64][]reaction{},
 		suspendedInsts: map[int64]bool{},
 		hiddenInsts:    map[int64]bool{},
 		hiddenRepos:    map[int64]bool{},
@@ -1091,6 +1094,18 @@ func (s *Server) Reactions(commentID int64) []string {
 	defer s.mu.Unlock()
 	out := make([]string, 0, len(s.reactions[commentID]))
 	for _, r := range s.reactions[commentID] {
+		out = append(out, r.content)
+	}
+	return out
+}
+
+// ReviewCommentReactions returns the reaction contents on a comment on a
+// pull request's diff, in order.
+func (s *Server) ReviewCommentReactions(commentID int64) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.reviewReacts[commentID]))
+	for _, r := range s.reviewReacts[commentID] {
 		out = append(out, r.content)
 	}
 	return out
