@@ -40,11 +40,11 @@ func TestMigrateUpDownUp(t *testing.T) {
 		wantTables int
 		wantVer    uint
 	}{
-		{"up", s.Migrate, 25, 30},
-		{"up again is a no-op", s.Migrate, 25, 30},
+		{"up", s.Migrate, 26, 31},
+		{"up again is a no-op", s.Migrate, 26, 31},
 		{"down", s.MigrateDown, 0, 0},
 		{"down again is a no-op", s.MigrateDown, 0, 0},
-		{"up after down", s.Migrate, 25, 30},
+		{"up after down", s.Migrate, 26, 31},
 	}
 	for _, step := range steps {
 		require.NoError(t, step.apply(ctx), step.name)
@@ -100,6 +100,10 @@ func populateForDowngrade(f *fixture) {
 
 	_, err = s.UpsertCheck(ctx, store.Check{RunID: apply.ID, StackID: stackA, Name: "plan", Status: v1.CheckPass, Summary: "ok"})
 	require.NoError(t, err)
+	failed, err := s.UpsertCheck(ctx, store.Check{RunID: apply.ID, StackID: stackB, Name: "policy", Status: v1.CheckFail, Summary: "1 violation"})
+	require.NoError(t, err)
+	_, err = s.WaiveCheck(ctx, store.CheckWaiver{RunID: apply.ID, StackID: stackB, Name: "policy", WaivedBy: "alice", Reason: "accepted", VerdictAt: failed.UpdatedAt})
+	require.NoError(t, err)
 	_, err = s.TryLockStacks(ctx, []uuid.UUID{stackA}, apply.ID, 7, "apply")
 	require.NoError(t, err)
 	_, err = s.RecordDrift(ctx, store.Drift{StackID: stackB, RunID: &apply.ID, Drifted: true})
@@ -140,7 +144,7 @@ func TestMigrateDownToPopulatedRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	populateForDowngrade(f)
-	require.Equal(t, 25, tableCount(t, f.s))
+	require.Equal(t, 26, tableCount(t, f.s))
 
 	for v := latest; v > 0; v-- {
 		reverted, err := f.s.MigrateDownTo(ctx, v-1)
@@ -157,7 +161,7 @@ func TestMigrateDownToPopulatedRoundTrip(t *testing.T) {
 	got, _, err := f.s.SchemaVersion(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, latest, got)
-	assert.Equal(t, 25, tableCount(t, f.s), "every table returns after migrating up again")
+	assert.Equal(t, 26, tableCount(t, f.s), "every table returns after migrating up again")
 }
 
 func TestMigrateDownTo(t *testing.T) {
@@ -364,7 +368,7 @@ func TestForceVersionRecoversDirtyRollback(t *testing.T) {
 	assert.False(t, dirty)
 
 	require.NoError(t, s.Migrate(ctx), "re-applies the migration that failed, and the rest")
-	assert.Equal(t, 25, tableCount(t, s))
+	assert.Equal(t, 26, tableCount(t, s))
 	ver, dirty, err = s.SchemaVersion(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, target, ver)
@@ -397,7 +401,7 @@ func TestForceVersionZeroResetsToPristine(t *testing.T) {
 	assert.False(t, dirty)
 
 	require.NoError(t, s.Migrate(ctx), "migrate runs from the first migration")
-	assert.Equal(t, 25, tableCount(t, s))
+	assert.Equal(t, 26, tableCount(t, s))
 	ver, _, err = s.SchemaVersion(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, target, ver)
@@ -489,7 +493,7 @@ func TestMigrateConcurrentServers(t *testing.T) {
 	for _, err := range errs {
 		require.NoError(t, err)
 	}
-	assert.Equal(t, 25, tableCount(t, stores[0]))
+	assert.Equal(t, 26, tableCount(t, stores[0]))
 }
 
 func TestMigrateWithSingleConnectionPool(t *testing.T) {
@@ -519,7 +523,7 @@ func TestMigrateWithSingleConnectionPool(t *testing.T) {
 	t.Cleanup(s.Close)
 	ver, dirty, err := s.SchemaVersion(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, uint(30), ver)
+	assert.Equal(t, uint(31), ver)
 	assert.False(t, dirty)
 }
 

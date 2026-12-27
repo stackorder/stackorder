@@ -363,12 +363,21 @@ export interface StateLockInfo {
 }
 
 /** A stored check verdict. */
+/** A check owner's acceptance of one failed verdict for its plan run. */
+export interface CheckWaiver {
+  waived_by: string;
+  reason: string;
+  summary?: string;
+  waived_at: string;
+}
+
 export interface Check {
   name: string;
   status: CheckStatus;
   summary?: string;
   details_url?: string;
   updated_at: string;
+  waiver?: CheckWaiver;
 }
 
 /** One stack's row inside a run. */

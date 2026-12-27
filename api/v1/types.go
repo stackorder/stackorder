@@ -772,6 +772,18 @@ type Check struct {
 	Summary    string      `json:"summary,omitempty"`
 	DetailsURL string      `json:"details_url,omitempty"`
 	UpdatedAt  time.Time   `json:"updated_at"`
+	// Waiver is set when a member of a team apply.check_owners names for
+	// the check waived this failed verdict for its plan run.
+	Waiver *CheckWaiver `json:"waiver,omitempty"`
+}
+
+// CheckWaiver records who accepted a failed check verdict, and why. Summary
+// is the verdict's summary when it was waived.
+type CheckWaiver struct {
+	WaivedBy string    `json:"waived_by"`
+	Reason   string    `json:"reason"`
+	Summary  string    `json:"summary,omitempty"`
+	WaivedAt time.Time `json:"waived_at"`
 }
 
 // LockInfo describes an orchestration lock.
