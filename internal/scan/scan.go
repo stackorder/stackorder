@@ -1151,7 +1151,11 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v
 			dir = ""
 		}
 		info, err := s.fsys.Stat(osPath(dir))
-		sub := s.uncheckedSubmodule(dir)
+		resolved := dir
+		if _, target, ok := s.resolveLinks(dir, map[string]string{}); ok {
+			resolved = target
+		}
+		sub := s.uncheckedSubmodule(resolved)
 		if sub != "" {
 			s.warn("%s: module %q: source %q is inside submodule %s, which is not checked out; set submodules on the reusable workflows", loc, call.Name, call.Source, sub)
 		}

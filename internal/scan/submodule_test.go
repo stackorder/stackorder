@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -76,6 +77,21 @@ func TestScanModuleInsideSubmodule(t *testing.T) {
 	}
 	if got, want := moduleKeys(g), []string{fixtureRepo + "//modules/shared", fixtureRepo + "//modules/shared/vpc"}; !slices.Equal(got, want) {
 		t.Errorf("modules after checkout = %v, want %v", got, want)
+	}
+}
+
+func TestScanModuleInsideSubmoduleThroughSymlink(t *testing.T) {
+	root, _ := newSubmoduleRepo(t, "module \"vpc\" {\n  source = \"../../../alias/vpc\"\n}\n")
+	if err := os.Symlink("modules/shared", filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`stacks/prod/network/main.tf:7: module "vpc": source "../../../alias/vpc" is inside submodule modules/shared, which is not checked out; set submodules on the reusable workflows`}
+	if diff := cmp.Diff(want, g.Warnings); diff != "" {
+		t.Errorf("warnings (-want +got):\n%s", diff)
 	}
 }
 
