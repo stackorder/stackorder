@@ -80,7 +80,8 @@ func (s *Service) pathAt(ctx context.Context, repo store.Repo, sha, dir string) 
 
 func changesUnder(changed []string, dir string) bool {
 	for _, p := range changed {
-		if dir == "" || strings.HasPrefix(strings.TrimPrefix(p, "./"), dir+"/") {
+		p = strings.TrimPrefix(p, "./")
+		if dir == "" || strings.HasPrefix(p, dir+"/") || strings.HasPrefix(dir+"/", p+"/") {
 			return true
 		}
 	}

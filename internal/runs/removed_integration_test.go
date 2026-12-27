@@ -69,6 +69,17 @@ func TestPullRequestThatDeletesAStackDirectoryListsTheStack(t *testing.T) {
 	assert.Contains(t, sticky, "`stacks/prod/legacy`: 3 resources in its last recorded resource list")
 }
 
+func TestSubmoduleBumpThatDropsAStackListsTheStack(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.defaultGraphWithLegacy()
+	e.openPull(7, headSHA)
+
+	_, resp, err := e.uploadPlan(7, testGraph(headSHA), "stacks/prod")
+	require.NoError(t, err)
+	assert.Equal(t, []v1.RemovedStack{{Key: legacy, Path: legacy, State: &v1.StateObject{Bucket: "state", Key: legacy + ".tfstate"}}}, resp.Removed,
+		"git reports a submodule bump as the submodule's path alone, so a stack the bump drops is under no changed file")
+}
+
 func TestPullRequestBehindTheDefaultBranchRemovesNothing(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.defaultGraphWithLegacy()
