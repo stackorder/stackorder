@@ -192,14 +192,6 @@ func validateVarFiles(add addFunc, key string, values []string) {
 }
 
 func validatePlanFiles(add addFunc, key string, patterns []string) {
-	validateStackGlobs(add, key, patterns, "only files are archived")
-}
-
-func validateWatch(add addFunc, key string, patterns []string) {
-	validateStackGlobs(add, key, patterns, "only changed files are matched")
-}
-
-func validateStackGlobs(add addFunc, key string, patterns []string, filesOnly string) {
 	for i, p := range patterns {
 		k := fmt.Sprintf("%s[%d]", key, i)
 		switch {
@@ -212,9 +204,38 @@ func validateStackGlobs(add addFunc, key string, patterns []string, filesOnly st
 		case innerParent(p):
 			add("%s: %q may use .. only at its start", k, p)
 		case strings.HasSuffix(p, "/"):
-			add("%s: %q matches only directories, and %s", k, p, filesOnly)
+			add("%s: %q matches only directories, and only files are archived", k, p)
 		}
 	}
+}
+
+func validateWatch(add addFunc, key string, patterns []string) {
+	for i, p := range patterns {
+		k := fmt.Sprintf("%s[%d]", key, i)
+		switch {
+		case strings.TrimSpace(p) == "":
+			add("%s: empty glob", k)
+		case isAbsPath(p):
+			add("%s: %q must be a stack relative glob", k, p)
+		case !doublestar.ValidatePattern(p):
+			add("%s: %q is not a valid glob", k, p)
+		case parentAfterWildcard(p):
+			add("%s: %q may use .. only before its glob characters", k, p)
+		case strings.HasSuffix(p, "/"):
+			add("%s: %q matches only directories, and only changed files are matched", k, p)
+		}
+	}
+}
+
+func parentAfterWildcard(pattern string) bool {
+	wildcard := false
+	for _, e := range strings.Split(pattern, "/") {
+		if e == ".." && wildcard {
+			return true
+		}
+		wildcard = wildcard || strings.ContainsAny(e, `*?[]{}\`)
+	}
+	return false
 }
 
 func innerParent(pattern string) bool {
