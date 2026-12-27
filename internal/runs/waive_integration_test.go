@@ -381,6 +381,20 @@ func TestWaiveRefusals(t *testing.T) {
 	}
 }
 
+func TestWaiveIgnoresAnOwnerWithoutPushPermission(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
+	e.gh.SetCollaboratorPermission(repoName, checkOwner, "read")
+	before := len(e.comments(7))
+
+	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
+	assert.Len(t, e.comments(7), before+1, "a command from someone without push permission gets no reply, as every command does")
+	assert.Equal(t, "stackorder waive policy\naccepted", e.lastComment(7))
+	assert.Nil(t, vpcPolicy(e, runID).Waiver)
+	assert.Empty(t, e.audit("waive_check"))
+	assert.Len(t, e.audit("command_ignored"), 1)
+}
+
 func TestWaiveRefusesAStackWithoutAFailedVerdict(t *testing.T) {
 	e := newWaiveEnv(t, waiveConfig())
 	e.plannedGraphWith(7, testGraph(headSHA), func(job planJob, runID string) {
