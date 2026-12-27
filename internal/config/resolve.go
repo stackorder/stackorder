@@ -611,7 +611,7 @@ func watchGlob(stackPath, pattern string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%q leaves the repository root", pattern)
 	}
-	if base != "." {
+	if base != "." && base != "" {
 		rest = append([]string{base}, rest...)
 	}
 	return strings.Join(rest, "/"), nil
