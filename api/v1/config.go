@@ -123,6 +123,9 @@ type ApplyConfig struct {
 	MaxParallel        int               `json:"max_parallel" yaml:"max_parallel"`
 	BreakGlass         *BreakGlassConfig `json:"break_glass,omitempty" yaml:"break_glass"`
 	SkipEmptyPlans     bool              `json:"skip_empty_plans,omitempty" yaml:"skip_empty_plans"`
+	// CheckOwners maps a named check to the teams whose members may waive
+	// its failed verdicts with "stackorder waive".
+	CheckOwners map[string][]string `json:"check_owners,omitempty" yaml:"check_owners"`
 }
 
 // BreakGlassConfig names the teams whose members may comment "stackorder break-glass".

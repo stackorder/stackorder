@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/config"
 )
 
 func TestStackCheckGolden(t *testing.T) {
@@ -583,5 +584,13 @@ func TestStacksLeftBehindByAnEndedRun(t *testing.T) {
 			assert.Equal(t, ConclusionCancelled, got.Conclusion)
 			assert.Contains(t, got.Summary, tt.want)
 		})
+	}
+}
+
+func TestOwnCheckRunsAreReservedCheckNames(t *testing.T) {
+	for _, own := range []string{CheckResolve, CheckPlan, CheckApply} {
+		name, ok := strings.CutPrefix(own, "stackorder/")
+		assert.True(t, ok, own)
+		assert.True(t, config.ReservedCheckName(name), "a named check %q would share the check run %s", name, own)
 	}
 }

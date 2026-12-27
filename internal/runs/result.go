@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/config"
 	"github.com/stackorder/stackorder/internal/principal"
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
@@ -463,10 +464,10 @@ func (s *Service) RecordCheck(ctx context.Context, p principal.Principal, runID,
 	if err := apiKeyReachesRun(p, repo, runID); err != nil {
 		return nil, err
 	}
-	if !validCheckName(name) {
+	if !config.ValidCheckName(name) {
 		return nil, &principal.InvalidError{Field: "name", Reason: fmt.Sprintf("%q must be letters, digits, '-', '_' or '.'", name)}
 	}
-	if reservedCheckName(name) {
+	if config.ReservedCheckName(name) {
 		return nil, &principal.InvalidError{Field: "name", Reason: fmt.Sprintf("%q names one of the server's own check runs", name)}
 	}
 	switch verdict.Status {
@@ -529,35 +530,6 @@ func finishedPlanError(run store.Run) error {
 		return principal.Wrap(principal.ErrSuperseded, "run %s was superseded by a newer commit", run.ID)
 	}
 	return principal.Wrap(principal.ErrConflict, "run %s is %s; the results of a finished plan run are final", run.ID, run.Status)
-}
-
-func validCheckName(name string) bool {
-	if name == "" || len(name) > 64 {
-		return false
-	}
-	for _, r := range name {
-		if !checkNameRune(r) {
-			return false
-		}
-	}
-	return true
-}
-
-func reservedCheckName(name string) bool {
-	for _, own := range []string{report.CheckResolve, report.CheckPlan, report.CheckApply} {
-		if strings.EqualFold("stackorder/"+name, own) {
-			return true
-		}
-	}
-	return false
-}
-
-func checkNameRune(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	}
-	return r == '-' || r == '_' || r == '.'
 }
 
 func (s *Service) renderPolicyCheck(ctx context.Context, run store.Run, repo store.Repo, c store.Check) {

@@ -229,6 +229,7 @@ func Validate(c *v1.RepoConfig) error {
 		}
 		validateTeams(add, "apply.break_glass.teams", bg.Teams)
 	}
+	validateCheckOwners(add, c.Apply.CheckOwners)
 	validateOutputs(add, "outputs.", c.Outputs)
 	return errors.Join(errs...)
 }
