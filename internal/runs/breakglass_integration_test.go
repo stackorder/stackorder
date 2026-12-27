@@ -359,6 +359,6 @@ func TestHelpOffersBreakGlassWhereItIsConfigured(t *testing.T) {
 	e := newEnv(t, breakGlassConfig())
 	e.openPull(7, headSHA)
 	e.comment(7, applier, "stackorder help")
-	assert.Equal(t, command.HelpText(false, true), e.lastComment(7))
+	assert.Equal(t, command.HelpText(command.Offer{BreakGlass: true}), e.lastComment(7))
 	assert.Contains(t, e.lastComment(7), "`stackorder break-glass [stack…]`")
 }

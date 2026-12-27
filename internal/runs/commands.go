@@ -115,7 +115,7 @@ func (s *Service) HandleIssueComment(ctx context.Context, ev *gh.IssueCommentEve
 		out = commandOutcome{reason: cmd.Invalid}
 	case cmd.Verb == command.Help:
 		cfg := repoConfig(repo)
-		s.comment(ctx, repo, pr, command.HelpText(cfg.Apply.Mode == v1.ApplyOnMerge, cfg.Apply.BreakGlass != nil))
+		s.comment(ctx, repo, pr, command.HelpText(helpOffer(cfg)))
 		out = commandOutcome{accepted: true}
 	case cmd.Verb == command.Plan:
 		out, err = s.commandPlan(ctx, repo, c, pr, cmd, login, v1.TriggerComment)
@@ -949,4 +949,8 @@ func variantStillAccepted(ctx context.Context, tx *store.Store, req serverPlan, 
 // planProposesChanges reports whether a plan row proposes changes, or failed to say.
 func planProposesChanges(rs store.RunStack) bool {
 	return rs.Status != v1.StackPlanned || rs.HasChanges || rs.Summary == nil || !rs.Summary.Empty()
+}
+
+func helpOffer(cfg *v1.RepoConfig) command.Offer {
+	return command.Offer{OnMerge: cfg.Apply.Mode == v1.ApplyOnMerge, BreakGlass: cfg.Apply.BreakGlass != nil, Waive: len(cfg.Apply.CheckOwners) > 0}
 }
