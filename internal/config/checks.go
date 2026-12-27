@@ -45,6 +45,8 @@ func validateCheckOwners(add addFunc, owners map[string][]string) {
 			add("%s: a check name is 1 to %d letters, digits, '-', '_' or '.'", key, MaxCheckNameLength)
 		case ReservedCheckName(name):
 			add("%s: names one of the server's own check runs", key)
+		case name == "--":
+			add("%s: stackorder waive reads a lone \"--\" as the start of its reason, so it cannot name this check", key)
 		}
 		if len(owners[name]) == 0 {
 			add("%s: name at least one team", key)
