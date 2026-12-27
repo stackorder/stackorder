@@ -118,6 +118,72 @@ func (r *Registry) SetLocksHeld(n int) {
 	r.locksHeld.Set(float64(n))
 }
 
+// Unfinished counts the work of one mode and status that has not finished
+// and gives the age of the oldest.
+type Unfinished struct {
+	Mode   v1.RunMode
+	Status string
+	Count  int64
+	Oldest time.Duration
+}
+
+// Backlog is the work that has not finished, as SetBacklog exports it:
+// runs and run stacks by mode and status, dispatches by mode, and the
+// orchestration locks.
+type Backlog struct {
+	Runs       []Unfinished
+	Stacks     []Unfinished
+	Dispatches []Unfinished
+	Locks      Unfinished
+}
+
+type modeStatus struct {
+	mode   v1.RunMode
+	status string
+}
+
+// SetBacklog sets the open run, in-flight stack, open dispatch and lock
+// gauges, locks_held included, from one read of the unfinished work. Every
+// mode and status the read can list is set, at 0 when it lists none.
+func (r *Registry) SetBacklog(b Backlog) {
+	if r == nil {
+		return
+	}
+	runs, stacks, dispatches := index(b.Runs), index(b.Stacks), index(b.Dispatches)
+	for _, mode := range runModes {
+		statuses := make([]string, 0, len(openRunStates)+1)
+		for _, st := range openRunStates {
+			statuses = append(statuses, string(st))
+		}
+		if mode == v1.ModeApply {
+			statuses = append(statuses, string(v1.RunPlanned))
+		}
+		for _, st := range statuses {
+			u := runs[modeStatus{mode, st}]
+			r.runsOpen.WithLabelValues(string(mode), st).Set(float64(u.Count))
+			r.runOldest.WithLabelValues(string(mode), st).Set(u.Oldest.Seconds())
+		}
+		for _, st := range inFlightStates {
+			u := stacks[modeStatus{mode, string(st)}]
+			r.stacksInFlight.WithLabelValues(string(mode), string(st)).Set(float64(u.Count))
+			r.stackOldest.WithLabelValues(string(mode), string(st)).Set(u.Oldest.Seconds())
+		}
+		u := dispatches[modeStatus{mode, ""}]
+		r.dispatchesOpen.WithLabelValues(string(mode)).Set(float64(u.Count))
+		r.dispatchOldest.WithLabelValues(string(mode)).Set(u.Oldest.Seconds())
+	}
+	r.locksHeld.Set(float64(b.Locks.Count))
+	r.lockOldest.Set(b.Locks.Oldest.Seconds())
+}
+
+func index(entries []Unfinished) map[modeStatus]Unfinished {
+	out := make(map[modeStatus]Unfinished, len(entries))
+	for _, u := range entries {
+		out[modeStatus{u.Mode, u.Status}] = u
+	}
+	return out
+}
+
 // SetPendingObjectDeletions sets the number of plan objects waiting to be
 // removed from the artifact store after the last prune.
 func (r *Registry) SetPendingObjectDeletions(n int) {
