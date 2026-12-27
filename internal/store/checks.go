@@ -66,7 +66,9 @@ const checkWaiverJoin = ` LEFT JOIN check_waivers w ON w.run_id = c.run_id AND w
 	AND w.verdict_at = c.updated_at AND c.status = 'fail'`
 
 // UpsertCheck records the latest verdict of a named check. The stack must
-// be part of the run, or ErrNotFound is returned.
+// be part of the run, or ErrNotFound is returned. Each verdict of a check
+// gets a later updated_at than the one it replaces, even within one
+// transaction, since a waiver names the verdict it accepts by it.
 func (s *Store) UpsertCheck(ctx context.Context, c Check) (Check, error) {
 	const op = "upsert check"
 	if c.Name == "" {
@@ -81,7 +83,7 @@ func (s *Store) UpsertCheck(ctx context.Context, c Check) (Check, error) {
 				summary = EXCLUDED.summary,
 				details = EXCLUDED.details,
 				details_url = EXCLUDED.details_url,
-				updated_at = now()
+				updated_at = GREATEST(now(), checks.updated_at + interval '1 microsecond')
 			RETURNING *
 		)
 		SELECT `+checkCols+` FROM c JOIN stacks s ON s.id = c.stack_id`+checkWaiverJoin,
