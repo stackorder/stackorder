@@ -1664,9 +1664,10 @@ Comment commands come from `issue_comment`, a submitted review's body
 handlers share `runCommand`, which claims each command once under
 `<source>:<repo id>:<id>` (`comment`, `review`, `review_comment`), since the
 three id spaces are separate, and reacts only to comments, as a review has
-no reactions. A review and a diff comment carry their `commit_id`, and
-`commandApply` refuses an apply or break-glass whose commit is not the head
-the gate read. They are accepted only from users with push permission, then
+no reactions. A review carries its `commit_id` and a diff comment its
+`original_commit_id`, as GitHub moves a pending diff comment's `commit_id`
+to the head on submission, and `commandApply` refuses an apply or
+break-glass whose commit is not the head the gate read. They are accepted only from users with push permission, then
 rate limited to 10 per PR per minute (counted from audit rows); a command
 runs at most once, and one that fails part way is answered with a comment.
 A command from a GitHub App (`[bot]`) account is audited as
