@@ -528,18 +528,26 @@ func TestMaintenancePublishesUnfinishedWork(t *testing.T) {
 	m := metrics.New()
 	start(t, worker.New(q, worker.Options{Workers: 1, PollInterval: time.Hour, Metrics: m}))
 
+	want := map[string]float64{
+		`stackorder_runs_open{mode="apply",status="applying"}`:                      2,
+		`stackorder_run_oldest_open_seconds{mode="apply",status="applying"}`:        3 * 3600,
+		`stackorder_stacks_in_flight{mode="apply",status="applying"}`:               1,
+		`stackorder_stack_oldest_in_flight_seconds{mode="apply",status="applying"}`: 5 * 3600,
+		`stackorder_dispatches_open{mode="plan"}`:                                   4,
+		`stackorder_dispatches_open{mode="apply"}`:                                  0,
+		"stackorder_locks_held":                                                     6,
+		"stackorder_lock_oldest_held_seconds":                                       72 * 3600,
+	}
+	var samples map[string]float64
 	require.Eventually(t, func() bool {
-		_, ok := metricstest.Scrape(t, m)[`stackorder_runs_open{mode="apply",status="applying"}`]
-		return ok
-	}, eventually, 5*time.Millisecond, "the unfinished work is published even when the queue depth read fails")
-	samples := metricstest.Scrape(t, m)
-	assert.Equal(t, 2.0, samples[`stackorder_runs_open{mode="apply",status="applying"}`])
-	assert.Equal(t, 3*3600.0, samples[`stackorder_run_oldest_open_seconds{mode="apply",status="applying"}`])
-	assert.Equal(t, 5*3600.0, samples[`stackorder_stack_oldest_in_flight_seconds{mode="apply",status="applying"}`])
-	assert.Equal(t, 4.0, samples[`stackorder_dispatches_open{mode="plan"}`])
-	assert.Equal(t, 0.0, samples[`stackorder_dispatches_open{mode="apply"}`])
-	assert.Equal(t, 6.0, samples["stackorder_locks_held"], "locks_held is read on the tick, not only when this instance takes or releases a lock")
-	assert.Equal(t, 72*3600.0, samples["stackorder_lock_oldest_held_seconds"])
+		samples = metricstest.Scrape(t, m)
+		for name, v := range want {
+			if got, ok := samples[name]; !ok || got != v {
+				return false
+			}
+		}
+		return true
+	}, eventually, 5*time.Millisecond, "the unfinished work, locks_held included, is published on the tick even when the queue depth read fails")
 	_, depth := samples[`stackorder_queue_depth{queue="events"}`]
 	assert.False(t, depth)
 }
