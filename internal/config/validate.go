@@ -221,10 +221,43 @@ func validateWatch(add addFunc, key string, patterns []string) {
 			add("%s: %q is not a valid glob", k, p)
 		case parentAfterWildcard(p):
 			add("%s: %q may use .. only before its glob characters", k, p)
+		case dotInBraces(p):
+			add("%s: %q may not use . or .. elements inside braces", k, p)
 		case strings.HasSuffix(p, "/"):
 			add("%s: %q matches only directories, and only changed files are matched", k, p)
 		}
 	}
+}
+
+func dotInBraces(pattern string) bool {
+	depth, class, start := 0, false, 0
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		switch {
+		case c == '\\':
+			i++
+			continue
+		case class:
+			class = c != ']'
+			continue
+		case c == '[':
+			class = true
+			continue
+		case c != '/' && c != '{' && (depth == 0 || c != ',' && c != '}'):
+			continue
+		}
+		if e := pattern[start:i]; depth > 0 && (e == "." || e == "..") {
+			return true
+		}
+		start = i + 1
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			depth--
+		}
+	}
+	return false
 }
 
 func parentAfterWildcard(pattern string) bool {
