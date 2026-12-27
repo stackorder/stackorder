@@ -1413,7 +1413,7 @@ func TestResolveWatchGlobs(t *testing.T) {
 	g := newGraph().
 		stack(v1.Stack{Key: iamProd, Path: "stacks/prod/iam", Instance: "production", WatchGlobs: []string{"config/users.yaml", "policies/**/*.json", "stacks/shared/users.yaml"}}).
 		stack(v1.Stack{Key: iamStaging, Path: "stacks/prod/iam", Instance: "staging", WatchGlobs: []string{"config/users.yaml"}}).
-		stack(v1.Stack{Key: lambda, Path: "stacks/prod/lambda", WatchGlobs: []string{"lambda/src/**", "stacks/prod/lambda/*.tftpl", "vendor/cfg/*.json", "build/[x"}}).
+		stack(v1.Stack{Key: lambda, Path: "stacks/prod/lambda", WatchGlobs: []string{"lambda/src/**", "stacks/prod/lambda/*.tftpl", "vendor/cfg/*.json", `vendor/\[shared\]/*.yaml`, "build/[x"}}).
 		stack(v1.Stack{Key: "stacks/shared", Path: "stacks/shared"}).
 		stack(v1.Stack{Key: consumer, Path: "stacks/prod/consumer"}).
 		stack(v1.Stack{Key: "acme/net//stacks/edge", Path: "stacks/edge", Repo: "acme/net", External: true, WatchGlobs: []string{"config/**"}}).
@@ -1470,6 +1470,11 @@ func TestResolveWatchGlobs(t *testing.T) {
 		{
 			name:        "a gitlink holding the literal directories of a glob affects the stack",
 			paths:       []string{"vendor/cfg"},
+			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonWatchPath)},
+		},
+		{
+			name:        "a gitlink matching escaped literal directories of a glob affects the stack",
+			paths:       []string{"vendor/[shared]"},
 			wantReasons: map[string][]v1.Reason{lambda: reasons(v1.ReasonWatchPath)},
 		},
 		{

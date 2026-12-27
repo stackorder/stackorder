@@ -270,11 +270,27 @@ func literalParent(glob, dir string) bool {
 		return false
 	}
 	for i, d := range dirs {
-		if segments[i] != d || strings.ContainsAny(d, `*?[]{}\`) {
+		if literal, ok := literalSegment(segments[i]); !ok || literal != d {
 			return false
 		}
 	}
 	return true
+}
+
+func literalSegment(segment string) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(segment); i++ {
+		switch c := segment[i]; {
+		case c == '\\' && i+1 < len(segment):
+			i++
+			b.WriteByte(segment[i])
+		case strings.IndexByte(`*?[]{}\`, c) >= 0:
+			return "", false
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String(), true
 }
 
 // versionFileReaders lists the stacks that configure no tool_version and
