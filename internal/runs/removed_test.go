@@ -138,6 +138,11 @@ func TestChangesUnder(t *testing.T) {
 	assert.False(t, changesUnder(changed, "stacks/prod/vpc/sub"))
 	assert.True(t, changesUnder(changed, ""), "every path is under the repository root")
 	assert.False(t, changesUnder(nil, ""))
+
+	gitlink := []string{"vendor/infra"}
+	assert.True(t, changesUnder(gitlink, "vendor/infra/db"), "a submodule bump changes every directory inside the submodule")
+	assert.True(t, changesUnder(gitlink, "vendor/infra"), "a submodule bump changes the submodule's own directory")
+	assert.False(t, changesUnder(gitlink, "vendor/infra-db"), "a sibling with a common prefix is not inside the submodule")
 }
 
 func TestBackendObject(t *testing.T) {
