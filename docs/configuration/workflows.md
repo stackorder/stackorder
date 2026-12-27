@@ -230,11 +230,13 @@ GitHub cancels a job when a newer push supersedes a plan under `cancel-in-progre
 | `env` | both | empty | Environment variables that are not secret, as `KEY=VALUE` lines or `KEY<<DELIMITER` multi-line values. See [Provider credentials](#env). |
 | `git-app-client-id` | both | empty | The client ID of a GitHub App that can read the module repositories. With the `git-app-private-key` secret, each job fetches git modules from the owner's other private repositories with a read-only installation token. See [Modules in other private repositories](#private-modules). From `stackorder/actions` v1.5.0. |
 | `git-repositories` | both | empty | Comma separated repositories of the owner that the App's token covers, such as `terraform-modules,policy-modules`; empty covers every repository the App's installation can read. From `stackorder/actions` v1.5.0. |
+| `submodules` | both | `false` | Whether every checkout, the `resolve` job's included, checks out git submodules: `false`, `true` for the submodules of the repository, or `recursive` for theirs too, in any letter case. See [Submodules and Git LFS](#submodules). From `stackorder/actions` v1.6.0. |
+| `lfs` | both | `false` | Whether every checkout, the `resolve` job's included, downloads Git LFS objects in place of their pointer files. See [Submodules and Git LFS](#submodules). From `stackorder/actions` v1.6.0. |
 | `run-id`, `mode`, `wave`, `sha`, `stacks` | `run.yml` | | The dispatch inputs, passed through. `run-id`, `mode` and `stacks` are required. |
 
 Instances select their apply role with the key forms of `aws-role-arn-map`, name their AWS session with `aws-role-session-name`, and lengthen it with `aws-role-duration-seconds`; see [AWS roles](./instances#aws-roles). When no role applies to a stack, the job logs a notice and skips AWS credentials, which suits self-hosted runners with an instance role. Reading `aws-role-arn-map` needs `jq` on the runner.
 
-Both workflows also declare optional secrets: `env`, for environment variables whose values are secret, in the syntax of the `env` input (see [Provider credentials](#env)), and from `stackorder/actions` v1.5.0 `git-app-private-key`, the private key of the App of `git-app-client-id`, and `git-token`, a token git uses when no App is set (see [Modules in other private repositories](#private-modules)).
+Both workflows also declare optional secrets: `env`, for environment variables whose values are secret, in the syntax of the `env` input (see [Provider credentials](#env)), and from `stackorder/actions` v1.5.0 `git-app-private-key`, the private key of the App of `git-app-client-id`, and `git-token`, a token git uses when no App is set (see [Modules in other private repositories](#private-modules)), and from `stackorder/actions` v1.6.0 `checkout-token`, a token every checkout uses in place of the job's `GITHUB_TOKEN` (see [Submodules and Git LFS](#submodules)).
 
 Every job installs the stack's tool with `hashicorp/setup-terraform@v3` or `opentofu/setup-opentofu@v1` (wrapper disabled), sets `STACKORDER_TOOL` to it, installs `stackorder` with the [`setup` action](/reference/actions#setup), and points `TF_PLUGIN_CACHE_DIR` at `$RUNNER_TEMP/terraform-plugin-cache`, which it caches with `actions/cache@v4` (see [Provider plugin cache](#plugin-cache)).
 
@@ -359,6 +361,30 @@ GIT_CONFIG_VALUE_0=https://github.com/acme/
 ```
 
 This covers HTTPS sources only; add a `GIT_CONFIG_KEY_1` with the same key and `GIT_CONFIG_VALUE_1=ssh://git@github.com/acme/`, and set `GIT_CONFIG_COUNT=2`, for SSH sources.
+
+## Submodules and Git LFS {#submodules}
+
+The reusable workflows check out the commit with `actions/checkout`, which leaves a git submodule as an empty directory and a Git LFS file as its pointer text unless told otherwise. A stack that calls a module inside a submodule, such as `source = "../../../modules/shared/vpc"` with `modules/shared` a submodule of `acme/terraform-modules`, then fails `init` in every plan, apply and drift check. A stack that reads an LFS file with `file()`, `filebase64sha256()` or `templatefile()`, or uploads one as a Lambda deployment package through `filename`, plans against the pointer file, an apply would upload the pointer, and a drift check reports drift on every run. From `stackorder/actions` v1.6.0, say so once, in both workflow files:
+
+```yaml
+    with:
+      submodules: recursive
+      lfs: true
+```
+
+Both inputs reach every checkout: the `resolve` job's, the plan jobs' and the jobs of plan, apply and drift dispatches, so each job has the files a developer has locally. `submodules` takes `false`, `true` or `recursive`, in any letter case, and any other value fails the job before it checks anything out; `actions/checkout` would treat it as `false`.
+
+- **The scan.** The `resolve` job scans what it checked out. Without `submodules` it cannot see a module inside a submodule, leaves the module out of the graph and warns `source "../../../modules/shared/vpc" is inside submodule modules/shared, which is not checked out; set submodules on the reusable workflows`. The scanner reads the submodule paths from the `.gitmodules` file in the [`working-directory`](#inputs) it scans; from stackorder v0.10.0, before which the warning said only `is not a directory; skipped`.
+- **Moving a submodule.** git and the pull request files API report a submodule moved to another commit as the submodule's path alone, `modules/shared`. From stackorder v0.10.0 the resolver takes a changed path to change every stack directory, local module directory and watched file under it, so a pull request that bumps the submodule plans every stack that uses a module inside it, as an edit to the module's files would. An older CLI or server warns `changed path modules/shared is inside no stack or module` and plans nothing.
+- **Private submodules and LFS objects.** The job's `GITHUB_TOKEN` reads only the calling repository. For a submodule, or LFS objects, in another private repository, pass a token that can read the calling repository and those repositories, such as a fine-grained personal access token with **Contents: Read-only**, as the `checkout-token` secret, by name, since `secrets: inherit` passes nothing to these workflows (see [Passing the secret](#env-secret)):
+
+  ```yaml
+      secrets:
+        checkout-token: ${{ secrets.STACKORDER_CHECKOUT_TOKEN }}
+  ```
+
+  Every checkout then uses it and sets `persist-credentials: false`, so the token is not left in `.git/config`, where hooks and Terraform could read it; git commands that hooks run inside the checkout then have no credentials from it. Without the secret, the checkout uses the job's `GITHUB_TOKEN` and leaves it in `.git/config`, as before. `actions/checkout` turns `git@github.com:` submodule URLs into HTTPS ones and authenticates only to the GitHub host the workflow runs on. The git credentials of [Modules in other private repositories](#private-modules) are set up after the checkout and do not cover it. A pull request can edit its calling workflow to read the secret, as described under [What a plan may hold](#env-plans), so give the token read access only to repositories everyone who can push a branch to the calling repository may read.
+- **Why hooks are no substitute.** `pre-plan.sh` runs before `init` and could run `git submodule update` for a plan, but `pre-apply.sh` runs after `init` and `stackorder drift` runs no [hooks](#hooks), so applies and drift checks would still find empty directories and pointer files.
 
 ## Permissions {#permissions}
 
