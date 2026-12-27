@@ -104,7 +104,7 @@ type WaiveResult struct {
 	// Failed lists the stacks whose waiver could not be recorded.
 	Failed []string
 	// Unconfirmed lists the stacks whose verdict could not be read back after
-	// another waiver got there first.
+	// it changed or another command waived it.
 	Unconfirmed []string
 	// Unshown lists the waived stacks whose check run GitHub did not update.
 	Unshown []string
@@ -138,7 +138,7 @@ func WaiveReply(check, sha, login string, r WaiveResult) string {
 	}
 	if len(r.Unconfirmed) > 0 {
 		para("Whether the " + name + " verdict of " + codeList(r.Unconfirmed, maxListItems) + " is waived could not be confirmed: " +
-			"another waiver of it was being recorded, and Stackorder hit an error reading it back. Comment the command again.")
+			"the verdict changed or another command waived it while this one was being recorded, and Stackorder hit an error reading it back. Comment the command again.")
 	}
 	if len(r.Unshown) > 0 {
 		para("The " + name + " check run of " + codeList(r.Unshown, maxListItems) + " could not be updated on GitHub, so it may still show the failure; " +
