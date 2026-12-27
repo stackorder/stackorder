@@ -69,6 +69,7 @@ type Queue interface {
 	ReleaseClaims(ctx context.Context, worker string) (int64, error)
 	ReleaseStaleClaims(ctx context.Context, olderThan time.Duration) (int64, error)
 	QueueDepth(ctx context.Context) (store.QueueDepth, error)
+	Backlog(ctx context.Context) (store.Backlog, error)
 }
 
 // Options configure a Pool. Zero fields take the defaults noted.
@@ -104,7 +105,8 @@ type Options struct {
 	Clock func() time.Time
 	// Logger receives the pool's logs; discarded when nil.
 	Logger *slog.Logger
-	// Metrics records processing outcomes, webhook lag and queue depth;
+	// Metrics records processing outcomes, webhook lag, queue depth and,
+	// once a minute, the unfinished runs, stacks, dispatches and locks;
 	// optional.
 	Metrics *metrics.Registry
 	// TraceInject captures the W3C trace context of ctx so an enqueued
@@ -537,14 +539,31 @@ func (p *Pool) maintenance(ctx context.Context) {
 		p.Notify()
 	}
 	depth, err := p.q.QueueDepth(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			p.log.WarnContext(ctx, "queue depth failed", "error", err)
-		}
-		return
+	switch {
+	case err == nil:
+		p.metrics.SetQueueDepth(metrics.QueueEvents, depth.Events)
+		p.metrics.SetQueueDepth(metrics.QueueJobs, depth.Jobs)
+	case ctx.Err() == nil:
+		p.log.WarnContext(ctx, "queue depth failed", "error", err)
 	}
-	p.metrics.SetQueueDepth(metrics.QueueEvents, depth.Events)
-	p.metrics.SetQueueDepth(metrics.QueueJobs, depth.Jobs)
+	backlog, err := p.q.Backlog(ctx)
+	switch {
+	case err == nil:
+		p.metrics.SetBacklog(metrics.Backlog{
+			Runs: unfinished(backlog.Runs), Stacks: unfinished(backlog.Stacks), Dispatches: unfinished(backlog.Dispatches),
+			Locks: metrics.Unfinished(backlog.Locks),
+		})
+	case ctx.Err() == nil:
+		p.log.WarnContext(ctx, "read unfinished work failed", "error", err)
+	}
+}
+
+func unfinished(in []store.Unfinished) []metrics.Unfinished {
+	out := make([]metrics.Unfinished, len(in))
+	for i, u := range in {
+		out[i] = metrics.Unfinished(u)
+	}
+	return out
 }
 
 func (p *Pool) now() time.Time {
