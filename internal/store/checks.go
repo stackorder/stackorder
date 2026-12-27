@@ -97,6 +97,15 @@ func (s *Store) ListChecks(ctx context.Context, runID uuid.UUID) ([]Check, error
 	return out, wrap("list checks", err)
 }
 
+// GetCheck returns the latest verdict of the named check on a stack of a
+// run, with its waiver if a check owner waived it.
+func (s *Store) GetCheck(ctx context.Context, runID, stackID uuid.UUID, name string) (Check, error) {
+	out, err := queryOne[Check](ctx, s.db, `
+		SELECT `+checkCols+` FROM checks c JOIN stacks s ON s.id = c.stack_id`+checkWaiverJoin+`
+		WHERE c.run_id = $1 AND c.stack_id = $2 AND c.name = $3`, runID, stackID, name)
+	return out, wrap("get check", err)
+}
+
 // CheckWaiver asks WaiveCheck to waive one failed verdict.
 type CheckWaiver struct {
 	RunID    uuid.UUID

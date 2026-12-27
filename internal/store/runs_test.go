@@ -1021,6 +1021,13 @@ func TestWaiveCheck(t *testing.T) {
 	require.NotNil(t, detail.Stacks[0].Checks[0].Waiver)
 	assert.Equal(t, "alice", detail.Stacks[0].Checks[0].Waiver.WaivedBy)
 	assert.Nil(t, detail.Stacks[1].Checks[0].Waiver)
+	stored, err := f.s.GetCheck(f.ctx, r.ID, a, "policy")
+	require.NoError(t, err)
+	require.True(t, stored.Waived())
+	assert.Equal(t, "alice", *stored.WaivedBy)
+	assert.Equal(t, "stacks/a", stored.StackKey)
+	_, err = f.s.GetCheck(f.ctx, r.ID, a, "cost")
+	require.ErrorIs(t, err, store.ErrNotFound)
 
 	again, err := f.s.UpsertCheck(f.ctx, store.Check{RunID: r.ID, StackID: a, Name: "policy", Status: v1.CheckFail, Summary: "2 violations"})
 	require.NoError(t, err)
@@ -1028,6 +1035,9 @@ func TestWaiveCheck(t *testing.T) {
 	checks, err := f.s.ListChecks(f.ctx, r.ID)
 	require.NoError(t, err)
 	assert.False(t, checks[0].Waived())
+	stored, err = f.s.GetCheck(f.ctx, r.ID, a, "policy")
+	require.NoError(t, err)
+	assert.False(t, stored.Waived(), "the verdict reported again is read without the earlier waiver")
 
 	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "bob", VerdictAt: failed.UpdatedAt})
 	require.ErrorIs(t, err, store.ErrConflict, "a waiver names the verdict it accepts")
