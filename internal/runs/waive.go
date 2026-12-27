@@ -82,6 +82,8 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 		if !t.waived {
 			err := s.waiveTarget(ctx, repo, pr, pull.HeadSHA, login, cmd, t)
 			switch {
+			case errors.Is(err, store.ErrConflict) && s.waivedMeanwhile(ctx, t, cmd.Check):
+				t.waived = true
 			case errors.Is(err, store.ErrConflict):
 				res.Changed = append(res.Changed, t.key)
 				continue
@@ -137,6 +139,15 @@ func (s *Service) waiveTarget(ctx context.Context, repo store.Repo, pr int, sha,
 		}})
 		return err
 	})
+}
+
+func (s *Service) waivedMeanwhile(ctx context.Context, t waiveTarget, check string) bool {
+	c, err := s.st.GetCheck(ctx, t.row.RunID, t.row.StackID, check)
+	if err != nil {
+		s.log.WarnContext(ctx, "read a waived check", "stack", t.key, "check", check, "error", err)
+		return false
+	}
+	return c.Waived() && c.UpdatedAt.Equal(t.check.UpdatedAt)
 }
 
 func (s *Service) showWaiver(ctx context.Context, view planView, repo store.Repo, t waiveTarget, check string) bool {

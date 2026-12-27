@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -186,6 +187,45 @@ func TestAWaiverThatFailsKeepsTheOthersOfItsCommand(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, vpc, rows[0].Details["stack"])
 	assert.Equal(t, true, waiveAudits(e)[0].Details["accepted"])
+}
+
+func TestAWaiverRecordedMeanwhileIsReportedAsAlreadyWaived(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
+	run, err := e.st.GetRun(e.ctx, uuid.MustParse(runID))
+	require.NoError(t, err)
+	stack, err := e.st.GetStackByKey(e.ctx, run.RepoID, vpc)
+	require.NoError(t, err)
+
+	pool := e.st.Pool()
+	hold, err := pool.Begin(e.ctx)
+	require.NoError(t, err)
+	defer func() { _ = hold.Rollback(e.ctx) }()
+	_, err = hold.Exec(e.ctx, `SELECT 1 FROM checks WHERE run_id = $1 AND stack_id = $2 AND name = 'policy' FOR UPDATE`, run.ID, stack.ID)
+	require.NoError(t, err)
+	_, err = hold.Exec(e.ctx, `INSERT INTO check_waivers (run_id, stack_id, name, waived_by, reason, summary, verdict_at)
+		SELECT run_id, stack_id, name, 'bob', 'accepted first', summary, updated_at FROM checks WHERE run_id = $1 AND stack_id = $2 AND name = 'policy'`, run.ID, stack.ID)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- e.svc.HandleIssueComment(e.ctx, e.gh.IssueCommentEvent(repoName, 7, "stackorder waive policy\naccepted", checkOwner))
+	}()
+	require.Eventually(t, func() bool {
+		var n int
+		require.NoError(t, pool.QueryRow(e.ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n))
+		return n == 1
+	}, 10*time.Second, 10*time.Millisecond, "the waiver waits for the one being recorded")
+	require.NoError(t, hold.Commit(e.ctx))
+	require.NoError(t, <-done)
+
+	assert.Equal(t, "The failed `policy` verdict of `stacks/prod/vpc` at `3333333` was already waived.\n", e.lastComment(7))
+	c := vpcPolicy(e, runID)
+	require.NotNil(t, c.Waiver)
+	assert.Equal(t, "bob", c.Waiver.WaivedBy)
+	assert.Empty(t, e.audit("waive_check"), "the waiver recorded first is not audited twice")
+	assert.Equal(t, gh.ConclusionNeutral, e.check(report.PolicyCheckName("policy", vpc)).Conclusion)
 }
 
 func TestAPolicyCheckRunShowsTheVerdictStoredWhenItIsRendered(t *testing.T) {
