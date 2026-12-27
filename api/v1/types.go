@@ -234,6 +234,8 @@ type Stack struct {
 	// or plan, symbolic links and their targets included, that its own
 	// directory does not own, sorted and unique.
 	WatchPaths []string `json:"watch_paths,omitempty"`
+	// WatchGlobs lists the repository relative globs of watch, sorted and unique.
+	WatchGlobs []string `json:"watch_globs,omitempty"`
 }
 
 // Module is a node of the graph that stacks and other modules consume.

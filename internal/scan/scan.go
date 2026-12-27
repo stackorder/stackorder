@@ -846,6 +846,7 @@ func (s *scanner) addStack(dir string, dc dirConfig, stackCfg *v1.StackConfig, o
 
 			ToolVersionSource: eff.ToolVersionSource,
 			VersionFile:       declared.VersionFile,
+			WatchGlobs:        slices.Compact(slices.Sorted(slices.Values(eff.Watch))),
 		}
 		if ok {
 			st.Config = stackCfg
