@@ -131,7 +131,8 @@ type scanner struct {
 	log  *slog.Logger
 	hcl  *hclReader
 
-	ghHost string
+	ghHost     string
+	submodules []string
 
 	dirs      map[string][]string
 	dirOrder  []string
@@ -357,6 +358,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
+	s.submodules = readSubmodules(fsys)
 	s.hcl = &hclReader{fsys: fsys, parser: hclparse.NewParser(), warn: s.warn, fail: s.fail, syntax: map[string][]ParseError{}}
 
 	if err := s.walk(ctx); err != nil {
@@ -1148,8 +1150,15 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v
 		if dir == "." {
 			dir = ""
 		}
-		if info, err := s.fsys.Stat(osPath(dir)); err != nil || !info.IsDir() {
-			s.warn("%s: module %q: source %q is not a directory; skipped", loc, call.Name, call.Source)
+		info, err := s.fsys.Stat(osPath(dir))
+		sub := s.uncheckedSubmodule(dir)
+		if sub != "" {
+			s.warn("%s: module %q: source %q is inside submodule %s, which is not checked out; set submodules on the reusable workflows", loc, call.Name, call.Source, sub)
+		}
+		if err != nil || !info.IsDir() {
+			if sub == "" {
+				s.warn("%s: module %q: source %q is not a directory; skipped", loc, call.Name, call.Source)
+			}
 			return caller{}, nil, false
 		}
 		links, target, ok := s.followLinks(dir)
