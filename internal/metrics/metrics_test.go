@@ -63,6 +63,7 @@ func touchAll(r *metrics.Registry) {
 	r.EventProcessed("push", metrics.ResultDead)
 	r.JobProcessed("reconcile", metrics.ResultOK)
 	r.SetQueueDepth(metrics.QueueEvents, 7)
+	r.SetBacklog(metrics.Backlog{Locks: metrics.Unfinished{Count: 1, Oldest: time.Hour}})
 	r.SetSchedulerLeader(true)
 	r.ArtifactWrite(true)
 	r.ArtifactRead(false)
@@ -94,6 +95,8 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 		"stackorder_break_glass_applies_total",
 		"stackorder_build_info",
 		"stackorder_commands_total",
+		"stackorder_dispatch_oldest_open_seconds",
+		"stackorder_dispatches_open",
 		"stackorder_dispatches_total",
 		"stackorder_drift_checks_skipped_total",
 		"stackorder_drifted_stacks",
@@ -106,15 +109,20 @@ func TestRegistryExportsEveryMetric(t *testing.T) {
 		"stackorder_http_request_duration_seconds",
 		"stackorder_http_requests_total",
 		"stackorder_jobs_processed_total",
+		"stackorder_lock_oldest_held_seconds",
 		"stackorder_locks_held",
 		"stackorder_pending_object_deletions",
 		"stackorder_pending_renders",
 		"stackorder_queue_depth",
+		"stackorder_run_oldest_open_seconds",
 		"stackorder_runs_created_total",
+		"stackorder_runs_open",
 		"stackorder_runs_total",
 		"stackorder_scheduler_leader",
 		"stackorder_stack_duration_seconds",
 		"stackorder_stack_finished_total",
+		"stackorder_stack_oldest_in_flight_seconds",
+		"stackorder_stacks_in_flight",
 		"stackorder_stacks_removed_with_resources",
 		"stackorder_webhook_duplicates_total",
 		"stackorder_webhook_lag_seconds",
@@ -639,6 +647,77 @@ func TestRecording(t *testing.T) {
 			assert.InDelta(t, tc.want, sample(t, r, tc.series), 1e-9)
 		})
 	}
+}
+
+func backlogSeries(t *testing.T, r *metrics.Registry) map[string]float64 {
+	t.Helper()
+	out := map[string]float64{}
+	for series, value := range metricstest.Scrape(t, r) {
+		for _, name := range []string{"runs_open", "run_oldest_open_seconds", "stacks_in_flight", "stack_oldest_in_flight_seconds",
+			"dispatches_open", "dispatch_oldest_open_seconds", "lock_oldest_held_seconds", "locks_held"} {
+			if strings.HasPrefix(series, metrics.Namespace+"_"+name+"{") || series == metrics.Namespace+"_"+name {
+				out[series] = value
+			}
+		}
+	}
+	return out
+}
+
+func TestSetBacklog(t *testing.T) {
+	r := metrics.New()
+	assert.Equal(t, map[string]float64{"stackorder_locks_held": 0, "stackorder_lock_oldest_held_seconds": 0}, backlogSeries(t, r),
+		"no open run, stack or dispatch series before the first read")
+
+	r.SetBacklog(metrics.Backlog{
+		Runs: []metrics.Unfinished{
+			{Mode: v1.ModeApply, Status: "applying", Count: 2, Oldest: 3 * time.Hour},
+			{Mode: v1.ModeApply, Status: "planned", Count: 1, Oldest: time.Minute},
+			{Mode: v1.ModePlan, Status: "pending", Count: 4, Oldest: 90 * time.Second},
+		},
+		Stacks: []metrics.Unfinished{
+			{Mode: v1.ModeApply, Status: "applying", Count: 5, Oldest: 5 * time.Hour},
+		},
+		Dispatches: []metrics.Unfinished{
+			{Mode: v1.ModeApply, Count: 1, Oldest: 40 * time.Minute},
+		},
+		Locks: metrics.Unfinished{Count: 3, Oldest: 72 * time.Hour},
+	})
+	want := map[string]float64{
+		"stackorder_locks_held":               3,
+		"stackorder_lock_oldest_held_seconds": 72 * 3600,
+	}
+	for _, mode := range []string{"plan", "apply", "drift"} {
+		statuses := []string{"pending", "planning", "applying"}
+		if mode == "apply" {
+			statuses = append(statuses, "planned")
+		}
+		for _, status := range statuses {
+			want[`stackorder_runs_open{mode="`+mode+`",status="`+status+`"}`] = 0
+			want[`stackorder_run_oldest_open_seconds{mode="`+mode+`",status="`+status+`"}`] = 0
+		}
+		for _, status := range []string{"planning", "applying"} {
+			want[`stackorder_stacks_in_flight{mode="`+mode+`",status="`+status+`"}`] = 0
+			want[`stackorder_stack_oldest_in_flight_seconds{mode="`+mode+`",status="`+status+`"}`] = 0
+		}
+		want[`stackorder_dispatches_open{mode="`+mode+`"}`] = 0
+		want[`stackorder_dispatch_oldest_open_seconds{mode="`+mode+`"}`] = 0
+	}
+	zero := maps.Clone(want)
+	want[`stackorder_runs_open{mode="apply",status="applying"}`] = 2
+	want[`stackorder_run_oldest_open_seconds{mode="apply",status="applying"}`] = 3 * 3600
+	want[`stackorder_runs_open{mode="apply",status="planned"}`] = 1
+	want[`stackorder_run_oldest_open_seconds{mode="apply",status="planned"}`] = 60
+	want[`stackorder_runs_open{mode="plan",status="pending"}`] = 4
+	want[`stackorder_run_oldest_open_seconds{mode="plan",status="pending"}`] = 90
+	want[`stackorder_stacks_in_flight{mode="apply",status="applying"}`] = 5
+	want[`stackorder_stack_oldest_in_flight_seconds{mode="apply",status="applying"}`] = 5 * 3600
+	want[`stackorder_dispatches_open{mode="apply"}`] = 1
+	want[`stackorder_dispatch_oldest_open_seconds{mode="apply"}`] = 40 * 60
+	assert.Equal(t, want, backlogSeries(t, r), "every mode and status the read can list is set, at 0 when it lists none")
+
+	r.SetBacklog(metrics.Backlog{})
+	zero["stackorder_locks_held"], zero["stackorder_lock_oldest_held_seconds"] = 0, 0
+	assert.Equal(t, zero, backlogSeries(t, r), "work that finished drops to 0 rather than going stale")
 }
 
 func TestNilRegistryDiscards(t *testing.T) {

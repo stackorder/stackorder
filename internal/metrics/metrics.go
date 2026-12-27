@@ -61,6 +61,8 @@ var (
 	runTriggers     = []v1.Trigger{v1.TriggerPullRequest, v1.TriggerComment, v1.TriggerPush, v1.TriggerSchedule, v1.TriggerRerequest, v1.TriggerManual}
 	stackFinalState = []v1.StackStatus{v1.StackApplied, v1.StackPlanned, v1.StackFailed, v1.StackBlocked, v1.StackNoop, v1.StackUnconfirmed, v1.StackUnknown, v1.StackSkipped, v1.StackCancelled}
 	okOrError       = []string{"ok", "error"}
+	openRunStates   = []v1.RunStatus{v1.RunPending, v1.RunPlanning, v1.RunApplying}
+	inFlightStates  = []v1.StackStatus{v1.StackPlanning, v1.StackApplying}
 	handledResults  = []Result{ResultOK, ResultError, ResultDead}
 )
 
@@ -85,6 +87,13 @@ type Registry struct {
 	driftedStacks    *prometheus.GaugeVec
 	driftSkipped     *prometheus.CounterVec
 	locksHeld        prometheus.Gauge
+	lockOldest       prometheus.Gauge
+	runsOpen         *prometheus.GaugeVec
+	runOldest        *prometheus.GaugeVec
+	stacksInFlight   *prometheus.GaugeVec
+	stackOldest      *prometheus.GaugeVec
+	dispatchesOpen   *prometheus.GaugeVec
+	dispatchOldest   *prometheus.GaugeVec
 	pendingDeletions prometheus.Gauge
 	pendingRenders   prometheus.Gauge
 	removedStacks    prometheus.Gauge
@@ -164,6 +173,34 @@ func New(opts ...Option) *Registry {
 			Namespace: Namespace, Name: "locks_held",
 			Help: "Orchestration locks currently held.",
 		}),
+		lockOldest: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "lock_oldest_held_seconds",
+			Help: "Age of the oldest orchestration lock held, from when it was taken; 0 when none is held.",
+		}),
+		runsOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "runs_open",
+			Help: "Runs that have not finished, by mode and status: pending, planning or applying, and apply runs planned.",
+		}, []string{"mode", "status"}),
+		runOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "run_oldest_open_seconds",
+			Help: "Age of the oldest run that has not finished, from its creation, by mode and status; 0 when there is none.",
+		}, []string{"mode", "status"}),
+		stacksInFlight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "stacks_in_flight",
+			Help: "Run stacks planning or applying whose run still accepts their results, by mode and status.",
+		}, []string{"mode", "status"}),
+		stackOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "stack_oldest_in_flight_seconds",
+			Help: "Age of the oldest run stack planning or applying, from its start, by mode and status; 0 when there is none.",
+		}, []string{"mode", "status"}),
+		dispatchesOpen: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "dispatches_open",
+			Help: "Dispatches whose workflow run has not been seen to complete, by mode.",
+		}, []string{"mode"}),
+		dispatchOldest: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "dispatch_oldest_open_seconds",
+			Help: "Age of the oldest dispatch whose workflow run has not been seen to complete, by mode; 0 when there is none.",
+		}, []string{"mode"}),
 		pendingDeletions: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: Namespace, Name: "pending_object_deletions",
 			Help: "Plan objects waiting to be removed from the artifact store after the last prune.",
@@ -256,6 +293,7 @@ func New(opts ...Option) *Registry {
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		r.runs, r.runsCreated, r.stackFinished, r.stackDuration, r.dispatches, r.driftedStacks, r.driftSkipped, r.locksHeld, r.pendingDeletions, r.pendingRenders, r.removedStacks, r.freezesActive, r.commands, r.breakGlass,
+		r.runsOpen, r.runOldest, r.stacksInFlight, r.stackOldest, r.dispatchesOpen, r.dispatchOldest, r.lockOldest,
 		r.webhookReceived, r.webhookDuplicates, r.webhookLag,
 		r.eventsProcessed, r.eventsDead, r.jobsProcessed, r.queueDepth, r.schedulerLeader,
 		r.artifactOps,
