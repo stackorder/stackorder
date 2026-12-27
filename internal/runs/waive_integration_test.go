@@ -118,6 +118,27 @@ func TestWaiveLetsACheckOwnerAcceptAFailedCheck(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "the waived check no longer refuses the apply")
 }
 
+func TestAWaiverIsNotRecordedWithoutItsAuditEntry(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
+	_, err := e.st.Pool().Exec(e.ctx, `CREATE FUNCTION refuse_waive_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$`)
+	require.NoError(t, err)
+	_, err = e.st.Pool().Exec(e.ctx, `CREATE TRIGGER refuse_waive_audit BEFORE INSERT ON audit FOR EACH ROW WHEN (NEW.action = 'waive_check') EXECUTE FUNCTION refuse_waive_audit()`)
+	require.NoError(t, err)
+
+	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
+	assert.Contains(t, e.lastComment(7), "**`stackorder waive policy` failed.**")
+	assert.Nil(t, vpcPolicy(e, runID).Waiver, "a waiver the audit log cannot record is not kept")
+	assert.Empty(t, e.audit("waive_check"))
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.PolicyCheckName("policy", vpc)).Conclusion)
+
+	_, err = e.st.Pool().Exec(e.ctx, `DROP TRIGGER refuse_waive_audit ON audit`)
+	require.NoError(t, err)
+	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
+	require.NotNil(t, vpcPolicy(e, runID).Waiver)
+	assert.Len(t, e.audit("waive_check"), 1)
+}
+
 func TestAPolicyCheckRunShowsTheVerdictStoredWhenItIsRendered(t *testing.T) {
 	e := newWaiveEnv(t, waiveConfig())
 	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
