@@ -229,7 +229,7 @@ func validateWatch(add addFunc, key string, patterns []string) {
 
 func parentAfterWildcard(pattern string) bool {
 	wildcard := false
-	for _, e := range strings.Split(pattern, "/") {
+	for _, e := range globElements(pattern) {
 		if e == ".." && wildcard {
 			return true
 		}
