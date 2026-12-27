@@ -247,12 +247,17 @@ func (r *resolver) watchGlobs() []watchGlob {
 // globWatchers lists the stacks other than owners with a watch glob that
 // matches p or whose literal leading directories hold p, a submodule's gitlink.
 func globWatchers(globs []watchGlob, owners []string, p string) []string {
+	skip := make(map[string]bool, len(owners))
+	for _, key := range owners {
+		skip[key] = true
+	}
 	var out []string
 	for _, w := range globs {
-		if slices.Contains(owners, w.key) || slices.Contains(out, w.key) {
+		if skip[w.key] {
 			continue
 		}
 		if ok, _ := doublestar.Match(w.glob, p); ok || literalParent(w.glob, p) {
+			skip[w.key] = true
 			out = append(out, w.key)
 		}
 	}
