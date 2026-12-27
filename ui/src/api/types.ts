@@ -181,6 +181,7 @@ export interface InstanceConfig {
   workspace?: string;
   backend_config?: string[];
   var_files?: string[];
+  watch?: string[];
   env?: EnvConfig;
   plan_output?: string;
   apply?: StackApplyConfig;
@@ -208,6 +209,7 @@ export interface StackConfig {
   instances?: Instances;
   backend_config?: string[];
   var_files?: string[];
+  watch?: string[];
   env?: EnvConfig;
   state_lock_timeout?: LockTimeout;
   state_lock?: StateLock;
@@ -232,6 +234,7 @@ export interface Stack {
   config?: StackConfig;
   external?: boolean;
   watch_paths?: string[];
+  watch_globs?: string[];
 }
 
 /** A node of the graph that stacks and other modules consume. */
