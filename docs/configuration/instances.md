@@ -92,7 +92,7 @@ instances:
       TF_VAR_replicas: "3"
 ```
 
-An override may set `environment`, `workspace`, `backend_config`, `var_files`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs`. The map is the instance set, like the list, so name every instance, even those with nothing to override. A map that lists only `production` drops `staging` from the directory.
+An override may set `environment`, `workspace`, `backend_config`, `var_files`, `watch`, `env`, `plan_output`, `apply.allowed_teams`, `depends_on`, `ignore_inferred`, `state_lock_timeout`, `state_lock`, `refresh` and `outputs`. The map is the instance set, like the list, so name every instance, even those with nothing to override. A map that lists only `production` drops `staging` from the directory.
 
 In JSON, such as a stack's `config` in the API, `instances` is always a map.
 
@@ -125,7 +125,7 @@ The settings of an instance come from three levels: the root `stackorder.yaml`, 
 | `env` | Per variable name: the instance's value, else the stack's, else the root's |
 | `state_lock_timeout`, `state_lock` | Per mode: the instance's value, else the stack's, else the root's, else `5m` and `true`; in the object form `drift` falls back to the same level's `plan` |
 | `refresh` | The instance's, else the stack's, else the root's, else `true`; drift checks always refresh |
-| `depends_on`, `ignore_inferred` | The stack's list followed by the instance's |
+| `depends_on`, `ignore_inferred`, `watch` | The stack's list followed by the instance's |
 | `environment` | The first of the instance's `environment`, the stack's and the best match in the root `environments` map that renders non-empty, else the instance name, else `default` |
 | `workspace` | The instance's, else the stack's, rendered; none when neither is set or it renders empty or `default` |
 | `plan_output` | The instance's, else the stack's, else the root's |
@@ -293,7 +293,7 @@ Ephemeral input variables need Terraform 1.10 or later, or an OpenTofu release t
 
 A changed file in a stack directory affects every instance of that directory. Instances cannot be told apart by path: `infra/network/main.tf` is code they all run.
 
-A stack also reads files outside its directory: `backend_config` files, var files such as `../common.tfvars`, and, when it sets no `tool_version`, the nearest version file in a parent directory, which can set its [tool version](/guide/how-it-works#tool-version). When a version file nearer the stack is a link whose target is missing, that target is a watch path too. These are the stack's **watch paths**. A changed path equal to a watch path affects that stack with the reason `watch_path`, so a change to `infra/state.s3.tfbackend` plans every stack that reads it. The API lists them as the stack's `watch_paths`. A version file a stack does not read yet affects it too, with the same reason, when it could change the stack's version: a `.terraform-version`, `.opentofu-version` or `.tool-versions` in a parent directory, added or changed, plans the stacks under it that set no `tool_version` and have no nearer version file.
+A stack also reads files outside its directory: `backend_config` files, var files such as `../common.tfvars`, and, when it sets no `tool_version`, the nearest version file in a parent directory, which can set its [tool version](/guide/how-it-works#tool-version). When a version file nearer the stack is a link whose target is missing, that target is a watch path too. These are the stack's **watch paths**. A changed path equal to a watch path affects that stack with the reason `watch_path`, so a change to `infra/state.s3.tfbackend` plans every stack that reads it. The API lists them as the stack's `watch_paths`. Files a stack reads with `file()`, `templatefile()` or `fileset()` are not inferred from the code: list them, as paths or globs, in the stack's [`watch`](./stack-yaml#watch), and a changed path that matches one affects the stack with the same reason, even a file the pull request deletes. A version file a stack does not read yet affects it too, with the same reason, when it could change the stack's version: a `.terraform-version`, `.opentofu-version` or `.tool-versions` in a parent directory, added or changed, plans the stacks under it that set no `tool_version` and have no nearer version file.
 
 ### Symbolic links {#symlinks}
 
@@ -543,7 +543,7 @@ The rest of `stackorder-run.yml`, its `run-name` and its dispatch inputs, is on 
 | `dirs` with a list of `workspaces` | Stack discovery with `stacks.discover` or `stacks.include`, and instances from `stacks.instances.from_var_files` or a stack's `instances` list. Stategraph needs no `dirs` entry to run a directory: by default it plans every directory whose `*.tf` or `*.tfvars` files change ([`when_modified` defaults](https://github.com/stategraph/stategraph/blob/main/docs/src/content/docs/reference/configuration/when-modified.mdx)). `stacks.discover` is also opt-out: every matching directory with a `backend "s3"` block is a stack. To enable directories one at a time while you migrate, use a narrow `discover` plus `stacks.include` for the enabled directories, or list the directories not yet migrated in `stacks.exclude` |
 | `create_and_select_workspace: false` | The default: an instance selects no workspace and differs by its backend key |
 | `create_and_select_workspace: true` | `workspace: "{{ .Instance }}"` at the stack or in an instance override |
-| `when_modified` file patterns | Not needed: a stack is affected by its directory, the local modules it uses at any depth, and its [watch paths](#change-detection). `stacks.ignore` removes files; there is no way to add arbitrary patterns |
+| `when_modified` file patterns | Not needed: a stack is affected by its directory, the local modules it uses at any depth, and its [watch paths](#change-detection). `stacks.ignore` removes files, and a stack's [`watch`](./stack-yaml#watch) globs add the other files it reads |
 | Directories that must never run | `stacks.exclude` |
 | `apply_requirements` `approved` | `apply.require_approvals`, and `apply.require_codeowner_review` for code owners |
 | `apply_requirements` `merge_conflicts` | Always on: a pull request whose merge state is `dirty` is refused |

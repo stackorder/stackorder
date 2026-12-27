@@ -294,7 +294,11 @@ policy from the default branch with the same pure functions.
   `tool_version` is set, symbolic links and their targets) and
   that its own directory does not own under the deepest-directory rule, so
   a file inside a nested stack directory is a watch path of the enclosing
-  stack that reads it.
+  stack that reads it. `v1.Stack.WatchGlobs` holds `Effective.Watch`,
+  sorted and unique; the resolver matches them against changed paths
+  itself, because a file the change deletes is not at the head commit, and
+  a match inside the stack's own directory adds no `watch_path` reason. A
+  gitlink path matches a glob whose leading literal directories hold it.
 - Compatibility: an object whose `Instance` is empty but whose `Workspace`
   is set came from a CLI older than this contract; readers treat the
   workspace as the instance. Nothing derives `Workspace` from a key any
@@ -332,7 +336,7 @@ environments:
 `env`. `instances` is a list of names or a map from name to overrides;
 JSON always uses the map form (`v1.StackConfig.Instances`, custom
 (un)marshalling). An override (`v1.InstanceConfig`) may set `environment`,
-`workspace`, `backend_config`, `var_files`, `env`, `plan_output`,
+`workspace`, `backend_config`, `var_files`, `watch`, `env`, `plan_output`,
 `apply.allowed_teams`, `apply.plan_files`, `depends_on`, `ignore_inferred`
 and `outputs`.
 `workspace` on a stack with instances is a template such as
@@ -363,10 +367,10 @@ and `outputs`.
   root; a value is a string or an object with `plan`, `apply` and `drift`
   keys; `drift` falls back to `plan`, and a mode with no value leaves the
   variable as the job already has it. The re-plan inside `apply` runs with
-  the `apply` values. `depends_on`, `ignore_inferred` and
-  `apply.plan_files` concatenate stack and instance lists;
-  `Effective.PlanFiles` holds the globs made repository relative by
-  `config.PlanFileGlob`, which escapes the stack path's glob characters
+  the `apply` values. `depends_on`, `ignore_inferred`, `apply.plan_files`
+  and `watch` concatenate stack and instance lists;
+  `Effective.PlanFiles` and `Effective.Watch` hold the globs made
+  repository relative by `config.PlanFileGlob`, which escapes the stack path's glob characters
   and refuses a glob whose leading `..` elements leave the repository root.
   `workspace`, `plan_output`, `tool` and `tool_version` take the most
   specific value set; `apply.allowed_teams` takes the most specific
@@ -561,8 +565,8 @@ and `outputs`.
   load of a walked module directory that keeps a configuration file, of the `from_var_files` matches and of a
   stack's `.stackorder.yaml`; files the configuration names explicitly
   (`backend_config`, var files, a local module source in an ignored
-  directory) are still read, and hashed. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path affects that
-  stack with reason `watch_path`, and so does a changed version file in a
+  directory) are still read, and hashed. Outside a work tree nothing is ignored. A changed path equal to a stack's watch path, or matching
+  one of its watch globs, affects that stack with reason `watch_path`, and so does a changed version file in a
   parent of a stack directory whose stack sets no `tool_version` and has no
   nearer version file (`config.VersionFileAffects`), so adding one is
   caught too; `v1.Stack.VersionFile` names the nearest one, even when it
