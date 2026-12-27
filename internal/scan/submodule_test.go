@@ -2,9 +2,12 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -115,6 +118,61 @@ func TestReadSubmodules(t *testing.T) {
 	want := []string{"modules/shared", "vendor/with space", "vendor/policy", "vendor/dot"}
 	if diff := cmp.Diff(want, readSubmodules(r)); diff != "" {
 		t.Errorf("readSubmodules (-want +got):\n%s", diff)
+	}
+}
+
+func TestReadSubmodulesAsGitReadsThem(t *testing.T) {
+	isolateGit(t)
+	written := []string{
+		`vendor/"quoted" name`,
+		`vendor/back\slash`,
+		"vendor/semi;colon#hash",
+		" vendor/leading space",
+		"vendor/tab\there",
+	}
+	tests := []struct {
+		name    string
+		content string
+		write   []string
+	}{
+		{name: "written by git config", write: written},
+		{name: "legacy section name", content: "[submodule.vendor]\n\tpath = vendor/legacy\n"},
+		{name: "variable on the section line", content: "[submodule \"inline\"] path = vendor/inline\n"},
+		{name: "continued and partly quoted value", content: "[submodule \"x\"]\n\tpath = vendor/\\\n  \"part ly\"quoted  # comment\n"},
+		{name: "escaped quote in the subsection", content: "[submodule \"a \\\"b\\\" c\"]\n\tpath = vendor/sub\n"},
+		{name: "submodule section without a name", content: "[submodule]\n\tpath = vendor/none\n[submodule \"y\"]\n\tPATH=vendor/y\n"},
+		{name: "crlf line endings and a byte order mark", content: "\ufeff[submodule \"z\"]\r\n\tpath = vendor/z\r\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".gitmodules", tt.content)
+			for i, p := range tt.write {
+				gitRun(t, root, "config", "-f", ".gitmodules", fmt.Sprintf("submodule.m%d.path", i), p)
+			}
+			var want []string
+			out, err := exec.Command("git", "-C", root, "config", "-f", ".gitmodules", "-z", "--get-regexp", `^submodule\..+\.path$`).Output()
+			if err != nil {
+				t.Fatalf("git config: %v", err)
+			}
+			for entry := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+				_, value, _ := strings.Cut(entry, "\n")
+				if p := submodulePath(value); p != "" {
+					want = append(want, p)
+				}
+			}
+			if len(want) == 0 {
+				t.Fatal("git read no submodule path")
+			}
+			r, err := os.OpenRoot(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = r.Close() }()
+			if diff := cmp.Diff(want, readSubmodules(r)); diff != "" {
+				t.Errorf("readSubmodules (-git +got):\n%s", diff)
+			}
+		})
 	}
 }
 
