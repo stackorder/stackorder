@@ -85,11 +85,18 @@ func TestReviewApplyOnStaleCommitRefused(t *testing.T) {
 	assert.Zero(t, e.applyRunCount(7), "an apply asked for in a review of an older commit starts nothing")
 
 	rc := e.gh.PullRequestReviewCommentEvent(repoName, 7, "stackorder apply", applier)
-	rc.Comment.CommitID = headSHA
+	rc.Comment.CommitID, rc.Comment.OriginalCommitID = headSHA, headSHA
 	require.NoError(t, e.svc.HandlePullRequestReviewComment(e.ctx, rc))
 	assert.Contains(t, e.lastComment(7), "It was given on 3333333")
 	assert.Zero(t, e.applyRunCount(7), "an apply asked for on the diff of an older commit starts nothing")
 	assert.Equal(t, []string{gh.ReactionEyes}, e.gh.ReviewCommentReactions(rc.Comment.ID))
+
+	moved := e.gh.PullRequestReviewCommentEvent(repoName, 7, "stackorder apply", applier)
+	moved.Comment.OriginalCommitID = headSHA
+	require.NoError(t, e.svc.HandlePullRequestReviewComment(e.ctx, moved))
+	assert.Equal(t, newHeadSHA, moved.Comment.CommitID)
+	assert.Contains(t, e.lastComment(7), "It was given on 3333333")
+	assert.Zero(t, e.applyRunCount(7), "a pending comment GitHub moved to the head still names the commit it was written on")
 
 	ev := e.gh.PullRequestReviewEvent("submitted", repoName, 7, gh.Review{
 		User: gh.User{Login: applier, Type: "User"}, State: gh.ReviewApproved, CommitID: newHeadSHA, Body: "stackorder apply",
@@ -152,7 +159,7 @@ func TestReviewWaiverOnStaleCommitRefused(t *testing.T) {
 	assert.Contains(t, e.lastComment(7), "It was given on 3333333, but the head of the pull request is now 4444444")
 
 	rc := e.gh.PullRequestReviewCommentEvent(repoName, 7, "stackorder waive policy -- accepted on the reviewed commit", checkOwner)
-	rc.Comment.CommitID = headSHA
+	rc.Comment.CommitID, rc.Comment.OriginalCommitID = headSHA, headSHA
 	require.NoError(t, e.svc.HandlePullRequestReviewComment(e.ctx, rc))
 	assert.Contains(t, e.lastComment(7), "It was given on 3333333")
 	assert.Nil(t, vpcPolicy(e, runID).Waiver, "a waiver written on an older commit waives nothing on the head")

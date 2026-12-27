@@ -149,6 +149,8 @@ func TestParseReviewAndCommentEvents(t *testing.T) {
 	assert.Equal(t, "stackorder apply stacks/prod/vpc", rc.Comment.Body)
 	assert.Equal(t, "bob", rc.Comment.User.Login)
 	assert.Equal(t, "stacks/prod/vpc/main.tf", rc.Comment.Path)
+	assert.Equal(t, "6dcb09b5b57875f334f61aebed695e2e4193db5e", rc.Comment.CommitID)
+	assert.Equal(t, "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", rc.Comment.OriginalCommitID)
 	assert.Equal(t, 42, rc.PullRequest.Number)
 
 	cm := parse[gh.IssueCommentEvent](t, gh.EventIssueComment, "issue_comment")
