@@ -119,6 +119,7 @@ func TestParseErrors(t *testing.T) {
 		"version: 1\napply:\n  check_owners:\n    policy: [\"\"]\n":    `apply.check_owners["policy"][0]: empty team`,
 		"version: 1\napply:\n  check_owners:\n    \"no space\": [a]\n": `apply.check_owners["no space"]: a check name is 1 to 64 letters`,
 		"version: 1\napply:\n  check_owners:\n    Plan: [a]\n":         `apply.check_owners["Plan"]: names one of the server's own check runs`,
+		"version: 1\napply:\n  check_owners:\n    \"--\": [a]\n":       `apply.check_owners["--"]: stackorder waive reads a lone "--" as the start of its reason`,
 		"version: 1\napply:\n  check_owners: [a]\n":                    "cannot unmarshal !!seq into map",
 	}
 	for src, want := range cases {
