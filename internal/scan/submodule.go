@@ -131,8 +131,8 @@ func (p *gitConfig) variable(c byte) (string, string, bool) {
 }
 
 func (p *gitConfig) value() (string, bool) {
-	var b strings.Builder
-	quote, comment, space := false, false, 0
+	var b, space strings.Builder
+	quote, comment := false, false
 	for {
 		c := p.next()
 		switch {
@@ -142,15 +142,15 @@ func (p *gitConfig) value() (string, bool) {
 			continue
 		case isConfigSpace(c) && !quote:
 			if b.Len() > 0 {
-				space++
+				space.WriteByte(c)
 			}
 			continue
 		case !quote && (c == ';' || c == '#'):
 			comment = true
 			continue
 		}
-		b.WriteString(strings.Repeat(" ", space))
-		space = 0
+		b.WriteString(space.String())
+		space.Reset()
 		switch c {
 		case '"':
 			quote = !quote
