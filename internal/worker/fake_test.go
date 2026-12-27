@@ -21,6 +21,8 @@ type fakeQueue struct {
 	released []string
 	claims   int
 	depths   int
+	depthErr error
+	backlog  store.Backlog
 	budgets  []time.Duration
 }
 
@@ -319,6 +321,9 @@ func (f *fakeQueue) QueueDepth(context.Context) (store.QueueDepth, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.depths++
+	if f.depthErr != nil {
+		return store.QueueDepth{}, f.depthErr
+	}
 	now := time.Now().UTC()
 	var d store.QueueDepth
 	for _, ev := range f.events {
@@ -332,4 +337,10 @@ func (f *fakeQueue) QueueDepth(context.Context) (store.QueueDepth, error) {
 		}
 	}
 	return d, nil
+}
+
+func (f *fakeQueue) Backlog(context.Context) (store.Backlog, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.backlog, nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	v1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/metrics"
 	"github.com/stackorder/stackorder/internal/store"
 	"github.com/stackorder/stackorder/internal/testutil/metricstest"
@@ -512,6 +513,35 @@ func TestMaintenance(t *testing.T) {
 		_, jobs := samples[`stackorder_queue_depth{queue="jobs"}`]
 		return events && jobs
 	}, eventually, 5*time.Millisecond, "queue depth gauges are published")
+}
+
+func TestMaintenancePublishesUnfinishedWork(t *testing.T) {
+	q := &fakeQueue{
+		depthErr: errors.New("queue depth unavailable"),
+		backlog: store.Backlog{
+			Runs:       []store.Unfinished{{Mode: v1.ModeApply, Status: "applying", Count: 2, Oldest: 3 * time.Hour}},
+			Stacks:     []store.Unfinished{{Mode: v1.ModeApply, Status: "applying", Count: 1, Oldest: 5 * time.Hour}},
+			Dispatches: []store.Unfinished{{Mode: v1.ModePlan, Count: 4, Oldest: time.Minute}},
+			Locks:      store.Unfinished{Count: 6, Oldest: 72 * time.Hour},
+		},
+	}
+	m := metrics.New()
+	start(t, worker.New(q, worker.Options{Workers: 1, PollInterval: time.Hour, Metrics: m}))
+
+	require.Eventually(t, func() bool {
+		_, ok := metricstest.Scrape(t, m)[`stackorder_runs_open{mode="apply",status="applying"}`]
+		return ok
+	}, eventually, 5*time.Millisecond, "the unfinished work is published even when the queue depth read fails")
+	samples := metricstest.Scrape(t, m)
+	assert.Equal(t, 2.0, samples[`stackorder_runs_open{mode="apply",status="applying"}`])
+	assert.Equal(t, 3*3600.0, samples[`stackorder_run_oldest_open_seconds{mode="apply",status="applying"}`])
+	assert.Equal(t, 5*3600.0, samples[`stackorder_stack_oldest_in_flight_seconds{mode="apply",status="applying"}`])
+	assert.Equal(t, 4.0, samples[`stackorder_dispatches_open{mode="plan"}`])
+	assert.Equal(t, 0.0, samples[`stackorder_dispatches_open{mode="apply"}`])
+	assert.Equal(t, 6.0, samples["stackorder_locks_held"], "locks_held is read on the tick, not only when this instance takes or releases a lock")
+	assert.Equal(t, 72*3600.0, samples["stackorder_lock_oldest_held_seconds"])
+	_, depth := samples[`stackorder_queue_depth{queue="events"}`]
+	assert.False(t, depth)
 }
 
 func TestWebhookLag(t *testing.T) {
