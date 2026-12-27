@@ -92,36 +92,50 @@ func waivedSection(run v1.Run, stacks []v1.RunStack) string {
 		bulletList(items, maxListItems) + "\n"
 }
 
+// WaiveResult sorts the stacks a "stackorder waive" command named by what
+// became of their verdicts.
+type WaiveResult struct {
+	// Waived lists the stacks whose verdict the command waived.
+	Waived []string
+	// Already lists the stacks whose verdict was waived before.
+	Already []string
+	// Changed lists the stacks whose verdict changed before it could be waived.
+	Changed []string
+	// Failed lists the stacks whose waiver could not be recorded.
+	Failed []string
+	// Unshown lists the waived stacks whose check run GitHub did not update.
+	Unshown []string
+}
+
 // WaiveReply renders the reply to "stackorder waive <check>" by login on the
-// head commit sha: the stacks whose verdict it waived, those already waived,
-// those whose verdict changed before it could be waived and those whose
-// check run GitHub did not update.
-func WaiveReply(check, sha, login string, waived, already, changed, unshown []string) string {
+// head commit sha.
+func WaiveReply(check, sha, login string, r WaiveResult) string {
 	var b strings.Builder
 	name := code(check)
-	if len(waived) > 0 {
-		b.WriteString("**" + name + " waived** by " + mention(login) + " on " + codeList(waived, maxListItems) + " at " + code(sha) +
-			". The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n")
-	}
-	if len(already) > 0 {
+	para := func(text string) {
 		if b.Len() > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString("The failed " + name + " verdict of " + codeList(already, maxListItems) + " at " + code(sha) + " was already waived.\n")
+		b.WriteString(text + "\n")
 	}
-	if len(changed) > 0 {
-		if b.Len() > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("The " + name + " verdict of " + codeList(changed, maxListItems) + " changed while it was being waived, so it is not waived; " +
-			"review the new verdict and comment the command again.\n")
+	if len(r.Waived) > 0 {
+		para("**" + name + " waived** by " + mention(login) + " on " + codeList(r.Waived, maxListItems) + " at " + code(sha) +
+			". The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.")
 	}
-	if len(unshown) > 0 {
-		if b.Len() > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("The " + name + " check run of " + codeList(unshown, maxListItems) + " could not be updated on GitHub, so it may still show the failure; " +
-			"comment the command again to show the waiver there.\n")
+	if len(r.Already) > 0 {
+		para("The failed " + name + " verdict of " + codeList(r.Already, maxListItems) + " at " + code(sha) + " was already waived.")
+	}
+	if len(r.Changed) > 0 {
+		para("The " + name + " verdict of " + codeList(r.Changed, maxListItems) + " changed while it was being waived, so it is not waived; " +
+			"review the new verdict and comment the command again.")
+	}
+	if len(r.Failed) > 0 {
+		para("The " + name + " verdict of " + codeList(r.Failed, maxListItems) + " is not waived: Stackorder hit an error recording the waiver, " +
+			"and the server log has the details. Comment the command again.")
+	}
+	if len(r.Unshown) > 0 {
+		para("The " + name + " check run of " + codeList(r.Unshown, maxListItems) + " could not be updated on GitHub, so it may still show the failure; " +
+			"comment the command again to show the waiver there.")
 	}
 	return b.String()
 }

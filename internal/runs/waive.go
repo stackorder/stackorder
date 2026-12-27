@@ -75,51 +75,68 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 	if refusal != "" {
 		return refuse(refusal)
 	}
-	var waived, already, changed, unshown []string
+	var res report.WaiveResult
+	var failure error
 	rendered := map[uuid.UUID][]uuid.UUID{}
 	for _, t := range targets {
+		if !t.waived {
+			err := s.waiveTarget(ctx, repo, pr, pull.HeadSHA, login, cmd, t)
+			switch {
+			case errors.Is(err, store.ErrConflict):
+				res.Changed = append(res.Changed, t.key)
+				continue
+			case err != nil:
+				err = storeErr(err, "waive %s on %s", cmd.Check, t.key)
+				s.log.ErrorContext(ctx, "waive check", "repo", repo.FullName, "pr", pr, "stack", t.key, "check", cmd.Check, "error", err)
+				res.Failed = append(res.Failed, t.key)
+				if failure == nil {
+					failure = err
+				}
+				continue
+			}
+		}
 		if t.waived {
-			already = append(already, t.key)
-			rendered[t.row.RunID] = append(rendered[t.row.RunID], t.row.StackID)
-			if !s.showWaiver(ctx, view, repo, t, cmd.Check) {
-				unshown = append(unshown, t.key)
-			}
-			continue
+			res.Already = append(res.Already, t.key)
+		} else {
+			res.Waived = append(res.Waived, t.key)
 		}
-		err := s.st.InTx(ctx, func(tx *store.Store) error {
-			if _, err := tx.WaiveCheck(ctx, store.CheckWaiver{RunID: t.row.RunID, StackID: t.row.StackID, Name: cmd.Check,
-				WaivedBy: login, Reason: cmd.Reason, VerdictAt: t.check.UpdatedAt}); err != nil {
-				return err
-			}
-			_, err := tx.RecordAudit(ctx, store.AuditEntry{Actor: login, Action: "waive_check", Target: v1.QualifiedStackKey(repo.FullName, t.key), Details: map[string]any{
-				"repo": repo.FullName, "pr": pr, "sha": pull.HeadSHA, "stack": t.key, "stack_id": t.row.StackID.String(),
-				"run_id": t.row.RunID.String(), "check": cmd.Check, "reason": cmd.Reason, "summary": t.check.Summary,
-			}})
-			return err
-		})
-		if errors.Is(err, store.ErrConflict) {
-			changed = append(changed, t.key)
-			continue
-		}
-		if err != nil {
-			return commandOutcome{}, storeErr(err, "waive %s on %s", cmd.Check, t.key)
-		}
-		waived = append(waived, t.key)
 		rendered[t.row.RunID] = append(rendered[t.row.RunID], t.row.StackID)
 		if !s.showWaiver(ctx, view, repo, t, cmd.Check) {
-			unshown = append(unshown, t.key)
+			res.Unshown = append(res.Unshown, t.key)
 		}
+	}
+	if failure != nil && len(res.Waived)+len(res.Already)+len(res.Changed) == 0 {
+		return commandOutcome{}, failure
 	}
 	for _, r := range view.runs {
 		if ids, ok := rendered[r.ID]; ok {
 			s.renderQuiet(ctx, r.ID, renderOpts{stacks: ids})
 		}
 	}
-	s.comment(ctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, waived, already, changed, unshown))
-	if len(waived) == 0 && len(changed) > 0 {
-		return commandOutcome{reason: "the verdicts changed while they were waived: " + strings.Join(changed, ", ")}, nil
+	s.comment(ctx, repo, pr, report.WaiveReply(cmd.Check, shortSHA(pull.HeadSHA), login, res))
+	switch {
+	case len(res.Waived) > 0:
+		return commandOutcome{accepted: true}, nil
+	case len(res.Failed) > 0:
+		return commandOutcome{reason: "the waivers could not be recorded: " + strings.Join(res.Failed, ", ")}, nil
+	case len(res.Changed) > 0:
+		return commandOutcome{reason: "the verdicts changed while they were waived: " + strings.Join(res.Changed, ", ")}, nil
 	}
 	return commandOutcome{accepted: true}, nil
+}
+
+func (s *Service) waiveTarget(ctx context.Context, repo store.Repo, pr int, sha, login string, cmd *command.Command, t waiveTarget) error {
+	return s.st.InTx(ctx, func(tx *store.Store) error {
+		if _, err := tx.WaiveCheck(ctx, store.CheckWaiver{RunID: t.row.RunID, StackID: t.row.StackID, Name: cmd.Check,
+			WaivedBy: login, Reason: cmd.Reason, VerdictAt: t.check.UpdatedAt}); err != nil {
+			return err
+		}
+		_, err := tx.RecordAudit(ctx, store.AuditEntry{Actor: login, Action: "waive_check", Target: v1.QualifiedStackKey(repo.FullName, t.key), Details: map[string]any{
+			"repo": repo.FullName, "pr": pr, "sha": sha, "stack": t.key, "stack_id": t.row.StackID.String(),
+			"run_id": t.row.RunID.String(), "check": cmd.Check, "reason": cmd.Reason, "summary": t.check.Summary,
+		}})
+		return err
+	})
 }
 
 func (s *Service) showWaiver(ctx context.Context, view planView, repo store.Repo, t waiveTarget, check string) bool {
