@@ -105,6 +105,26 @@ func TestReviewApplyOnStaleCommitRefused(t *testing.T) {
 	assert.Equal(t, 1, e.applyRunCount(7), "a review of the head commit applies")
 }
 
+func TestReviewReplyJudgedByItsReviewCommit(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.planned(7, newHeadSHA)
+	reply := func(reviewCommit, threadCommit string) *gh.PullRequestReviewCommentEvent {
+		rev := e.gh.PullRequestReviewEvent("submitted", repoName, 7, gh.Review{User: gh.User{Login: applier, Type: "User"}, State: gh.ReviewCommented, CommitID: reviewCommit})
+		ev := e.gh.PullRequestReviewCommentEvent(repoName, 7, "stackorder apply", applier)
+		ev.Comment.InReplyToID, ev.Comment.PullRequestReviewID = ev.Comment.ID-1, rev.Review.ID
+		ev.Comment.CommitID, ev.Comment.OriginalCommitID = threadCommit, threadCommit
+		require.NoError(t, e.svc.HandlePullRequestReviewComment(e.ctx, ev))
+		return ev
+	}
+
+	reply(headSHA, newHeadSHA)
+	assert.Contains(t, e.lastComment(7), "It was given on 3333333, but the head of the pull request is now 4444444")
+	assert.Zero(t, e.applyRunCount(7), "a reply in a review of an older commit starts nothing, whatever commit its thread is on")
+
+	reply(newHeadSHA, headSHA)
+	assert.Equal(t, 1, e.applyRunCount(7), "a reply in a review of the head commit applies, though its thread started on an older commit")
+}
+
 func TestReviewCommentCommand(t *testing.T) {
 	e := newEnv(t, baseConfig())
 	e.planned(7, headSHA)
