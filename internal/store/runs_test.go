@@ -981,3 +981,60 @@ func TestAbandonDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestWaiveCheck(t *testing.T) {
+	f := newFixture(t)
+	ids := f.stacks("stacks/a", "stacks/b")
+	a, b := ids["stacks/a"], ids["stacks/b"]
+	r := f.run(store.CreateRunParams{SHA: "s1", PRNumber: 9})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, r.ID, []store.RunStack{{StackID: a}, {StackID: b}}))
+
+	failed, err := f.s.UpsertCheck(f.ctx, store.Check{RunID: r.ID, StackID: a, Name: "policy", Status: v1.CheckFail, Summary: "2 violations"})
+	require.NoError(t, err)
+	assert.False(t, failed.Waived())
+	passed, err := f.s.UpsertCheck(f.ctx, store.Check{RunID: r.ID, StackID: b, Name: "policy", Status: v1.CheckPass})
+	require.NoError(t, err)
+
+	waive := store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "alice", Reason: "temporary rule for the migration", VerdictAt: failed.UpdatedAt}
+	got, err := f.s.WaiveCheck(f.ctx, waive)
+	require.NoError(t, err)
+	require.True(t, got.Waived())
+	assert.Equal(t, "stacks/a", got.StackKey)
+	assert.Equal(t, v1.CheckFail, got.Status, "the verdict stays as the hook reported it")
+	waiver := got.ToV1().Waiver
+	require.NotNil(t, waiver)
+	assert.Equal(t, "alice", waiver.WaivedBy)
+	assert.Equal(t, "temporary rule for the migration", waiver.Reason)
+	assert.Equal(t, "2 violations", waiver.Summary)
+	assert.False(t, waiver.WaivedAt.IsZero())
+
+	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "bob", VerdictAt: failed.UpdatedAt})
+	require.ErrorIs(t, err, store.ErrConflict, "a waived verdict is not waived again")
+	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: b, Name: "policy", WaivedBy: "bob", VerdictAt: passed.UpdatedAt})
+	require.ErrorIs(t, err, store.ErrConflict, "only a failed verdict can be waived")
+	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: b, Name: "cost", WaivedBy: "bob", VerdictAt: passed.UpdatedAt})
+	require.ErrorIs(t, err, store.ErrConflict, "a check never reported cannot be waived")
+
+	detail, err := f.s.RunDetail(f.ctx, r.ID)
+	require.NoError(t, err)
+	require.Len(t, detail.Stacks[0].Checks, 1)
+	require.NotNil(t, detail.Stacks[0].Checks[0].Waiver)
+	assert.Equal(t, "alice", detail.Stacks[0].Checks[0].Waiver.WaivedBy)
+	assert.Nil(t, detail.Stacks[1].Checks[0].Waiver)
+
+	again, err := f.s.UpsertCheck(f.ctx, store.Check{RunID: r.ID, StackID: a, Name: "policy", Status: v1.CheckFail, Summary: "2 violations"})
+	require.NoError(t, err)
+	assert.False(t, again.Waived(), "a verdict reported again after the waiver is not waived")
+	checks, err := f.s.ListChecks(f.ctx, r.ID)
+	require.NoError(t, err)
+	assert.False(t, checks[0].Waived())
+
+	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "bob", VerdictAt: failed.UpdatedAt})
+	require.ErrorIs(t, err, store.ErrConflict, "a waiver names the verdict it accepts")
+	got, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "bob", Reason: "still accepted", VerdictAt: again.UpdatedAt})
+	require.NoError(t, err)
+	assert.Equal(t, "bob", *got.WaivedBy, "the new verdict can be waived again")
+
+	_, err = f.s.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", VerdictAt: again.UpdatedAt})
+	require.ErrorIs(t, err, store.ErrInvalid)
+}
