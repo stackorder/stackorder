@@ -73,7 +73,7 @@ func TestWaiveLetsACheckOwnerAcceptAFailedCheck(t *testing.T) {
 	cm := e.comment(7, checkOwner, "stackorder waive policy -- SEC-7: temporary rule for the migration")
 	assert.Equal(t, []string{gh.ReactionEyes}, e.gh.Reactions(cm.ID))
 	assert.Equal(t, "**`policy` waived** by @alice on `stacks/prod/vpc` at `3333333`. "+
-		"The apply gate treats these failed verdicts as passing until the stacks are planned again.\n", e.lastComment(7))
+		"The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n", e.lastComment(7))
 
 	c := vpcPolicy(e, runID)
 	assert.Equal(t, v1.CheckFail, c.Status, "the verdict stays as the hook reported it")
@@ -127,7 +127,7 @@ func TestRepeatingAWaiverShowsItOnTheCheckRunAgain(t *testing.T) {
 	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
 	e.gh.ClearFailures()
 	assert.Equal(t, "**`policy` waived** by @alice on `stacks/prod/vpc` at `3333333`. "+
-		"The apply gate treats these failed verdicts as passing until the stacks are planned again.\n\n"+
+		"The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n\n"+
 		"The `policy` check run of `stacks/prod/vpc` could not be updated on GitHub, so it may still show the failure; "+
 		"comment the command again to show the waiver there.\n", e.lastComment(7))
 	require.Equal(t, gh.ConclusionFailure, e.check(name).Conclusion)
@@ -203,7 +203,7 @@ func TestWaiveCoversOnlyTheNamedCheckAndStacks(t *testing.T) {
 
 	e.comment(7, checkOwner, "stackorder waive policy\nand the rest")
 	assert.Equal(t, "**`policy` waived** by @alice on `stacks/prod/eks` at `3333333`. "+
-		"The apply gate treats these failed verdicts as passing until the stacks are planned again.\n\n"+
+		"The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n\n"+
 		"The failed `policy` verdict of `stacks/prod/vpc` at `3333333` was already waived.\n", e.lastComment(7),
 		"without stacks the waiver covers every stack whose verdict still fails")
 	assert.Len(t, e.audit("waive_check"), 2)

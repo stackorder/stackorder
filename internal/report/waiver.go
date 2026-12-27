@@ -88,7 +88,7 @@ func waivedSection(run v1.Run, stacks []v1.RunStack) string {
 		return ""
 	}
 	return "**Waived checks**\n\nThe owners of these checks accepted their failed verdicts for this plan with " + code("stackorder waive") +
-		", so the apply gate treats them as passing. A new plan of a stack has to be waived again if its check still fails.\n\n" +
+		", so the apply gate treats them as passing. A new plan of a stack, or a new verdict of its check, has to be waived again if it still fails.\n\n" +
 		bulletList(items, maxListItems) + "\n"
 }
 
@@ -101,7 +101,7 @@ func WaiveReply(check, sha, login string, waived, already, changed, unshown []st
 	name := code(check)
 	if len(waived) > 0 {
 		b.WriteString("**" + name + " waived** by " + mention(login) + " on " + codeList(waived, maxListItems) + " at " + code(sha) +
-			". The apply gate treats these failed verdicts as passing until the stacks are planned again.\n")
+			". The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n")
 	}
 	if len(already) > 0 {
 		if b.Len() > 0 {

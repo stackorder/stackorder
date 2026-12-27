@@ -51,7 +51,7 @@ func TestStickyListsWaivedChecks(t *testing.T) {
 
 	out := StickyComment(baseRun(v1.RunPlanned, stacks...), testOpts)
 	assert.Contains(t, out, "**Waived checks**\n\nThe owners of these checks accepted their failed verdicts for this plan with `stackorder waive`, "+
-		"so the apply gate treats them as passing. A new plan of a stack has to be waived again if its check still fails.\n\n"+
+		"so the apply gate treats them as passing. A new plan of a stack, or a new verdict of its check, has to be waived again if it still fails.\n\n"+
 		"- `policy` on `"+stacks[0].Key+"`, waived by @alice (1 violation): Temporary rule for the migration, removed in SEC-7.\n"+
 		"- `conftest` on `"+stacks[1].Key+"`, waived by @alice\n\n")
 	assert.NotContains(t, out, "`cost` on", "a failed verdict nobody waived is not listed")
@@ -61,7 +61,7 @@ func TestStickyListsWaivedChecks(t *testing.T) {
 }
 
 func TestWaiveReply(t *testing.T) {
-	assert.Equal(t, "**`policy` waived** by @alice on `stacks/a`, `stacks/b` at `3333333`. The apply gate treats these failed verdicts as passing until the stacks are planned again.\n\n"+
+	assert.Equal(t, "**`policy` waived** by @alice on `stacks/a`, `stacks/b` at `3333333`. The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n\n"+
 		"The failed `policy` verdict of `stacks/c` at `3333333` was already waived.\n\n"+
 		"The `policy` verdict of `stacks/d` changed while it was being waived, so it is not waived; review the new verdict and comment the command again.\n\n"+
 		"The `policy` check run of `stacks/b` could not be updated on GitHub, so it may still show the failure; comment the command again to show the waiver there.\n",
