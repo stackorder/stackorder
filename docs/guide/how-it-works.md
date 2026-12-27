@@ -176,8 +176,8 @@ sequenceDiagram
   S-->>Plan: affected stacks, waves and plan matrix
   Plan->>S: one plan result per stack
   S->>GH: check runs and the sticky PR comment
-  Dev->>GH: Approve, then comment "stackorder apply"
-  GH->>S: issue_comment webhook
+  Dev->>GH: Approve, and comment "stackorder apply" or write it in the approving review
+  GH->>S: issue_comment or pull_request_review webhook
   alt the apply gate refuses
     S->>GH: comment naming the failing layer and the reason
   else the apply gate passes
