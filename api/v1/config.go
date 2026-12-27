@@ -174,7 +174,9 @@ type StackConfig struct {
 	Instances     Instances `json:"instances,omitempty" yaml:"instances"`
 	BackendConfig []string  `json:"backend_config,omitempty" yaml:"backend_config"`
 	VarFiles      []string  `json:"var_files,omitempty" yaml:"var_files"`
-	Env           EnvConfig `json:"env,omitempty" yaml:"env"`
+	// Watch lists stack relative globs of other files the stack reads.
+	Watch []string  `json:"watch,omitempty" yaml:"watch"`
+	Env   EnvConfig `json:"env,omitempty" yaml:"env"`
 	// StateLockTimeout and StateLock replace the root's per run mode.
 	StateLockTimeout *LockTimeout `json:"state_lock_timeout,omitempty" yaml:"state_lock_timeout"`
 	StateLock        *StateLock   `json:"state_lock,omitempty" yaml:"state_lock"`
@@ -201,6 +203,7 @@ type InstanceConfig struct {
 	Workspace      string            `json:"workspace,omitempty" yaml:"workspace"`
 	BackendConfig  []string          `json:"backend_config,omitempty" yaml:"backend_config"`
 	VarFiles       []string          `json:"var_files,omitempty" yaml:"var_files"`
+	Watch          []string          `json:"watch,omitempty" yaml:"watch"`
 	Env            EnvConfig         `json:"env,omitempty" yaml:"env"`
 	PlanOutput     PlanOutput        `json:"plan_output,omitempty" yaml:"plan_output"`
 	Apply          *StackApplyConfig `json:"apply,omitempty" yaml:"apply"`
