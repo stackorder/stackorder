@@ -1049,6 +1049,25 @@ func TestWaiveCheck(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrInvalid)
 }
 
+func TestEachVerdictOfACheckHasItsOwnTime(t *testing.T) {
+	f := newFixture(t)
+	a := f.stacks("stacks/a")["stacks/a"]
+	r := f.run(store.CreateRunParams{SHA: "s1", PRNumber: 9})
+	require.NoError(t, f.s.UpsertRunStacks(f.ctx, r.ID, []store.RunStack{{StackID: a}}))
+	verdict := store.Check{RunID: r.ID, StackID: a, Name: "policy", Status: v1.CheckFail, Summary: "2 violations"}
+	require.NoError(t, f.s.InTx(f.ctx, func(tx *store.Store) error {
+		first, err := tx.UpsertCheck(f.ctx, verdict)
+		require.NoError(t, err)
+		_, err = tx.WaiveCheck(f.ctx, store.CheckWaiver{RunID: r.ID, StackID: a, Name: "policy", WaivedBy: "alice", Reason: "accepted", VerdictAt: first.UpdatedAt})
+		require.NoError(t, err)
+		again, err := tx.UpsertCheck(f.ctx, verdict)
+		require.NoError(t, err)
+		assert.True(t, again.UpdatedAt.After(first.UpdatedAt), "a verdict written in the same transaction is still a new one")
+		assert.False(t, again.Waived(), "the waiver of the first verdict does not cover the next")
+		return nil
+	}))
+}
+
 func TestWaiveCheckWaitsForANewerVerdict(t *testing.T) {
 	f := newFixture(t)
 	a := f.stacks("stacks/a")["stacks/a"]
