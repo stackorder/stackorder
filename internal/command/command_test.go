@@ -102,6 +102,23 @@ func TestParse(t *testing.T) {
 			want: &Command{Verb: BreakGlass, Raw: "stackorder break-glass"}},
 		{name: "text before the command is not a reason", body: "the reason\nstackorder break-glass", wantOK: true,
 			want: &Command{Verb: BreakGlass, Raw: "stackorder break-glass"}},
+		{name: "waive names the check, then the stacks", body: "stackorder waive `policy` stacks/prod/vpc, stacks/prod/app:blue\nTemporary rule for the migration.\n", wantOK: true,
+			want: &Command{Verb: Waive, Check: "policy", Stacks: []string{"stacks/prod/vpc", "stacks/prod/app:blue"},
+				Raw: "stackorder waive `policy` stacks/prod/vpc, stacks/prod/app:blue", Reason: "Temporary rule for the migration."}},
+		{name: "waive reads the reason after a lone --", body: "stackorder Waive cost -- accepted by finance\nticket FIN-12", wantOK: true,
+			want: &Command{Verb: Waive, Check: "cost", Raw: "stackorder Waive cost -- accepted by finance", Reason: "accepted by finance\nticket FIN-12"}},
+		{name: "waive with stacks and a reason on the line", body: "stackorder waive policy stacks/a -- ok", wantOK: true,
+			want: &Command{Verb: Waive, Check: "policy", Stacks: []string{"stacks/a"}, Raw: "stackorder waive policy stacks/a -- ok", Reason: "ok"}},
+		{name: "waive without a check", body: "stackorder waive", wantOK: true,
+			want: &Command{Verb: Waive, Raw: "stackorder waive", Invalid: "Name the check to waive: `stackorder waive <check> [stack…]`."}},
+		{name: "waive with only a reason", body: "stackorder waive -- because", wantOK: true,
+			want: &Command{Verb: Waive, Raw: "stackorder waive -- because", Reason: "because", Invalid: "Name the check to waive: `stackorder waive <check> [stack…]`."}},
+		{name: "waive with an invalid check name", body: "stackorder waive stacks/prod/vpc", wantOK: true,
+			want: &Command{Verb: Waive, Raw: "stackorder waive stacks/prod/vpc",
+				Invalid: "`stacks/prod/vpc` is not the name of a check, which is 1 to 64 letters, digits, '-', '_' or '.': `stackorder waive <check> [stack…]`."}},
+		{name: "waive takes no plan option", body: "stackorder waive policy --refresh-only stacks/a", wantOK: true,
+			want: &Command{Verb: Waive, Check: "policy", Stacks: []string{"stacks/a"}, Raw: "stackorder waive policy --refresh-only stacks/a",
+				Invalid: "`--refresh-only` is an option of `stackorder plan` only."}},
 		{name: "apply takes no reason", body: "stackorder apply\nbecause", wantOK: true,
 			want: &Command{Verb: Apply, Raw: "stackorder apply"}},
 		{name: "non-breaking space separates tokens", body: "stackorder plan stacks/a", wantOK: true,
@@ -126,6 +143,7 @@ func TestVerbs(t *testing.T) {
 		{Plan, true, true, "stackorder plan [stack…]"},
 		{Apply, true, true, "stackorder apply [stack…]"},
 		{BreakGlass, true, true, "stackorder break-glass [stack…]"},
+		{Waive, true, true, "stackorder waive <check> [stack…]"},
 		{Cancel, true, false, "stackorder cancel"},
 		{Unlock, true, true, "stackorder unlock [stack…]"},
 		{Help, true, false, "stackorder help"},
@@ -144,9 +162,9 @@ func TestVerbs(t *testing.T) {
 			}
 		})
 	}
-	assert.Equal(t, []Verb{Plan, Apply, BreakGlass, Cancel, Unlock, Help}, Verbs())
+	assert.Equal(t, []Verb{Plan, Apply, BreakGlass, Waive, Cancel, Unlock, Help}, Verbs())
 	for _, v := range Verbs() {
-		assert.Equal(t, v == BreakGlass, v.TakesReason(), v)
+		assert.Equal(t, v == BreakGlass || v == Waive, v.TakesReason(), v)
 	}
 }
 
@@ -160,6 +178,8 @@ func TestCommandString(t *testing.T) {
 		{Command{Verb: Help}, "stackorder help"},
 		{Command{Verb: Cancel}, "stackorder cancel"},
 		{Command{Verb: BreakGlass, Stacks: []string{"stacks/a"}}, "stackorder break-glass stacks/a"},
+		{Command{Verb: Waive, Check: "policy"}, "stackorder waive policy"},
+		{Command{Verb: Waive, Check: "cost", Stacks: []string{"stacks/a", "stacks/b:blue"}}, "stackorder waive cost stacks/a stacks/b:blue"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want, func(t *testing.T) {
@@ -167,7 +187,9 @@ func TestCommandString(t *testing.T) {
 			parsed, ok := Parse(tt.cmd.String())
 			require.True(t, ok)
 			assert.Equal(t, tt.cmd.Verb, parsed.Verb)
+			assert.Equal(t, tt.cmd.Check, parsed.Check)
 			assert.Equal(t, tt.cmd.Stacks, parsed.Stacks)
+			assert.True(t, tt.cmd.RoundTrips())
 		})
 	}
 }
@@ -181,29 +203,31 @@ func TestCommandRoundTrips(t *testing.T) {
 }
 
 func TestOffered(t *testing.T) {
-	assert.Equal(t, Verbs(), Offered(false, true))
-	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Offered(false, false))
-	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(true, false))
-	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(true, true), "an on_merge repository breaks no glass")
-	assert.Equal(t, []Verb{Plan, Apply, BreakGlass, Cancel, Unlock, Help}, Verbs(), "Offered must not change the verbs")
+	assert.Equal(t, Verbs(), Offered(Offer{BreakGlass: true, Waive: true}))
+	assert.Equal(t, []Verb{Plan, Apply, Cancel, Unlock, Help}, Offered(Offer{}))
+	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(Offer{OnMerge: true}))
+	assert.Equal(t, []Verb{Plan, Cancel, Unlock, Help}, Offered(Offer{OnMerge: true, BreakGlass: true}), "an on_merge repository breaks no glass")
+	assert.Equal(t, []Verb{Plan, Waive, Cancel, Unlock, Help}, Offered(Offer{OnMerge: true, Waive: true}), "an on_merge repository waives checks before the merge")
+	assert.Equal(t, []Verb{Plan, Apply, BreakGlass, Waive, Cancel, Unlock, Help}, Verbs(), "Offered must not change the verbs")
 }
 
 func TestHelpText(t *testing.T) {
-	help := HelpText(false, true)
+	help := HelpText(Offer{BreakGlass: true, Waive: true})
 	for _, v := range Verbs() {
 		assert.Contains(t, help, "`"+v.Usage()+"`")
 		assert.Contains(t, help, v.Description())
 	}
 	assert.NotContains(t, help, "on_merge")
-	assert.NotContains(t, HelpText(false, false), BreakGlass.Usage(), "a repository without apply.break_glass does not offer it")
+	assert.NotContains(t, HelpText(Offer{}), BreakGlass.Usage(), "a repository without apply.break_glass does not offer it")
+	assert.NotContains(t, HelpText(Offer{BreakGlass: true}), Waive.Usage(), "a repository without apply.check_owners does not offer it")
 	_, ok := Parse(help)
 	assert.False(t, ok, "help text must not parse as a command")
 	assert.True(t, strings.HasSuffix(help, "\n"))
 }
 
 func TestHelpTextOnMerge(t *testing.T) {
-	help := HelpText(true, true)
-	for _, v := range []Verb{Plan, Unlock, Help} {
+	help := HelpText(Offer{OnMerge: true, BreakGlass: true, Waive: true})
+	for _, v := range []Verb{Plan, Waive, Unlock, Help} {
 		assert.Contains(t, help, "| `"+v.Usage()+"` | "+v.Description()+" |")
 	}
 	assert.NotContains(t, help, "`"+Apply.Usage()+"`")
@@ -335,7 +359,7 @@ func TestVariantString(t *testing.T) {
 
 func TestHelpTextListsPlanVariants(t *testing.T) {
 	for _, onMerge := range []bool{false, true} {
-		help := HelpText(onMerge, false)
+		help := HelpText(Offer{OnMerge: onMerge})
 		assert.Contains(t, help, "| `stackorder plan <stack> --replace <address>…` |")
 		assert.Contains(t, help, "| `stackorder plan --refresh-only <stack…>` |")
 	}

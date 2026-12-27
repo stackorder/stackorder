@@ -32,6 +32,9 @@ const (
 	Apply Verb = "apply"
 	// BreakGlass applies like Apply past the review and check layers of the apply gate.
 	BreakGlass Verb = "break-glass"
+	// Waive records that a check owner accepts failed verdicts of one named
+	// check on the head commit's plan.
+	Waive Verb = "waive"
 	// Cancel cancels the pull request's newest run still in progress.
 	Cancel Verb = "cancel"
 	// Unlock releases orchestration locks held by the pull request.
@@ -41,38 +44,55 @@ const (
 )
 
 // Verbs returns every verb in the order the help text lists them.
-func Verbs() []Verb { return []Verb{Plan, Apply, BreakGlass, Cancel, Unlock, Help} }
+func Verbs() []Verb { return []Verb{Plan, Apply, BreakGlass, Waive, Cancel, Unlock, Help} }
 
 // OnMergeNote tells the readers of a repository that applies on merge how
 // its apply starts and that Apply is refused there.
 const OnMergeNote = "This repository applies on merge (`apply.mode: on_merge`): merging the pull request starts the apply, and `stackorder apply` is refused."
 
+// Offer describes what a repository's default-branch configuration enables.
+type Offer struct {
+	// OnMerge is set when the repository applies on merge.
+	OnMerge bool
+	// BreakGlass is set when apply.break_glass names teams.
+	BreakGlass bool
+	// Waive is set when apply.check_owners names the owners of a check.
+	Waive bool
+}
+
 // Offered returns the verbs a repository accepts, in the order the help text
-// lists them: every verb, less Apply when the repository applies on merge.
-func Offered(onMerge, breakGlass bool) []Verb {
+// lists them: every verb, less Apply and BreakGlass when the repository
+// applies on merge, BreakGlass without apply.break_glass and Waive without
+// apply.check_owners.
+func Offered(o Offer) []Verb {
 	return slices.DeleteFunc(Verbs(), func(v Verb) bool {
-		return v == Apply && onMerge || v == BreakGlass && (onMerge || !breakGlass)
+		return v == Apply && o.OnMerge || v == BreakGlass && (o.OnMerge || !o.BreakGlass) || v == Waive && !o.Waive
 	})
 }
 
 // Valid reports whether v is one of the known verbs.
 func (v Verb) Valid() bool {
 	switch v {
-	case Plan, Apply, BreakGlass, Cancel, Unlock, Help:
+	case Plan, Apply, BreakGlass, Waive, Cancel, Unlock, Help:
 		return true
 	}
 	return false
 }
 
 // TakesStacks reports whether the verb accepts stack keys.
-func (v Verb) TakesStacks() bool { return v == Plan || v == Apply || v == BreakGlass || v == Unlock }
+func (v Verb) TakesStacks() bool {
+	return v == Plan || v == Apply || v == BreakGlass || v == Waive || v == Unlock
+}
 
 // TakesReason reports whether the lines after the command are its reason.
-func (v Verb) TakesReason() bool { return v == BreakGlass }
+func (v Verb) TakesReason() bool { return v == BreakGlass || v == Waive }
 
 // Usage returns the command synopsis, such as "stackorder apply [stack…]".
 func (v Verb) Usage() string {
-	if v.TakesStacks() {
+	switch {
+	case v == Waive:
+		return Prefix + " " + string(v) + " <check> [stack…]"
+	case v.TakesStacks():
 		return Prefix + " " + string(v) + " [stack…]"
 	}
 	return Prefix + " " + string(v)
@@ -87,6 +107,10 @@ func (v Verb) Description() string {
 		return "Apply the planned stacks wave by wave; a named subset still honours dependency order"
 	case BreakGlass:
 		return "Apply like `stackorder apply` past missing approvals, four eyes, code owner review and failed checks, with the reason on the lines below the command (members of an `apply.break_glass` team only; audited)"
+	case Waive:
+		return "Accept the failed verdicts of the named check on the head commit's plan, of the named stacks or of every stack it failed on, " +
+			"with the reason after `--` or on the lines below the command, so the apply gate treats them as passing until the next plan " +
+			"(members of a team `apply.check_owners` names for the check other than the pull request's author; audited)"
 	case Cancel:
 		return "Cancel this pull request's newest plan or apply still in progress; stacks already applying finish (write permission required)"
 	case Unlock:
@@ -119,11 +143,15 @@ type Command struct {
 	Replace []string
 	// RefreshOnly is set by --refresh-only.
 	RefreshOnly bool
+	// Check is the name of the check a waive command names.
+	Check string
 	// Invalid explains, when not empty, why the command's options cannot
 	// be run; the command must be refused with it.
 	Invalid string
 	// Raw is the matching comment line with surrounding whitespace removed.
-	Raw    string
+	Raw string
+	// Reason is, for a verb that takes one, the text after a lone "--" on
+	// the command line followed by the lines below it.
 	Reason string
 }
 
@@ -134,8 +162,11 @@ func (c Command) Variant() bool { return len(c.Replace) > 0 || c.RefreshOnly }
 // "stackorder apply stacks/prod/vpc" or
 // "stackorder plan stacks/prod/app --replace aws_instance.web".
 func (c Command) String() string {
-	parts := make([]string, 0, 3+len(c.Stacks)+2*len(c.Replace))
+	parts := make([]string, 0, 4+len(c.Stacks)+2*len(c.Replace))
 	parts = append(parts, Prefix, string(c.Verb))
+	if c.Check != "" {
+		parts = append(parts, c.Check)
+	}
 	if c.RefreshOnly {
 		parts = append(parts, OptionRefreshOnly)
 	}
@@ -150,7 +181,7 @@ func (c Command) String() string {
 // and options.
 func (c Command) RoundTrips() bool {
 	parsed, ok := Parse(c.String())
-	return ok && parsed.Verb == c.Verb && slices.Equal(parsed.Stacks, c.Stacks) &&
+	return ok && parsed.Verb == c.Verb && parsed.Check == c.Check && slices.Equal(parsed.Stacks, c.Stacks) &&
 		slices.Equal(parsed.Replace, c.Replace) && parsed.RefreshOnly == c.RefreshOnly && parsed.Invalid == ""
 }
 
@@ -164,7 +195,9 @@ func (c Command) RoundTrips() bool {
 // enclosing backticks are dropped. A token starting with "--" is an option:
 // plan takes "--refresh-only" and "--replace <address>" (or
 // "--replace=<address>"), and any other option, or a combination plan cannot
-// run, sets Invalid. ok is false when no line matches.
+// run, sets Invalid. Waive takes the check's name before the stack keys and
+// ends them at a lone "--", whose remaining tokens start its reason. ok is
+// false when no line matches.
 func Parse(body string) (cmd *Command, ok bool) {
 	var fence fenceState
 	lines := strings.Split(body, "\n")
@@ -189,7 +222,7 @@ func Parse(body string) (cmd *Command, ok bool) {
 		}
 		if c, matched := parseLine(trimmed); matched {
 			if c.Verb.TakesReason() {
-				c.Reason = strings.TrimSpace(strings.Join(lines[i+1:], "\n"))
+				c.Reason = strings.TrimSpace(strings.TrimSpace(c.Reason) + "\n" + strings.Join(lines[i+1:], "\n"))
 			}
 			return c, true
 		}
@@ -208,14 +241,42 @@ func parseLine(line string) (*Command, bool) {
 	}
 	c := &Command{Verb: verb, Raw: line}
 	if verb.TakesStacks() {
+		rest := tokens[2:]
+		if verb == Waive {
+			rest, c.Reason = cutReason(rest)
+			if c.Check, rest, c.Invalid = checkName(rest); c.Invalid != "" {
+				return c, true
+			}
+		}
 		var keys []string
-		keys, c.Replace, c.RefreshOnly, c.Invalid = options(verb, tokens[2:])
+		keys, c.Replace, c.RefreshOnly, c.Invalid = options(verb, rest)
 		c.Stacks = stackKeys(keys)
 		if c.Invalid == "" {
 			c.Invalid = c.checkVariant()
 		}
 	}
 	return c, true
+}
+
+func cutReason(tokens []string) ([]string, string) {
+	i := slices.Index(tokens, "--")
+	if i < 0 {
+		return tokens, ""
+	}
+	return tokens[:i], strings.Join(tokens[i+1:], " ")
+}
+
+func checkName(tokens []string) (string, []string, string) {
+	usage := "`" + Waive.Usage() + "`"
+	if len(tokens) == 0 || strings.HasPrefix(tokens[0], "--") {
+		return "", tokens, "Name the check to waive: " + usage + "."
+	}
+	name := strings.Trim(tokens[0], "`")
+	if !config.ValidCheckName(name) {
+		return "", tokens, "`" + strings.ReplaceAll(name, "`", "") + "` is not the name of a check, which is 1 to " +
+			strconv.Itoa(config.MaxCheckNameLength) + " letters, digits, '-', '_' or '.': " + usage + "."
+	}
+	return name, tokens[1:], ""
 }
 
 func options(verb Verb, tokens []string) (keys, replace []string, refreshOnly bool, invalid string) {
@@ -450,8 +511,8 @@ var variantHelp = [][2]string{
 }
 
 // HelpText returns the Markdown reply to "stackorder help" in a repository
-// that applies before merge or, when onMerge is true, on merge.
-func HelpText(onMerge, breakGlass bool) string {
+// whose default-branch configuration enables o.
+func HelpText(o Offer) string {
 	var b strings.Builder
 	b.WriteString("**Stackorder commands**\n\n")
 	b.WriteString("Post a command on a line of its own in a pull request comment. ")
@@ -459,7 +520,7 @@ func HelpText(onMerge, breakGlass bool) string {
 	b.WriteString("with `:instance` appended to name one instance of the directory; ")
 	b.WriteString("without keys a command covers every affected stack.\n\n")
 	b.WriteString("| Command | What it does |\n| --- | --- |\n")
-	for _, v := range Offered(onMerge, breakGlass) {
+	for _, v := range Offered(o) {
 		b.WriteString("| `" + v.Usage() + "` | " + v.Description() + " |\n")
 		if v == Plan {
 			for _, row := range variantHelp {
@@ -467,7 +528,7 @@ func HelpText(onMerge, breakGlass bool) string {
 			}
 		}
 	}
-	if onMerge {
+	if o.OnMerge {
 		b.WriteString("\n" + OnMergeNote + "\n")
 	}
 	b.WriteString("\nLines inside code blocks and quoted replies are ignored.\n")

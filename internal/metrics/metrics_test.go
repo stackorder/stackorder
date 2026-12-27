@@ -167,7 +167,7 @@ func zeroCounters(t *testing.T, r *metrics.Registry) map[string]bool {
 
 func TestFreshRegistryExportsClosedLabelSetsAtZero(t *testing.T) {
 	want := map[string]bool{`stackorder_events_processed_total{kind="other",result="ignored"}`: true}
-	for _, verb := range []string{"plan", "apply", "break-glass", "cancel", "unlock", "help", "other"} {
+	for _, verb := range []string{"plan", "apply", "break-glass", "waive", "cancel", "unlock", "help", "other"} {
 		for _, accepted := range []string{"true", "false"} {
 			want[`stackorder_commands_total{accepted="`+accepted+`",verb="`+verb+`"}`] = true
 		}
