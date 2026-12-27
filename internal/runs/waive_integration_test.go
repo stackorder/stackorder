@@ -118,6 +118,26 @@ func TestWaiveLetsACheckOwnerAcceptAFailedCheck(t *testing.T) {
 	assert.NotEmpty(t, e.gh.Dispatches(), "the waived check no longer refuses the apply")
 }
 
+func TestRepeatingAWaiverShowsItOnTheCheckRunAgain(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
+	name := report.PolicyCheckName("policy", vpc)
+
+	e.gh.FailNext(patchCheckRun, http.StatusServiceUnavailable, 1000)
+	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
+	e.gh.ClearFailures()
+	assert.Equal(t, "**`policy` waived** by @alice on `stacks/prod/vpc` at `3333333`. "+
+		"The apply gate treats these failed verdicts as passing until the stacks are planned again.\n\n"+
+		"The `policy` check run of `stacks/prod/vpc` could not be updated on GitHub, so it may still show the failure; "+
+		"comment the command again to show the waiver there.\n", e.lastComment(7))
+	require.Equal(t, gh.ConclusionFailure, e.check(name).Conclusion)
+
+	e.comment(7, checkOwner, "stackorder waive policy\nagain")
+	assert.Equal(t, "The failed `policy` verdict of `stacks/prod/vpc` at `3333333` was already waived.\n", e.lastComment(7))
+	assert.Equal(t, gh.ConclusionNeutral, e.check(name).Conclusion, "repeating the waiver shows it on the check run")
+	assert.Len(t, e.audit("waive_check"), 1)
+}
+
 func TestAWaiverIsNotRecordedWithoutItsAuditEntry(t *testing.T) {
 	e := newWaiveEnv(t, waiveConfig())
 	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
