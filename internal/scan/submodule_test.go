@@ -1,0 +1,160 @@
+package scan
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+
+	v1 "github.com/stackorder/stackorder/api/v1"
+	"github.com/stackorder/stackorder/internal/graph"
+)
+
+const (
+	vpcCall   = "module \"vpc\" {\n  source = \"../../../modules/shared/vpc\"\n}\n"
+	wholeCall = "module \"whole\" {\n  source = \"../../../modules/shared\"\n}\n"
+)
+
+func newSubmoduleRepo(t *testing.T, calls string) (string, string) {
+	t.Helper()
+	isolateGit(t)
+	modules := t.TempDir()
+	gitRun(t, modules, "init", "-q", "-b", "main")
+	writeFile(t, modules, "main.tf", "# shared\n")
+	writeFile(t, modules, "vpc/main.tf", "# vpc\n")
+	commitAll(t, modules, "modules")
+
+	origin := t.TempDir()
+	gitRun(t, origin, "init", "-q", "-b", "main")
+	writeFile(t, origin, "stacks/prod/network/main.tf", s3Block("b", "network.tfstate")+calls)
+	gitRun(t, origin, "-c", "protocol.file.allow=always", "submodule", "add", "-q", modules, "modules/shared")
+	commitAll(t, origin, "add the shared modules")
+
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitRun(t, filepath.Dir(clone), "clone", "-q", origin, clone)
+	return clone, modules
+}
+
+func TestScanModuleInsideSubmodule(t *testing.T) {
+	root, _ := newSubmoduleRepo(t, vpcCall+wholeCall)
+	scan := func() *v1.Graph {
+		t.Helper()
+		g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+
+	g := scan()
+	want := []string{
+		`stacks/prod/network/main.tf:10: module "whole": source "../../../modules/shared" is inside submodule modules/shared, which is not checked out; set submodules on the reusable workflows`,
+		`stacks/prod/network/main.tf:7: module "vpc": source "../../../modules/shared/vpc" is inside submodule modules/shared, which is not checked out; set submodules on the reusable workflows`,
+	}
+	if diff := cmp.Diff(want, g.Warnings); diff != "" {
+		t.Errorf("warnings before checkout (-want +got):\n%s", diff)
+	}
+	if got := moduleKeys(g); !slices.Equal(got, []string{fixtureRepo + "//modules/shared"}) {
+		t.Errorf("modules before checkout = %v, want the empty submodule directory only", got)
+	}
+
+	gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+	g = scan()
+	if len(g.Warnings) != 0 {
+		t.Errorf("warnings after checkout = %v, want none", g.Warnings)
+	}
+	if got, want := moduleKeys(g), []string{fixtureRepo + "//modules/shared", fixtureRepo + "//modules/shared/vpc"}; !slices.Equal(got, want) {
+		t.Errorf("modules after checkout = %v, want %v", got, want)
+	}
+}
+
+func TestScanMissingModuleInCheckedOutSubmodule(t *testing.T) {
+	root, _ := newSubmoduleRepo(t, "")
+	gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+	writeFile(t, root, "stacks/prod/network/main.tf", s3Block("b", "network.tfstate")+`module "gone" {
+  source = "../../../modules/shared/gone"
+}
+`)
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`stacks/prod/network/main.tf:7: module "gone": source "../../../modules/shared/gone" is not a directory; skipped`}
+	if diff := cmp.Diff(want, g.Warnings); diff != "" {
+		t.Errorf("warnings (-want +got):\n%s", diff)
+	}
+}
+
+func TestReadSubmodules(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".gitmodules", `# modules shared by every stack
+[submodule "modules/shared"]
+	path = modules/shared
+	url = https://github.com/acme/terraform-modules
+[Submodule "quoted"]
+	Path = "vendor/with space" ; a comment
+[submodule "commented"]
+	path = vendor/policy # the policy repository
+[core]
+	path = not/a/submodule
+[submodule "escape"]
+	path = ../outside
+[submodule "absolute"]
+	path = /etc
+[submodule "dot"]
+	path = ./vendor/dot/
+`)
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	want := []string{"modules/shared", "vendor/with space", "vendor/policy", "vendor/dot"}
+	if diff := cmp.Diff(want, readSubmodules(r)); diff != "" {
+		t.Errorf("readSubmodules (-want +got):\n%s", diff)
+	}
+}
+
+func moduleKeys(g *v1.Graph) []string {
+	out := make([]string, 0, len(g.Modules))
+	for _, m := range g.Modules {
+		out = append(out, m.Key)
+	}
+	return out
+}
+
+func TestSubmoduleBumpAffectsTheStacksUsingItsModules(t *testing.T) {
+	root, modules := newSubmoduleRepo(t, vpcCall)
+	gitRun(t, root, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init")
+	writeFile(t, modules, "vpc/main.tf", "# vpc changed\n")
+	commitAll(t, modules, "change the vpc module")
+	gitRun(t, root, "checkout", "-q", "-b", "bump")
+	gitRun(t, filepath.Join(root, "modules", "shared"), "-c", "protocol.file.allow=always", "pull", "-q", "--ff-only", "origin", "main")
+	commitAll(t, root, "bump the shared modules")
+
+	got, err := ChangedPaths(context.Background(), root, "main", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{"modules/shared"}, got); diff != "" {
+		t.Errorf("ChangedPaths (-want +got):\n%s", diff)
+	}
+	g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := graph.Resolve(g, graph.Input{ChangedPaths: got})
+	if err != nil {
+		t.Fatal(err)
+	}
+	affected := map[string][]v1.Reason{}
+	for _, a := range res.Affected {
+		affected[a.Key] = a.Reasons
+	}
+	if diff := cmp.Diff(map[string][]v1.Reason{"stacks/prod/network": {v1.ReasonModule}}, affected); diff != "" {
+		t.Errorf("affected (-want +got):\n%s", diff)
+	}
+}
