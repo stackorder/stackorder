@@ -159,6 +159,35 @@ func TestAWaiverIsNotRecordedWithoutItsAuditEntry(t *testing.T) {
 	assert.Len(t, e.audit("waive_check"), 1)
 }
 
+func TestAWaiverThatFailsKeepsTheOthersOfItsCommand(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	runID := e.plannedGraphWith(7, testGraph(headSHA), func(job planJob, runID string) {
+		for _, key := range []string{vpc, eks} {
+			_, err := e.svc.RecordCheck(e.ctx, job.p, runID, key, "policy", v1.CheckVerdict{Status: v1.CheckFail, Summary: "public bucket"})
+			require.NoError(t, err)
+		}
+	})
+	_, err := e.st.Pool().Exec(e.ctx, `CREATE FUNCTION refuse_eks_waive_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$`)
+	require.NoError(t, err)
+	_, err = e.st.Pool().Exec(e.ctx, `CREATE TRIGGER refuse_eks_waive_audit BEFORE INSERT ON audit FOR EACH ROW
+		WHEN (NEW.action = 'waive_check' AND NEW.details->>'stack' = '`+eks+`') EXECUTE FUNCTION refuse_eks_waive_audit()`)
+	require.NoError(t, err)
+
+	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
+	assert.Equal(t, "**`policy` waived** by @alice on `stacks/prod/vpc` at `3333333`. "+
+		"The apply gate treats these failed verdicts as passing until the stacks are planned again or the check reports a new verdict.\n\n"+
+		"The `policy` verdict of `stacks/prod/eks` is not waived: Stackorder hit an error recording the waiver, and the server log has the details. "+
+		"Comment the command again.\n", e.lastComment(7))
+	require.NotNil(t, vpcPolicy(e, runID).Waiver, "the waiver recorded before the failure is kept")
+	assert.Contains(t, e.sticky(7), "- `policy` on `stacks/prod/vpc`, waived by @alice", "the sticky comment shows the waiver recorded")
+	assert.Contains(t, e.check(report.StackCheckName(report.CheckPlan, vpc)).Output.Summary, "fail, waived by @alice")
+	assert.Equal(t, gh.ConclusionFailure, e.check(report.PolicyCheckName("policy", eks)).Conclusion)
+	rows := e.audit("waive_check")
+	require.Len(t, rows, 1)
+	assert.Equal(t, vpc, rows[0].Details["stack"])
+	assert.Equal(t, true, waiveAudits(e)[0].Details["accepted"])
+}
+
 func TestAPolicyCheckRunShowsTheVerdictStoredWhenItIsRendered(t *testing.T) {
 	e := newWaiveEnv(t, waiveConfig())
 	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
