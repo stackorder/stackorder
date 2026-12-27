@@ -109,7 +109,7 @@ func (v Verb) Description() string {
 		return "Apply like `stackorder apply` past missing approvals, four eyes, code owner review and failed checks, with the reason on the lines below the command (members of an `apply.break_glass` team only; audited)"
 	case Waive:
 		return "Accept the failed verdicts of the named check on the head commit's plan, of the named stacks or of every stack it failed on, " +
-			"with the reason after `--` or on the lines below the command, so the apply gate treats them as passing until the next plan " +
+			"with the reason after `--` or on the lines below the command, so the apply gate treats them as passing until the next plan or a new verdict of the check " +
 			"(members of a team `apply.check_owners` names for the check other than the pull request's author; audited)"
 	case Cancel:
 		return "Cancel this pull request's newest plan or apply still in progress; stacks already applying finish (write permission required)"
