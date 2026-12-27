@@ -80,6 +80,33 @@ func TestScanModuleInsideSubmodule(t *testing.T) {
 	}
 }
 
+func TestUncheckedSubmoduleChangesTheTreeHash(t *testing.T) {
+	isolateGit(t)
+	root := t.TempDir()
+	writeFile(t, root, "stacks/prod/network/main.tf", s3Block("b", "network.tfstate")+vpcCall)
+	scan := func() *v1.Graph {
+		t.Helper()
+		g, err := Scan(context.Background(), root, Options{Repo: fixtureRepo, SHA: "sha"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+
+	missing := scan()
+	writeFile(t, root, ".gitmodules", "[submodule \"shared\"]\n\tpath = modules/shared\n")
+	if err := os.MkdirAll(filepath.Join(root, "modules/shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unchecked := scan()
+	if slices.Equal(missing.Warnings, unchecked.Warnings) {
+		t.Fatalf("warnings = %v both times, want the submodule named once it is declared", unchecked.Warnings)
+	}
+	if missing.TreeHash == unchecked.TreeHash {
+		t.Error("tree hash unchanged by an unchecked-out submodule, so the server would reuse the graph with the old warning")
+	}
+}
+
 func TestScanModuleInsideSubmoduleThroughSymlink(t *testing.T) {
 	root, _ := newSubmoduleRepo(t, "module \"vpc\" {\n  source = \"../../../alias/vpc\"\n}\n")
 	if err := os.Symlink("modules/shared", filepath.Join(root, "alias")); err != nil {

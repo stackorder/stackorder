@@ -133,6 +133,7 @@ type scanner struct {
 
 	ghHost     string
 	submodules []string
+	unchecked  map[string]bool
 
 	dirs      map[string][]string
 	dirOrder  []string
@@ -280,7 +281,9 @@ type scanner struct {
 // digest. The lines "path\x00->destination\n" of every symbolic link
 // outside .git, .terraform and node_modules and not ignored by git, and of
 // every other link the scan resolved, follow, sorted by path, so pointing a
-// link elsewhere changes the hash.
+// link elsewhere changes the hash. The lines "path\x00submodule\n" of every
+// submodule that is not checked out and holds a local module source come
+// last, sorted by path, so the hash changes with the warning about one.
 //
 // Problems that leave the graph usable, such as a non-literal backend
 // attribute or an unsupported module source, are reported in Graph.Warnings;
@@ -348,6 +351,7 @@ func Scan(ctx context.Context, root string, opts Options) (*v1.Graph, error) {
 		failures:  map[ParseError][]dirKey{},
 		loaded:    map[dirKey]*tfconfig.Module{},
 		hashes:    map[string]string{},
+		unchecked: map[string]bool{},
 
 		versionFiles:      map[string][]byte{},
 		unreadableVersion: map[string]bool{},
@@ -601,6 +605,9 @@ func (s *scanner) treeHash() string {
 	}
 	for _, rel := range slices.Sorted(maps.Keys(s.links)) {
 		h.Write([]byte(rel + "\x00->" + s.links[rel] + "\n"))
+	}
+	for _, sub := range slices.Sorted(maps.Keys(s.unchecked)) {
+		h.Write([]byte(sub + "\x00submodule\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -1157,6 +1164,7 @@ func (s *scanner) addModuleCall(c caller, call *tfconfig.ModuleCall) (caller, *v
 		}
 		sub := s.uncheckedSubmodule(resolved)
 		if sub != "" {
+			s.unchecked[sub] = true
 			s.warn("%s: module %q: source %q is inside submodule %s, which is not checked out; set submodules on the reusable workflows", loc, call.Name, call.Source, sub)
 		}
 		if err != nil || !info.IsDir() {
