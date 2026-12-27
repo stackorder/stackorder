@@ -15,6 +15,7 @@ Stackorder degrades gracefully but never silently. Every refusal is a PR comment
 | An apply or plan that must stop, or a run `cancelled` | [Stop a run in progress](#cancel-run) |
 | Applies refused with `locked` after a PR was closed | [Locks after a closed PR](#locks-after-close) |
 | A stack stuck in `unknown` | [Runner died mid-apply](#force-state) |
+| A stack `applying` for hours, or a `StackorderApplyStuck` or `StackorderLockHeldLong` alert | [Runner died mid-apply](#force-state) |
 | `stackorder/plan` in progress after the plan workflow run finished, or a plan check titled `Result unknown: the job ended without reporting` | [Plan job ended without reporting](#plan-unreported) |
 | A plan check failed with "the plan job ended (…) after it reported the plan", or an apply refused because "the plan job … has not finished", "job … of workflow run … is named after no stack", "the plan artifact is missing" or "workflow run … that made the plan no longer exists" | [Plan job failed after reporting](#plan-job-failed) |
 | A plan, apply or drift job failed in `init` with `Failed to download module` and a git authentication error | [Module download failed](#module-download) |
@@ -171,6 +172,8 @@ A check titled `Out of date: could not compare with main`, with **Not compared w
    ```
 
 4. Re-plan the PR, push or comment `stackorder plan`, and apply again to converge.
+
+An apply whose workflow run never completes does not get this far: queued with no runner to take it, waiting for an environment's reviewers, or with a job that hangs, it keeps its stacks `applying` and their locks held, and Stackorder never times out a dispatch bound to a workflow run. The sample `StackorderApplyStuck` and `StackorderLockHeldLong` rules in [Alerts worth having](/reference/metrics#alerts) fire on it. Open the workflow run from the stack's job link and approve, cancel or re-run it in GitHub. Once it completes, each stack that did not report becomes `unknown`, or `cancelled` when the workflow run was cancelled before the stack's job started; follow the steps above for an `unknown` one.
 
 ## Plan job ended without reporting {#plan-unreported}
 
