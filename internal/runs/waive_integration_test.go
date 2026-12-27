@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -115,6 +116,25 @@ func TestWaiveLetsACheckOwnerAcceptAFailedCheck(t *testing.T) {
 
 	e.comment(7, applier, "stackorder apply")
 	assert.NotEmpty(t, e.gh.Dispatches(), "the waived check no longer refuses the apply")
+}
+
+func TestAPolicyCheckRunShowsTheVerdictStoredWhenItIsRendered(t *testing.T) {
+	e := newWaiveEnv(t, waiveConfig())
+	runID := e.plannedGraphWith(7, testGraph(headSHA), failPolicy(e))
+	e.comment(7, checkOwner, "stackorder waive policy\naccepted")
+	name := report.PolicyCheckName("policy", vpc)
+	require.Equal(t, gh.ConclusionNeutral, e.check(name).Conclusion)
+
+	run, err := e.st.GetRun(e.ctx, uuid.MustParse(runID))
+	require.NoError(t, err)
+	stack, err := e.st.GetStackByKey(e.ctx, run.RepoID, vpc)
+	require.NoError(t, err)
+	_, err = e.st.UpsertCheck(e.ctx, store.Check{RunID: run.ID, StackID: stack.ID, Name: "policy", Status: v1.CheckFail, Summary: "two public buckets"})
+	require.NoError(t, err)
+	require.NoError(t, e.svc.RenderPolicyCheck(e.ctx, run, e.repo, stack.ID, "policy"))
+	got := e.check(name)
+	assert.Equal(t, gh.ConclusionFailure, got.Conclusion, "a verdict reported after the waiver is not shown as waived")
+	assert.Equal(t, "fail: two public buckets", got.Output.Title)
 }
 
 func TestWaiveCoversOnlyTheNamedCheckAndStacks(t *testing.T) {

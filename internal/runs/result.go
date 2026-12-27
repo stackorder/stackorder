@@ -496,7 +496,7 @@ func (s *Service) RecordCheck(ctx context.Context, p principal.Principal, runID,
 	if err != nil {
 		return nil, storeErr(err, "record check %s on %s", name, stackKey)
 	}
-	s.renderPolicyCheck(ctx, run, repo, stored)
+	_ = s.renderPolicyCheck(ctx, run, repo, stack.ID, name)
 	s.renderQuiet(ctx, run.ID, renderOpts{stacks: []uuid.UUID{stack.ID}})
 	out := stored.ToV1()
 	return &out, nil
@@ -532,34 +532,36 @@ func finishedPlanError(run store.Run) error {
 	return principal.Wrap(principal.ErrConflict, "run %s is %s; the results of a finished plan run are final", run.ID, run.Status)
 }
 
-func (s *Service) renderPolicyCheck(ctx context.Context, run store.Run, repo store.Repo, c store.Check) {
+func (s *Service) renderPolicyCheck(ctx context.Context, run store.Run, repo store.Repo, stackID uuid.UUID, check string) error {
 	if run.Trigger == v1.TriggerManual {
-		return
-	}
-	out := report.PolicyCheck(c.StackKey, c.ToV1(), c.Details)
-	name := report.PolicyCheckName(c.Name, c.StackKey)
-	cl, err := s.client(ctx, repo)
-	if err != nil {
-		s.log.WarnContext(ctx, "update policy check run", "run_id", run.ID, "check", name, "error", err)
-		return
-	}
-	var ghErrs []error
-	err = s.st.InTx(ctx, func(tx *store.Store) error {
-		if err := tx.LockKey(ctx, renderKey(run)); err != nil {
-			return err
-		}
-		fresh, err := tx.GetRun(ctx, run.ID)
-		if err != nil {
-			return err
-		}
-		w := &checkWriter{s: s, tx: tx, c: cl, repo: repo}
-		w.write(ctx, &fresh, name, out)
-		ghErrs = w.errs
 		return nil
-	})
-	if err = errors.Join(err, errors.Join(ghErrs...)); err != nil {
-		s.log.WarnContext(ctx, "update policy check run", "run_id", run.ID, "check", name, "error", err)
 	}
+	cl, err := s.client(ctx, repo)
+	if err == nil {
+		var ghErrs []error
+		err = s.st.InTx(ctx, func(tx *store.Store) error {
+			if err := tx.LockKey(ctx, renderKey(run)); err != nil {
+				return err
+			}
+			c, err := tx.GetCheck(ctx, run.ID, stackID, check)
+			if err != nil {
+				return err
+			}
+			fresh, err := tx.GetRun(ctx, run.ID)
+			if err != nil {
+				return err
+			}
+			w := &checkWriter{s: s, tx: tx, c: cl, repo: repo}
+			w.write(ctx, &fresh, report.PolicyCheckName(c.Name, c.StackKey), report.PolicyCheck(c.StackKey, c.ToV1(), c.Details))
+			ghErrs = w.errs
+			return nil
+		})
+		err = errors.Join(err, errors.Join(ghErrs...))
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "update policy check run", "run_id", run.ID, "stack_id", stackID, "check", check, "error", err)
+	}
+	return err
 }
 
 // variantMismatch turns a successful plan or drift result whose job planned

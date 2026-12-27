@@ -77,15 +77,12 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 	var waived, changed []string
 	rendered := map[uuid.UUID][]uuid.UUID{}
 	for _, t := range targets {
-		var got store.Check
 		err := s.st.InTx(ctx, func(tx *store.Store) error {
-			var err error
-			got, err = tx.WaiveCheck(ctx, store.CheckWaiver{RunID: t.row.RunID, StackID: t.row.StackID, Name: cmd.Check,
-				WaivedBy: login, Reason: cmd.Reason, VerdictAt: t.check.UpdatedAt})
-			if err != nil {
+			if _, err := tx.WaiveCheck(ctx, store.CheckWaiver{RunID: t.row.RunID, StackID: t.row.StackID, Name: cmd.Check,
+				WaivedBy: login, Reason: cmd.Reason, VerdictAt: t.check.UpdatedAt}); err != nil {
 				return err
 			}
-			_, err = tx.RecordAudit(ctx, store.AuditEntry{Actor: login, Action: "waive_check", Target: v1.QualifiedStackKey(repo.FullName, t.key), Details: map[string]any{
+			_, err := tx.RecordAudit(ctx, store.AuditEntry{Actor: login, Action: "waive_check", Target: v1.QualifiedStackKey(repo.FullName, t.key), Details: map[string]any{
 				"repo": repo.FullName, "pr": pr, "sha": pull.HeadSHA, "stack": t.key, "stack_id": t.row.StackID.String(),
 				"run_id": t.row.RunID.String(), "check": cmd.Check, "reason": cmd.Reason, "summary": t.check.Summary,
 			}})
@@ -101,7 +98,7 @@ func (s *Service) commandWaive(ctx context.Context, repo store.Repo, c *gh.Clien
 		waived = append(waived, t.key)
 		rendered[t.row.RunID] = append(rendered[t.row.RunID], t.row.StackID)
 		if run, ok := viewRun(view, t.row.RunID); ok {
-			s.renderPolicyCheck(ctx, run, repo, got)
+			_ = s.renderPolicyCheck(ctx, run, repo, t.row.StackID, cmd.Check)
 		}
 	}
 	for _, r := range view.runs {
