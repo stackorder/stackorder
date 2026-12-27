@@ -161,3 +161,22 @@ func TestReviewWaiverOnStaleCommitRefused(t *testing.T) {
 	e.comment(7, checkOwner, "stackorder waive policy -- accepted")
 	assert.NotNil(t, vpcPolicy(e, runID).Waiver, "a conversation comment names no commit and waives the head")
 }
+
+func TestReviewCommandFromReadOnlyReviewerIgnored(t *testing.T) {
+	e := newEnv(t, baseConfig())
+	e.gh.SetCollaboratorPermission(repoName, "reader", "read")
+	e.planned(7, headSHA)
+	before, dispatched := len(e.comments(7)), len(e.gh.Dispatches())
+
+	ev := e.review(7, "reader", gh.ReviewApproved, "LGTM\n\nstackorder apply")
+	assert.Zero(t, e.applyRunCount(7), "a review from someone without push permission starts no apply")
+	assert.Len(t, e.gh.Dispatches(), dispatched)
+	assert.Len(t, e.comments(7), before, "a command from someone without push permission gets no reply")
+	assert.Empty(t, e.audit("command"))
+	ignored := e.audit("command_ignored")
+	require.Len(t, ignored, 1)
+	assert.Equal(t, "reader", ignored[0].Actor)
+	assert.Equal(t, "no write permission", ignored[0].Details["reason"])
+	assert.Equal(t, "review", ignored[0].Details["source"])
+	assert.EqualValues(t, ev.Review.ID, ignored[0].Details["review_id"])
+}
