@@ -371,7 +371,9 @@ and `outputs`.
   and `watch` concatenate stack and instance lists;
   `Effective.PlanFiles` and `Effective.Watch` hold the globs made
   repository relative by `config.PlanFileGlob`, which escapes the stack path's glob characters
-  and refuses a glob whose leading `..` elements leave the repository root.
+  and refuses a glob whose leading `..` elements leave the repository root;
+  a `watch` glob is cleaned first, and may use `..` only before its first
+  glob character.
   `workspace`, `plan_output`, `tool` and `tool_version` take the most
   specific value set; `apply.allowed_teams` takes the most specific
   non-empty list. With no `tool_version` set, `config.ResolveDeclared`

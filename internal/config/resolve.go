@@ -57,8 +57,8 @@ type Effective struct {
 	// PlanFiles lists the apply.plan_files globs of the stack, then of the
 	// instance, made repository relative by PlanFileGlob.
 	PlanFiles []string
-	// Watch lists the watch globs of the stack, then of the instance, made
-	// repository relative by PlanFileGlob.
+	// Watch lists the watch globs of the stack, then of the instance,
+	// cleaned and made repository relative by PlanFileGlob.
 	Watch []string
 	// BackendConfig lists the -backend-config values for init, root first:
 	// "name=value", or a file relative to the repository root.
@@ -386,14 +386,14 @@ func ResolveDeclared(root *v1.RepoConfig, stackPath string, stack *v1.StackConfi
 	}
 
 	if stack.Apply != nil {
-		e.PlanFiles = r.stackGlobs(stackPath, "apply.plan_files", stack.Apply.PlanFiles, nil)
+		e.PlanFiles = r.stackGlobs(stackPath, "apply.plan_files", stack.Apply.PlanFiles, nil, PlanFileGlob)
 	}
 	if ov.Apply != nil {
-		e.PlanFiles = r.stackGlobs(stackPath, inst+"apply.plan_files", ov.Apply.PlanFiles, e.PlanFiles)
+		e.PlanFiles = r.stackGlobs(stackPath, inst+"apply.plan_files", ov.Apply.PlanFiles, e.PlanFiles, PlanFileGlob)
 	}
 
-	e.Watch = r.stackGlobs(stackPath, "watch", stack.Watch, nil)
-	e.Watch = r.stackGlobs(stackPath, inst+"watch", ov.Watch, e.Watch)
+	e.Watch = r.stackGlobs(stackPath, "watch", stack.Watch, nil, watchGlob)
+	e.Watch = r.stackGlobs(stackPath, inst+"watch", ov.Watch, e.Watch, watchGlob)
 
 	wsKey, wsText := "workspace", stack.Workspace
 	if ov.Workspace != "" {
@@ -561,9 +561,9 @@ func (r *renderer) readers(file, key string, values []string) []string {
 	return out
 }
 
-func (r *renderer) stackGlobs(stackPath, key string, patterns, out []string) []string {
+func (r *renderer) stackGlobs(stackPath, key string, patterns, out []string, glob func(string, string) (string, error)) []string {
 	for i, p := range patterns {
-		g, err := PlanFileGlob(stackPath, p)
+		g, err := glob(stackPath, p)
 		if err != nil {
 			r.fail(r.stackFile, fmt.Sprintf("%s[%d]", key, i), err)
 			continue
@@ -573,9 +573,9 @@ func (r *renderer) stackGlobs(stackPath, key string, patterns, out []string) []s
 	return out
 }
 
-// PlanFileGlob joins a stack relative apply.plan_files or watch glob to the
-// stack path, with the glob characters of the stack path escaped, and returns
-// the repository relative glob. Leading ".." elements step out of the stack
+// PlanFileGlob joins a stack relative apply.plan_files glob to the stack
+// path, with the glob characters of the stack path escaped, and returns the
+// repository relative glob. Leading ".." elements step out of the stack
 // directory; a glob that would leave the repository root is an error.
 func PlanFileGlob(stackPath, pattern string) (string, error) {
 	elems := strings.Split(strings.TrimPrefix(pattern, "./"), "/")
@@ -595,6 +595,14 @@ func PlanFileGlob(stackPath, pattern string) (string, error) {
 		escaped = append(escaped, globEscaper.Replace(e))
 	}
 	return path.Join(path.Join(escaped...), path.Join(elems[ups:]...)), nil
+}
+
+func watchGlob(stackPath, pattern string) (string, error) {
+	g, err := PlanFileGlob(stackPath, path.Clean(pattern))
+	if err != nil {
+		return "", fmt.Errorf("%q leaves the repository root", pattern)
+	}
+	return g, nil
 }
 
 var globEscaper = strings.NewReplacer("*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`, "{", `\{`, "}", `\}`)

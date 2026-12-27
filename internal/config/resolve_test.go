@@ -672,6 +672,11 @@ func TestResolveErrors(t *testing.T) {
 			want:     []string{`stacks/a/.stackorder.yaml: instances.prod.watch[0]: "../../../users.yaml" leaves the repository root`},
 		},
 		{
+			name:  "watch leaving the repository root after cleaning",
+			stack: &v1.StackConfig{Watch: []string{"templates/../../../../users.yaml"}},
+			want:  []string{`stacks/a/.stackorder.yaml: watch[0]: "templates/../../../../users.yaml" leaves the repository root`},
+		},
+		{
 			name: "every error together",
 			root: func(c *v1.RepoConfig) { c.VarFiles = []string{"{{ .A }}"} },
 			stack: &v1.StackConfig{
@@ -711,6 +716,10 @@ func TestResolveWatch(t *testing.T) {
 	got, err = Resolve(Default(), "stacks/a", stack, "staging")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"config/users.yaml", "stacks/a/templates/*.tftpl", "stacks/shared/**/*.json"}, got.Watch)
+
+	got, err = Resolve(Default(), "stacks/a", &v1.StackConfig{Watch: []string{"./../../config/users.yaml", "../../config/../policies/*.json", "templates/../../../x.yaml"}}, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"config/users.yaml", "policies/*.json", "x.yaml"}, got.Watch)
 
 	got, err = Resolve(Default(), "stacks/[a]", &v1.StackConfig{Watch: []string{"*.yaml"}}, "")
 	require.NoError(t, err)

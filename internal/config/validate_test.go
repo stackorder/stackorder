@@ -191,7 +191,7 @@ func TestParseStackValidation(t *testing.T) {
 		{name: "empty watch glob", src: "watch: [\"\"]\n", want: []string{"watch[0]: empty glob"}},
 		{name: "absolute watch glob", src: "watch: [/etc/users.yaml]\n", want: []string{`watch[0]: "/etc/users.yaml" must be a stack relative glob`}},
 		{name: "invalid watch glob", src: "watch: [\"../config/[a.yaml\"]\n", want: []string{`watch[0]: "../config/[a.yaml" is not a valid glob`}},
-		{name: "watch glob with an inner ..", src: "watch: [config/../../x]\n", want: []string{`watch[0]: "config/../../x" may use .. only at its start`}},
+		{name: "watch glob with .. after a wildcard", src: "watch: [\"../*/../x\"]\n", want: []string{`watch[0]: "../*/../x" may use .. only before its glob characters`}},
 		{name: "directory-only watch glob", src: "watch: [../config/]\n", want: []string{`watch[0]: "../config/" matches only directories, and only changed files are matched`}},
 		{
 			name: "instance overrides are validated with their key",
@@ -250,6 +250,7 @@ func TestParseStackAccepts(t *testing.T) {
 		"state lock settings":                "state_lock_timeout: { plan: 90s, apply: 0 }\nstate_lock: false\ninstances:\n  a: { state_lock_timeout: 1h, state_lock: { drift: true, apply: true } }\n",
 		"plan_files globs":                   "apply:\n  plan_files: [build/*.zip, \"../shared/**/*.zip\", ./out.json]\n",
 		"watch globs":                        "watch: [../../config/users.yaml, \"../../policies/**/*.json\", ./templates/*.tftpl]\ninstances:\n  prod: { watch: [../prod.yaml] }\n",
+		"watch globs cleaned":                "watch: [./../../config/users.yaml, \"../../config/../policies/*.json\", templates/../x.yaml]\n",
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {
