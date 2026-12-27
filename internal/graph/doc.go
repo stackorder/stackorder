@@ -32,10 +32,14 @@
 //     the stack's VersionFile, its nearest version file even when that names
 //     no version, is nearer (config.VersionFileAffects); both carry the
 //     reason watch_path. Paths
-//     with a ".terraform" segment are ignored.
+//     with a ".terraform" segment are ignored. A changed path is also taken
+//     to change everything under it, so the gitlink path git reports for a
+//     submodule whose commit changed affects every stack directory and
+//     watched file inside the submodule.
 //  2. Module-affected stacks. Each changed path also belongs to the deepest
-//     local module directory enclosing it; every stack that reaches such a
-//     module over uses_module edges, through any number of nested modules,
+//     local module directory enclosing it, and changes every local module
+//     directory under it; every stack that reaches such a module over
+//     uses_module edges, through any number of nested modules,
 //     is affected. Git and registry modules have no directory in the
 //     repository and never match: their consumers change only when they bump
 //     the pinned ref, which is a change to the consumer itself.

@@ -190,6 +190,7 @@ func (r *resolver) classifyPaths() []string {
 	stackDirs := r.ix.stackDirs()
 	moduleDirs := r.ix.moduleDirs()
 	watchers := r.ix.watchers()
+	stackOrder, moduleOrder, watchOrder := keysOf(stackDirs), keysOf(moduleDirs), keysOf(watchers)
 	var changedModules []string
 	for _, raw := range r.in.ChangedPaths {
 		p := cleanPath(raw)
@@ -200,9 +201,10 @@ func (r *resolver) classifyPaths() []string {
 			r.warn("changed path %s is inside no stack or module", p)
 			continue
 		}
-		stacks := deepest(stackDirs, p)
-		modules := deepest(moduleDirs, p)
+		stacks := append(deepest(stackDirs, p), below(stackDirs, stackOrder, p)...)
+		modules := append(deepest(moduleDirs, p), below(moduleDirs, moduleOrder, p)...)
 		watching := append(slices.Clone(watchers[p]), r.versionFileReaders(p)...)
+		watching = append(watching, below(watchers, watchOrder, p)...)
 		if len(stacks) == 0 && len(modules) == 0 && len(watching) == 0 {
 			r.warn("changed path %s is inside no stack or module", p)
 			continue
