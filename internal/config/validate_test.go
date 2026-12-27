@@ -251,6 +251,7 @@ func TestParseStackAccepts(t *testing.T) {
 		"plan_files globs":                   "apply:\n  plan_files: [build/*.zip, \"../shared/**/*.zip\", ./out.json]\n",
 		"watch globs":                        "watch: [../../config/users.yaml, \"../../policies/**/*.json\", ./templates/*.tftpl]\ninstances:\n  prod: { watch: [../prod.yaml] }\n",
 		"watch globs cleaned":                "watch: [./../../config/users.yaml, \"../../config/../policies/*.json\", templates/../x.yaml]\n",
+		"watch glob with .. in a class":      "watch: [\"../../config/[x/../y].yaml\"]\n",
 	}
 	for name, src := range tests {
 		t.Run(name, func(t *testing.T) {
