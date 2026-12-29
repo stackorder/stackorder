@@ -114,6 +114,22 @@ func TestScanCases(t *testing.T) {
 			want: &v1.Graph{Stacks: []v1.Stack{defaultStack("stacks/a", state("b", "a.tfstate"), nil)}},
 		},
 		{
+			name: "misnamed configuration files warn without changing discovery",
+			files: map[string]string{
+				"stackorder.yml":           "version: 1\ntool: tofu\n",
+				"stacks/a/main.tf":         s3Block("b", "a.tfstate"),
+				"stacks/a/.stackorder.yml": "broken: [\n",
+				"stacks/a/stackorder.yml":  "unrelated\n",
+			},
+			want: &v1.Graph{
+				Stacks: []v1.Stack{defaultStack("stacks/a", state("b", "a.tfstate"), nil)},
+				Warnings: []string{
+					"stackorder.yml: ignored; Stackorder reads stackorder.yaml",
+					"stacks/a/.stackorder.yml: ignored; Stackorder reads .stackorder.yaml",
+				},
+			},
+		},
+		{
 			name: "options config replaces the file and is defaulted",
 			files: map[string]string{
 				"stackorder.yaml":  "version: 1\ntool: tofu\n",
@@ -1450,6 +1466,12 @@ func TestScanTreeHashCoversLinks(t *testing.T) {
 		changed       bool
 	}{
 		{name: "identical links", before: base, after: base},
+		{
+			name:    "ignored yml file link retargeted",
+			before:  map[string]string{"stacks/a/.stackorder.yml": "../../shared/one.tf"},
+			after:   map[string]string{"stacks/a/.stackorder.yml": "../../shared/two.tf"},
+			changed: true,
+		},
 		{name: "directory link retargeted", before: base, after: map[string]string{"lib/alias": "two", "stacks/a/providers.tf": "../../shared/one.tf"}, changed: true},
 		{name: "file link retargeted to identical content", before: base, after: map[string]string{"lib/alias": "one", "stacks/a/providers.tf": "../../shared/two.tf"}, changed: true},
 		{name: "traversed link under a skipped directory retargeted", before: skipped, after: map[string]string{"lib/alias": "../node_modules/current", "node_modules/current": "../lib/two"}, changed: true},

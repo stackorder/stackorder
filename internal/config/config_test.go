@@ -10,6 +10,27 @@ import (
 	v1 "github.com/stackorder/stackorder/api/v1"
 )
 
+func TestFileNameWarning(t *testing.T) {
+	const root = "ignored; Stackorder reads stackorder.yaml"
+	const stack = "ignored; Stackorder reads .stackorder.yaml"
+	for _, test := range []struct {
+		file string
+		want string
+	}{
+		{"stackorder.yml", root},
+		{"stacks/app/.stackorder.yml", stack},
+		{".stackorder.yml", stack},
+		{"stacks/app/stackorder.yml", ""},
+		{"stackorder.yaml", ""},
+		{"stacks/app/.stackorder.yaml", ""},
+		{"other.yml", ""},
+	} {
+		if got := FileNameWarning(test.file); got != test.want {
+			t.Errorf("FileNameWarning(%q) = %q, want %q", test.file, got, test.want)
+		}
+	}
+}
+
 func TestParseMinimal(t *testing.T) {
 	c, err := Parse([]byte("version: 1\n"))
 	if err != nil {

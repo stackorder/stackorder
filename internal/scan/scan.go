@@ -465,6 +465,9 @@ func (s *scanner) walk(ctx context.Context) error {
 			s.dirOrder = append(s.dirOrder, rel)
 			return nil
 		}
+		if warning := config.FileNameWarning(rel); warning != "" {
+			s.warn("%s: %s", rel, warning)
+		}
 		link := d.Type()&fs.ModeSymlink != 0
 		if link {
 			dest, _ := s.fsys.Readlink(filepath.FromSlash(rel))

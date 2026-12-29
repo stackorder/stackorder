@@ -10,6 +10,8 @@ The root `stackorder.yaml` sets the repository's discovery rules, stack instance
 version: 1
 ```
 
+Use the `.yaml` extension. Stackorder ignores a root `stackorder.yml` and warns about it during scanning and [validation](/reference/cli#validate), even if `stackorder.yaml` also exists.
+
 The apply gate reads its policy from the copy of this file on the **default branch**, never from the copy in a pull request. A PR cannot loosen its own gate.
 
 The server reads the file through the GitHub Contents API when it first sees a repository and on every push to the default branch. A missing file means the defaults. An invalid file on the default branch is ignored: the server keeps the previous configuration, logs a warning and records a `config_invalid` entry in the [audit log](/reference/api#audit). In a pull request, the CLI parses the PR's own copy and fails the resolve job when it is invalid.
