@@ -6,6 +6,8 @@ description: 'Reference for .stackorder.yaml, the optional per-stack file that d
 
 A `.stackorder.yaml` in a stack directory declares the stack's dependencies and instances, and overrides root settings for that stack. It is optional; add one only to stacks that have dependencies, instances or overrides.
 
+Use the `.yaml` extension. Stackorder ignores `.stackorder.yml` and warns about it during scanning and [validation](/reference/cli#validate), even if `.stackorder.yaml` also exists.
+
 ## Example
 
 ```yaml

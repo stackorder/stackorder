@@ -159,6 +159,30 @@ func TestTerraformSyntaxErrorsAreErrors(t *testing.T) {
 	}, report.Diagnostics, "a syntax error leaves no graph, so the scanner's warnings are not reported")
 }
 
+func TestMisnamedConfigs(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "stackorder.yaml", "version: 1\n")
+	write(t, dir, "stackorder.yml", "broken: [\n")
+	write(t, dir, "stacks/app/main.tf", backend)
+	write(t, dir, "stacks/app/.stackorder.yaml", "workspace: prod\n")
+	write(t, dir, "stacks/app/.stackorder.yml", "broken: [\n")
+	write(t, dir, "stacks/app/stackorder.yml", "unrelated\n")
+
+	want := []v1.Diagnostic{
+		{Severity: v1.SeverityWarning, File: "stackorder.yml", Message: "ignored; Stackorder reads stackorder.yaml"},
+		{Severity: v1.SeverityWarning, File: "stacks/app/.stackorder.yml", Message: "ignored; Stackorder reads .stackorder.yaml"},
+	}
+	report := run(t, dir)
+	assert.True(t, report.Valid)
+	assert.Equal(t, want, report.Diagnostics)
+
+	write(t, dir, "stackorder.yaml", "version: [\n")
+	report = run(t, dir)
+	assert.False(t, report.Valid)
+	assert.Equal(t, 2, report.Warnings)
+	assert.Subset(t, report.Diagnostics, want)
+}
+
 func TestScannerWarning(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "stackorder.yaml", "version: 1\n")
@@ -224,9 +248,10 @@ func TestSkipsGitignoredConfigFiles(t *testing.T) {
 	write(t, dir, "stackorder.yaml", "version: 1\n")
 	write(t, dir, "stacks/app/main.tf", backend)
 	write(t, dir, "stacks/scratch/.stackorder.yaml", "bogus: 1\n")
+	write(t, dir, "stacks/scratch/.stackorder.yml", "bogus: 1\n")
 
 	report := run(t, dir)
-	assert.Equal(t, []v1.Diagnostic{}, report.Diagnostics, "a gitignored .stackorder.yaml is not parsed")
+	assert.Equal(t, []v1.Diagnostic{}, report.Diagnostics, "gitignored files trigger neither errors nor warnings")
 }
 
 func TestParsesAGitignoredRootConfig(t *testing.T) {

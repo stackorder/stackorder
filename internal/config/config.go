@@ -27,7 +27,23 @@ const (
 	StackFile = ".stackorder.yaml"
 	// LockfileName is the provider lock file ignored by ignore_lockfile.
 	LockfileName = ".terraform.lock.hcl"
+
+	rootYML  = "stackorder.yml"
+	stackYML = ".stackorder.yml"
 )
+
+// FileNameWarning reports a configuration filename with the wrong extension
+// at the repository-relative path rel, or returns an empty string.
+func FileNameWarning(rel string) string {
+	switch {
+	case rel == rootYML:
+		return "ignored; Stackorder reads " + RootFile
+	case path.Base(rel) == stackYML:
+		return "ignored; Stackorder reads " + StackFile
+	default:
+		return ""
+	}
+}
 
 var (
 	// DefaultDiscover is the default stacks.discover list.

@@ -56,12 +56,12 @@ func Run(ctx context.Context, root string, opts Options) (*v1.ValidationReport, 
 		return nil, fmt.Errorf("validate %s: %w", root, err)
 	}
 	if !hasErrors(diags) {
-		diags = append(diags, validateGraph(ctx, abs, opts)...)
+		diags = append(diags, validateGraph(ctx, abs, opts, diags)...)
 	}
 	return report(diags), nil
 }
 
-func validateGraph(ctx context.Context, root string, opts Options) []v1.Diagnostic {
+func validateGraph(ctx context.Context, root string, opts Options, configDiags []v1.Diagnostic) []v1.Diagnostic {
 	g, err := scan.Scan(ctx, root, scan.Options{Repo: opts.Repo, SHA: opts.SHA, GitHubURL: opts.GitHubURL, Logger: opts.Logger})
 	if parseErrs := scan.ParseErrors(err); len(parseErrs) > 0 {
 		diags := make([]v1.Diagnostic, 0, len(parseErrs))
@@ -73,8 +73,15 @@ func validateGraph(ctx context.Context, root string, opts Options) []v1.Diagnost
 	if err != nil {
 		return []v1.Diagnostic{{Severity: v1.SeverityError, Message: cleanMessage(strings.TrimPrefix(err.Error(), fmt.Sprintf("scan %s: ", root)))}}
 	}
+	reported := make(map[string]bool, len(configDiags))
+	for _, d := range configDiags {
+		reported[d.File+": "+d.Message] = true
+	}
 	var diags []v1.Diagnostic
 	for _, w := range g.Warnings {
+		if reported[w] {
+			continue
+		}
 		diags = append(diags, v1.Diagnostic{Severity: v1.SeverityWarning, Message: w})
 	}
 	_, verr := graph.Validate(g)
@@ -100,6 +107,10 @@ func validateConfigs(ctx context.Context, root string) ([]v1.Diagnostic, error) 
 			diags = append(diags, diagnoseFile(root, rel, parseRoot)...)
 		case d.Name() == config.StackFile:
 			diags = append(diags, diagnoseFile(root, rel, parseStack)...)
+		default:
+			if warning := config.FileNameWarning(rel); warning != "" {
+				diags = append(diags, v1.Diagnostic{Severity: v1.SeverityWarning, File: rel, Message: warning})
+			}
 		}
 		return nil
 	})
