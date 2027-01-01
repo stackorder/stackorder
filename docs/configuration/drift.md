@@ -5,7 +5,7 @@ description: 'Run terraform plan -detailed-exitcode for every stack on a cron sc
 
 # Drift detection
 
-Drift is a difference between what a stack's code on the default branch says and what is deployed. Stackorder finds it by running a plan on a schedule. It never applies to fix drift; that stays a pull request, which either changes the code or [accepts the drift](#accepting-drift) into state.
+Drift is a difference between what a stack's code on the default branch says and what is deployed. Stackorder finds it by running a plan on a schedule. The scheduled check only reports drift. Use a pull request to [reconcile it](#reconciling-drift).
 
 ## Enable it
 
@@ -76,6 +76,26 @@ The drift check's job succeeds when it finds drift, so GitHub shows no failed jo
 />
 
 The UI shows the latest row per stack. Drift history is kept 90 days by default, set by `STACKORDER_DRIFT_RETENTION`; the latest result of each stack, and its latest result that names a drift issue, are always kept, so the issue can still be closed when the stack is removed.
+
+## Reconciling drift {#reconciling-drift}
+
+Choose which version to keep. Both routes use the usual [apply gate](/guide/how-it-works#apply-gate).
+
+- **Restore the infrastructure to match the code.** Open a pull request. With refresh enabled and a key the command can name, an empty commit is enough. Wait for the plan workflow to upload the graph for the head commit, then comment `stackorder plan stacks/prod/vpc` on the pull request, using the exact key from the drift issue. For an instance, include its name, for example `stackorder plan infra/kyc:production`. The named stack gets a plan even when no changed file affects it. Review the proposed changes before applying.
+- **Keep what is deployed.** Change the configuration in a pull request to describe what is running. Check that the stack has an empty plan. If only the state needs updating, see [Accepting drift](#accepting-drift).
+
+If the key contains a space or comma, a comment would name several stacks. When a comment cannot name the stack, the issue suggests a separate pull request changing only a comment in a `.tf` file, a `.tofu` file or `.stackorder.yaml` in that stack's directory. Choose an existing file that `stacks.ignore` does not match. Check that the plan includes the stack. Other instances or dependents may be planned too.
+
+If the plan says **Planned without refresh**, [enable refresh](./stackorder-yaml#refresh) and plan again. A scheduled check can find drift that a plan with `refresh: false` misses.
+
+Finish according to the repository's [apply mode](/configuration/stackorder-yaml#apply).
+
+| Mode | After review |
+| --- | --- |
+| `before_merge` | Comment `stackorder apply stacks/prod/vpc` with the same key. If a comment cannot name it, use `stackorder apply` only after reviewing all remaining planned stacks, as it applies them all. Merge after the apply succeeds. If the repository skips empty plans and there is nothing to apply, merge after the checks pass. |
+| `on_merge` | Review all planned stacks, then merge the pull request to start the apply. |
+
+The next scheduled check closes the issue when the stack matches its configuration again. A manual [`stackorder apply --local`](/reference/cli#apply) uses an API key and bypasses the pull request's review and apply gate.
 
 ## Accepting drift {#accepting-drift}
 

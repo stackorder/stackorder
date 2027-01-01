@@ -319,7 +319,10 @@ func (s *Service) syncDriftIssue(ctx context.Context, repo store.Repo, stack sto
 		ref := last.ToV1()
 		detail.LastApply = &ref
 	}
-	opts := report.Options{BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo)}
+	opts := report.Options{
+		BaseURL: s.cfg.BaseURL, RepoURL: repoWebURL(repo),
+		ApplyOnMerge: repoConfig(repo).Apply.Mode == v1.ApplyOnMerge,
+	}
 	title, body := report.DriftIssue(detail, d.ToV1(), opts)
 	tracked, err := s.trackedDriftIssue(ctx, c, repo, stack, d)
 	if err != nil {

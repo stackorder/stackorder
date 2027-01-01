@@ -2,4 +2,12 @@ title: Drift detected in stacks/dev/app:green
 
 The scheduled drift check on the default branch found that `stacks/dev/app:green` no longer matches its configuration.
 
-Reconcile by applying the configuration through a pull request, or by changing the configuration to match what is deployed. Stackorder updates this issue after every drift check.
+**Restore the infrastructure to match the configuration.** Open a pull request. With refresh enabled, an empty commit is enough. Wait for the plan workflow to finish, then comment `stackorder plan stacks/dev/app:green` to plan this stack even if no files changed.
+
+**Keep what is deployed.** Change the configuration in a pull request to match what is running. Check for an empty plan.
+
+If the plan says **Planned without refresh**, it can miss drift. Enable refresh and plan again.
+
+After reviewing the plan, comment `stackorder apply stacks/dev/app:green` before merging. If the repository skips empty plans and there is nothing to apply, merge after the checks pass.
+
+Stackorder updates this issue after every drift check.

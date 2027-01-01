@@ -116,8 +116,7 @@ type Options struct {
 	// the apply roll-up and is shown in the sticky comment.
 	AppliedNotPlanned []string
 	// ApplyOnMerge says the repository applies on merge (apply.mode:
-	// on_merge), so the sticky comment leaves the refused apply command out
-	// of its list of commands.
+	// on_merge). Sticky comments and drift issues omit the apply command.
 	ApplyOnMerge bool
 	// Removed lists the stacks of the default-branch graph that the plan's
 	// head commit removes; the resolve check and the sticky comment list

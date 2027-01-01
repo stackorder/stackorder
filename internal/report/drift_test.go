@@ -143,4 +143,51 @@ func TestDriftIssueStaysWithinTheBodyLimit(t *testing.T) {
 	assert.LessOrEqual(t, len(body), MaxComment)
 	assert.True(t, strings.HasPrefix(body, "The scheduled drift check on the default branch found that `stacks/prod/fleet`"))
 	assert.Contains(t, body, TruncationNote)
+	assert.Contains(t, body, "`stackorder plan stacks/prod/fleet`")
+}
+
+func TestDriftIssueReconciliation(t *testing.T) {
+	stack := v1.StackDetail{Path: "infra/kyc", Instance: "production"}
+	const key = "infra/kyc:production"
+	for _, onMerge := range []bool{false, true} {
+		title, body := DriftIssue(stack, v1.DriftStatus{Drifted: true}, Options{ApplyOnMerge: onMerge})
+		assert.Equal(t, DriftIssueTitle(key), title)
+		assert.Contains(t, body, "empty commit")
+		assert.Contains(t, body, "plan workflow")
+		assert.Contains(t, body, "Planned without refresh")
+		assert.Contains(t, body, "`stackorder plan "+key+"`")
+		assert.Contains(t, body, "empty plan")
+		if onMerge {
+			assert.Contains(t, body, "merge the pull request")
+			assert.NotContains(t, body, "stackorder apply")
+		} else {
+			assert.Contains(t, body, "`stackorder apply "+key+"`")
+		}
+		_, resolved := DriftIssue(stack, v1.DriftStatus{}, Options{ApplyOnMerge: onMerge})
+		assert.NotContains(t, resolved, "stackorder plan")
+		assert.NotContains(t, resolved, "Planned without refresh")
+	}
+}
+
+func TestDriftIssueWhenACommentCannotNameTheStack(t *testing.T) {
+	for _, key := range []string{"stacks/my stack", "stacks/a,b", "--replace"} {
+		t.Run(key, func(t *testing.T) {
+			for _, onMerge := range []bool{false, true} {
+				_, body := DriftIssue(v1.StackDetail{Key: key}, v1.DriftStatus{Drifted: true}, Options{ApplyOnMerge: onMerge})
+				assert.NotContains(t, body, "stackorder plan")
+				assert.NotContains(t, body, "empty commit")
+				assert.Contains(t, body, "a comment in a `.tf` file")
+				assert.Contains(t, body, "`.tofu`")
+				assert.Contains(t, body, "`.stackorder.yaml`")
+				assert.Contains(t, body, "`stacks.ignore`")
+				assert.Contains(t, body, "Planned without refresh")
+				if onMerge {
+					assert.NotContains(t, body, "stackorder apply")
+				} else {
+					assert.Contains(t, body, "`stackorder apply`")
+					assert.NotContains(t, body, "stackorder apply "+key)
+				}
+			}
+		})
+	}
 }

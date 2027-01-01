@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	tv1 "github.com/stackorder/stackorder/api/v1"
 	"github.com/stackorder/stackorder/internal/gh"
 	"github.com/stackorder/stackorder/internal/report"
 	"github.com/stackorder/stackorder/internal/store"
@@ -222,4 +223,51 @@ func TestDriftClearsClosesDuplicatesWhenTheFollowedIssueFails(t *testing.T) {
 	assert.Zero(t, e.resolvedComments(num))
 	assert.Equal(t, gh.IssueClosed, e.issue(dup.Number).State, "a failure on one issue does not stop the others")
 	assert.Equal(t, 1, e.resolvedComments(dup.Number))
+}
+
+func TestReconcileDriftWithoutChangedPaths(t *testing.T) {
+	for _, mode := range []tv1.ApplyMode{tv1.ApplyBeforeMerge, tv1.ApplyOnMerge} {
+		t.Run(string(mode), func(t *testing.T) {
+			cfg := driftIssueConfig()
+			cfg.Apply.Mode = mode
+			e := newEnv(t, cfg)
+			e.saveDefaultGraph()
+			st, err := e.st.GetStackByKey(e.ctx, repoID, vpc)
+			require.NoError(t, err)
+			issue := e.issue(e.openDriftIssue(st))
+			assert.Contains(t, issue.Body, "`stackorder plan "+vpc+"`")
+			assert.Equal(t, mode == tv1.ApplyBeforeMerge, strings.Contains(issue.Body, "`stackorder apply "+vpc+"`"))
+
+			e.openPull(7, headSHA)
+			e.gh.SetFiles(repoName, 7, nil)
+			job := e.planJob(7)
+			run, err := e.svc.CreateRun(e.ctx, job.p, tv1.CreateRunRequest{
+				Repo: repoName, SHA: headSHA, BaseSHA: baseSHA, PRNumber: 7, Mode: tv1.ModePlan,
+			})
+			require.NoError(t, err)
+			plan, err := e.svc.UploadGraph(e.ctx, job.p, run.RunID, tv1.GraphUploadRequest{Graph: testGraph(headSHA)})
+			require.NoError(t, err)
+			require.Empty(t, plan.Affected)
+
+			d := e.requestPlan(7, "stackorder plan "+vpc)
+			rs := runStackOf(t, e.run(d.Inputs["run_id"]), vpc)
+			assert.Equal(t, []tv1.Reason{tv1.ReasonRequested}, rs.Reasons)
+			e.reportPlan(d, vpc, planResult(vpc, headSHA, 1))
+			e.succeedJobs(d)
+			from := len(e.gh.Dispatches())
+			if mode == tv1.ApplyBeforeMerge {
+				e.comment(7, applier, "stackorder apply "+vpc)
+			} else {
+				e.merge(7, mergeSHA, headSHA)
+			}
+			ds := e.dispatchesFrom(from)
+			require.Len(t, ds, 1)
+			assert.Equal(t, string(tv1.ModeApply), ds[0].Inputs["mode"])
+			wave := entries(t, ds[0])
+			require.Len(t, wave, 1)
+			assert.Equal(t, vpc, wave[0].Key)
+			assert.Equal(t, "production", wave[0].Environment)
+			assert.Equal(t, 7, e.locks()[vpc])
+		})
+	}
 }
