@@ -1,7 +1,6 @@
 package report
 
 import (
-	"sort"
 	"strings"
 
 	v1 "github.com/stackorder/stackorder/api/v1"
@@ -68,9 +67,7 @@ func waivedSection(run v1.Run, stacks []v1.RunStack) string {
 	}
 	var items []string
 	for _, rs := range stacks {
-		checks := append([]v1.Check(nil), rs.Checks...)
-		sort.SliceStable(checks, func(i, j int) bool { return checks[i].Name < checks[j].Name })
-		for _, c := range checks {
+		for _, c := range sortedChecks(rs.Checks) {
 			if c.Waiver == nil || c.Status != v1.CheckFail {
 				continue
 			}

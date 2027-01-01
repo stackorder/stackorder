@@ -25,10 +25,8 @@ func RunComment(run v1.Run, o Options) string {
 	room := MaxComment - len(head) - len(approvals) - len(warnings)
 	var blocks []block
 	for _, rs := range stacks {
-		if stateLockHeld(rs) {
-			if b, ok := stackDetail(rs, phaseApply, o); ok {
-				blocks = append(blocks, b)
-			}
+		if b, ok := stackDetail(rs, phaseApply, o, false); ok {
+			blocks = append(blocks, b)
 		}
 	}
 	table := ""
@@ -37,7 +35,7 @@ func RunComment(run v1.Run, o Options) string {
 		if len(blocks) > 0 {
 			tableRoom = room / 2
 		}
-		table = stackTable(run, stacks, o, tableRoom-1) + "\n"
+		table = stackTable(run, stacks, o, tableRoom-1, true) + "\n"
 	}
 	out := head + approvals + table + renderDetails(blocks, room-len(table)) + warnings
 	if len(out) > MaxComment {

@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -216,17 +217,49 @@ func lockFor(rs v1.RunStack, locks []v1.LockInfo) (v1.LockInfo, bool) {
 	return v1.LockInfo{}, false
 }
 
-const tableHeader = "| Wave | Stack | Environment | Add | Change | Destroy | Replace | Status | Job |\n" +
-	"| ---: | --- | --- | ---: | ---: | ---: | ---: | --- | --- |\n"
+func tableHeader(checks bool) string {
+	var title, divider string
+	if checks {
+		title, divider = " Checks |", " --- |"
+	}
+	return "| Wave | Stack | Environment | Add | Change | Destroy | Replace | Status |" + title + " Job |\n" +
+		"| ---: | --- | --- | ---: | ---: | ---: | ---: | --- |" + divider + " --- |\n"
+}
 
-func stackRow(rs v1.RunStack, o Options) string {
+const maxStackChecksBytes = MaxComment / 4
+
+func checksCell(checks []v1.Check) string {
+	var b strings.Builder
+	for i, c := range sortedChecks(checks) {
+		text := Escape(c.Name) + ": " + checkStatusCell(c)
+		item := link(text, c.DetailsURL)
+		if len(item) > maxStackChecksBytes {
+			item = text
+		}
+		if b.Len()+len(item) > maxStackChecksBytes {
+			b.WriteString("… " + plural(len(checks)-i, "more check"))
+			break
+		}
+		if i > 0 {
+			b.WriteString(" · ")
+		}
+		b.WriteString(item)
+	}
+	return b.String()
+}
+
+func stackRow(rs v1.RunStack, o Options, checks bool) string {
 	counts := []string{"", "", "", ""}
 	if s := rs.Summary; s != nil {
 		counts = []string{strconv.Itoa(s.Adds), strconv.Itoa(s.Changes), strconv.Itoa(s.Destroys), strconv.Itoa(s.Replaces)}
 	}
-	return fmt.Sprintf("| %d | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+	var verdicts string
+	if checks {
+		verdicts = " " + checksCell(rs.Checks) + " |"
+	}
+	return fmt.Sprintf("| %d | %s | %s | %s | %s | %s | %s | %s |%s %s |\n",
 		rs.Wave, codeCell(rs.Key), Escape(rs.Environment), counts[0], counts[1], counts[2], counts[3],
-		stackStatusWord(rs, o), jobCell(rs.JobURL))
+		stackStatusWord(rs, o), verdicts, jobCell(rs.JobURL))
 }
 
 func jobCell(url string) string {
@@ -236,12 +269,13 @@ func jobCell(url string) string {
 	return link("log", url)
 }
 
-func stackTable(run v1.Run, stacks []v1.RunStack, o Options, budget int) string {
+func stackTable(run v1.Run, stacks []v1.RunStack, o Options, budget int, showChecks bool) string {
+	checks := showChecks && slices.ContainsFunc(stacks, func(rs v1.RunStack) bool { return len(rs.Checks) != 0 })
 	var b strings.Builder
-	b.WriteString(tableHeader)
+	b.WriteString(tableHeader(checks))
 	reserve := len(moreStacksNote(len(stacks), o.runURL(run)))
 	for i, rs := range stacks {
-		row := stackRow(rs, o)
+		row := stackRow(rs, o, checks)
 		if b.Len()+len(row)+reserve > budget {
 			b.WriteString(moreStacksNote(len(stacks)-i, o.runURL(run)))
 			break

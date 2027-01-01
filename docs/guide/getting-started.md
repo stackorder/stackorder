@@ -351,7 +351,7 @@ Change a file in `stacks/prod/vpc` and open a pull request. Once the plan workfl
 - a `stackorder/resolve` check listing the affected stacks and their waves;
 - one check per stack, `stackorder/plan: stacks/prod/vpc` and `stackorder/plan: stacks/prod/apps`, the second one because it depends on the first;
 - the roll-up check `stackorder/plan`;
-- one sticky comment with a collapsible plan summary per stack.
+- one sticky comment with a collapsible plan summary per stack and the verdicts and summaries of any [named checks](/configuration/workflows#named-checks).
 
 Every new push re-plans and replaces the previous results.
 
