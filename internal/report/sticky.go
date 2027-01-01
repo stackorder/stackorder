@@ -43,7 +43,7 @@ func StickyComment(run v1.Run, o Options) string {
 		if len(blocks) > 0 {
 			tableRoom = room / 2
 		}
-		table = stackTable(run, stacks, o, tableRoom-1) + "\n"
+		table = stackTable(run, stacks, o, tableRoom-1, true) + "\n"
 	}
 	details := renderDetails(blocks, room-len(table))
 
@@ -191,38 +191,50 @@ func stickyFooter(o Options) string {
 func stickyDetails(stacks []v1.RunStack, p phase, o Options) []block {
 	var out []block
 	for _, rs := range stacks {
-		if b, ok := stackDetail(rs, p, o); ok {
+		if b, ok := stackDetail(rs, p, o, true); ok {
 			out = append(out, b)
 		}
 	}
 	return out
 }
 
-func stackDetail(rs v1.RunStack, p phase, o Options) (block, bool) {
+func commentChecksTable(checks []v1.Check) string {
+	table := checksTable(checks)
+	if len(table) <= maxStackChecksBytes {
+		return table
+	}
+	end := strings.LastIndexByte(table[:maxStackChecksBytes], '\n')
+	return table[:end+1] + "\n… more checks in the stack check run.\n"
+}
+
+func stackDetail(rs v1.RunStack, p phase, o Options, showPlan bool) (block, bool) {
 	if rs.Summary != nil && rs.Summary.Empty() && rs.Status != v1.StackFailed {
+		showPlan = false
+	}
+	if !showPlan && len(rs.Checks) == 0 && !stateLockHeld(rs) {
 		return block{}, false
 	}
-	applied := rs.Status == v1.StackApplied
 	open := "<details><summary><code>" + html.EscapeString(oneLine(rs.Key)) + "</code>: " + html.EscapeString(detailHeadline(rs, o)) + "</summary>\n\n"
 	const closing = "\n</details>\n\n"
+	if len(rs.Checks) > 0 {
+		open += commentChecksTable(rs.Checks) + "\n"
+	}
 	switch {
 	case stateLockHeld(rs):
 		return block{open: open, body: stateLockNote(p, rs.Key, *rs.StateLock, o) + "\n", close: closing}, true
-	case summaryMode(rs):
-		if !hasAddresses(rs.Summary) {
-			return block{}, false
-		}
-		return block{open: open + summaryModeNote, body: addressLists(rs.Summary, applied), close: closing}, true
-	case rs.PlanText != "":
+	case showPlan && !summaryMode(rs) && rs.PlanText != "":
 		lang := "hcl"
 		if rs.Status == v1.StackFailed {
 			lang = "text"
 		}
 		return fencedBlock(open, rs.PlanText, lang, closing), true
-	case hasAddresses(rs.Summary):
-		return block{open: open, body: addressLists(rs.Summary, applied), close: closing}, true
+	case showPlan && hasAddresses(rs.Summary):
+		if summaryMode(rs) {
+			open += summaryModeNote
+		}
+		return block{open: open, body: addressLists(rs.Summary, rs.Status == v1.StackApplied), close: closing}, true
 	}
-	return block{}, false
+	return block{open: open, close: closing}, len(rs.Checks) > 0
 }
 
 func detailHeadline(rs v1.RunStack, o Options) string {
@@ -238,15 +250,15 @@ func detailHeadline(rs v1.RunStack, o Options) string {
 
 func renderDetails(blocks []block, room int) string {
 	over := make([]int, len(blocks)+1)
-	total := make([]int, len(blocks)+1)
+	minimum := make([]int, len(blocks)+1)
 	for i, b := range blocks {
 		over[i+1] = over[i] + b.overhead()
-		total[i+1] = total[i] + len(b.body)
+		minimum[i+1] = minimum[i] + min(len(b.body), minDetailBody)
 	}
 	for n := len(blocks); n > 0; n-- {
 		note := omittedNote(len(blocks) - n)
 		avail := room - over[n] - len(note)
-		if avail < 0 || (total[n] > avail && avail/n < minDetailBody) {
+		if avail < minimum[n] {
 			continue
 		}
 		sizes := make([]int, n)

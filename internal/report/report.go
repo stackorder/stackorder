@@ -262,7 +262,7 @@ func pathEscape(s string) string {
 	return b.String()
 }
 
-var urlEscaper = strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29", "<", "%3C", ">", "%3E", "\n", "", "\r", "")
+var urlEscaper = strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29", "|", "%7C", "<", "%3C", ">", "%3E", "\n", "", "\r", "")
 
 func link(text, url string) string {
 	if url == "" {

@@ -242,12 +242,16 @@ func failedNote(p phase) string {
 	return "Apply is refused until every stack plans successfully; push a fix or comment `stackorder plan` to retry."
 }
 
-func checksTable(checks []v1.Check) string {
+func sortedChecks(checks []v1.Check) []v1.Check {
 	sorted := append([]v1.Check(nil), checks...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	return sorted
+}
+
+func checksTable(checks []v1.Check) string {
 	var b strings.Builder
 	b.WriteString("| Check | Status | Summary |\n| --- | --- | --- |\n")
-	for _, c := range sorted {
+	for _, c := range sortedChecks(checks) {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", link(Escape(c.Name), c.DetailsURL), checkStatusCell(c), checkSummaryCell(c))
 	}
 	return b.String()
@@ -331,7 +335,7 @@ func RollupCheck(run v1.Run, o Options) CheckOutput {
 	}
 	out.Summary = rollupSummary(run, t, p, o)
 	if len(run.Stacks) > 0 {
-		out.Text = stackTable(run, sortedStacks(run.Stacks), o, MaxCheckText-len(warningsSection(run.Warnings))-1) + "\n"
+		out.Text = stackTable(run, sortedStacks(run.Stacks), o, MaxCheckText-len(warningsSection(run.Warnings))-1, false) + "\n"
 	}
 	out.Text += warningsSection(run.Warnings)
 	return out.capped()

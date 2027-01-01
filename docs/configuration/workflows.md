@@ -448,6 +448,8 @@ Hooks are where OPA or conftest, Checkov or Infracost run.
 
 A hook reports a verdict with `stackorder check`. The server shows it as its own check run on the stack, `stackorder/<name>: <key>`, and the apply gate honours it: `pass` and `warn` let the apply through, `fail` refuses it.
 
+The pull request's sticky comment lists each stack's named checks in the **Checks** column. Expand a stack to read the summaries, even if the plan has no changes. A check name links to the details URL when the hook supplies one. A failed policy check can block the apply while the plan still shows `planned`.
+
 ```sh
 #!/usr/bin/env bash
 set -euo pipefail

@@ -20,6 +20,94 @@ func TestStickyCommentGolden(t *testing.T) {
 	}
 }
 
+func TestStickyNamedChecks(t *testing.T) {
+	rs := stack("stacks/prod/vpc", "production", 1, 2, withSummary(1, 0, 0, 0), withText("create vpc"))
+	rs.Checks = []v1.Check{
+		{Name: "policy", Status: v1.CheckFail, Summary: "Requires approval"},
+		{Name: "cost", Status: v1.CheckWarn, Summary: "+$41.20/month | over budget", DetailsURL: "https://example.com/cost(1)?v=a|b"},
+	}
+	run := baseRun(v1.RunPlanned, rs, stack("stacks/test", "test", 0, 1))
+	out := StickyComment(run, testOpts)
+	assert.Contains(t, out, "| planned | [cost: warn](https://example.com/cost%281%29?v=a%7Cb) · policy: fail |")
+	assert.Contains(t, out, "| policy | fail | Requires approval |")
+	assert.Contains(t, out, "+$41.20/month \\| over budget")
+	assert.Equal(t, "policy", rs.Checks[0].Name, "rendering must not sort the caller's slice")
+	golden(t, "sticky_named_checks", out)
+}
+
+func TestCommentChecksWithoutPlan(t *testing.T) {
+	rs := stack("stacks/a", "test", 0, 1, withSummary(0, 0, 0, 0), withText("private plan"))
+	rs.PlanOutput = string(v1.PlanOutputSummary)
+	rs.Checks = []v1.Check{{Name: "policy", Status: v1.CheckFail, Summary: "Needs review"}}
+
+	plan := StickyComment(baseRun(v1.RunPlanned, rs), testOpts)
+	rs.Status = v1.StackApplied
+	apply := RunComment(applyRun(v1.RunApplied, rs), testOpts)
+	for _, out := range []string{plan, apply} {
+		assert.Contains(t, out, "policy: fail")
+		assert.Contains(t, out, "| policy | fail | Needs review |")
+		assert.NotContains(t, out, "private plan")
+		assert.NotContains(t, out, "Plan output is set to")
+	}
+}
+
+func TestStickyNamedCheckBudget(t *testing.T) {
+	run := hugeRun(2, MaxComment)
+	summary := strings.Repeat("€", maxItemBytes)
+	for i := range run.Stacks {
+		run.Stacks[i].Checks = []v1.Check{{Name: "cost", Status: v1.CheckWarn, Summary: summary}}
+	}
+	out := StickyComment(run, testOpts)
+	require.LessOrEqual(t, len(out), MaxComment)
+	assert.True(t, utf8.ValidString(out))
+	assert.Equal(t, 2, strings.Count(out, clip(summary, maxItemBytes)))
+	assert.Equal(t, 2, strings.Count(out, TruncationNote))
+	assert.Equal(t, 2, strings.Count(out, "</details>"))
+	assert.Greater(t, len(out), MaxComment*9/10)
+}
+
+func TestStickyChecksAndPlanShareBudget(t *testing.T) {
+	run := hugeRun(1, MaxComment)
+	run.Stacks[0].Wave = 2
+	for i := range 64 {
+		rs := stack(fmt.Sprintf("a/%02d", i), "test", 0, 0, withSummary(0, 0, 0, 0))
+		rs.Checks = []v1.Check{{Name: "lint", Status: v1.CheckPass}}
+		run.Stacks = append(run.Stacks, rs)
+	}
+	out := StickyComment(run, testOpts)
+	require.LessOrEqual(t, len(out), MaxComment)
+	assert.Equal(t, 65, strings.Count(out, "</details>"))
+	assert.Contains(t, out, "aws_instance")
+	assert.Contains(t, out, TruncationNote)
+}
+
+func TestStickyLongCheckLinksKeepTheVerdict(t *testing.T) {
+	rs := stack("a", "test", 0, 1, withText("create vpc"))
+	rs.Checks = []v1.Check{
+		{Name: "cost", Status: v1.CheckWarn, DetailsURL: "https://example.org/" + strings.Repeat("x", MaxComment)},
+	}
+	out := StickyComment(baseRun(v1.RunPlanned, rs), testOpts)
+	assert.LessOrEqual(t, len(out), MaxComment)
+	assert.Contains(t, out, "| cost: warn |")
+	assert.Contains(t, out, "create vpc")
+}
+
+func TestStickyManyLongChecks(t *testing.T) {
+	run := hugeRun(1, MaxComment)
+	rs := &run.Stacks[0]
+	for i := range 130 {
+		rs.Checks = append(rs.Checks, v1.Check{
+			Name: fmt.Sprintf("policy.%03d", i), Status: v1.CheckWarn, Summary: strings.Repeat("s", maxItemBytes),
+		})
+	}
+	out := StickyComment(run, testOpts)
+	require.LessOrEqual(t, len(out), MaxComment)
+	assert.Contains(t, out, "| policy.000 | warn |")
+	assert.Contains(t, out, "more checks")
+	assert.Contains(t, out, "aws_instance")
+	assert.Contains(t, out, "</details>")
+}
+
 func TestStickyCommentBudget(t *testing.T) {
 	tests := []struct {
 		name        string

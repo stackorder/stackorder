@@ -87,6 +87,7 @@ func TestEmptyPlansNeedAnApplyWithoutSkipEmptyPlans(t *testing.T) {
 func TestAFailedCheckKeepsTheApplyCheckOfEmptyPlansPending(t *testing.T) {
 	e := newEnv(t, skipEmptyConfig(v1.ApplyBeforeMerge))
 	e.plannedWith(7, headSHA, nil, eks)
+	assert.Contains(t, e.sticky(7), "| policy | fail | public bucket |")
 	assert.Empty(t, e.applyChecksAt(headSHA), "a failed named check keeps stackorder/apply pending")
 
 	e.comment(7, applier, "stackorder apply")
