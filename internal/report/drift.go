@@ -79,6 +79,27 @@ func DriftIssue(stack v1.StackDetail, drift v1.DriftStatus, o Options) (title, b
 
 	var tail strings.Builder
 	if drift.Drifted {
+		plan, named := ReplanCommand([]string{key})
+		apply := "stackorder apply"
+		tail.WriteString("**Restore the infrastructure to match the configuration.** ")
+		if named {
+			tail.WriteString("Open a pull request. With refresh enabled, an empty commit is enough. " +
+				"Wait for the plan workflow to finish, then comment " + code(plan) + " to plan this stack even if no files changed.\n\n")
+			apply += " " + key
+		} else {
+			tail.WriteString("A comment cannot name this stack. Open a separate pull request that changes only a comment in a `.tf` file, a `.tofu` file or `.stackorder.yaml` in the stack directory. " +
+				"Choose an existing file that `stacks.ignore` does not match. " +
+				"Check that the plan includes this stack and review every stack the pull request will apply.\n\n")
+		}
+		tail.WriteString("**Keep what is deployed.** Change the configuration in a pull request to match what is running. " +
+			"Check for an empty plan.\n\n")
+		tail.WriteString("If the plan says **Planned without refresh**, it can miss drift. Enable refresh and plan again.\n\n")
+		if o.ApplyOnMerge {
+			tail.WriteString("After reviewing the plan, merge the pull request to apply it.\n\n")
+		} else {
+			tail.WriteString("After reviewing the plan, comment " + code(apply) + " before merging. " +
+				"If the repository skips empty plans and there is nothing to apply, merge after the checks pass.\n\n")
+		}
 		if drift.Summary != nil {
 			tail.WriteString(SummaryLong(*drift.Summary) + ".\n\n")
 			tail.WriteString(countsTable(*drift.Summary) + "\n")
@@ -91,7 +112,6 @@ func DriftIssue(stack v1.StackDetail, drift v1.DriftStatus, o Options) (title, b
 		tail.WriteString(lastApplyLine(la, stack.Repo, o) + "\n\n")
 	}
 	if drift.Drifted {
-		tail.WriteString("Reconcile by applying the configuration through a pull request, or by changing the configuration to match what is deployed. ")
 		tail.WriteString(Escape(o.name()) + " updates this issue after every drift check.\n")
 	}
 	rest, _ := TruncatePlan(tail.String(), MaxComment-len(head))
